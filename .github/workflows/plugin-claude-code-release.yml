@@ -48,25 +48,48 @@ jobs:
           go-version-file: plugin-claude-code/daemon/go.mod
           cache-dependency-path: plugin-claude-code/daemon/go.sum
 
+      # The launcher downloads plugin-claude-code-v$LELU_PLUGIN_VERSION, and the
+      # checker reads policies/defaults.json from the same plugin folder. A tag
+      # that disagrees with the version files would publish binaries no
+      # install ever asks for, so refuse it.
+      - name: Check the tag matches the plugin version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="${TAG#plugin-claude-code-v}"
+          plugin=$(jq -r .version plugin-claude-code/.claude-plugin/plugin.json)
+          market=$(jq -r '.plugins[] | select(.name == "lelu") | .version' .claude-plugin/marketplace.json)
+          hook=$(sed -n 's/^LELU_PLUGIN_VERSION="\(.*\)"$/\1/p' plugin-claude-code/hooks/lelu-hook.sh)
+          echo "tag=$want plugin.json=$plugin marketplace.json=$market lelu-hook.sh=$hook"
+          if [ "$plugin" != "$want" ] || [ "$market" != "$want" ] || [ "$hook" != "$want" ]; then
+            echo "::error::$TAG does not match the plugin version files"
+            exit 1
+          fi
+
+      # Build outside the repository: an untracked dist/ inside it makes Go
+      # stamp every binary after the first with vcs.modified=true.
       - name: Build
         working-directory: plugin-claude-code/daemon
         env:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          OUT: ${{ runner.temp }}/dist
         run: |
-          mkdir -p dist
-          go build -trimpath -ldflags "-s -w" -o "dist/lelu-daemon-${GOOS}-${GOARCH}" ./cmd/lelu-daemon
-          go build -trimpath -ldflags "-s -w" -o "dist/lelu-hook-${GOOS}-${GOARCH}" ./cmd/lelu-hook
+          mkdir -p "$OUT"
+          go build -trimpath -ldflags "-s -w" -o "$OUT/lelu-daemon-${GOOS}-${GOARCH}" ./cmd/lelu-daemon
+          go build -trimpath -ldflags "-s -w" -o "$OUT/lelu-hook-${GOOS}-${GOARCH}" ./cmd/lelu-hook
           # hook and daemon in one binary, gzipped: what the plugin downloads
           # (about 1.5 MB). The separate binaries above are for install.sh.
-          go build -trimpath -ldflags "-s -w" -o "dist/lelu-${GOOS}-${GOARCH}" ./cmd/lelu
-          gzip -9 -n "dist/lelu-${GOOS}-${GOARCH}"
+          go build -trimpath -ldflags "-s -w" -o "$OUT/lelu-${GOOS}-${GOARCH}" ./cmd/lelu
+          gzip -9 -n "$OUT/lelu-${GOOS}-${GOARCH}"
+          test -z "$(git status --porcelain)" || { git status --porcelain; echo "::error::the build changed the tree"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
           name: lelu-plugin-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: plugin-claude-code/daemon/dist/*
+          path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
 
   release:
@@ -76,7 +99,8 @@ jobs:
     permissions:
       contents: write
       # Build provenance: signs an attestation with this run's OIDC identity.
-      # Verify with: gh attestation verify <binary> -R Lelu-ai/lelu
+      # Verify with: gh attestation verify lelu-<os>-<arch>.gz -R Lelu-ai/lelu
+      # (the .gz as downloaded, not the unpacked binary)
       id-token: write
       attestations: write
     steps:

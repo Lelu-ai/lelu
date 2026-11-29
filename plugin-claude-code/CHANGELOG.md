@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.1](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.3.0...plugin-claude-code-v0.3.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **plugin:** match whole path names, check Grep and Glob, guard in shadow mode ([fccecab](https://github.com/Lelu-ai/lelu/commit/fccecab))
+  * Path rules match whole file and folder names (a new `name` rule form), so `app.environment.ts`, `config.env.d.ts` and `docs/setup.ssh.md` are no longer denied, and a project folder named `.lelu` no longer asks. Files named `.env`, `.env.*` and `.envrc`, folders named `.ssh`, `.git` and `.gnupg`, and `id_rsa*`/`id_ed25519*`/`id_ecdsa*` keys are still caught; `.env.example`, `.env.sample`, `.env.template` and `.env.dist` still pass. The data-directory guard is anchored to `~/.lelu` (new `under` form). `contains` still works for rules you add.
+  * `Grep` and `Glob` ask when the searched path, Grep's `glob` or Glob's `pattern` points at a credential, key or env file, and the ledger records the path and glob.
+  * The mode file ignores case and surrounding whitespace. Any other value still means shadow, and session start, `/lelu:status` and `daemon.log` say so. `/lelu:enforce` and `/lelu:shadow` run one fixed command and check what it wrote.
+  * In shadow mode (the default), writes to the mode file, `policy.local.json`, the plugin's hooks and Claude Code's settings now ask, as they do in enforce mode. Session start also reports a changed mode file or `policy.local.json`.
+  * When the downloaded checker is missing, the message no longer points at an `install.sh` that does not exist.
+* **plugin:** release binaries no longer report `vcs.modified=true`: the release workflow builds outside the repository, so one binary's output no longer marks the tree as changed for the next.
+
+### Upgrade note
+
+The rules in `policies/defaults.json` now use the `name` and `under` forms, which the 0.3.0 checker does not understand. Plugin files and checker binary must come from the same release; this version bump makes the launcher download the 0.3.1 checker that reads them.
+
 ## [0.3.0](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.2.1...plugin-claude-code-v0.3.0) (2026-11-27)
 
 

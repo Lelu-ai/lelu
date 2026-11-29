@@ -41,6 +41,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
+	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
 	"github.com/lelu-ai/lelu/engine/internal/observability"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
@@ -192,6 +193,10 @@ type Handler struct {
 	// Feature 2: Durable Agent Identity + MCP OAuth 2.1
 	identityReg *identity.Registry
 	mcpAuth     *mcpauth.Server
+
+	// MCP tool definition pinning, description injection screening, and
+	// server-name typosquatting guard (#147).
+	mcpTools *mcptools.Registry
 
 	// Feature 3: NHI Discovery + ISPM
 	nhiInventory *nhi.Inventory
@@ -466,6 +471,7 @@ func New(
 	var alertMgr *observability.AlertManager
 
 	var shadowDet *shadow.Detector
+	var mcpToolReg *mcptools.Registry
 	if db != nil {
 		// Initialize Phase 2 components with database
 		reputationMgr = observability.NewReputationManager(db, observability.DefaultReputationConfig())
@@ -481,8 +487,18 @@ func New(
 			log.Printf("shadow agent detector ready")
 		}
 
+		var mcpErr error
+		mcpToolReg, mcpErr = mcptools.NewSQLite(db)
+		if mcpErr != nil {
+			log.Printf("warning: MCP tool registry SQLite init failed (falling back to in-memory): %v", mcpErr)
+			mcpToolReg = mcptools.NewInMemory()
+		} else {
+			log.Printf("MCP tool pinning registry ready (SQLite)")
+		}
+
 		log.Printf("Phase 2 behavioral analytics initialized")
 	} else {
+		mcpToolReg = mcptools.NewInMemory()
 		log.Printf("Phase 2 behavioral analytics disabled (no database)")
 	}
 
@@ -573,6 +589,7 @@ func New(
 		extAuditor:     extAuditor,
 		confScorer:     confScorer,
 		confEscalator:  confEscalator,
+		mcpTools:       mcpToolReg,
 	}
 
 	// Let the package-level audit metrics read this writer's counters.
@@ -628,6 +645,13 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 	// Output scanning — indirect injection defense
 	mux.HandleFunc("POST /v1/scan/output", h.handleScanOutput)
+
+	// MCP tool definition pinning, description injection scan, and typosquat guard (#147)
+	mux.HandleFunc("POST /v1/mcp/tools/check", h.handleMCPToolCheck)
+	mux.HandleFunc("GET /v1/mcp/tools", h.handleMCPToolList)
+	mux.HandleFunc("POST /v1/mcp/tools/accept", h.handleMCPToolAccept)
+	mux.HandleFunc("POST /v1/mcp/servers/trust", h.handleMCPServerTrust)
+	mux.HandleFunc("GET /v1/mcp/servers", h.handleMCPServerList)
 
 	// Policy management (admin API key required)
 	mux.HandleFunc("GET /v1/policy", h.handlePolicyGet)
@@ -808,6 +832,10 @@ type agentAuthorizeRequest struct {
 	Scope      string             `json:"scope"`
 	// Args are structured call arguments forwarded to Rego as input.args.
 	Args map[string]interface{} `json:"args,omitempty"`
+	// MCPTool optionally carries the MCP tool definition (name, title,
+	// description, inputSchema, outputSchema, annotations) for pinning, drift
+	// detection, description injection scanning, and server typosquat checks.
+	MCPTool *mcptools.ToolDefinition `json:"mcp_tool,omitempty"`
 }
 
 type agentAuthorizeResponse struct {
@@ -858,6 +886,12 @@ type agentAuthorizeResponse struct {
 	InputHash    string `json:"input_hash,omitempty"`
 	OutputHash   string `json:"output_hash,omitempty"`
 	PolicyDigest string `json:"policy_digest,omitempty"`
+	// MCP tool pinning / drift fields — present when mcp_tool was supplied.
+	MCPToolHash       string   `json:"mcp_tool_hash,omitempty"`
+	MCPPinStatus      string   `json:"mcp_pin_status,omitempty"`
+	MCPChangedFields  []string `json:"mcp_changed_fields,omitempty"`
+	MCPDriftSeverity  string   `json:"mcp_drift_severity,omitempty"`
+	MCPTyposquatMatch string   `json:"mcp_typosquat_match,omitempty"`
 }
 
 // payloadHash returns the SHA-256 hex of v serialised as JSON.
@@ -910,22 +944,48 @@ func externalEvidenceAuditRefs(args map[string]interface{}) (string, string) {
 // encoding has to be unambiguous. Two different payloads must never
 // canonicalize to the same bytes.
 func effectFingerprint(req agentAuthorizeRequest) string {
+	if req.MCPTool == nil {
+		return payloadHash(struct {
+			Actor     string                 `json:"actor"`
+			TenantID  string                 `json:"tenant_id"`
+			Action    string                 `json:"action"`
+			Resource  map[string]string      `json:"resource"`
+			Args      map[string]interface{} `json:"args"`
+			ActingFor string                 `json:"acting_for"`
+			Scope     string                 `json:"scope"`
+		}{
+			Actor:     req.Actor,
+			TenantID:  req.TenantID,
+			Action:    req.Action,
+			Resource:  req.Resource,
+			Args:      req.Args,
+			ActingFor: req.ActingFor,
+			Scope:     req.Scope,
+		})
+	}
+	toolHash, _ := mcptools.CanonicalHash(*req.MCPTool)
 	return payloadHash(struct {
-		Actor     string                 `json:"actor"`
-		TenantID  string                 `json:"tenant_id"`
-		Action    string                 `json:"action"`
-		Resource  map[string]string      `json:"resource"`
-		Args      map[string]interface{} `json:"args"`
-		ActingFor string                 `json:"acting_for"`
-		Scope     string                 `json:"scope"`
+		Actor       string                 `json:"actor"`
+		TenantID    string                 `json:"tenant_id"`
+		Action      string                 `json:"action"`
+		Resource    map[string]string      `json:"resource"`
+		Args        map[string]interface{} `json:"args"`
+		ActingFor   string                 `json:"acting_for"`
+		Scope       string                 `json:"scope"`
+		MCPServer   string                 `json:"mcp_server"`
+		MCPToolName string                 `json:"mcp_tool_name"`
+		MCPToolHash string                 `json:"mcp_tool_hash"`
 	}{
-		Actor:     req.Actor,
-		TenantID:  req.TenantID,
-		Action:    req.Action,
-		Resource:  req.Resource,
-		Args:      req.Args,
-		ActingFor: req.ActingFor,
-		Scope:     req.Scope,
+		Actor:       req.Actor,
+		TenantID:    req.TenantID,
+		Action:      req.Action,
+		Resource:    req.Resource,
+		Args:        req.Args,
+		ActingFor:   req.ActingFor,
+		Scope:       req.Scope,
+		MCPServer:   strings.TrimSpace(req.MCPTool.Server),
+		MCPToolName: strings.TrimSpace(req.MCPTool.Name),
+		MCPToolHash: toolHash,
 	})
 }
 
@@ -1176,6 +1236,14 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		req.TenantID = principal.UserID
 	}
 
+	// MCP tool definition pinning, description injection scanning, and server
+	// typosquatting check (#147). Runs after actor/tenant identity resolution
+	// so audit and pin namespaces bind to the verified principal.
+	mcpRes, mcpHandled := h.evaluateMCPToolForAuthorize(ctx, w, req, span, start)
+	if mcpHandled {
+		return agentDecisionResult{}, true
+	}
+
 	confidenceScore, missingSignal, providerSignalPresent, err := h.resolveConfidence(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
@@ -1187,7 +1255,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 
 	if missingSignal {
 		traceID := audit.NewTraceID()
-		resp := h.decisionForMissingSignal(r.Context(), req, traceID, start)
+		resp := h.decisionForMissingSignal(r.Context(), req, traceID, start, mcpRes)
 
 		// Record enhanced metrics
 		observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "missing_signal")
@@ -1323,6 +1391,18 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalReason = riskDec.Reason
 		}
 	}
+	// MCP tool guard layer (drift, typosquatting, and destructiveHint).
+	// Merged strictly via moreRestrictive so untrusted MCP annotations can
+	// only tighten a decision and never relax policy, confidence, or risk.
+	mcpEscalated := false
+	if om, mcpReason := mcpOutcome(mcpRes); om != outcomeAllow {
+		merged := moreRestrictive(finalOutcome, om)
+		if merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = mcpReason
+			mcpEscalated = true
+		}
+	}
 
 	allowed := false
 	requiresReview := false
@@ -1390,7 +1470,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		// about the action, so it doesn't count — even if a gate also
 		// flagged it.
 		reputationActor := ""
-		if actorVerified && !evalDec.RequiresHumanReview {
+		if actorVerified && !evalDec.RequiresHumanReview && !mcpEscalated {
 			reputationActor = req.Actor
 		}
 		id, err := h.queue.EnqueueRequest(r.Context(), queue.ReviewRequest{
@@ -1412,6 +1492,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
 			reviewID = id
+			if mcpNeedsPendingReviewBinding(mcpRes) && h.mcpTools != nil {
+				if aerr := h.mcpTools.AttachReviewID(r.Context(), req.TenantID, mcpRes.Server, mcpRes.ToolName, mcpRes.ToolHash, id); aerr != nil {
+					log.Printf("mcp tool attach review_id error for %s/%s: %v", mcpRes.Server, mcpRes.ToolName, aerr)
+				}
+			}
 		}
 	}
 
@@ -1441,6 +1526,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		PolicyDigest:          evalDec.PolicyDigest,
 		InputHash:             inputHash,
 	}
+	attachMCPFields(&resp, mcpRes)
 	resp.OutputHash = payloadHash(struct {
 		TraceID  string `json:"trace_id"`
 		Decision string `json:"decision"`
@@ -1451,21 +1537,21 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// only by its reference and digest, never by the complete provider payload.
 	evidenceRef, evidenceReceiptDigest := externalEvidenceAuditRefs(req.Args)
 	h.audit.Log(audit.Event{
-		TenantID:              req.TenantID,
-		TraceID:               traceID,
-		Actor:                 req.Actor,
-		Action:                req.Action,
-		Resource:              req.Resource,
-		ConfidenceScore:       confidenceScore,
-		ProviderSignalPresent: providerSignalPresent,
-		ActorVerified:         actorVerified,
-		Decision:              decisionStringFull(allowed, requiresReview, isCompute),
-		Reason:                finalReason,
-		DowngradedScope:       downgradedScope,
-		LatencyMS:             totalLatency,
-		InputHash:             inputHash,
-		OutputHash:            resp.OutputHash,
-		PolicyDigest:                   evalDec.PolicyDigest,
+		TenantID:                      req.TenantID,
+		TraceID:                       traceID,
+		Actor:                         req.Actor,
+		Action:                        req.Action,
+		Resource:                      req.Resource,
+		ConfidenceScore:               confidenceScore,
+		ProviderSignalPresent:         providerSignalPresent,
+		ActorVerified:                 actorVerified,
+		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
+		Reason:                        finalReason,
+		DowngradedScope:               downgradedScope,
+		LatencyMS:                     totalLatency,
+		InputHash:                     inputHash,
+		OutputHash:                    resp.OutputHash,
+		PolicyDigest:                  evalDec.PolicyDigest,
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
 	})
@@ -1761,7 +1847,7 @@ func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, m
 	return 0, true, false, nil
 }
 
-func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time) agentAuthorizeResponse {
+func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time, mcpRes *mcptools.CheckResult) agentAuthorizeResponse {
 	var reason string
 	var allowed bool
 	var requiresReview bool
@@ -1777,13 +1863,15 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if policyDenied {
 		h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
-		return agentAuthorizeResponse{
+		resp := agentAuthorizeResponse{
 			Allowed:               false,
 			Reason:                policyReason,
 			TraceID:               traceID,
 			ConfidenceUsed:        0,
 			ProviderSignalPresent: false,
 		}
+		attachMCPFields(&resp, mcpRes)
+		return resp
 	}
 
 	// Only point at CONFIDENCE_MISSING_MODE=review when it isn't already the
@@ -1811,6 +1899,18 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		reason = "no confidence signal detected; request denied" + missingSignalHint
 	}
 
+	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
+	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
+	if om, mcpReason := mcpOutcome(mcpRes); om == outcomeReview {
+		if downgradedScope != "" {
+			downgradedScope = ""
+			requiresReview = true
+			reason = mcpReason
+		} else if requiresReview && !policyReview {
+			reason = mcpReason + " (no confidence signal was supplied)"
+		}
+	}
+
 	h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, allowed, reason, 0, ms(start))
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
@@ -1821,10 +1921,15 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
 			reviewID = id
+			if mcpNeedsPendingReviewBinding(mcpRes) && h.mcpTools != nil {
+				if aerr := h.mcpTools.AttachReviewID(ctx, req.TenantID, mcpRes.Server, mcpRes.ToolName, mcpRes.ToolHash, id); aerr != nil {
+					log.Printf("mcp tool attach review_id error for %s/%s: %v", mcpRes.Server, mcpRes.ToolName, aerr)
+				}
+			}
 		}
 	}
 
-	return agentAuthorizeResponse{
+	resp := agentAuthorizeResponse{
 		Allowed:               allowed,
 		Reason:                reason,
 		TraceID:               traceID,
@@ -1834,6 +1939,8 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		ConfidenceUsed:        0,
 		ProviderSignalPresent: false,
 	}
+	attachMCPFields(&resp, mcpRes)
+	return resp
 }
 
 // policyVerdictAtFullConfidence evaluates the policy as if the caller had
@@ -2645,6 +2752,23 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		}
 	}
 
+	// If this review item was raised for an MCP tool definition drift or
+	// server typosquat, propagate the human resolution to the pin registry.
+	if h.mcpTools != nil {
+		principal, _ := principalFromContext(r.Context())
+		if approve {
+			if acc, found, aerr := h.mcpTools.AcceptByReviewID(r.Context(), item.TenantID, principal.IsStaticAdminKey, id, resolvedBy); aerr != nil {
+				log.Printf("mcp tool accept on review %s failed: %v", id, aerr)
+			} else if found {
+				h.logMCPToolAccepted(acc, id, reviewerAuthenticated)
+			}
+		} else {
+			if _, rerr := h.mcpTools.RejectByReviewID(r.Context(), item.TenantID, principal.IsStaticAdminKey, id); rerr != nil {
+				log.Printf("mcp tool reject on review %s failed: %v", id, rerr)
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success":                true,
 		"resolved_by":            resolvedBy,
@@ -3025,6 +3149,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	// health endpoint what is running should get an answer.
 	deps["identity_registry"] = map[string]any{"configured": h.identityReg != nil}
 	deps["mcp_oauth"] = map[string]any{"configured": h.mcpAuth != nil, "advertised": h.advertiseAS}
+	deps["mcp_tool_pinning"] = map[string]any{"configured": h.mcpTools != nil}
 	deps["human_review"] = map[string]any{
 		"configured":             h.queue != nil,
 		"reviewer_credentials":   h.reviewers != nil,

@@ -40,7 +40,7 @@
 
 set -u
 
-LELU_PLUGIN_VERSION="0.3.0"
+LELU_PLUGIN_VERSION="0.3.1"
 REPO="Lelu-ai/lelu"
 
 mode="${1:-hook}"

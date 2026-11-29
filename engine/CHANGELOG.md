@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+* **MCP tool-definition pinning, description injection scanning, and server typosquatting guard** ([#147](https://github.com/Lelu-ai/lelu/issues/147)). The engine now pins canonical SHA-256 hashes over every model- and policy-visible MCP tool field (`name`, `title`, `description`, `inputSchema`, `outputSchema`, and `annotations` including `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, and unknown keys) with sorted keys and whitespace-normalized prose so cosmetic reordering does not trigger false reviews. Real definition changes route calls to `human_review` until accepted (via `POST /v1/queue/{id}/approve` or `POST /v1/mcp/tools/accept` with `expected_hash` and `LELU_REVIEWER_KEYS` when configured) and write signed audit records containing `old_hash`, `new_hash`, `changed_fields`, and `severity`. Untrusted MCP annotations never relax a decision (they can only tighten it, e.g. `destructiveHint: true` -> `human_review`), and loosening annotations counts as `high`-severity drift. Tool descriptions, titles, schemas, and annotations are scanned for prompt injection (`injection.DetectToolDefinition`), and incoming server names within edit distance 1 or confusable with a trusted server are held for `human_review`. Added `POST /v1/mcp/tools/check`, `GET /v1/mcp/tools`, `POST /v1/mcp/tools/accept`, `POST /v1/mcp/servers/trust`, `GET /v1/mcp/servers`, and optional `mcp_tool` support on `POST /v1/agent/authorize`.
+
 ### Security Fixes
 
 * **Issuing an agent token checks that the caller owns the agent.** `POST /v1/agents/{id}/token` did no ownership check, so in `PLATFORM_URL` mode any `lelu_sk_` key could get a workload token for another account's agent, even though reading, suspending or revoking that agent answered 404. It now answers 404 for another account's agent, the same as for an unknown ID, like the other `/v1/agents/{id}` routes. The static `API_KEY` can still issue tokens for any agent.

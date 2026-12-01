@@ -1,0 +1,389 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/lelu-ai/lelu/engine/internal/audit"
+)
+
+// Exit codes for `lelu-cli audit verify`.
+const (
+	exitVerified = 0 // nothing wrong found in what could be checked
+	exitFailed   = 1 // the log was edited, reordered, has gaps or was truncated
+	exitUsage    = 2 // bad arguments or unreadable input; nothing was verified
+)
+
+const (
+	maxJWKSBytes  = 1 << 20  // a JWKS document is a few KB; 1 MiB is generous
+	maxLineBytes  = 16 << 20 // one audit event; bounded so a hostile file can't exhaust memory on one line
+	jwksTimeout   = 10 * time.Second
+	maxListedRows = 20 // per category in human output; --json carries everything
+)
+
+const auditUsage = `Usage:
+  lelu-cli audit verify <audit.jsonl|-> --jwks <file|url> [options]
+
+Checks a Lelu audit log: every receipt signature, every hash-chain link, the
+order of sequence numbers, gaps between them and, with --high-water or
+--state, events cut from the end.
+
+Options:
+  --jwks string             JWKS file, or URL such as http://localhost:8082/.well-known/jwks.json
+                            (https required except for localhost)
+  --high-water N            the writer's sequence high-water mark (next_seq in the chain state file)
+  --state path              read the high-water mark from the chain state file (audit-chain.json)
+  --genesis-prev-hash hash  prev_hash the first event must carry, when verifying a later segment
+                            on its own (default "": the log starts at the beginning)
+  --no-signatures           count gaps and reordering only, for a log that was never signed
+  --json                    print the full report as JSON
+
+Exit status: 0 nothing wrong found, 1 verification failed, 2 usage or input error.
+Without --high-water or --state, events deleted from the end cannot be detected.
+`
+
+// runAudit dispatches `lelu-cli audit <subcommand>`.
+func runAudit(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(stderr, auditUsage)
+		if len(args) == 0 {
+			return exitUsage
+		}
+		return exitVerified
+	}
+	switch args[0] {
+	case "verify":
+		return runAuditVerify(args[1:], stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "unknown audit subcommand %q\n\n%s", args[0], auditUsage)
+		return exitUsage
+	}
+}
+
+func runAuditVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("audit verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, auditUsage) }
+	jwksSrc := fs.String("jwks", "", "")
+	highWater := fs.Uint64("high-water", 0, "")
+	statePath := fs.String("state", "", "")
+	genesis := fs.String("genesis-prev-hash", "", "")
+	noSigs := fs.Bool("no-signatures", false, "")
+	asJSON := fs.Bool("json", false, "")
+
+	// Accept flags before and after the file argument: the flag package stops
+	// at the first positional, so parse again over whatever follows it.
+	var positional []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return exitVerified
+			}
+			return exitUsage
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+	if len(positional) != 1 {
+		fmt.Fprintf(stderr, "audit verify: expected exactly one log file, got %d\n\n%s", len(positional), auditUsage)
+		return exitUsage
+	}
+	highWaterSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "high-water" {
+			highWaterSet = true
+		}
+	})
+	if highWaterSet && *statePath != "" {
+		fmt.Fprintln(stderr, "audit verify: pass --high-water or --state, not both")
+		return exitUsage
+	}
+	if *jwksSrc == "" && !*noSigs {
+		fmt.Fprintln(stderr, "audit verify: --jwks is required (or --no-signatures for a log that was never signed)")
+		return exitUsage
+	}
+	if *jwksSrc != "" && *noSigs {
+		fmt.Fprintln(stderr, "audit verify: --jwks and --no-signatures are mutually exclusive")
+		return exitUsage
+	}
+
+	opts := audit.VerifyOptions{GenesisPrevHash: *genesis, SkipSignatures: *noSigs}
+	switch {
+	case highWaterSet:
+		opts.HighWater, opts.HighWaterKnown = *highWater, true
+	case *statePath != "":
+		_, hw, err := audit.ReadChainState(*statePath)
+		if err != nil {
+			fmt.Fprintf(stderr, "audit verify: read chain state %s: %v\n", *statePath, err)
+			return exitUsage
+		}
+		opts.HighWater, opts.HighWaterKnown = hw, true
+	}
+
+	var keys audit.KeySet
+	if !*noSigs {
+		raw, err := loadJWKS(*jwksSrc)
+		if err != nil {
+			fmt.Fprintf(stderr, "audit verify: %v\n", err)
+			return exitUsage
+		}
+		if keys, err = audit.ParseJWKS(raw); err != nil {
+			fmt.Fprintf(stderr, "audit verify: %s: %v\n", *jwksSrc, err)
+			return exitUsage
+		}
+	}
+
+	parsed, err := readAuditLog(positional[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "audit verify: %v\n", err)
+		return exitUsage
+	}
+
+	rep := audit.VerifyLog(parsed.events, keys, opts)
+	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 ||
+		len(rep.OutOfOrder) > 0 || rep.Truncated > 0
+
+	if *asJSON {
+		out := struct {
+			File           string   `json:"file"`
+			Verified       bool     `json:"verified"`
+			Complete       bool     `json:"complete"`
+			SignaturesSkip bool     `json:"signatures_skipped,omitempty"`
+			NonJSONLines   int      `json:"non_json_lines,omitempty"`
+			WriterErrors   []string `json:"writer_errors,omitempty"`
+			audit.ChainReport
+		}{positional[0], !failed, rep.Complete() && !*noSigs, *noSigs, parsed.nonJSON, parsed.writerErrors, rep}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(stderr, "audit verify: write report: %v\n", err)
+			return exitUsage
+		}
+	} else {
+		printReport(stdout, positional[0], rep, parsed, *noSigs)
+	}
+	if failed {
+		return exitFailed
+	}
+	return exitVerified
+}
+
+// loadJWKS reads a JWKS from a file or URL. URLs must be https, except for
+// loopback hosts, where the local engine serves plain http.
+func loadJWKS(src string) ([]byte, error) {
+	if !strings.HasPrefix(src, "http://") && !strings.HasPrefix(src, "https://") {
+		f, err := os.Open(src)
+		if err != nil {
+			return nil, fmt.Errorf("read JWKS: %w", err)
+		}
+		defer f.Close()
+		return readBounded(f, maxJWKSBytes, "JWKS file")
+	}
+	u, err := url.Parse(src)
+	if err != nil {
+		return nil, fmt.Errorf("JWKS URL: %w", err)
+	}
+	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
+		return nil, fmt.Errorf("JWKS URL %s: plain http is accepted only for localhost; use https", src)
+	}
+	client := &http.Client{Timeout: jwksTimeout}
+	resp, err := client.Get(src)
+	if err != nil {
+		return nil, fmt.Errorf("fetch JWKS: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch JWKS %s: HTTP %d", src, resp.StatusCode)
+	}
+	return readBounded(resp.Body, maxJWKSBytes, "JWKS response")
+}
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func readBounded(r io.Reader, limit int64, what string) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", what, limit)
+	}
+	return b, nil
+}
+
+type parsedLog struct {
+	events       []audit.Event
+	nonJSON      int      // lines that are not JSON objects (e.g. other output mixed into stdout)
+	writerErrors []string // the writer's own {"error":...} lines: events it failed to record
+}
+
+// readAuditLog reads JSONL audit output: one event per line. The engine's
+// audit sink also carries its own diagnostic lines ({"error": ...}) when it
+// fails to sign or write an event; those are reported, not verified.
+func readAuditLog(path string) (parsedLog, error) {
+	var r io.Reader
+	if path == "-" {
+		r = os.Stdin
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return parsedLog{}, fmt.Errorf("open log: %w", err)
+		}
+		defer f.Close()
+		r = f
+	}
+	var out parsedLog
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), maxLineBytes)
+	for line := 1; sc.Scan(); line++ {
+		b := bytes.TrimSpace(sc.Bytes())
+		if len(b) == 0 {
+			continue
+		}
+		if b[0] != '{' {
+			out.nonJSON++
+			continue
+		}
+		var probe struct {
+			Error  string `json:"error"`
+			Detail string `json:"detail"`
+		}
+		if err := json.Unmarshal(b, &probe); err != nil {
+			out.nonJSON++
+			continue
+		}
+		if probe.Error != "" {
+			msg := fmt.Sprintf("line %d: %s", line, probe.Error)
+			if probe.Detail != "" {
+				msg += ": " + probe.Detail
+			}
+			out.writerErrors = append(out.writerErrors, msg)
+			continue
+		}
+		var e audit.Event
+		if err := json.Unmarshal(b, &e); err != nil {
+			return parsedLog{}, fmt.Errorf("line %d: not an audit event: %w", line, err)
+		}
+		out.events = append(out.events, e)
+	}
+	if err := sc.Err(); err != nil {
+		return parsedLog{}, fmt.Errorf("read log: %w", err)
+	}
+	return out, nil
+}
+
+var reasonText = map[string]string{
+	audit.ReasonBrokenLink:   "prev_hash does not match the event before it: an event was removed, inserted or moved just before this one",
+	audit.ReasonBadGenesis:   "first event does not continue from the expected start: the head of the log is missing or replaced (pass --genesis-prev-hash for a later segment)",
+	audit.ReasonBadSignature: "signature does not match the content: this event was edited",
+	audit.ReasonUnsigned:     "event has no signature",
+	audit.ReasonUnknownKey:   "no key in the JWKS matches this event's kid",
+	audit.ReasonUnencodable:  "event could not be canonicalized",
+}
+
+func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, noSigs bool) {
+	fmt.Fprintf(w, "Audit log: %s\n", file)
+	fmt.Fprintf(w, "Events:    %d\n", rep.Events)
+	if noSigs {
+		fmt.Fprintln(w, "Signatures: NOT CHECKED (--no-signatures): edits cannot be detected")
+	} else if rep.FailureCount == 0 {
+		fmt.Fprintln(w, "Signatures and links: OK")
+	} else {
+		fmt.Fprintf(w, "Signatures and links: FAILED at %d event(s)\n", rep.FailureCount)
+		for i, f := range rep.Failures {
+			if i == maxListedRows {
+				fmt.Fprintf(w, "  ... and %d more (use --json for all)\n", rep.FailureCount-maxListedRows)
+				break
+			}
+			for _, r := range f.Reasons {
+				fmt.Fprintf(w, "  event #%d (seq %d): %s\n", f.Index, f.Seq, reasonText[r])
+			}
+		}
+	}
+
+	if len(rep.OutOfOrder) > 0 {
+		fmt.Fprintf(w, "Order: FAILED, %d event(s) out of sequence\n", len(rep.OutOfOrder))
+		for i, d := range rep.OutOfOrder {
+			if i == maxListedRows {
+				fmt.Fprintf(w, "  ... and %d more\n", len(rep.OutOfOrder)-maxListedRows)
+				break
+			}
+			fmt.Fprintf(w, "  event #%d has seq %d after seq %d: reordered or duplicated\n", d.Index, d.Seq, d.PrevSeq)
+		}
+	} else {
+		fmt.Fprintln(w, "Order: OK")
+	}
+
+	if rep.Missing > 0 || rep.HeadMissing > 0 {
+		fmt.Fprintf(w, "Gaps: FAILED, %d sequence number(s) missing\n", rep.Missing+rep.HeadMissing)
+		if rep.HeadMissing > 0 {
+			fmt.Fprintf(w, "  seq 1 to %d: absent before the first event\n", rep.HeadMissing)
+		}
+		for i, g := range rep.Gaps {
+			if i == maxListedRows {
+				fmt.Fprintf(w, "  ... and %d more gaps\n", len(rep.Gaps)-maxListedRows)
+				break
+			}
+			fmt.Fprintf(w, "  %d event(s) missing between seq %d and %d\n", g.Count, g.After, g.Before)
+		}
+	} else {
+		fmt.Fprintln(w, "Gaps: none")
+	}
+
+	switch {
+	case !rep.HighWaterKnown:
+		fmt.Fprintln(w, "Tail: NOT CHECKED: pass --high-water or --state to detect events deleted from the end")
+	case rep.Truncated > 0:
+		fmt.Fprintf(w, "Tail: FAILED, %d event(s) missing after the last one (truncated)\n", rep.Truncated)
+	default:
+		fmt.Fprintln(w, "Tail: OK")
+	}
+
+	if rep.Unnumbered > 0 {
+		fmt.Fprintf(w, "Warning: %d event(s) carry no sequence number; their absence cannot be detected\n", rep.Unnumbered)
+	}
+	if len(p.writerErrors) > 0 {
+		fmt.Fprintf(w, "Warning: the writer recorded %d failure line(s); the events they name were never logged:\n", len(p.writerErrors))
+		for i, e := range p.writerErrors {
+			if i == maxListedRows {
+				fmt.Fprintf(w, "  ... and %d more\n", len(p.writerErrors)-maxListedRows)
+				break
+			}
+			fmt.Fprintf(w, "  %s\n", e)
+		}
+	}
+	if p.nonJSON > 0 {
+		fmt.Fprintf(w, "Warning: skipped %d line(s) that are not JSON objects\n", p.nonJSON)
+	}
+
+	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 || len(rep.OutOfOrder) > 0 || rep.Truncated > 0
+	switch {
+	case failed:
+		fmt.Fprintln(w, "\nResult: FAILED")
+	case noSigs || !rep.Complete():
+		fmt.Fprintln(w, "\nResult: no problems found, but the log is not certified complete (see above)")
+	default:
+		fmt.Fprintln(w, "\nResult: VERIFIED and complete")
+	}
+}

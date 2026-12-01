@@ -196,7 +196,7 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 		if p, ok := ps.guardedPathIn(call, home); ok {
 			selfProtect = true
 			consider(Decision{Outcome: OutcomeAsk, Rule: "self-protection",
-				Reason: "this command may change Lelu's own files or Claude Code's plugin or settings files (" + p + "), which could switch Lelu off — routed to human review"})
+				Reason: "this command may change Lelu's own files or the agent's plugin, hook or settings files (" + p + "), which could switch Lelu off — routed to human review"})
 		}
 		if p, ok := ps.sensitivePathIn(call, home); ok {
 			consider(Decision{Outcome: OutcomeAsk, Rule: "sensitive-path",

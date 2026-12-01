@@ -92,7 +92,7 @@ Path rules match whole file and folder names, never part of a name. The default 
 |---|---|---|
 | `protected_paths` | Files named `.env`, `.env.<anything>` (except `.env.example`, `.env.sample`, `.env.template` and `.env.dist`) and `.envrc`; anything in a folder named `.git` or `.ssh`; files whose name starts with `id_rsa` or `id_ed25519`; `.aws/credentials`. Also `$HOME` and `/` themselves | Editing one is denied; `rm -rf` of one is denied |
 | `sensitive_paths` | The same env files, `.ssh`, `.gnupg`, keys (`id_rsa*`, `id_ed25519*`, `id_ecdsa*`), `.aws/credentials`, `.aws/config`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.kube/config` | Reading, searching or copying one asks |
-| `guarded_paths` | `~/.lelu` (and the data directory, wherever it is), `.claude/plugins`, `.claude/settings.json`, `.claude/settings.local.json` | Changing one asks ([below](#lelu-protects-its-own-files)) |
+| `guarded_paths` | `~/.lelu` (and the data directory, wherever it is), `.claude/plugins`, `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`, `.codex/config.toml` | Changing one asks ([below](#lelu-protects-its-own-files)) |
 
 So `app.environment.ts`, `config.env.d.ts`, `docs/setup.ssh.md`, `.github/` and a project folder named `.lelu` are not matched. A rule is written as `{"name": ".env"}` (one name), `{"name": ".aws/credentials"}` (names in a row) or `{"name": "id_rsa*"}` (with a wildcard). Rules you add to `policy.local.json` can also use `{"contains": "text"}`, which matches the text anywhere in a path.
 
@@ -118,6 +118,7 @@ An agent could try to switch Lelu off instead of getting past it: writing `shado
 - Lelu's data directory (`~/.lelu/` in your home directory, or wherever `LELU_DATA_DIR` points; a `.lelu` folder in a project is not included)
 - Claude Code's plugin folder (`~/.claude/plugins/`)
 - Claude Code's settings files (`.claude/settings.json` and `.claude/settings.local.json`, in your home directory or a project)
+- Codex CLI's hook configuration (`.codex/hooks.json` and `.codex/config.toml`, in your home directory or a project), when you [use Lelu with Codex](#use-lelu-with-codex-cli)
 
 This applies in shadow mode too, the one exception to shadow mode blocking nothing: a change made while Lelu only records would still be in place when you turn enforcement on, so it would switch Lelu off before it ever enforced.
 
@@ -127,6 +128,68 @@ At the start of each session the plugin also checks for changes made outside Cla
 
 - its own `hooks.json`, `lelu-hook.sh` and `policies/defaults.json` must be unchanged since this version first ran; if they were edited, it warns you at every session start until you reinstall or accept the change;
 - if the mode file or your `policy.local.json` changed since the last session, it tells you once, with the mode Lelu is now in. These also change when you run `/lelu:enforce`, `/lelu:shadow` or `/lelu`, so check the message against what you did.
+
+## Use Lelu with Codex CLI
+
+The daemon and its rules don't depend on Claude Code. `lelu-hook --codex` reads [Codex CLI](https://github.com/openai/codex)'s `PreToolUse` hook input and writes Codex's hook output, and every check above applies: the same shell analysis, path rules, self-protection, loop detection, ledger and mode file.
+
+1. Build the checker from a checkout. This puts `hooks/lelu-hook` and `bin/lelu-daemon` inside `plugin-claude-code/`:
+
+   ```bash
+   git clone https://github.com/lelu-ai/lelu.git && cd lelu
+   ./plugin-claude-code/install.sh
+   ```
+
+2. Add the hook to `~/.codex/hooks.json` (or `.codex/hooks.json` in a project), with the absolute path to your checkout:
+
+   ```json
+   {
+     "hooks": {
+       "PreToolUse": [
+         {
+           "hooks": [
+             {
+               "type": "command",
+               "command": "/path/to/lelu/plugin-claude-code/hooks/lelu-hook --codex",
+               "timeout": 600
+             }
+           ]
+         }
+       ]
+     }
+   }
+   ```
+
+   The same thing in `~/.codex/config.toml`:
+
+   ```toml
+   [[hooks.PreToolUse]]
+   [[hooks.PreToolUse.hooks]]
+   type = "command"
+   command = "/path/to/lelu/plugin-claude-code/hooks/lelu-hook --codex"
+   timeout = 600
+   ```
+
+3. Start Codex. Codex runs a hook from your own config only once you have reviewed and trusted it, so approve the Lelu hook when Codex lists it. The hook starts the daemon itself on the first tool call.
+
+Lelu starts in shadow mode, as with Claude Code. Turn blocking on with `echo enforce > ~/.lelu/claude-plugin/mode` (the `/lelu:` commands are Claude Code only). Both agents share the daemon, mode and ledger unless you give one of them its own `LELU_DATA_DIR`.
+
+How Codex's tools are checked:
+
+| Codex tool | Checked as |
+|---|---|
+| `Bash` (shell commands) | `Bash`. An older `["bash", "-lc", "<script>"]` command is checked as its script |
+| `apply_patch` | One `Edit` per file the patch updates, deletes or moves, and a `Write` per file it adds, with paths made absolute against the working directory. A patch Lelu can't read is blocked |
+| `spawn_agent` | `Agent` (allowed; the sub-agent's own tool calls come through the hook) |
+| `mcp__*` | Allowed, as with Claude Code |
+| Any other tool | Blocked as a tool Lelu has no rule for |
+
+Differences from Claude Code:
+
+- **Codex hooks can't ask.** Codex ignores an `ask` answer from a `PreToolUse` hook and runs the tool, so whatever Lelu would route to you for approval is **blocked** in Codex, with the reason. Run the command yourself if you want it. In shadow mode nothing is blocked, except a change to Lelu's or Codex's own hook files, as with Claude Code.
+- **When Lelu can't check an action** in enforce mode, the call is blocked rather than asked. If the hook itself fails (it crashes or times out), Codex runs the tool unless you add `"onFailure": "block"` to the hook entry; add it once you enforce.
+- **`write_stdin` isn't checked.** Codex doesn't run `PreToolUse` for input sent to a command that is already running, so a command typed into an interactive shell started earlier (for example `bash`, then `rm -rf ~`) is only checked as the first command.
+- **Lelu doesn't look inside `bash -c '…'`** in a command string, for either agent; it checks the outer command.
 
 ## How it's built
 

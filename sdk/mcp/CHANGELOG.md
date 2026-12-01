@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.0.38...lelu-mcp-v0.1.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **engine:** allowed is false for compute redirects and for read_only downgrades of non-read actions. Set LELU_LEGACY_COMPUTE=true on the engine for the old compute behaviour.
+
+### Bug Fixes
+
+* **engine:** return allowed:false for read-only writes and compute redirects ([6ca2aa1](https://github.com/Lelu-ai/lelu/commit/6ca2aa149bec958d7efc037c552a245ffdc43409)), closes [#114](https://github.com/Lelu-ai/lelu/issues/114) [#115](https://github.com/Lelu-ai/lelu/issues/115)
+
 ## [0.0.38](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.0.37...lelu-mcp-v0.0.38) (2026-11-28)
 
 

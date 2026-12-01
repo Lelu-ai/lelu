@@ -6,6 +6,22 @@
 
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.0](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.4.44...python-sdk-v0.5.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **engine:** allowed is false for compute redirects and for read_only downgrades of non-read actions. Set LELU_LEGACY_COMPUTE=true on the engine for the old compute behaviour.
+
+### Bug Fixes
+
+* **engine:** return allowed:false for read-only writes and compute redirects ([6ca2aa1](https://github.com/Lelu-ai/lelu/commit/6ca2aa149bec958d7efc037c552a245ffdc43409)), closes [#114](https://github.com/Lelu-ai/lelu/issues/114) [#115](https://github.com/Lelu-ai/lelu/issues/115)
+
+
+### Miscellaneous
+
+* **sdk-python:** list pytest-httpx in requirements-test.txt ([aa148ce](https://github.com/Lelu-ai/lelu/commit/aa148ce761fcf6a9976e3dc0c5d9dc9d29ff8137))
+
 ## [0.4.44](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.4.43...python-sdk-v0.4.44) (2026-11-28)
 
 

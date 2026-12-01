@@ -59,7 +59,8 @@ or claim to be a different agent.
 without trusting the engine that wrote it.
 
 - [#116](https://github.com/Lelu-ai/lelu/issues/116): `lelu audit verify` to
-  check receipt chains and signatures
+  check receipt chains and signatures (format and usage:
+  [AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md))
 - [#117](https://github.com/Lelu-ai/lelu/issues/117): record failed
   authentication, rate-limit rejections, token mints, agent registry and vault
   events

@@ -37,6 +37,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -493,6 +494,19 @@ type ChainReport struct {
 	// sequence high-water mark. Without it, truncation of the tail is
 	// undetectable and completeness cannot be certified at all.
 	HighWaterKnown bool `json:"high_water_known"`
+	// HeadMissing is how many sequence numbers are absent before the first
+	// event, when the log was verified as starting from genesis. Set only by
+	// VerifyLog.
+	HeadMissing uint64 `json:"head_missing,omitempty"`
+	// OutOfOrder lists events whose sequence number is not greater than the
+	// one before them: a reordered or duplicated record. Set only by
+	// VerifyLog.
+	OutOfOrder []SeqDisorder `json:"out_of_order,omitempty"`
+	// Failures lists every event that failed a link or signature check, up to
+	// maxReportedFailures; FailureCount is the full count. Set only by
+	// VerifyLog. FirstInvalidIndex always reflects the first of them.
+	Failures     []LinkFailure `json:"failures,omitempty"`
+	FailureCount int           `json:"failure_count,omitempty"`
 }
 
 // Complete reports whether this log can be certified whole: every link
@@ -508,6 +522,8 @@ type ChainReport struct {
 func (r ChainReport) Complete() bool {
 	return r.FirstInvalidIndex == -1 &&
 		r.Missing == 0 &&
+		r.HeadMissing == 0 &&
+		len(r.OutOfOrder) == 0 &&
 		r.Unnumbered == 0 &&
 		r.HighWaterKnown && r.Truncated == 0
 }
@@ -569,20 +585,25 @@ func VerifyChainReport(events []Event, pub *rsa.PublicKey, genesisPrevHash strin
 // is arithmetic, not cryptography, and an operator should be able to count
 // their losses without holding the verification key.
 func SeqGaps(events []Event) (gaps []SeqGap, missing uint64, unnumbered int) {
-	var prevSeq uint64
-	havePrev := false
+	// Gaps are computed over the set of numbers present, not over file order,
+	// so a reordered log reports its reordering (see VerifyLog) instead of a
+	// phantom loss. For a log in order this is identical to a linear scan.
+	seqs := make([]uint64, 0, len(events))
 	for _, e := range events {
 		if e.Seq == 0 {
 			unnumbered++
 			continue
 		}
-		if havePrev && e.Seq > prevSeq+1 {
-			n := e.Seq - prevSeq - 1
-			gaps = append(gaps, SeqGap{After: prevSeq, Before: e.Seq, Count: n})
+		seqs = append(seqs, e.Seq)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	for i := 1; i < len(seqs); i++ {
+		prev, cur := seqs[i-1], seqs[i]
+		if cur > prev+1 {
+			n := cur - prev - 1
+			gaps = append(gaps, SeqGap{After: prev, Before: cur, Count: n})
 			missing += n
 		}
-		prevSeq = e.Seq
-		havePrev = true
 	}
 	return gaps, missing, unnumbered
 }

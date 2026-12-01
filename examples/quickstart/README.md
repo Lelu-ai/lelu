@@ -84,6 +84,38 @@ All four behaviours come from one small file, [`policy.yaml`](./policy.yaml):
 
 Edit `policy.yaml`, re-run `./demo.sh`, and watch the decisions change.
 
+## Before you trust human review
+
+The demo starts the engine with one API key. With only an API key, any caller
+that holds it can approve a human review, including the agent that triggered
+it. Human review is then a record of a decision, not a control.
+
+Set `LELU_REVIEWER_KEYS` to fix this. Its format is `name:secret`, comma
+separated, and each secret must be at least 16 characters. The engine ignores
+shorter ones. Once it is set, approving or denying a review needs a reviewer
+secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine
+records the reviewer's name from that secret and ignores any `resolved_by` in
+the body. Give reviewer secrets to people, never to the agent.
+
+```bash
+REVIEWER_SECRET="$(openssl rand -hex 24)"
+LELU_REVIEWER_KEYS="alice:$REVIEWER_SECRET" API_KEY=lelu-dev-key ./lelu-engine
+```
+
+Approve a review with the `review_id` that `POST /v1/agent/authorize` returned:
+
+```bash
+curl -X POST "http://localhost:8089/v1/queue/$REVIEW_ID/approve" \
+  -H "Authorization: Bearer lelu-dev-key" \
+  -H "X-Lelu-Reviewer-Key: $REVIEWER_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"note":"Checked the refund amount."}'
+```
+
+Without the header the engine answers `403`. Use `/deny` in place of
+`/approve` to deny. `npx lelu-mcp start` generates a reviewer secret for you;
+see [the MCP server README](../../sdk/mcp#before-you-trust-human-review).
+
 ## Next
 
 - Call it from your app with the [TypeScript](../../sdk/typescript) or

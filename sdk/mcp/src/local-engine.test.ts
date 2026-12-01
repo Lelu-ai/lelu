@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets,
+  reviewerKeyPath, LOCAL_REVIEWER_NAME,
 } from "./local-engine.js";
 
 describe("ensureLocalSecrets", () => {
@@ -36,6 +37,27 @@ describe("ensureLocalSecrets", () => {
       const s = await ensureLocalSecrets(home);
       expect(s.apiKey).toBe("lelu_local_existing");
       expect(fs.existsSync(path.join(home, "engine.jwt.key"))).toBe(true);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("generates a reviewer key the engine accepts, 0600, distinct from the API key, and reuses it", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-secrets-"));
+    try {
+      const first = await ensureLocalSecrets(home);
+      // The engine ignores reviewer secrets under 16 characters and splits
+      // LELU_REVIEWER_KEYS on "," and ":", so the secret must contain neither.
+      expect(first.reviewerKey).toMatch(/^lelu_review_[A-Za-z0-9_-]{43,}$/);
+      expect(first.reviewerKey).not.toBe(first.apiKey);
+      expect(LOCAL_REVIEWER_NAME).toMatch(/^[a-z]+$/);
+
+      const p = reviewerKeyPath(home);
+      expect(p).toBe(path.join(home, "engine.reviewer.key"));
+      expect(fs.readFileSync(p, "utf8").trim()).toBe(first.reviewerKey);
+      if (process.platform !== "win32") expect(fs.statSync(p).mode & 0o777).toBe(0o600);
+
+      expect((await ensureLocalSecrets(home)).reviewerKey).toBe(first.reviewerKey);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

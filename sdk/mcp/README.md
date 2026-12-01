@@ -49,7 +49,31 @@ npx lelu-mcp add --open-code --write  # add it to ./opencode.json (Open Code's f
 
 At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Without `LELU_ENGINE_VERSION`, it looks up the newest engine release and replaces the cached binary when a newer one exists (the release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`; a binary cached by an older `lelu-mcp` has no record and is replaced). If GitHub can't be reached, the cached engine keeps running and a notice says why. With `LELU_ENGINE_VERSION` set, that release is used, downloaded if the cached binary is a different one, with no release lookup. Every download is checksum-verified before it replaces the cached binary.
 
-The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns) and `engine.vault.key` (`VAULT_KEY`). Setting `JWT_SIGNING_KEY` or `VAULT_KEY` yourself overrides them.
+The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns), `engine.vault.key` (`VAULT_KEY`) and `engine.reviewer.key` (the reviewer secret, see below). Setting `JWT_SIGNING_KEY`, `VAULT_KEY` or `LELU_REVIEWER_KEYS` yourself overrides them.
+
+## Before you trust human review
+
+The agent talks to the engine with the API key. If that key alone could approve a review, the agent could approve the reviews it triggered, and human review would be a record, not a control.
+
+So `lelu-mcp start` also generates a reviewer secret, stores it in `~/.lelu/engine.reviewer.key` (mode 0600), and starts the engine with `LELU_REVIEWER_KEYS=human:<secret>`. At startup it prints the file's path to stderr, never the secret. No MCP tool returns the secret, and no MCP tool can approve or deny a review.
+
+Approving or denying a review then needs the secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine records the reviewer as `human` and ignores any `resolved_by` in the body. Without the header it answers `403`.
+
+```bash
+LELU=~/.lelu
+ENGINE_URL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$LELU/engine.json")"
+curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
+  -H "Authorization: Bearer $(cat "$LELU/engine.key")" \
+  -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")" \
+  -H "Content-Type: application/json" \
+  -d '{"note":"Checked the target branch."}'
+```
+
+`REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
+
+To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters. The engine ignores shorter ones. Your value replaces the generated secret.
+
+**One limit.** File permissions keep the secret out of the model's context, not away from your user account. An agent that can run shell commands as you can read `~/.lelu/engine.reviewer.key`. If your agent has shell access, block its reads of `~/.lelu`, or set `LELU_REVIEWER_KEYS` to a secret kept off the machine the agent runs on.
 
 ## Change the rules
 
@@ -113,6 +137,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_ENGINE_URL` | Use this engine instead of spawning one | *(local mode)* |
 | `LELU_API_KEY` | Bearer key sent to the engine | *(none)* |
 | `LELU_HOME` | Local data dir (binary cache, policy, SQLite) | `~/.lelu` |
+| `LELU_REVIEWER_KEYS` | Reviewer secrets, `name:secret,...` (secrets 16+ chars). Replaces the generated `~/.lelu/engine.reviewer.key` | `human:<generated>` |
 | `LELU_POLICY_PATH` | Policy file for the local engine | `~/.lelu/policy.yaml` (`policy.<preset>.yaml` for a non-general preset) |
 | `LELU_POLICY_PRESET` | Starter policy written on first run: `general` or `coding-agent` | `general` |
 | `LELU_ENGINE_BINARY` | Use a locally built engine binary (skips download) | *(download)* |

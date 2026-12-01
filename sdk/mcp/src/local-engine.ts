@@ -27,6 +27,8 @@
  *   engine.key        API_KEY the engine requires from callers
  *   engine.jwt.key    JWT_SIGNING_KEY for minted tokens (an env var overrides it)
  *   engine.vault.key  VAULT_KEY for the OAuth token vault (an env var overrides it)
+ *   engine.reviewer.key  reviewer secret, passed as LELU_REVIEWER_KEYS=human:<secret>
+ *                        (a LELU_REVIEWER_KEYS you set overrides it)
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -85,6 +87,22 @@ export interface LocalEngineSecrets {
   signingKey: string;
   /** VAULT_KEY: encrypts the engine's OAuth token vault. */
   vaultKey: string;
+  /**
+   * Reviewer secret. The engine gets it as LELU_REVIEWER_KEYS=human:<secret>,
+   * so resolving a human_review needs it in X-Lelu-Reviewer-Key. Without it,
+   * whoever holds the API key (the agent) could approve its own reviews. It is
+   * meant for the person running the agent: it is never passed to the MCP
+   * server or returned by any tool.
+   */
+  reviewerKey: string;
+}
+
+/** Name the engine records as resolved_by for the generated reviewer key. */
+export const LOCAL_REVIEWER_NAME = "human";
+
+/** File in LELU_HOME that holds the generated reviewer secret. */
+export function reviewerKeyPath(home = leluHome()): string {
+  return path.join(home, "engine.reviewer.key");
 }
 
 /**
@@ -95,12 +113,14 @@ export interface LocalEngineSecrets {
  */
 export async function ensureLocalSecrets(home = leluHome()): Promise<LocalEngineSecrets> {
   const random = () => randomBytes(32).toString("base64url");
-  const [apiKey, signingKey, vaultKey] = await Promise.all([
+  const [apiKey, signingKey, vaultKey, reviewerKey] = await Promise.all([
     ensureLocalSecret(path.join(home, "engine.key"), () => `lelu_local_${randomBytes(24).toString("base64url")}`),
     ensureLocalSecret(path.join(home, "engine.jwt.key"), random),
     ensureLocalSecret(path.join(home, "engine.vault.key"), random),
+    // The engine ignores reviewer secrets under 16 characters; this is 43+.
+    ensureLocalSecret(reviewerKeyPath(home), () => `lelu_review_${random()}`),
   ]);
-  return { apiKey, signingKey, vaultKey };
+  return { apiKey, signingKey, vaultKey, reviewerKey };
 }
 
 // ─── Starter policies ─────────────────────────────────────────────────────────
@@ -902,6 +922,9 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
       // before the spread, so a JWT_SIGNING_KEY / VAULT_KEY you set wins.
       JWT_SIGNING_KEY: secrets.signingKey,
       VAULT_KEY: secrets.vaultKey,
+      // Only the human holds this, so the agent's API key alone cannot
+      // resolve a review. Before the spread: a LELU_REVIEWER_KEYS you set wins.
+      LELU_REVIEWER_KEYS: `${LOCAL_REVIEWER_NAME}:${secrets.reviewerKey}`,
       ...process.env,
       LISTEN_ADDR: `127.0.0.1:${port}`,
       POLICY_PATH: policyPath,
@@ -965,5 +988,12 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
   console.error(`[lelu-mcp] Local Lelu engine ${version ?? "(version not reported)"} ready on ${url}`);
   console.error(`[lelu-mcp]   Engine binary : ${bin.path} (${origin})`);
   console.error(`[lelu-mcp]   Policy        : ${policyPath}`);
+  // The path only, on stderr: never the secret, and never stdout, which is the
+  // MCP channel in stdio mode.
+  if (process.env["LELU_REVIEWER_KEYS"]) {
+    console.error(`[lelu-mcp]   Reviewer key  : from LELU_REVIEWER_KEYS`);
+  } else {
+    console.error(`[lelu-mcp]   Reviewer key  : ${reviewerKeyPath(home)} (send in X-Lelu-Reviewer-Key to approve or deny reviews; do not give it to the agent)`);
+  }
   return { url, apiKey, version, stop };
 }

@@ -5,6 +5,7 @@
  * Usage:
  *   npx lelu-mcp start [options]
  *   npx lelu-mcp add [target] [options]
+ *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
  * engine binary on first run (cached in ~/.lelu/bin), starts it locally with a
@@ -32,6 +33,7 @@
 
 import { runAdd } from "./add.js";
 import { runStdio, runHttp } from "./server.js";
+import { runProxy } from "./proxy.js";
 import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
@@ -61,6 +63,7 @@ lelu-mcp — Model Context Protocol server for Lelu
 Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp add [target] [options]
+  npx lelu-mcp proxy [options] -- <mcp server command> [args...]
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
@@ -95,6 +98,17 @@ Add command options (prints the config; notes on where it goes go to stderr):
   --write              Add the server to .cursor/mcp.json or ./opencode.json in the
                        current directory, keeping the servers already there
 
+Proxy command (enforcing): wraps another MCP server and authorizes every
+tools/call with the engine before forwarding it. Denied calls never reach the
+server; human_review holds the call until a person resolves it; compute runs
+the redirect's tool instead. The engine options above apply.
+  --server-name <name>    Name tool definitions are pinned under (default: the command)
+  --actor <name>          Actor sent to the engine (default: mcp_proxy)
+  --confidence <0-1|none> Confidence reported for every call (default: 1, so the
+                          policy and risk model decide; none lets the engine's
+                          missing-signal mode decide)
+  --review-timeout <ms>   How long to hold a call for human review (default: 300000)
+
 Tools exposed to the AI agent:
   lelu_agent_authorize   Authorize an agent action (confidence-aware)
   lelu_authorize         Authorize a human user action
@@ -120,6 +134,10 @@ Examples:
   #   }
   # }
 
+  # Put Lelu in front of another MCP server (every tool call is authorized)
+  npx lelu-mcp proxy --server-name filesystem --preset coding-agent -- \
+    npx -y @modelcontextprotocol/server-filesystem /path/to/project
+
   # Print client setup snippets
   npx lelu-mcp add --cursor
   npx lelu-mcp add --claude
@@ -144,12 +162,19 @@ async function main() {
     process.exit(command ? 0 : 1);
   }
 
-  if (command !== "start" && command !== "add") {
+  if (command !== "start" && command !== "add" && command !== "proxy") {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
 
-  const flags = parseArgs(args.slice(1));
+  // For proxy, everything after "--" is the upstream server's command line.
+  const dashDash = args.indexOf("--");
+  const upstreamArgv = command === "proxy" && dashDash >= 0 ? args.slice(dashDash + 1) : [];
+  const flags = parseArgs(command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1));
+  if (command === "proxy" && upstreamArgv.length === 0) {
+    console.error(`Usage: npx lelu-mcp proxy [options] -- <mcp server command> [args...]`);
+    process.exit(1);
+  }
 
   if (command === "add") {
     try {
@@ -207,6 +232,45 @@ async function main() {
   } else if (!explicitUrl && !(await engineIsHealthy(engineUrl))) {
     // --no-local: the user asked for the engine on localhost:8082.
     console.error(`[lelu-mcp] --no-local was given but no engine answers at ${engineUrl}/healthz; tool calls will fail until one does.`);
+  }
+
+  if (command === "proxy") {
+    const confFlag = flags["confidence"] ?? "1";
+    const confidence = confFlag === "none" ? undefined : Number(confFlag);
+    if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) {
+      console.error(`--confidence must be a number from 0 to 1, or none; got: ${confFlag}`);
+      process.exit(1);
+    }
+    const reviewTimeoutMs = flags["review-timeout"] ? parseInt(flags["review-timeout"], 10) : 300_000;
+    if (isNaN(reviewTimeoutMs) || reviewTimeoutMs < 1) {
+      console.error("--review-timeout must be a positive integer (milliseconds)");
+      process.exit(1);
+    }
+    const [upstreamCommand, ...upstreamArgs] = upstreamArgv as [string, ...string[]];
+    const serverName = flags["server-name"] ?? upstreamCommand;
+    console.error(`[lelu-mcp] Starting enforcing proxy`);
+    console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
+    console.error(`[lelu-mcp]   Upstream   : ${upstreamArgv.join(" ")}`);
+    try {
+      await runProxy({
+        engineUrl,
+        apiKey,
+        timeoutMs,
+        upstream: { command: upstreamCommand, args: upstreamArgs },
+        gate: {
+          actor: flags["actor"] ?? "mcp_proxy",
+          serverName,
+          ...(confidence !== undefined ? { confidence } : {}),
+          reviewTimeoutMs,
+        },
+      });
+      localEngine?.stop();
+      process.exit(0);
+    } catch (err) {
+      console.error("[lelu-mcp] Proxy failed:", err instanceof Error ? err.message : err);
+      localEngine?.stop();
+      process.exit(1);
+    }
   }
 
   // Log to stderr so it doesn't pollute the MCP stdio stream

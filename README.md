@@ -78,7 +78,7 @@ OPA, Casbin, and AWS AVP handle role & permission checks, but stop there. Lelu d
 
 Read this before you depend on Lelu. These limits come from an independent audit of version 0.0.14 and are being worked on; each has a tracking issue.
 
-- **It advises; it does not enforce.** Lelu returns a decision. Something on the agent's side must obey it. The Claude Code plugin and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
+- **It advises; it does not enforce on its own.** Lelu returns a decision. Something on the agent's side must obey it. The Claude Code plugin, [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy) in front of an MCP server, and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
 - **One API key does everything by default.** In the default single-key mode the key an agent authorizes with can also change the policy and resolve reviews. Run with separate credentials: set `LELU_REVIEWER_KEYS` (so only a reviewer key can approve) and keep the admin key away from the agent.
 - **Human review is self-service until you set `LELU_REVIEWER_KEYS`.** Without it, any holder of the API key can approve a review, including the agent that triggered it. The engine logs a warning at boot.
 - **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`). Policy keyed on actor name protects nothing against a caller that lies about it.

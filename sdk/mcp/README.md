@@ -101,6 +101,77 @@ rules:
 | `lelu_get_review` | Read a human-review item's status and note by `review_id` (read-only) |
 | `lelu_health` | Check engine health |
 
+These tools only help when the model chooses to call them. To make every tool
+call go through Lelu, use the proxy below.
+
+## Enforce on another MCP server: `lelu-mcp proxy`
+
+`lelu-mcp proxy` sits in front of any MCP server. Your MCP client starts the
+proxy instead of the server, and the proxy starts the server. Every
+`tools/call` is authorized by the engine before it is forwarded:
+
+| Decision | What the proxy does |
+|---|---|
+| allow | Forwards the call |
+| deny | Returns an error result with the reason. The server never sees the call |
+| human_review | Holds the call until a person approves or denies the review, then redeems the approval against the exact same call and forwards it |
+| compute | Calls the redirect's tool with its arguments instead of the original |
+
+The model can't skip this step: it reaches the server only through the proxy.
+If the engine can't be reached, a review isn't resolved in time, or a redirect
+names a tool the server doesn't offer, the call is blocked.
+
+Example, Claude Code with the filesystem server:
+
+```bash
+claude mcp add filesystem -- npx -y lelu-mcp proxy --server-name filesystem \
+  --preset coding-agent -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+```
+
+The same in an `mcpServers` config (Cursor, Claude Desktop):
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "proxy", "--server-name", "filesystem", "--",
+               "npx", "-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"]
+    }
+  }
+}
+```
+
+The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
+`--no-local`). Options for the proxy:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--server-name <name>` | the command | Name the engine pins tool definitions under. Keep it stable: a changed tool description or schema under the same name is flagged as drift |
+| `--actor <name>` | `mcp_proxy` | Actor the engine sees for every call |
+| `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model. `1` lets the policy and risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides |
+| `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
+
+What to know:
+
+- The action name the policy sees is the tool's name, such as `write_file`.
+  With the `coding-agent` preset, the filesystem server's `read_*`, `write_*`,
+  `edit_*`, `list_*`, `search_*`, `get_*` and `create_*` tools are allowed and
+  anything else (`move_file`, `directory_tree`) is denied until you add a rule
+  to `~/.lelu/policy.coding-agent.yaml`.
+  The engine also receives the tool's definition and pins it, so a server
+  that changes a tool's description or schema later is caught.
+- Policy that looks at arguments (a path, a recipient) needs Rego or a
+  YAML `when:` condition. A YAML rule matches the tool name only.
+- Only `tools/call` is checked. Resources and prompts pass through.
+- While a call waits for review, the proxy sends progress notifications if the
+  client asked for them. Clients with a short tool timeout may still give up
+  first; raise the client's timeout or lower `--review-timeout`.
+- The server runs without the proxy's `LELU_*` variables, so it can't read
+  the engine's API key from its environment. A server that can read files
+  (such as the filesystem server) can still read `~/.lelu`, so don't give it
+  access to your home directory.
+
 ## Confidence in local dev mode
 
 Production engines require a verified confidence signal (provider logprobs/entropy) and never trust agent self-reports. MCP hosts can't produce those signals, so the local engine starts with `CONFIDENCE_ALLOW_UNVERIFIED=true` (the tool's optional `confidence` param is honored) and `CONFIDENCE_MISSING_MODE=review` (omitting confidence routes the action to human review). Set either env var yourself to override.

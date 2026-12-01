@@ -20,9 +20,10 @@ engine, starts it, runs the requests, and cleans up after itself.
 
 ## What you'll see
 
-Each call goes to `POST /v1/agent/authorize`. The engine returns boolean flags
-(`allowed`, `requires_human_review`, `compute`) — your SDK turns those into one of
-four decisions. This is **actual output** from the run:
+Each call goes to `POST /v1/agent/authorize`. The engine returns `allowed`,
+`requires_human_review` and, for a compute decision, a `redirect` object — your
+SDK turns those into one of four decisions. `allowed: true` always means the
+requested action may run as asked. This is **actual output** from the run:
 
 **1. ALLOW** — a permitted low-risk action (`read_invoices`) with high confidence:
 ```json
@@ -50,13 +51,24 @@ four decisions. This is **actual output** from the run:
 **4. COMPUTE** — a risky production deploy is redirected to a safe sandbox instead of blocked:
 ```json
 {
-  "allowed": true,
+  "allowed": false,
   "requires_human_review": false,
+  "redirect": { "tool": "deploy", "args": { "environment": "staging", "sandboxed": true } },
   "compute": true,
   "safe_tool": "deploy",
   "reason": "action \"deploy_app\" redirected to safe alternative \"deploy\" by compute rule"
 }
 ```
+
+`allowed` is `false` because the original action must not run: run `redirect.tool`
+with `redirect.args` instead. `compute`, `safe_tool` and `safe_args` are the older
+form of the same redirect and will be removed in a later release. Set
+`LELU_LEGACY_COMPUTE=true` on the engine if a client still needs `allowed: true`
+here.
+
+A read-only downgrade works the same way: a read such as `read_invoices` still
+comes back `allowed: true` with `"downgraded_scope": "read_only"`, but a write is
+`allowed: false`.
 
 ## The policy behind it
 

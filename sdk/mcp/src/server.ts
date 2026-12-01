@@ -62,6 +62,9 @@ export interface EngineAgentDecision {
   provider_signal_present?: boolean;
   downgraded_scope?: string;
   review_id?: string;
+  /** Current engines: the safe alternative, sent with allowed=false. */
+  redirect?: { tool?: string; args?: Record<string, unknown> };
+  /** Older engines: compute=true plus safe_tool/safe_args, sent with allowed=true. */
   compute?: boolean;
   safe_tool?: string;
   safe_args?: Record<string, unknown>;
@@ -74,7 +77,7 @@ export function agentDecisionStatus(d: EngineAgentDecision): AgentDecisionStatus
   // Checked before `allowed`: the engine reports a compute redirect as
   // allowed=true, and an agent that only reads the status must not run the
   // original action when policy asked for the safe alternative.
-  if (d.compute) return "COMPUTE";
+  if (d.redirect || d.compute) return "COMPUTE";
   return d.allowed ? "ALLOWED" : "DENIED";
 }
 
@@ -87,8 +90,12 @@ export function formatAgentDecision(d: EngineAgentDecision): Record<string, unkn
     reason:                d.reason,
     // Handle for lelu_get_review. trace_id identifies the audit record only.
     ...(d.review_id ? { review_id: d.review_id } : {}),
-    ...(d.compute
-      ? { compute: true, safe_tool: d.safe_tool, safe_args: d.safe_args ?? {} }
+    ...(d.redirect || d.compute
+      ? {
+          compute:   true,
+          safe_tool: d.redirect ? d.redirect.tool : d.safe_tool,
+          safe_args: (d.redirect ? d.redirect.args : d.safe_args) ?? {},
+        }
       : {}),
     trace_id:              d.trace_id,
     confidence_used:       d.confidence_used,

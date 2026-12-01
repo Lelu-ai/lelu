@@ -35,6 +35,14 @@ describe("formatAgentDecision", () => {
     expect(out).toMatchObject({ status: "COMPUTE", compute: true, safe_tool: "write_file", safe_args });
   });
 
+  it("reads a redirect sent with allowed: false (#115)", () => {
+    const d = { ...base, redirect: { tool: "refund_sandbox", args: { amount: 0 } } };
+    expect(agentDecisionStatus(d)).toBe("COMPUTE");
+    expect(formatAgentDecision(d)).toMatchObject({
+      status: "COMPUTE", allowed: false, compute: true, safe_tool: "refund_sandbox", safe_args: { amount: 0 },
+    });
+  });
+
   it("always reports provider_signal_present", () => {
     expect(formatAgentDecision({ ...base, provider_signal_present: undefined })["provider_signal_present"]).toBe(false);
     expect(formatAgentDecision({ ...base, provider_signal_present: true })["provider_signal_present"]).toBe(true);

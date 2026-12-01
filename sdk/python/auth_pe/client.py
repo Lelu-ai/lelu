@@ -500,13 +500,23 @@ class LeluClient:
         # Derive the decision from the engine's boolean flags. A compute
         # decision with no safe tool has no safe alternative to run, so it is
         # a deny rather than a redirect to nothing.
-        raw_safe_tool = data.get("safe_tool")
+        #
+        # Current engines send a compute decision as ``redirect: {tool, args}``
+        # with ``allowed: false``; older ones send ``compute: true``,
+        # ``safe_tool`` and ``safe_args`` with ``allowed: true``. Both mean
+        # "do not run the tool you asked for".
+        redirect = data.get("redirect")
+        if not isinstance(redirect, dict):
+            redirect = None
+        is_redirect = redirect is not None or bool(data.get("compute"))
+        raw_safe_tool = redirect.get("tool") if redirect is not None else data.get("safe_tool")
+        raw_safe_args = redirect.get("args") if redirect is not None else data.get("safe_args")
         has_safe_tool = isinstance(raw_safe_tool, str) and raw_safe_tool.strip() != ""
         reason = data.get("reason", "")
-        if data.get("compute") and not has_safe_tool:
+        if is_redirect and not has_safe_tool:
             decision = "deny"
             reason = "compute decision without a safe tool" + (f": {reason}" if reason else "")
-        elif data.get("compute"):
+        elif is_redirect:
             decision = "compute"
         elif data.get("requires_human_review"):
             decision = "human_review"
@@ -530,7 +540,7 @@ class LeluClient:
             key_id=None,
             timestamp=datetime.now(timezone.utc).isoformat(),
             safe_tool=raw_safe_tool if is_compute else None,
-            safe_args=data.get("safe_args") if is_compute else None,
+            safe_args=raw_safe_args if is_compute else None,
             input_hash=data.get("input_hash"),
             output_hash=data.get("output_hash"),
             policy_digest=data.get("policy_digest"),

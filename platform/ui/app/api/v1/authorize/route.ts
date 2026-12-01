@@ -271,6 +271,9 @@ export async function POST(req: NextRequest) {
       allowed?: boolean;
       reason?: string;
       requires_human_review?: boolean;
+      // Current engines send redirect with allowed=false; older engines send
+      // compute/safe_tool/safe_args with allowed=true.
+      redirect?: { tool?: string; args?: Record<string, unknown> };
       compute?: boolean;
       safe_tool?: string;
       safe_args?: Record<string, unknown>;
@@ -286,7 +289,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const decision: Decision = engineData.compute
+    const isRedirect = !!engineData.redirect || !!engineData.compute;
+    const decision: Decision = isRedirect
       ? "compute"
       : engineData.requires_human_review
       ? "human_review"
@@ -298,8 +302,8 @@ export async function POST(req: NextRequest) {
       decision,
       reason: engineData.reason ?? "",
       rule: "engine",
-      safeTool: engineData.safe_tool,
-      safeArgs: engineData.safe_args,
+      safeTool: engineData.redirect ? engineData.redirect.tool : engineData.safe_tool,
+      safeArgs: engineData.redirect ? engineData.redirect.args : engineData.safe_args,
     };
     confidenceUsed = engineData.confidence_used ?? 0;
     providerSignalPresent = engineData.provider_signal_present;

@@ -99,6 +99,43 @@ async def test_authorize_compute(client: LeluClient, httpx_mock: HTTPXMock) -> N
 
 
 @pytest.mark.asyncio
+async def test_authorize_reads_redirect_sent_with_allowed_false(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    # #115: current engines send redirect with allowed: false. The older
+    # fields still arrive for one release; the redirect wins.
+    response = _authorize_response(decision="deny", reason="redirected", req_id="t-redirect")
+    response["redirect"] = {"tool": "refund_sandbox", "args": {"amount": 0}}
+    response["compute"] = True
+    response["safe_tool"] = "stale_tool"
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=response,
+    )
+    dec = await client.authorize(AuthorizeRequest(tool="refund"))
+    assert dec.decision == "compute"
+    assert dec.computed is True
+    assert dec.allowed is False
+    assert dec.safe_tool == "refund_sandbox"
+    assert dec.safe_args == {"amount": 0}
+
+
+@pytest.mark.asyncio
+async def test_authorize_downgraded_write_is_deny(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    # #114: a read_only downgrade of a write comes back as allowed: false.
+    response = _authorize_response(decision="deny", reason="read_only", req_id="t-ro")
+    response["downgraded_scope"] = "read_only"
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=response,
+    )
+    dec = await client.authorize(AuthorizeRequest(tool="send_email"))
+    assert dec.decision == "deny"
+    assert dec.allowed is False
+    assert dec.downgraded_scope == "read_only"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("safe_tool", [None, "", "   "])
 async def test_authorize_compute_without_safe_tool_is_deny(
     client: LeluClient, httpx_mock: HTTPXMock, safe_tool: str | None

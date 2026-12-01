@@ -154,6 +154,10 @@ type Handler struct {
 	advertiseAS bool
 	// metricsPublic exempts /metrics from authentication. Off by default.
 	metricsPublic bool
+	// legacyCompute keeps allowed:true on compute redirects, the behaviour
+	// before #115. Off unless LELU_LEGACY_COMPUTE=true; to be removed in the
+	// release after.
+	legacyCompute bool
 	// receiptKey is the public half of the audit receipt signing key, held
 	// here so /.well-known/jwks.json does not depend on the database.
 	receiptKey   *rsa.PublicKey
@@ -566,6 +570,7 @@ func New(
 		reviewers:      reviewers,
 		advertiseAS:    advertiseAS,
 		metricsPublic:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
+		legacyCompute:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
 		confCfg:        confCfg.withDefaults(),
 		mode:           mode,
 		shadow:         newShadowStats(),
@@ -878,7 +883,13 @@ type agentAuthorizeResponse struct {
 	WouldHaveAllowed             *bool   `json:"would_have_allowed,omitempty"`
 	WouldHaveReason              string  `json:"would_have_reason,omitempty"`
 	WouldHaveRequiresHumanReview *bool   `json:"would_have_requires_human_review,omitempty"`
-	// Compute decision fields — present when the engine routes to a safe alternative.
+	// Redirect is set when the engine routes the call to a safe alternative.
+	// Allowed is false alongside it: the original action must not run, the
+	// redirect's tool runs instead (#115).
+	Redirect *computeRedirect `json:"redirect,omitempty"`
+	// Compute, SafeTool and SafeArgs are the older form of Redirect, kept so
+	// existing SDKs keep recognising a compute decision. Deprecated: read
+	// Redirect.
 	Compute  bool                   `json:"compute,omitempty"`
 	SafeTool string                 `json:"safe_tool,omitempty"`
 	SafeArgs map[string]interface{} `json:"safe_args,omitempty"`
@@ -892,6 +903,12 @@ type agentAuthorizeResponse struct {
 	MCPChangedFields  []string `json:"mcp_changed_fields,omitempty"`
 	MCPDriftSeverity  string   `json:"mcp_drift_severity,omitempty"`
 	MCPTyposquatMatch string   `json:"mcp_typosquat_match,omitempty"`
+}
+
+// computeRedirect names the safe alternative a compute decision routes to.
+type computeRedirect struct {
+	Tool string                 `json:"tool"`
+	Args map[string]interface{} `json:"args,omitempty"`
 }
 
 // payloadHash returns the SHA-256 hex of v serialised as JSON.
@@ -1413,9 +1430,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	case outcomeAllow:
 		allowed = true
 	case outcomeReadOnly:
-		allowed = true
+		// A read_only downgrade lets a read run and stops a write. A client
+		// that checks only `allowed` must not run update_customer_record or
+		// send_email because the scope was narrowed (#114).
 		downgradedScope = "read_only"
 		effectiveScope = "read_only"
+		if isReadOnlyAction(req.Action) {
+			allowed = true
+		} else {
+			finalReason += "; " + readOnlyWriteBlockedReason(req.Action)
+		}
 	case outcomeReview:
 		requiresReview = true
 	case outcomeDeny:
@@ -1505,8 +1529,20 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// didn't override it to deny/review).
 	isCompute := evalDec.Compute && allowed && !requiresReview
 
+	// A compute decision is not permission to run the original action, so
+	// allowed is false. LELU_LEGACY_COMPUTE=true restores the old
+	// allowed:true for one release, for clients that have not moved to the
+	// redirect field yet.
+	respAllowed := allowed
+	var redirect *computeRedirect
+	if isCompute {
+		redirect = &computeRedirect{Tool: evalDec.SafeTool, Args: evalDec.SafeArgs}
+		respAllowed = h.legacyCompute
+	}
+
 	resp := agentAuthorizeResponse{
-		Allowed:               allowed,
+		Allowed:               respAllowed,
+		Redirect:              redirect,
 		Reason:                finalReason,
 		TraceID:               traceID,
 		DowngradedScope:       downgradedScope,
@@ -1555,23 +1591,26 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
 	})
+	// A compute redirect reports allowed:false to the caller, but the agent
+	// did nothing wrong: count it as permitted for incidents and anomalies.
+	permitted := resp.Allowed || resp.Redirect != nil
 	h.notifyIncident(r.Context(), incident.Event{
-		Type:                eventTypeFrom(resp.Allowed, resp.RequiresHumanReview),
-		Severity:            severityFrom(resp.Allowed, resp.RequiresHumanReview),
+		Type:                eventTypeFrom(permitted, resp.RequiresHumanReview),
+		Severity:            severityFrom(permitted, resp.RequiresHumanReview),
 		TenantID:            req.TenantID,
 		Actor:               req.Actor,
 		ActingFor:           req.ActingFor,
 		Action:              req.Action,
 		TraceID:             traceID,
 		Reason:              resp.Reason,
-		Decision:            decisionString(resp.Allowed, resp.RequiresHumanReview),
+		Decision:            decisionString(permitted, resp.RequiresHumanReview),
 		RequiresHumanReview: resp.RequiresHumanReview,
 		ConfidenceUsed:      confidenceScore,
 		Resource:            req.Resource,
-	}, resp.Allowed, resp.RequiresHumanReview)
+	}, permitted, resp.RequiresHumanReview)
 
 	// Anomaly tracking — record denials to the sliding window tracker.
-	if !resp.Allowed && !resp.RequiresHumanReview {
+	if !permitted && !resp.RequiresHumanReview {
 		if spike := h.anomaly.record(req.Actor); spike {
 			anomalyAlertsTotal.WithLabelValues(req.Actor).Inc()
 			observability.UpdateAgentAnomalyScore(req.Actor, 1.0) // High anomaly score during spike
@@ -1978,7 +2017,7 @@ func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeRes
 	if h.mode != EnforcementModeShadow {
 		return resp
 	}
-	h.shadow.record(outcomeFrom(resp.Allowed, resp.RequiresHumanReview))
+	h.shadow.record(outcomeFrom(resp.Allowed || resp.Redirect != nil, resp.RequiresHumanReview))
 	resp.ShadowMode = true
 	resp.WouldHaveAllowed = boolPtr(resp.Allowed)
 	resp.WouldHaveReason = resp.Reason

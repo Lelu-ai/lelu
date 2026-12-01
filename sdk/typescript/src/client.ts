@@ -358,6 +358,7 @@ export class LeluClient {
       reason: string;
       trace_id: string;
       requires_human_review: boolean;
+      redirect?: { tool?: string; args?: Record<string, unknown> };
       compute?: boolean;
       safe_tool?: string;
       safe_args?: Record<string, unknown>;
@@ -369,16 +370,20 @@ export class LeluClient {
       policy_digest?: string;
     }>("/v1/agent/authorize", body);
 
-    // The engine sends `allowed: true` alongside `compute: true` (the rule
-    // matched, but redirected). `allowed` here means "run the tool you asked
-    // for", so it is true only for a plain allow; a compute decision is not
-    // permission to run the original tool. A compute decision without a safe
-    // tool to run instead has nothing safe to offer, so it is a deny.
-    const hasSafeTool = typeof data.safe_tool === "string" && data.safe_tool.trim() !== "";
-    const computeWithoutSafeTool = !!data.compute && !hasSafeTool;
+    // A compute decision redirects to a safe alternative. Current engines
+    // send `redirect: {tool, args}` with `allowed: false`; older ones send
+    // `compute: true, safe_tool, safe_args` with `allowed: true`. Both mean
+    // "do not run the tool you asked for". `allowed` here is true only for a
+    // plain allow. A compute decision without a safe tool to run instead has
+    // nothing safe to offer, so it is a deny.
+    const isRedirect = !!data.redirect || !!data.compute;
+    const rawSafeTool = data.redirect ? data.redirect.tool : data.safe_tool;
+    const rawSafeArgs = data.redirect ? data.redirect.args : data.safe_args;
+    const hasSafeTool = typeof rawSafeTool === "string" && rawSafeTool.trim() !== "";
+    const computeWithoutSafeTool = isRedirect && !hasSafeTool;
     const decision: "allow" | "deny" | "human_review" | "compute" =
       computeWithoutSafeTool     ? "deny"         :
-      data.compute               ? "compute"      :
+      isRedirect                 ? "compute"      :
       data.requires_human_review ? "human_review" :
       data.allowed               ? "allow"        :
                                    "deny";
@@ -406,8 +411,8 @@ export class LeluClient {
       // Only a compute decision carries a safe tool to run; the engine may
       // echo the rule's safe_tool on a deny or a review, which is not an
       // instruction to run anything.
-      ...(isCompute                                 ? { safeTool: data.safe_tool as string } : {}),
-      ...(isCompute && data.safe_args !== undefined ? { safeArgs: data.safe_args }           : {}),
+      ...(isCompute                               ? { safeTool: rawSafeTool as string } : {}),
+      ...(isCompute && rawSafeArgs !== undefined ? { safeArgs: rawSafeArgs }           : {}),
       ...(data.downgraded_scope !== undefined ? { downgradedScope: data.downgraded_scope } : {}),
       ...(data.effective_scope  !== undefined ? { effectiveScope:  data.effective_scope  } : {}),
       ...(data.review_id        !== undefined ? { reviewId:        data.review_id        } : {}),

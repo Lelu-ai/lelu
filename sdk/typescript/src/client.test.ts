@@ -137,6 +137,44 @@ describe("LeluClient", () => {
       expect(dec.safeArgs).toEqual({ amount: 0 });
     });
 
+    it("reads a redirect sent with allowed: false (#115)", async () => {
+      mockOK({
+        ...authorizeResponse("deny", "t-redirect"),
+        reason: "redirected",
+        redirect: { tool: "refund_sandbox", args: { amount: 0 } },
+        // The engine still sends the older fields for one release; the
+        // redirect wins when they disagree.
+        compute: true,
+        safe_tool: "stale_tool",
+      });
+      const dec = await client.authorize({ tool: "refund" });
+      expect(dec.decision).toBe("compute");
+      expect(dec.allowed).toBe(false);
+      expect(dec.computed).toBe(true);
+      expect(dec.safeTool).toBe("refund_sandbox");
+      expect(dec.safeArgs).toEqual({ amount: 0 });
+    });
+
+    it("treats a redirect with no tool as deny", async () => {
+      mockOK({ ...authorizeResponse("deny", "t-redirect-empty"), redirect: { tool: " " } });
+      const dec = await client.authorize({ tool: "refund" });
+      expect(dec.decision).toBe("deny");
+      expect(dec.computed).toBe(false);
+      expect(dec).not.toHaveProperty("safeTool");
+    });
+
+    it("denies a downgraded write the engine reports as allowed: false (#114)", async () => {
+      mockOK({
+        ...authorizeResponse("deny", "t-ro"),
+        downgraded_scope: "read_only",
+        effective_scope: "read_only",
+      });
+      const dec = await client.authorize({ tool: "send_email" });
+      expect(dec.decision).toBe("deny");
+      expect(dec.allowed).toBe(false);
+      expect(dec.downgradedScope).toBe("read_only");
+    });
+
     it.each([
       ["missing", undefined],
       ["empty", ""],

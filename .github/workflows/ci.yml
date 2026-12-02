@@ -101,7 +101,10 @@ jobs:
           push: false
           tags: lelu/engine:ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Write the cache only from pushes to main, and never fail the build
+          # over it: the build check is about the image, and a refused cache
+          # write ("token has no writable scopes") used to fail this job.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,ignore-error=true' || '' }}
 
   # ── TypeScript SDK ───────────────────────────────────────────────────────────
   sdk-typescript:

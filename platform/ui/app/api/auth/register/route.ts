@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createUser, createVerificationToken, markEmailVerified } from "@/lib/auth";
 import { emailConfigured, sendVerificationEmail } from "@/lib/email";
+import { ssoRequiredFor } from "@/lib/sso";
+import { ssoConfigOrNull, SSO_REQUIRED_MESSAGE } from "@/lib/sso-route";
 
 const NAME_RE = /^[a-zA-Z\s'\-.]{2,80}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -29,6 +31,9 @@ export async function POST(req: NextRequest) {
   }
   if (password.length > 128) {
     return NextResponse.json({ error: "Password too long" }, { status: 400 });
+  }
+  if (ssoRequiredFor(email, ssoConfigOrNull())) {
+    return NextResponse.json({ error: SSO_REQUIRED_MESSAGE, code: "SSO_REQUIRED" }, { status: 403 });
   }
 
   // Without a configured email provider a verification link could never arrive,

@@ -2,11 +2,14 @@
 package handlers
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -49,19 +52,21 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// Health
 	mux.HandleFunc("GET /healthz", h.handleHealth)
 
-	// Policies (requires API key)
+	// Policies. Reads need any role; changes need admin (for OIDC callers
+	// when LELU_SSO_GROUP_ROLES is set; the API key always has full access).
 	mux.HandleFunc("GET /api/v1/policies", h.auth(h.handleListPolicies))
 	mux.HandleFunc("GET /api/v1/policies/{name}", h.auth(h.handleGetPolicy))
-	mux.HandleFunc("PUT /api/v1/policies/{name}", h.auth(h.handleUpsertPolicy))
-	mux.HandleFunc("DELETE /api/v1/policies/{name}", h.auth(h.handleDeletePolicy))
+	mux.HandleFunc("PUT /api/v1/policies/{name}", h.authRole(RoleAdmin, h.handleUpsertPolicy))
+	mux.HandleFunc("DELETE /api/v1/policies/{name}", h.authRole(RoleAdmin, h.handleDeletePolicy))
 
-	// Audit / Trace Explorer (requires API key)
+	// Audit / Trace Explorer
 	mux.HandleFunc("GET /api/v1/audit", h.auth(h.handleListAudit))
 	mux.HandleFunc("GET /api/v1/audit/trace/{traceID}", h.auth(h.handleGetTrace))
 	mux.HandleFunc("GET /api/v1/compliance/export", h.auth(h.handleComplianceExport))
 
-	// Ingest — called by engine sidecar (requires API key)
-	mux.HandleFunc("POST /api/v1/audit/ingest", h.auth(h.handleIngestAudit))
+	// Ingest — called by the engine sidecar with the API key. An OIDC caller
+	// writing audit events needs admin.
+	mux.HandleFunc("POST /api/v1/audit/ingest", h.authRole(RoleAdmin, h.handleIngestAudit))
 }
 
 // ─── Health ──────────────────────────────────────────────────────────────────
@@ -528,7 +533,23 @@ func mapEventToControls(framework complianceFramework, e auditstore.Event) []con
 
 // ─── Auth middleware ──────────────────────────────────────────────────────────
 
+type identityKey struct{}
+
+// IdentityFromContext returns the OIDC identity of the caller, or nil for an
+// API-key or trusted-header caller.
+func IdentityFromContext(ctx context.Context) *Identity {
+	id, _ := ctx.Value(identityKey{}).(*Identity)
+	return id
+}
+
+// auth admits any authenticated caller.
 func (h *Handler) auth(next http.HandlerFunc) http.HandlerFunc {
+	return h.authRole(RoleMember, next)
+}
+
+// authRole admits the API key or a trusted-header identity (both with full
+// access, as before), or an OIDC token whose mapped role is at least min.
+func (h *Handler) authRole(min string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw := r.Header.Get("Authorization")
 		raw = strings.TrimPrefix(raw, "Bearer ")
@@ -540,8 +561,20 @@ func (h *Handler) auth(next http.HandlerFunc) http.HandlerFunc {
 		gotHex := hex.EncodeToString(got[:])
 		if subtle.ConstantTimeCompare([]byte(gotHex), []byte(h.apiKey)) != 1 {
 			if h.oidcAuth != nil {
-				if err := h.oidcAuth.Verify(r.Context(), raw); err == nil {
-					next(w, r)
+				id, err := h.oidcAuth.Verify(r.Context(), raw)
+				if err == nil {
+					if !HasRole(id.Role, min) {
+						writeError(w, http.StatusForbidden, "your role does not allow this")
+						return
+					}
+					next(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
+					return
+				}
+				if errors.Is(err, ErrOIDCRefused) {
+					// A valid token from someone the mapping refuses. The error
+					// never contains the token.
+					log.Printf("platform: oidc caller refused: %v", err)
+					writeError(w, http.StatusForbidden, "this identity is not allowed to use the API")
 					return
 				}
 			}

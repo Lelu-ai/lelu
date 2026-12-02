@@ -32,8 +32,14 @@ export function UserMenu() {
   }, []);
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    const res = await fetch("/api/auth/logout", { method: "POST" });
+    const data = (await res.json().catch(() => ({}))) as { redirect?: string };
     setUser(null);
+    // SSO with IdP logout: the IdP ends its session and returns to /login.
+    if (data.redirect) {
+      window.location.assign(data.redirect);
+      return;
+    }
     router.push("/");
     router.refresh();
   }

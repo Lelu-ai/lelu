@@ -46,6 +46,9 @@ type PolicySet struct {
 	Tools         ToolPolicy          `json:"tools"`
 	LoopDetection LoopConfig          `json:"loop_detection"`
 	SessionBudget SessionBudgetConfig `json:"session_budget"`
+	// SessionTaint routes egress to review after a sensitive read in the
+	// same session. See taint.go.
+	SessionTaint TaintConfig `json:"session_taint"`
 }
 
 // LoadPolicySet reads and parses a policy file (JSON).
@@ -142,6 +145,10 @@ func (ps *PolicySet) Merge(other *PolicySet) {
 	ps.GuardedPaths = append(ps.GuardedPaths, other.GuardedPaths...)
 	ps.Tools.Allow = append(ps.Tools.Allow, other.Tools.Allow...)
 	ps.Tools.WebFetchAllowedHosts = append(ps.Tools.WebFetchAllowedHosts, other.Tools.WebFetchAllowedHosts...)
+	// A local file can add egress, never remove it or switch taint off.
+	ps.SessionTaint.EgressCommands = append(ps.SessionTaint.EgressCommands, other.SessionTaint.EgressCommands...)
+	ps.SessionTaint.EgressGitSubcommands = append(ps.SessionTaint.EgressGitSubcommands, other.SessionTaint.EgressGitSubcommands...)
+	ps.SessionTaint.EgressTools = append(ps.SessionTaint.EgressTools, other.SessionTaint.EgressTools...)
 }
 
 // Outcome is one of Lelu's decision outcomes for this call.

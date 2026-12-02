@@ -84,6 +84,8 @@ type Policy struct {
 	Rules       []PatternRule         `yaml:"rules,omitempty"` // evaluated first, before role/scope checks
 	Roles       map[string]Role       `yaml:"roles"`
 	AgentScopes map[string]AgentScope `yaml:"agent_scopes"`
+	// SessionRules drives session taint; see session_rules.go.
+	SessionRules SessionRules `yaml:"session_rules,omitempty"`
 }
 
 // Role maps a role name to its allowed/denied actions.

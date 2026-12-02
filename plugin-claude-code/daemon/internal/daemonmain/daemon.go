@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/lelu-ai/lelu/plugin-claude-code/daemon"
 )
@@ -51,12 +52,21 @@ func Main() {
 		log.Fatalf("lelu-daemon: resolving home directory: %v", err)
 	}
 
+	// Restore taint from the ledger so a restart doesn't clear it.
+	taint := daemon.NewTaintTracker()
+	if n, err := daemon.RestoreTaint(taint, filepath.Join(dataDir, "ledger.jsonl"), policy.SessionTaint, time.Now()); err != nil {
+		log.Printf("lelu-daemon: restoring session taint from the ledger: %v", err)
+	} else if n > 0 {
+		log.Printf("lelu-daemon: restored session taint from %d ledger entries", n)
+	}
+
 	modePath := filepath.Join(dataDir, "mode")
 	engine := &daemon.Engine{
 		Policy:     policy,
 		Ledger:     ledger,
 		Loop:       daemon.NewLoopTracker(),
 		Budget:     daemon.NewBudgetTracker(),
+		Taint:      taint,
 		Home:       home,
 		ShadowMode: shadowModeReader(modePath),
 	}

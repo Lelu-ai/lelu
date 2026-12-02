@@ -204,6 +204,20 @@ async def test_agent_authorize_full_confidence(client: LeluClient, httpx_mock: H
 
 
 @pytest.mark.asyncio
+async def test_authorize_forwards_session_id(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    import json
+
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=_authorize_response(decision="allow", req_id="t-session"),
+    )
+    await client.authorize(AuthorizeRequest(tool="http_post", context=AgentContext(session_id="run-42")))
+    body = json.loads(httpx_mock.get_requests()[0].content)
+    assert body["session_id"] == "run-42"
+
+
+@pytest.mark.asyncio
 async def test_agent_authorize_forwards_actor(client: LeluClient, httpx_mock: HTTPXMock) -> None:
     import json
 

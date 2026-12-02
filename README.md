@@ -172,6 +172,7 @@ Every action flows through a layered pipeline — the strictest outcome wins:
 - **Risk model** — `criticality × (1 − confidence) × reliability × anomaly_factor`
 - **Human-review queue** — uncertain decisions pause for approval (Slack / Teams / PagerDuty)
 - **Behavioral analytics** — shadow-agent detection, reputation scoring, baseline drift alerts
+- **Session taint** — after a sensitive read in a session, egress in the same session goes to review ([docs/SESSION_TAINT.md](docs/SESSION_TAINT.md))
 
 ¹ The engine checks that the signal is well-formed for the named provider; it cannot check that the numbers came from a real provider response. Treat it as an input to a stricter decision, not as evidence. A provider with no log-probs (e.g. Anthropic Claude) is rejected, and `MissingSignalMode` decides instead.
 

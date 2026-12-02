@@ -198,6 +198,15 @@ class AgentContext(BaseModel):
     )
     acting_for: str | None = Field(default=None, description="User the agent acts on behalf of")
     scope: str | None = Field(default=None, description="Requested agent scope")
+    session_id: str | None = Field(
+        default=None,
+        max_length=256,
+        description=(
+            "Groups calls from one agent session. With a session_rules block in "
+            "the policy, egress after a sensitive read in the same session goes "
+            "to human review. Use one stable id per conversation or run."
+        ),
+    )
 
     @field_validator("confidence")
     @classmethod

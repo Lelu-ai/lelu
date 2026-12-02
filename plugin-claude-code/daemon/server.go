@@ -48,7 +48,10 @@ type Engine struct {
 	Ledger *Ledger
 	Loop   *LoopTracker
 	Budget *BudgetTracker
-	Home   string
+	// Taint tracks sessions that read a sensitive path (#151). nil turns
+	// the check off.
+	Taint *TaintTracker
+	Home  string
 
 	// ShadowMode returns whether decisions should be logged but not enforced.
 	// A func rather than a bool field so callers can back it with a file
@@ -84,6 +87,8 @@ func (e *Engine) Decide(req Request) Response {
 		}
 	}
 
+	real, taintPath := e.applyTaint(req, real, time.Now())
+
 	_ = e.Ledger.Record(LedgerEntry{
 		SessionID: req.SessionID,
 		Tool:      req.Tool,
@@ -97,6 +102,7 @@ func (e *Engine) Decide(req Request) Response {
 		Rule:      real.Rule,
 		Reason:    real.Reason,
 		Shadow:    shadow,
+		Taint:     taintPath,
 	})
 
 	// Shadow mode still asks before a change to Lelu's own files: a change

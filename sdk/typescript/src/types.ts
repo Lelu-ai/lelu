@@ -45,6 +45,12 @@ export const AgentContextSchema = z.object({
   actingFor: z.string().optional(),
   /** Requested agent scope */
   scope: z.string().optional(),
+  /**
+   * Groups calls from one agent session. With a `session_rules` block in the
+   * policy, egress after a sensitive read in the same session goes to human
+   * review. Use one stable id per conversation or run.
+   */
+  sessionId: z.string().max(256).optional(),
 });
 
 /** Primary authorization request — send this to lelu.authorize(). */

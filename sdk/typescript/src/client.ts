@@ -344,6 +344,7 @@ export class LeluClient {
     if (ctx?.confidence !== undefined) body.confidence = ctx.confidence;
     if (ctx?.actingFor)                body.acting_for = ctx.actingFor;
     if (ctx?.scope)                    body.scope       = ctx.scope;
+    if (ctx?.sessionId)                body.session_id  = ctx.sessionId;
     if (validated.args)                body.args        = validated.args;
     return body;
   }

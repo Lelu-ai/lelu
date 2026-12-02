@@ -465,6 +465,8 @@ class LeluClient:
                 body["acting_for"] = ctx.acting_for
             if ctx.scope:
                 body["scope"] = ctx.scope
+            if ctx.session_id:
+                body["session_id"] = ctx.session_id
         if req.args is not None:
             body["args"] = req.args
         if req.resource:

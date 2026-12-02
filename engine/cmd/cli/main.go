@@ -17,6 +17,7 @@ const usage = `Lelu Policy Dry-Run CLI
 Usage:
   lelu-cli [options]
   lelu-cli audit verify <audit.jsonl> --jwks <file|url>   (see: lelu-cli audit help)
+  lelu-cli audit evidence --audit <audit.jsonl> --out <dir|bundle.zip>   (see: lelu-cli audit help)
   lelu-cli policy replay --audit <audit.jsonl> --policy <proposed>   (see: lelu-cli policy help)
 
 Options:

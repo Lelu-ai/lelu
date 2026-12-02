@@ -147,3 +147,9 @@ reported as `no key in the JWKS matches this event's kid`.
 - `LELU_AUDIT_BLOCK_ON_FULL=false` (the current default) lets the engine drop
   events under load. Dropped events show up as gaps: the verifier reports
   them, but it cannot recover them.
+
+## Evidence bundles
+
+`lelu-cli audit evidence` runs the same verification and turns the log into a
+bundle for auditors: counts, human reviews, standing grants, redemptions,
+execution receipts and policy versions. See [EVIDENCE.md](EVIDENCE.md).

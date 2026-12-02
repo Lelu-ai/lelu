@@ -110,7 +110,9 @@ repository, and the project notices vulnerable dependencies quickly.
 
 ### 5. Process
 
-- [ ] A written threat model for the engine, the MCP server and the plugins
+- [x] A written threat model for the engine, the MCP server and the plugins:
+  [THREAT_MODEL.md](THREAT_MODEL.md), with the OWASP agentic mapping in
+  [OWASP_AGENTIC.md](OWASP_AGENTIC.md) ([#152](https://github.com/Lelu-ai/lelu/issues/152))
 - [ ] A second maintainer with security review rights (see
   [GOVERNANCE.md](../GOVERNANCE.md))
 - [ ] A periodic re-audit once milestones 1 to 3 are done

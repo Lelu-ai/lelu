@@ -24,6 +24,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/lelu-ai/lelu/engine/internal/audit"
+	"github.com/lelu-ai/lelu/engine/internal/audit/siem"
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 	"github.com/lelu-ai/lelu/engine/internal/fallback"
@@ -217,6 +218,18 @@ func main() {
 		log.Printf("audit: backpressure enabled — decisions block rather than go unrecorded")
 	} else {
 		log.Printf("audit: drop-on-full (set LELU_AUDIT_BLOCK_ON_FULL=true to apply backpressure instead)")
+	}
+	// SIEM exporters are taps: they get each event after it reached the
+	// primary sink, and they drop rather than block, so a slow or failing
+	// SIEM never delays or fails a decision. LELU_AUDIT_BLOCK_ON_FULL applies
+	// to the primary log only. See docs/SIEM_EXPORT.md.
+	siemExporters, err := siem.FromEnv(os.Getenv, server.Version)
+	if err != nil {
+		log.Fatalf("siem: %v", err)
+	}
+	for _, ex := range siemExporters {
+		auditWriter.AddTap(ex)
+		log.Printf("audit: exporting to SIEM (%s)", ex.Name())
 	}
 	incidentNotifier := incident.New(incident.Config{
 		WebhookURL: incidentWebhookURL,
@@ -433,6 +446,13 @@ func main() {
 
 	h.Shutdown() // Shutdown handler components (e.g., ReputationManager)
 	auditWriter.Close()
+	// After the writer: its final flush still reaches the exporters.
+	for _, ex := range siemExporters {
+		ex.Close(10 * time.Second)
+		if d, f := ex.Dropped(), ex.Failed(); d > 0 || f > 0 {
+			log.Printf("WARNING: SIEM export (%s) incomplete for this process lifetime: %d dropped, %d failed. The primary audit log is unaffected.", ex.Name(), d, f)
+		}
+	}
 	if dropped, werrs := auditWriter.Dropped(), auditWriter.WriteErrors(); dropped > 0 || werrs > 0 {
 		log.Printf("WARNING: audit log is incomplete for this process lifetime: %d events dropped (queue full), %d failed to write. Sequence gaps in the log identify them.", dropped, werrs)
 	}

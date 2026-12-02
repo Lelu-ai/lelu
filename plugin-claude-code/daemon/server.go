@@ -33,13 +33,13 @@ type Response struct {
 	Shadow  bool    `json:"shadow"`
 
 	// selfProtect is set when the call may change Lelu's own files or
-	// Claude Code's plugin or settings files, whatever rule decided the
+	// the agent's plugin, hook or settings files, whatever rule decided the
 	// outcome.
 	selfProtect bool
 }
 
 // selfProtectionReason explains a self-protection ask.
-const selfProtectionReason = "this changes Lelu's own files or Claude Code's plugin or settings files, which could switch Lelu off; routing to human review"
+const selfProtectionReason = "this changes Lelu's own files or the agent's plugin, hook or settings files, which could switch Lelu off; routing to human review"
 
 // Engine ties policy evaluation, the audit ledger, and shadow-mode state
 // together into the single decision path every request goes through.

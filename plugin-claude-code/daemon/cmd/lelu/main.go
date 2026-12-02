@@ -2,6 +2,7 @@
 // plugin downloads a single file. It runs as whichever it is called:
 //
 //	lelu-hook (a link to this binary), or "lelu hook"     → PreToolUse adapter
+//	                                     add --codex      → Codex CLI's hook format
 //	lelu-daemon (a link to this binary), or "lelu daemon" → decision engine
 //
 // hooks/lelu-hook.sh creates the two links next to the binary. lelu-hook
@@ -25,7 +26,7 @@ func main() {
 	case "daemon":
 		daemonmain.Main()
 	default:
-		fmt.Fprintln(os.Stderr, "usage: lelu hook | lelu daemon (or run it as lelu-hook / lelu-daemon)")
+		fmt.Fprintln(os.Stderr, "usage: lelu hook [--codex] | lelu daemon (or run it as lelu-hook / lelu-daemon)")
 		os.Exit(2)
 	}
 }

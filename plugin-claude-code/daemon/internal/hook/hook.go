@@ -80,6 +80,15 @@ type hookOutput struct {
 }
 
 func Main() {
+	// `lelu-hook --codex` (or `lelu hook --codex`) speaks Codex CLI's hook
+	// format instead; see codex.go.
+	for _, a := range os.Args[1:] {
+		if a == "--codex" {
+			MainCodex()
+			return
+		}
+	}
+
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		print_(cannotCheck("could not read hook input: "+err.Error(), failClosed()))
@@ -300,6 +309,7 @@ func spawnDaemon() {
 	}
 
 	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), daemonPolicyEnv(bin)...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	// Setsid detaches the daemon into its own session so it outlives this
@@ -309,6 +319,22 @@ func spawnDaemon() {
 	_ = cmd.Start()
 	// Deliberately not Wait()'d: a Setsid child is no longer this process's
 	// responsibility, and this process is about to exit anyway.
+}
+
+// daemonPolicyEnv tells a daemon the hook starts where its policy is when
+// nothing else does. Without LELU_POLICY_PATH or CLAUDE_PLUGIN_ROOT the daemon
+// looks for policies/defaults.json under its working directory, which is the
+// agent's project when Codex (or anything other than Claude Code) runs the
+// hook. A plugin folder built by install.sh keeps the policy next to bin/.
+func daemonPolicyEnv(bin string) []string {
+	if os.Getenv("LELU_POLICY_PATH") != "" || os.Getenv("CLAUDE_PLUGIN_ROOT") != "" {
+		return nil
+	}
+	p := filepath.Join(filepath.Dir(filepath.Dir(bin)), "policies", "defaults.json")
+	if _, err := os.Stat(p); err != nil {
+		return nil
+	}
+	return []string{"LELU_POLICY_PATH=" + p}
 }
 
 // daemonBinaryPath resolves the daemon binary. LELU_DAEMON_BIN comes first:

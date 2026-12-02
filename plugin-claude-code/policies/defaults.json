@@ -136,6 +136,12 @@
     },
     {
       "name": ".claude/settings.local.json"
+    },
+    {
+      "name": ".codex/hooks.json"
+    },
+    {
+      "name": ".codex/config.toml"
     }
   ],
   "remote_script_pipe": {

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { exchangeCode, fetchProfile } from "@/lib/oauth";
 import { findOrCreateOAuthUser, createSession, SESSION_COOKIE, cookieOptions, recordLogin } from "@/lib/auth";
 import { OAUTH_EMAIL_UNVERIFIED } from "@/lib/oauth-link";
+import { ssoRequiredFor } from "@/lib/sso";
+import { ssoConfigOrNull } from "@/lib/sso-route";
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL ?? "https://lelu-ai.com";
 const STATE_COOKIE = "lelu_oauth_state";
@@ -28,6 +30,8 @@ export async function GET(req: NextRequest) {
     const redirectUri = `${BASE_URL}/api/auth/google/callback`;
     const accessToken = await exchangeCode("google", code, redirectUri);
     const profile = await fetchProfile("google", accessToken);
+    // An organization that requires SSO owns sign-in for its domains.
+    if (ssoRequiredFor(profile.email, ssoConfigOrNull())) return fail("sso_required");
     const user = await findOrCreateOAuthUser("google", profile);
 
     try {

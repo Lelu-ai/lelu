@@ -130,6 +130,26 @@ async function applySchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_lelu_oauth_accounts_user ON lelu_oauth_accounts (user_id)
   `;
 
+  // OpenID Connect SSO identities. (issuer, subject) is the stable key; email,
+  // role and groups are refreshed from the ID token on every sign-in.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_sso_identities (
+      issuer        TEXT NOT NULL,
+      subject       TEXT NOT NULL,
+      user_id       TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      email         TEXT NOT NULL,
+      role          TEXT NOT NULL,
+      groups        JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (issuer, subject)
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_sso_identities_user ON lelu_sso_identities (user_id)
+  `;
+
   await sql`
     CREATE TABLE IF NOT EXISTS lelu_email_tokens (
       token      TEXT PRIMARY KEY,

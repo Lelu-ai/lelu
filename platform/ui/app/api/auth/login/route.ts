@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findUserByEmail, verifyPassword, createSession, SESSION_COOKIE, cookieOptions, recordLogin } from "@/lib/auth";
+import { ssoRequiredFor } from "@/lib/sso";
+import { ssoConfigOrNull, SSO_REQUIRED_MESSAGE } from "@/lib/sso-route";
 
 // Constant-time dummy hash to prevent timing-based email enumeration
 const DUMMY_HASH =
@@ -22,6 +24,12 @@ export async function POST(req: NextRequest) {
   }
   if (typeof password !== "string" || !password) {
     return NextResponse.json({ error: "Password is required" }, { status: 400 });
+  }
+
+  // Decided by the email's domain alone, so it says nothing about whether an
+  // account exists.
+  if (ssoRequiredFor(email, ssoConfigOrNull())) {
+    return NextResponse.json({ error: SSO_REQUIRED_MESSAGE, code: "SSO_REQUIRED" }, { status: 403 });
   }
 
   try {

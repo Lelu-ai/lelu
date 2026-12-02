@@ -146,6 +146,45 @@ type Writer struct {
 	signerMu sync.RWMutex
 	signer   *rsa.PrivateKey
 	keyID    string
+
+	// taps receive a copy of every event after it has reached the sink.
+	// See AddTap.
+	tapsMu sync.RWMutex
+	taps   []Tap
+}
+
+// Tap receives a copy of each audit event after the event has been written
+// to the Writer's sink, with its receipt fields (PrevHash, Signature, KeyID)
+// already set. Taps feed secondary destinations such as a SIEM.
+//
+// Offer is called on the Writer's flush goroutine, so it must not block: a
+// tap that cannot keep up must drop and count, never apply backpressure.
+// The sink stays the source of truth. A tap never changes what is written
+// there, never affects the receipt chain, and is never consulted by
+// BlockOnFull, which applies to the Writer's own queue only.
+type Tap interface {
+	Offer(Event)
+}
+
+// AddTap registers a tap. Safe to call while the Writer is running; events
+// written before the call are not replayed to it.
+func (w *Writer) AddTap(t Tap) {
+	if t == nil {
+		return
+	}
+	w.tapsMu.Lock()
+	w.taps = append(append([]Tap(nil), w.taps...), t)
+	w.tapsMu.Unlock()
+}
+
+// offerTaps hands e to every tap. Called only after e reached the sink.
+func (w *Writer) offerTaps(e Event) {
+	w.tapsMu.RLock()
+	taps := w.taps
+	w.tapsMu.RUnlock()
+	for _, t := range taps {
+		t.Offer(e)
+	}
 }
 
 // Config holds constructor options for Writer.
@@ -740,6 +779,7 @@ func (w *Writer) emit(e Event) *emitErr {
 		w.writeErrs.Add(1)
 		return &emitErr{fatal: true, err: err}
 	}
+	w.offerTaps(e)
 	return nil
 }
 

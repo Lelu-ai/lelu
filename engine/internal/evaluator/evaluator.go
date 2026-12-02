@@ -53,6 +53,9 @@ type Decision struct {
 	SafeArgs map[string]interface{} `json:"safe_args,omitempty"`
 	// PolicyDigest is the SHA-256 of the policy bytes active at evaluation time.
 	PolicyDigest string `json:"policy_digest,omitempty"`
+	// ApprovalsRequired is the number of distinct reviewers a human_review
+	// decision needs, from the matched rule. 0 means one.
+	ApprovalsRequired int `json:"approvals_required,omitempty"`
 }
 
 // ─── Policy Schema ────────────────────────────────────────────────────────────
@@ -76,7 +79,13 @@ type PatternRule struct {
 	Reason   string                 `yaml:"reason,omitempty"`
 	SafeTool string                 `yaml:"safe_tool,omitempty"`
 	SafeArgs map[string]interface{} `yaml:"safe_args,omitempty"`
+	// ApprovalsRequired is how many distinct authenticated reviewers must
+	// approve a human_review decision from this rule (default 1).
+	ApprovalsRequired int `yaml:"approvals_required,omitempty"`
 }
+
+// maxApprovalsRequired caps approvals_required.
+const maxApprovalsRequired = 10
 
 // Policy is the top-level schema for auth.yaml.
 type Policy struct {
@@ -185,6 +194,12 @@ func validatePolicy(p *Policy) error {
 		}
 		if r.Decision == "compute" && strings.TrimSpace(r.SafeTool) == "" {
 			return fmt.Errorf("rules[%d] (%q): a compute rule needs safe_tool", i, r.ID)
+		}
+		if r.ApprovalsRequired < 0 || r.ApprovalsRequired > maxApprovalsRequired {
+			return fmt.Errorf("rules[%d] (%q): approvals_required must be between 1 and %d", i, r.ID, maxApprovalsRequired)
+		}
+		if r.ApprovalsRequired > 1 && r.Decision != "human_review" {
+			return fmt.Errorf("rules[%d] (%q): approvals_required only applies to decision human_review", i, r.ID)
 		}
 	}
 	// Compute rules under an agent scope need a safe tool just as much as
@@ -400,7 +415,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		case "deny":
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "human_review":
-			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired}, nil
 		case "compute":
 			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}

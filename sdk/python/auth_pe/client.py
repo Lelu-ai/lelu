@@ -55,6 +55,8 @@ from .models import (
     RegisterOAuthClientRequest,
     OAuthClient,
     ReviewItem,
+    StandingGrant,
+    ExecutionReport,
     ListReviewsResult,
     RedeemResult,
     ScanOutputResult,
@@ -641,6 +643,8 @@ class LeluClient:
         note: str = "",
         *,
         reviewer_key: str | None = None,
+        scope: str | None = None,
+        ttl_seconds: int | None = None,
     ) -> bool:
         """Approve a paused action; the waiting agent resumes.
 
@@ -648,13 +652,66 @@ class LeluClient:
         ``reviewer_key``: the engine then records the reviewer that key belongs
         to and ignores ``resolved_by``. Without it the engine refuses with "a
         valid reviewer credential is required".
+
+        ``scope`` is ``"once"`` (the default), ``"same_call"`` or ``"action"``.
+        The last two, with ``ttl_seconds``, also create a standing grant: later
+        calls with the same payload (``same_call``) or by the same actor to the
+        same action with any arguments (``action``) are allowed without a new
+        review until it expires. See :meth:`list_grants`.
+
+        For an item that needs several reviewers, this returns True when your
+        approval was recorded; the item stays pending until the last one.
         """
+        body: dict[str, Any] = {"resolved_by": resolved_by, "note": note}
+        if scope is not None:
+            body["scope"] = scope
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
         data = await self._post(
             f"/v1/queue/{review_id}/approve",
-            {"resolved_by": resolved_by, "note": note},
+            body,
             headers=_reviewer_headers(reviewer_key),
         )
         return bool(data.get("success"))
+
+    async def list_grants(self, *, active_only: bool = False) -> list[StandingGrant]:
+        """List standing grants. ``active_only`` hides expired and revoked ones."""
+        params = {"active": "true"} if active_only else None
+        resp = await self._client.get("/v1/grants", params=params)
+        await self._raise_for_status(resp)
+        return [StandingGrant(**g) for g in (resp.json().get("grants") or [])]
+
+    async def revoke_grant(self, grant_id: str) -> StandingGrant:
+        """Revoke a standing grant now."""
+        resp = await self._client.delete(f"/v1/grants/{grant_id}")
+        await self._raise_for_status(resp)
+        return StandingGrant(**resp.json()["grant"])
+
+    async def report_execution(
+        self,
+        review: str | AuthDecision,
+        status: str,
+        *,
+        output_hash: str | None = None,
+        error: str | None = None,
+    ) -> ExecutionReport:
+        """
+        Report what happened when you ran a call you redeemed, so the review's
+        record reads proposed → approved → redeemed → executed.
+
+        Call it once, after a successful :meth:`redeem_review` or
+        :meth:`wait_and_redeem` and after the action ran. ``status`` is
+        ``"succeeded"`` or ``"failed"``. ``output_hash`` is a hash of the result
+        you want on record, never the result itself.
+        """
+        review_id = self._review_id_of(review)
+        body: dict[str, Any] = {"status": status}
+        if output_hash is not None:
+            body["output_hash"] = output_hash
+        if error is not None:
+            body["error"] = error
+        data = await self._post(f"/v1/queue/{review_id}/executed", body)
+        return ExecutionReport(**data["execution"])
 
     async def deny_review(
         self,

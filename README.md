@@ -220,6 +220,8 @@ No — it sits on top. Lelu evaluates OPA/Rego and YAML policies as one step of 
 <summary><b>What happens when a decision is <code>human_review</code>?</b></summary>
 
 The agent pauses, a reviewer gets pinged (Slack / Teams / PagerDuty), and the action resumes or dies with their verdict. Every decision — including the human's — lands in the audit log.
+
+A reviewer can also approve for a while rather than once (a standing grant), a rule can require two or more reviewers, a review left pending can escalate, and the agent can report what actually ran. See [docs/APPROVALS.md](docs/APPROVALS.md).
 </details>
 
 ---

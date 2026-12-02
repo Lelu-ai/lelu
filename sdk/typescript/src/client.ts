@@ -7,6 +7,10 @@ import {
   type AuthDecision,
   type AgentAuthDecision,
   type RedeemResult,
+  type ApprovalScope,
+  type ApproveResult,
+  type StandingGrant,
+  type ExecutionReport,
   type MintTokenResult,
   type DelegateScopeResult,
   type DelegateScopeRequest,
@@ -668,17 +672,61 @@ export class LeluClient {
    * Approves a human-review item. When the engine sets `LELU_REVIEWER_KEYS`,
    * pass one of those secrets as `opts.reviewerKey`: the engine then records
    * the reviewer named by that key and ignores `resolvedBy`.
+   *
+   * `opts.scope` ("same_call" or "action") with `opts.ttlSeconds` also
+   * creates a standing grant (see {@link ApprovalScope}). For an item that
+   * needs several reviewers, the result has `status: "pending"` until the
+   * last approval arrives.
    */
   async approveQueueItem(
     id: string,
     resolvedBy: string,
     note = "",
-    opts?: { reviewerKey?: string | undefined }
-  ): Promise<{ success: boolean }> {
-    return this.post<{ success: boolean }>(
+    opts?: { reviewerKey?: string | undefined; scope?: ApprovalScope; ttlSeconds?: number }
+  ): Promise<ApproveResult> {
+    return this.post<ApproveResult>(
       `/v1/queue/${encodeURIComponent(id)}/approve`,
-      { resolved_by: resolvedBy, note },
+      {
+        resolved_by: resolvedBy,
+        note,
+        ...(opts?.scope !== undefined ? { scope: opts.scope } : {}),
+        ...(opts?.ttlSeconds !== undefined ? { ttl_seconds: opts.ttlSeconds } : {}),
+      },
       reviewerHeaders(opts?.reviewerKey)
+    );
+  }
+
+  /** Lists standing grants. `activeOnly` hides expired and revoked ones. */
+  async listGrants(opts?: { activeOnly?: boolean }): Promise<{ grants: StandingGrant[]; count: number }> {
+    return this.get<{ grants: StandingGrant[]; count: number }>(
+      `/v1/grants${opts?.activeOnly ? "?active=true" : ""}`
+    );
+  }
+
+  /** Revokes a standing grant now. */
+  async revokeGrant(id: string): Promise<{ grant: StandingGrant }> {
+    return this.delete<{ grant: StandingGrant }>(`/v1/grants/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Reports what happened when the agent ran a call it redeemed, so the
+   * review's record reads proposed → approved → redeemed → executed. Call it
+   * once, after a successful {@link redeemReview} or {@link waitAndRedeem}
+   * and after the action ran. `outputHash` is a hash of the result you
+   * choose to record (never the result itself).
+   */
+  async reportExecution(
+    review: string | AuthDecision,
+    report: { status: "succeeded" | "failed"; outputHash?: string; error?: string },
+  ): Promise<{ review_id: string; execution: ExecutionReport; trace_id: string }> {
+    const reviewId = this.reviewIdOf(review);
+    return this.post<{ review_id: string; execution: ExecutionReport; trace_id: string }>(
+      `/v1/queue/${encodeURIComponent(reviewId)}/executed`,
+      {
+        status: report.status,
+        ...(report.outputHash !== undefined ? { output_hash: report.outputHash } : {}),
+        ...(report.error !== undefined ? { error: report.error } : {}),
+      },
     );
   }
 

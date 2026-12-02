@@ -17,6 +17,7 @@ const usage = `Lelu Policy Dry-Run CLI
 Usage:
   lelu-cli [options]
   lelu-cli audit verify <audit.jsonl> --jwks <file|url>   (see: lelu-cli audit help)
+  lelu-cli policy replay --audit <audit.jsonl> --policy <proposed>   (see: lelu-cli policy help)
 
 Options:
   -policy string
@@ -80,6 +81,9 @@ type HumanRequest struct {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "audit" {
 		os.Exit(runAudit(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "policy" {
+		os.Exit(runPolicy(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	policyPath := flag.String("policy", "", "Path to auth.yaml policy file")

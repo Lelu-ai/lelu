@@ -1,0 +1,27 @@
+# Proposed change: block outbound email outright, and stop letting the bot
+# close tickets.
+version: "1.0"
+rules:
+  - id: reads
+    match: "read_*"
+    decision: allow
+    reason: reads are allowed
+  - id: no-email
+    match: "send_email"
+    decision: deny
+    reason: the support bot may not send email
+  - id: no-deletes
+    match: "delete_*"
+    decision: deny
+    reason: deletes are never allowed
+roles:
+  support:
+    allow: [update_ticket, refund_payment]
+agent_scopes:
+  support_bot:
+    inherits: support
+    constraints:
+      - max_refund_amount: 100
+      - require_human_approval_if_confidence_below: 0.90
+      - downgrade_to_read_only_if_confidence_below: 0.70
+      - hard_deny_if_confidence_below: 0.50

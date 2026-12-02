@@ -47,6 +47,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/shadow"
+	"github.com/lelu-ai/lelu/engine/internal/simulate"
 	"github.com/lelu-ai/lelu/engine/internal/telemetry"
 	"github.com/lelu-ai/lelu/engine/internal/tokens"
 	"github.com/lelu-ai/lelu/engine/internal/vault"
@@ -2157,28 +2158,11 @@ type simulatorReplayRequest struct {
 	Traces             []simulatorTraceItem `json:"traces"`
 }
 
-type simulatorTraceItem struct {
-	ID         string             `json:"id,omitempty"`
-	Kind       string             `json:"kind"` // "human" | "agent"
-	TenantID   string             `json:"tenant_id"`
-	UserID     string             `json:"user_id,omitempty"`
-	Actor      string             `json:"actor,omitempty"`
-	Action     string             `json:"action"`
-	Resource   map[string]string  `json:"resource,omitempty"`
-	ActingFor  string             `json:"acting_for,omitempty"`
-	Scope      string             `json:"scope,omitempty"`
-	Confidence *float64           `json:"confidence,omitempty"`
-	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
-}
+// The simulator's trace and decision types live in internal/simulate, shared
+// with `lelu-cli policy replay`.
+type simulatorTraceItem = simulate.Trace
 
-type simulatorDecision struct {
-	Allowed             bool    `json:"allowed"`
-	RequiresHumanReview bool    `json:"requires_human_review"`
-	DowngradedScope     string  `json:"downgraded_scope,omitempty"`
-	Reason              string  `json:"reason"`
-	Outcome             string  `json:"outcome"` // allow | review | deny
-	ConfidenceUsed      float64 `json:"confidence_used,omitempty"`
-}
+type simulatorDecision = simulate.Decision
 
 type simulatorReplayDelta struct {
 	ID      string            `json:"id,omitempty"`
@@ -2266,93 +2250,8 @@ func (h *Handler) handleSimulatorReplay(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) evaluateTraceForSimulator(ctx context.Context, eval *evaluator.Evaluator, tr simulatorTraceItem) (simulatorDecision, error) {
-	kind := strings.ToLower(strings.TrimSpace(tr.Kind))
-	switch kind {
-	case "human":
-		dec, err := eval.Evaluate(ctx, evaluator.AuthRequest{
-			TenantID: tr.TenantID,
-			UserID:   tr.UserID,
-			Action:   tr.Action,
-			Resource: tr.Resource,
-		})
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-		return simulatorDecision{
-			Allowed: dec.Allowed,
-			Reason:  dec.Reason,
-			Outcome: simulatorOutcome(dec.Allowed, false),
-		}, nil
-
-	case "agent":
-		if strings.TrimSpace(tr.Actor) == "" {
-			return simulatorDecision{}, fmt.Errorf("actor is required for agent traces")
-		}
-		confidenceScore, err := h.resolveSimulatorConfidence(tr)
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-
-		// extract → calibrate → gate (no-op until the calibrator is fitted).
-		confDec, err := h.confGate.Evaluate(ctx, h.confCalibrator.Calibrate(confidenceScore), nil)
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-		if confDec.Level == confidence.LevelHardDeny {
-			return simulatorDecision{
-				Allowed:        false,
-				Reason:         confDec.Reason,
-				Outcome:        "deny",
-				ConfidenceUsed: confidenceScore,
-			}, nil
-		}
-
-		evalDec, err := eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-			TenantID:   tr.TenantID,
-			Actor:      tr.Actor,
-			Action:     tr.Action,
-			Resource:   tr.Resource,
-			Confidence: confidenceScore,
-			ActingFor:  tr.ActingFor,
-			Scope:      tr.Scope,
-		})
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-
-		requiresReview := evalDec.RequiresHumanReview || confDec.RequiresHumanReview
-		return simulatorDecision{
-			Allowed:             evalDec.Allowed,
-			RequiresHumanReview: requiresReview,
-			DowngradedScope:     evalDec.DowngradedScope,
-			Reason:              evalDec.Reason,
-			Outcome:             simulatorOutcome(evalDec.Allowed, requiresReview),
-			ConfidenceUsed:      confidenceScore,
-		}, nil
-
-	default:
-		return simulatorDecision{}, fmt.Errorf("kind must be one of: human, agent")
-	}
-}
-
-func (h *Handler) resolveSimulatorConfidence(tr simulatorTraceItem) (float64, error) {
-	if tr.Signal != nil {
-		return confidence.ExtractScore(tr.Signal)
-	}
-	if tr.Confidence != nil {
-		return *tr.Confidence, nil
-	}
-	return 0, fmt.Errorf("agent trace requires confidence or confidence_signal")
-}
-
-func simulatorOutcome(allowed, requiresReview bool) string {
-	if requiresReview {
-		return "review"
-	}
-	if allowed {
-		return "allow"
-	}
-	return "deny"
+	sim := simulate.Evaluator{Gate: h.confGate, Calibrator: h.confCalibrator}
+	return sim.Evaluate(ctx, eval, tr)
 }
 
 func (h *Handler) incrementTransitionCounter(summary *simulatorReplaySummary, before, after string) {

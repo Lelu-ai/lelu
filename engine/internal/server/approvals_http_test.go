@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ agent_scopes: {}
 type approvalsEnv struct {
 	t     *testing.T
 	srv   *httptest.Server
-	audit *bytes.Buffer
+	audit *syncAuditBuffer
 }
 
 func newApprovalsEnv(t *testing.T, reviewerKeys string) *approvalsEnv {
@@ -66,7 +67,7 @@ func newApprovalsEnv(t *testing.T, reviewerKeys string) *approvalsEnv {
 	}
 	eval := evaluator.New()
 	require.NoError(t, eval.LoadPolicyBytes(approvalsPolicy))
-	auditBuf := &bytes.Buffer{}
+	auditBuf := &syncAuditBuffer{}
 	h, err := server.New(
 		eval,
 		tokens.New(tokens.Config{SigningKey: "test-key"}),
@@ -298,4 +299,24 @@ func TestExecutionReceipt(t *testing.T) {
 		return strings.Contains(e.audit.String(), "review:executed")
 	}, 2*time.Second, 20*time.Millisecond)
 	assert.Contains(t, e.audit.String(), "approved by alice, redeemed, executed: succeeded")
+}
+
+// syncAuditBuffer is an audit sink that tests can read while the audit
+// writer's goroutine is still writing to it. A bare bytes.Buffer races under
+// -race.
+type syncAuditBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncAuditBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncAuditBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +42,7 @@ func TestGrantableReview(t *testing.T) {
 func TestEscalateOverdueReviews_OncePerItem(t *testing.T) {
 	clearRiskEnv(t)
 	q := queue.NewInMemory()
-	auditBuf := &bytes.Buffer{}
+	auditBuf := &lockedBuffer{}
 	h, err := New(evaluator.New(), tokens.New(tokens.Config{SigningKey: "k"}), confidence.New(),
 		audit.New(audit.Config{BatchSize: 1, FlushEvery: 5 * time.Millisecond, Sink: auditBuf}),
 		q, "", ConfidenceConfig{}, EnforcementModeEnforce, nil, nil, nil, nil, nil)
@@ -61,7 +63,7 @@ func TestEscalateOverdueReviews_OncePerItem(t *testing.T) {
 	assert.Empty(t, h.escalateOverdueReviews(ctx, time.Nanosecond))
 
 	require.Eventually(t, func() bool {
-		return bytes.Contains(auditBuf.Bytes(), []byte("review:escalated"))
+		return strings.Contains(auditBuf.String(), "review:escalated")
 	}, 2*time.Second, 20*time.Millisecond)
 }
 
@@ -74,4 +76,23 @@ func TestReviewEscalateAfterParsing(t *testing.T) {
 		t.Setenv("LELU_MAX_GRANT_TTL", v)
 		assert.Equal(t, want, maxGrantTTL(), v)
 	}
+}
+
+// lockedBuffer is an audit sink that tests can read while the audit writer's
+// goroutine is still writing to it. A bare bytes.Buffer races under -race.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

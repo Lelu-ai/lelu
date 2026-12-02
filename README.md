@@ -88,7 +88,7 @@ Read this before you depend on Lelu. These limits come from an independent audit
 - **Single process.** The engine stores state in SQLite and process memory. Do not run more than one replica.
 - **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
 
-All 17 findings from that audit are closed. What we are fixing next, and in what order, is in the [security roadmap](docs/SECURITY_ROADMAP.md). Found something else? See [SECURITY.md](SECURITY.md).
+All 17 findings from that audit are closed. What we are fixing next, and in what order, is in the [security roadmap](docs/SECURITY_ROADMAP.md). The [threat model](docs/THREAT_MODEL.md) lists every known threat and what answers it; [OWASP_AGENTIC.md](docs/OWASP_AGENTIC.md) and [EU_AI_ACT.md](docs/EU_AI_ACT.md) map Lelu to the OWASP agentic Top 10 and to the EU AI Act's logging and oversight articles. Found something else? See [SECURITY.md](SECURITY.md).
 
 ---
 

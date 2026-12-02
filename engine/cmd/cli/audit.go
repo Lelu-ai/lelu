@@ -34,6 +34,8 @@ const (
 
 const auditUsage = `Usage:
   lelu-cli audit verify <audit.jsonl|-> --jwks <file|url> [options]
+  lelu-cli audit evidence --audit <audit.jsonl|-> --out <dir|bundle.zip> [options]
+                            (see: lelu-cli audit evidence --help)
 
 Checks a Lelu audit log: every receipt signature, every hash-chain link, the
 order of sequence numbers, gaps between them and, with --high-water or
@@ -65,6 +67,8 @@ func runAudit(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "verify":
 		return runAuditVerify(args[1:], stdout, stderr)
+	case "evidence":
+		return runAuditEvidence(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown audit subcommand %q\n\n%s", args[0], auditUsage)
 		return exitUsage
@@ -242,17 +246,19 @@ type parsedLog struct {
 // audit sink also carries its own diagnostic lines ({"error": ...}) when it
 // fails to sign or write an event; those are reported, not verified.
 func readAuditLog(path string) (parsedLog, error) {
-	var r io.Reader
 	if path == "-" {
-		r = os.Stdin
-	} else {
-		f, err := os.Open(path)
-		if err != nil {
-			return parsedLog{}, fmt.Errorf("open log: %w", err)
-		}
-		defer f.Close()
-		r = f
+		return parseAuditLog(os.Stdin)
 	}
+	f, err := os.Open(path)
+	if err != nil {
+		return parsedLog{}, fmt.Errorf("open log: %w", err)
+	}
+	defer f.Close()
+	return parseAuditLog(f)
+}
+
+// parseAuditLog reads JSONL audit events from r; see readAuditLog.
+func parseAuditLog(r io.Reader) (parsedLog, error) {
 	var out parsedLog
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), maxLineBytes)

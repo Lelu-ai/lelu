@@ -72,16 +72,21 @@ type Decision struct {
 //	    decision: human_review
 //	    reason: "All payment actions require approval"
 type PatternRule struct {
-	ID       string                 `yaml:"id"`
-	Match    string                 `yaml:"match"`           // glob on action
-	Actor    string                 `yaml:"actor,omitempty"` // optional glob on actor
-	Decision string                 `yaml:"decision"`        // allow | deny | human_review | compute
+	ID    string `yaml:"id"`
+	Match string `yaml:"match"`           // glob on action
+	Actor string `yaml:"actor,omitempty"` // optional glob on actor
+	// When is an optional CEL condition on the call's arguments and context.
+	// The rule matches only when it holds too. See when.go.
+	When     string                 `yaml:"when,omitempty"`
+	Decision string                 `yaml:"decision"` // allow | deny | human_review | compute
 	Reason   string                 `yaml:"reason,omitempty"`
 	SafeTool string                 `yaml:"safe_tool,omitempty"`
 	SafeArgs map[string]interface{} `yaml:"safe_args,omitempty"`
 	// ApprovalsRequired is how many distinct authenticated reviewers must
 	// approve a human_review decision from this rule (default 1).
 	ApprovalsRequired int `yaml:"approvals_required,omitempty"`
+
+	when *whenCondition // compiled When, set when the policy loads
 }
 
 // maxApprovalsRequired caps approvals_required.
@@ -273,6 +278,9 @@ func (e *Evaluator) LoadPolicyBytes(data []byte) error {
 	if err := validatePolicy(&p); err != nil {
 		return fmt.Errorf("evaluator: invalid policy: %w", err)
 	}
+	if err := compileRuleConditions(&p); err != nil {
+		return fmt.Errorf("evaluator: invalid policy: %w", err)
+	}
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	e.mu.Lock()
@@ -280,6 +288,20 @@ func (e *Evaluator) LoadPolicyBytes(data []byte) error {
 	e.policyDigest = digest
 	e.mu.Unlock()
 	return nil
+}
+
+// ruleReason is the decision reason for a matched top-level rule. When the
+// rule's `when` could not be evaluated it says so, so the caller and the audit
+// log see why a deny or review rule applied.
+func ruleReason(rule PatternRule, whenErr error) string {
+	reason := rule.Reason
+	if reason == "" {
+		reason = fmt.Sprintf("matched top-level rule %q", rule.ID)
+	}
+	if whenErr != nil {
+		reason = fmt.Sprintf("%s (rule %q: when could not be evaluated, so the stricter outcome applies: %v)", reason, rule.ID, whenErr)
+	}
+	return reason
 }
 
 // matchAction checks whether a policy pattern matches an action string.
@@ -346,9 +368,13 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 		if !matchAction(rule.Match, req.Action) {
 			continue
 		}
-		reason := rule.Reason
-		if reason == "" {
-			reason = fmt.Sprintf("matched top-level rule %q", rule.ID)
+		outcome, whenErr := checkWhen(ctx, rule, humanWhenInput(req))
+		if outcome == whenSkip {
+			continue
+		}
+		reason := ruleReason(rule, whenErr)
+		if outcome == whenDenyErr {
+			return &Decision{Allowed: false, Reason: reason}, nil
 		}
 		switch rule.Decision {
 		case "allow":
@@ -407,9 +433,13 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		if rule.Actor != "" && !matchAction(rule.Actor, req.Actor) {
 			continue
 		}
-		reason := rule.Reason
-		if reason == "" {
-			reason = fmt.Sprintf("matched top-level rule %q", rule.ID)
+		outcome, whenErr := checkWhen(ctx, rule, agentWhenInput(req))
+		if outcome == whenSkip {
+			continue
+		}
+		reason := ruleReason(rule, whenErr)
+		if outcome == whenDenyErr {
+			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}
 		switch rule.Decision {
 		case "allow":

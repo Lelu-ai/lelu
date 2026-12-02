@@ -82,7 +82,7 @@ Read this before you depend on Lelu. These limits come from an independent audit
 - **One API key does everything by default.** In the default single-key mode the key an agent authorizes with can also change the policy and resolve reviews. Run with separate credentials: set `LELU_REVIEWER_KEYS` (so only a reviewer key can approve) and keep the admin key away from the agent.
 - **Human review is self-service until you set `LELU_REVIEWER_KEYS`.** Without it, any holder of the API key can approve a review, including the agent that triggered it. The engine logs a warning at boot.
 - **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`). Policy keyed on actor name protects nothing against a caller that lies about it.
-- **YAML policy matches action names, not arguments.** Use Rego for argument-aware rules. A deny list over names can be sidestepped by renaming the action.
+- **YAML roles and deny lists match action names, not arguments.** A deny list over names can be sidestepped by renaming the action. Put argument checks in a top-level rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml)) or in Rego. A rule with `match: "*"` and a `when:` on the arguments applies whatever the action is called.
 - **The injection screen is a speed bump.** It matches a short list of English phrases and misses most paraphrases, other languages and encodings. It also flags ordinary text that contains words like "act as a".
 - **Audit events can be dropped under load** unless you set `LELU_AUDIT_BLOCK_ON_FULL=true`.
 - **Single process.** The engine stores state in SQLite and process memory. Do not run more than one replica.
@@ -168,7 +168,7 @@ Every action flows through a layered pipeline — the strictest outcome wins:
 
 - **Prompt-injection filter** — 5 layers: exact → homoglyph → fuzzy → structural → entropy
 - **Confidence gate** — caller-supplied token log-probs¹ — low confidence → deny or downgrade
-- **Policy evaluator** — YAML roles + OPA/Rego, deny-first, wildcard patterns
+- **Policy evaluator** — YAML roles + OPA/Rego, deny-first, wildcard patterns, CEL `when:` conditions on arguments
 - **Risk model** — `criticality × (1 − confidence) × reliability × anomaly_factor`
 - **Human-review queue** — uncertain decisions pause for approval (Slack / Teams / PagerDuty)
 - **Behavioral analytics** — shadow-agent detection, reputation scoring, baseline drift alerts

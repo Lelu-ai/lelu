@@ -1,0 +1,220 @@
+package evaluator
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/types"
+)
+
+// A top-level rule may carry a `when:` condition written in CEL
+// (https://cel.dev). The rule matches only when both its `match` pattern and
+// its `when` condition hold, so a rule can depend on the call's arguments, not
+// just its name:
+//
+//	rules:
+//	  - id: large-external-refund
+//	    match: "refund*"
+//	    when: args.amount > 500 && !args.recipient.endsWith("@corp.com")
+//	    decision: human_review
+//
+// The expression sees four variables:
+//
+//	action   string                the requested action
+//	actor    string                the agent name (the user ID on the human path)
+//	args     map(string, dyn)      the call's structured arguments, {} when none
+//	context  map(string, dyn)      tenant_id, acting_for, scope (strings),
+//	                               confidence (double) and resource
+//	                               (map(string, string))
+//
+// Expressions are compiled when the policy loads, and a policy with an
+// expression that does not compile, does not return a bool, or is longer than
+// maxWhenLength is rejected.
+//
+// An expression that fails at evaluation time never loosens a decision. That
+// covers a missing key (args.amount when the call sent no amount), a type
+// mismatch, and going over the cost limit:
+//
+//	deny, human_review   the rule applies, as if the condition were true
+//	allow                the rule does not apply, as if it were false
+//	compute              the request is denied: neither redirecting on input
+//	                     the engine could not read nor running the original
+//	                     action is safe
+//
+// Use has(args.amount) to treat a missing argument as false on purpose.
+
+const (
+	// maxWhenLength caps the source length of one condition.
+	maxWhenLength = 2048
+	// whenCostLimit caps the work one evaluation may do, in CEL cost units.
+	// A comparison or field access costs about 1; string and list operations
+	// cost in proportion to their size. 10,000 is far above any sensible
+	// rule and keeps a hostile or runaway expression from stalling a request.
+	whenCostLimit = 10_000
+)
+
+// whenEnv declares the variables a condition can use.
+func whenEnv() (*cel.Env, error) {
+	return cel.NewEnv(
+		cel.Variable("action", cel.StringType),
+		cel.Variable("actor", cel.StringType),
+		cel.Variable("args", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("context", cel.MapType(cel.StringType, cel.DynType)),
+	)
+}
+
+// whenCondition is a compiled `when:` expression.
+type whenCondition struct {
+	src     string
+	program cel.Program
+}
+
+// compileWhen compiles a rule's condition, or returns nil for an empty one.
+func compileWhen(env *cel.Env, src string) (*whenCondition, error) {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return nil, nil
+	}
+	if len(src) > maxWhenLength {
+		return nil, fmt.Errorf("when is %d characters; the limit is %d", len(src), maxWhenLength)
+	}
+	ast, iss := env.Compile(src)
+	if iss != nil && iss.Err() != nil {
+		return nil, fmt.Errorf("when does not compile: %w", iss.Err())
+	}
+	// A condition typed dyn (args.flag, say) is checked at evaluation time.
+	if out := ast.OutputType(); !out.IsExactType(types.BoolType) && !out.IsExactType(types.DynType) {
+		return nil, fmt.Errorf("when must return a bool, not %s", out)
+	}
+	prg, err := env.Program(ast, cel.CostLimit(whenCostLimit), cel.InterruptCheckFrequency(100))
+	if err != nil {
+		return nil, fmt.Errorf("when: %w", err)
+	}
+	return &whenCondition{src: src, program: prg}, nil
+}
+
+// whenInput is what a condition is evaluated against.
+type whenInput struct {
+	action  string
+	actor   string
+	args    map[string]interface{}
+	context map[string]interface{}
+}
+
+func agentWhenInput(req AgentAuthRequest) whenInput {
+	return whenInput{
+		action: req.Action,
+		actor:  req.Actor,
+		args:   req.Args,
+		context: map[string]interface{}{
+			"tenant_id":  req.TenantID,
+			"acting_for": req.ActingFor,
+			"scope":      req.Scope,
+			"confidence": req.Confidence,
+			"resource":   stringMap(req.Resource),
+		},
+	}
+}
+
+func humanWhenInput(req AuthRequest) whenInput {
+	return whenInput{
+		action: req.Action,
+		actor:  req.UserID,
+		context: map[string]interface{}{
+			"tenant_id": req.TenantID,
+			"resource":  stringMap(req.Resource),
+		},
+	}
+}
+
+func stringMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+// eval reports whether the condition holds. err is non-nil when it could not
+// be evaluated: a missing key, a type error, the cost limit, or a non-bool
+// result.
+func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
+	args := in.args
+	if args == nil {
+		args = map[string]interface{}{}
+	}
+	out, _, err := w.program.ContextEval(ctx, map[string]interface{}{
+		"action":  in.action,
+		"actor":   in.actor,
+		"args":    args,
+		"context": in.context,
+	})
+	if err != nil {
+		return false, err
+	}
+	b, ok := out.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("when returned %s, not a bool", out.Type())
+	}
+	return b, nil
+}
+
+// whenOutcome says what a rule's condition means for that rule.
+type whenOutcome int
+
+const (
+	whenSkip    whenOutcome = iota // the rule does not apply
+	whenApply                      // the rule applies
+	whenDenyErr                    // a compute rule's condition failed: deny
+)
+
+// checkWhen applies the error rules in the package comment: an evaluation
+// error makes deny and review rules apply, allow rules not apply, and compute
+// rules deny.
+func checkWhen(ctx context.Context, rule PatternRule, in whenInput) (whenOutcome, error) {
+	if rule.when == nil {
+		return whenApply, nil
+	}
+	ok, err := rule.when.eval(ctx, in)
+	if err == nil {
+		if ok {
+			return whenApply, nil
+		}
+		return whenSkip, nil
+	}
+	switch rule.Decision {
+	case "allow":
+		return whenSkip, err
+	case "compute":
+		return whenDenyErr, err
+	default: // deny, human_review
+		return whenApply, err
+	}
+}
+
+// compileRuleConditions compiles every rule's `when:` in place.
+func compileRuleConditions(p *Policy) error {
+	needed := false
+	for _, r := range p.Rules {
+		if strings.TrimSpace(r.When) != "" {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return nil
+	}
+	env, err := whenEnv()
+	if err != nil {
+		return fmt.Errorf("when: build CEL environment: %w", err)
+	}
+	for i := range p.Rules {
+		w, err := compileWhen(env, p.Rules[i].When)
+		if err != nil {
+			return fmt.Errorf("rules[%d] (%q): %w", i, p.Rules[i].ID, err)
+		}
+		p.Rules[i].when = w
+	}
+	return nil
+}

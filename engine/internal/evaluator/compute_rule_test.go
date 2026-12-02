@@ -120,6 +120,7 @@ func TestShippedPoliciesLoad(t *testing.T) {
 	for _, rel := range []string{
 		"../../../config/auth.yaml",
 		"../../../examples/quickstart/policy.yaml",
+		"../../../config/argument-conditions.yaml",
 	} {
 		path := filepath.FromSlash(rel)
 		if _, err := os.Stat(path); err != nil {

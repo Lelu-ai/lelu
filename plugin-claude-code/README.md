@@ -77,7 +77,7 @@ The hook runs before every tool call, not a fixed list:
 | `Grep`, `Glob` | Ask when the folder or file searched (`path`), or the glob (Grep's `glob`, Glob's `pattern`), points at a credential, key or env file: for example a search of `~/.ssh` or `~/.aws`, or a glob such as `**/.env*`. A search with no such path or glob, such as `**/*.ts` in your project, is not checked further |
 | `WebFetch` | Asks unless the host, or a parent domain of it, is in `tools.web_fetch_allowed_hosts`, or you have already allowed the domain in Claude Code (`WebFetch(domain:…)` in your user or project settings) |
 | Tools in `tools.allow` | No check of their own: tools that only read or plan, and `Task`/`Agent`, whose sub-agents' tool calls come through this hook too |
-| `mcp__*` | Allowed for now; checking MCP tool definitions is [#147](https://github.com/lelu-ai/lelu/issues/147) |
+| `mcp__*` | Allowed for now, except after a sensitive read in the same session ([below](#reading-a-secret-then-sending-data-out)); checking MCP tool definitions is [#147](https://github.com/lelu-ai/lelu/issues/147) |
 | Any other tool | Asks: a tool Lelu has no rule for, including one Claude Code adds later, is not waved through |
 
 To trust another tool or host, add it to `policy.local.json` in the data directory, for example `{"tools": {"allow": ["MyTool"], "web_fetch_allowed_hosts": ["wiki.example.com"]}}`, and restart the daemon (`pkill -x lelu-daemon`).
@@ -95,6 +95,41 @@ Path rules match whole file and folder names, never part of a name. The default 
 | `guarded_paths` | `~/.lelu` (and the data directory, wherever it is), `.claude/plugins`, `.claude/settings.json`, `.claude/settings.local.json` | Changing one asks ([below](#lelu-protects-its-own-files)) |
 
 So `app.environment.ts`, `config.env.d.ts`, `docs/setup.ssh.md`, `.github/` and a project folder named `.lelu` are not matched. A rule is written as `{"name": ".env"}` (one name), `{"name": ".aws/credentials"}` (names in a row) or `{"name": "id_rsa*"}` (with a wildcard). Rules you add to `policy.local.json` can also use `{"contains": "text"}`, which matches the text anywhere in a path.
+
+## Reading a secret, then sending data out
+
+Each check above looks at one call. A session could read `.env` and then
+`curl` it somewhere, with each step allowed on its own. Session taint closes
+that gap:
+
+1. A call that reads a `sensitive_paths` file taints its session: `Read` of
+   one, a `Grep` or `Glob` that searches one, or a `Bash` command that names
+   one. A call Lelu denied didn't run, so it doesn't taint. A call Lelu
+   asked about does, because the daemon doesn't learn whether you approved.
+2. For the rest of the session, every egress call asks, and the reason names
+   the earlier read: the tool, the path and the time.
+
+Egress, set under `session_taint` in `policies/defaults.json`:
+
+| Setting | Default |
+|---|---|
+| `egress_commands` | `curl`, `wget`, `nc`, `ncat`, `netcat`, `socat`, `telnet`, `ftp`, `sftp`, `scp`, `rsync`, `ssh`, `http`, `https`, `xh`, `gh`, anywhere in a pipeline or after `sudo` |
+| `egress_git_subcommands` | `push` |
+| `egress_tools` | `WebFetch` (even to an allowed host) and every MCP tool (`mcp__*`). `prefix*` matches a prefix |
+| `ttl_seconds` | `86400`: a read keeps its session tainted for 24 hours |
+
+You can add egress in `policy.local.json`, for example
+`{"session_taint": {"egress_commands": ["aws"]}}`, but not remove it or switch
+taint off there.
+
+A tainting call is written to the ledger with a `taint` field. When the daemon
+starts, it reads the last 8 MiB of the ledger and taints those sessions again,
+so restarting the daemon doesn't clear a session's taint within the TTL.
+Shadow mode records the would-be `ask` in the ledger and blocks nothing.
+
+What this doesn't catch: data sent by a program the analysis can't see into,
+such as `python -c 'import requests; …'` or a script file, and a secret copied
+into an ordinary file first and sent later by a different session.
 
 ## When Lelu can't check an action
 

@@ -253,6 +253,13 @@ describe("LeluClient", () => {
       expect(body.action).toBe("approve_refunds");
     });
 
+    it("forwards the session id for session taint (#151)", async () => {
+      mockOK(authorizeResponse("allow", "t-session"));
+      await client.authorize({ tool: "http_post", context: { sessionId: "run-42" } });
+      const body = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+      expect(body.session_id).toBe("run-42");
+    });
+
     it("returns requires_human_review at 0.80 confidence", async () => {
       mockOK(authorizeResponse("human_review", "t5"));
       const dec = await client.agentAuthorize({

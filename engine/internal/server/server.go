@@ -158,6 +158,8 @@ type Handler struct {
 	// before #115. Off unless LELU_LEGACY_COMPUTE=true; to be removed in the
 	// release after.
 	legacyCompute bool
+	// sessionTaint remembers sessions that made a sensitive read (#151).
+	sessionTaint *sessionTaintStore
 	// receiptKey is the public half of the audit receipt signing key, held
 	// here so /.well-known/jwks.json does not depend on the database.
 	receiptKey   *rsa.PublicKey
@@ -571,6 +573,7 @@ func New(
 		advertiseAS:    advertiseAS,
 		metricsPublic:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
 		legacyCompute:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
+		sessionTaint:   newSessionTaintStore(),
 		confCfg:        confCfg.withDefaults(),
 		mode:           mode,
 		shadow:         newShadowStats(),
@@ -841,6 +844,9 @@ type agentAuthorizeRequest struct {
 	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
 	ActingFor  string             `json:"acting_for"`
 	Scope      string             `json:"scope"`
+	// SessionID groups calls from one agent session for session taint
+	// (#151). Optional and chosen by the caller.
+	SessionID string `json:"session_id,omitempty"`
 	// Args are structured call arguments forwarded to Rego as input.args.
 	Args map[string]interface{} `json:"args,omitempty"`
 	// MCPTool optionally carries the MCP tool definition (name, title,
@@ -1426,6 +1432,13 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalReason = mcpReason
 			mcpEscalated = true
 		}
+	}
+	// Session taint (#151): egress after a sensitive read in the same
+	// session goes to review. Like the MCP layer, it is about the session,
+	// not the agent's own confidence, so it doesn't count toward reputation.
+	if o, reason, escalated := h.applySessionTaint(req, finalOutcome, finalReason, time.Now()); escalated {
+		finalOutcome, finalReason = o, reason
+		mcpEscalated = true
 	}
 
 	// A standing grant (approvals.go) can stand in for a human on a

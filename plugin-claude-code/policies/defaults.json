@@ -214,5 +214,34 @@
   "session_budget": {
     "enabled": true,
     "max_duration_seconds": 14400
+  },
+  "session_taint": {
+    "enabled": true,
+    "egress_commands": [
+      "curl",
+      "wget",
+      "nc",
+      "ncat",
+      "netcat",
+      "socat",
+      "telnet",
+      "ftp",
+      "sftp",
+      "scp",
+      "rsync",
+      "ssh",
+      "http",
+      "https",
+      "xh",
+      "gh"
+    ],
+    "egress_git_subcommands": [
+      "push"
+    ],
+    "egress_tools": [
+      "WebFetch",
+      "mcp__*"
+    ],
+    "ttl_seconds": 86400
   }
 }

@@ -634,6 +634,63 @@ export interface ReviewQueueItem {
   resolved_at?: string;
   resolved_by?: string;
   resolution_note?: string;
+  /** Distinct reviewers the item needs (from the rule's approvals_required). Absent means one. */
+  approvals_required?: number;
+  /** Approvals recorded so far, one per reviewer. */
+  approvals?: Array<{ by: string; at: string; note?: string }>;
+  /** When a review.escalated event was sent for this item. */
+  escalated_at?: string;
+  /** What the agent reported after running the redeemed call. */
+  execution?: ExecutionReport;
+}
+
+/**
+ * What an approval covers. "once" (the default) approves this call only.
+ * "same_call" and "action" also create a standing grant for `ttlSeconds`:
+ * later calls with the same payload ("same_call") or the same actor and
+ * action with any arguments ("action") are allowed without a new review.
+ * Grants need an authenticated reviewer (LELU_REVIEWER_KEYS).
+ */
+export type ApprovalScope = "once" | "same_call" | "action";
+
+/** A reviewer's standing approval (engine GET /v1/grants). */
+export interface StandingGrant {
+  id: string;
+  tenant_id?: string;
+  actor: string;
+  actor_verified: boolean;
+  action: string;
+  scope: "same_call" | "action";
+  fingerprint?: string;
+  review_id: string;
+  granted_by: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at?: string;
+  revoked_by?: string;
+}
+
+/** Result of approving a review item. */
+export interface ApproveResult {
+  success: boolean;
+  resolved_by?: string;
+  reviewer_authenticated?: boolean;
+  /** "pending" when a quorum still needs more approvals. */
+  status?: "pending";
+  approvals?: number;
+  approvals_required?: number;
+  /** The standing grant created by a same_call or action approval. */
+  grant?: StandingGrant;
+  /** Set when the approval succeeded but its grant could not be stored. */
+  grant_error?: string;
+}
+
+/** What happened when the agent ran a redeemed call. */
+export interface ExecutionReport {
+  status: "succeeded" | "failed";
+  output_hash?: string;
+  error?: string;
+  reported_at?: string;
 }
 
 // ─── Output Scan ──────────────────────────────────────────────────────────────

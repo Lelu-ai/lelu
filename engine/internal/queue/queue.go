@@ -129,6 +129,37 @@ type ReviewRequest struct {
 	// refund authorise unlimited $10 refunds for as long as the approval
 	// stays fresh, which is not what the reviewer agreed to.
 	RedeemedAt *time.Time `json:"redeemed_at,omitempty"`
+
+	// ApprovalsRequired is how many distinct authenticated reviewers must
+	// approve before the item is approved. 0 and 1 both mean one. Set from
+	// the policy rule's approvals_required at enqueue.
+	ApprovalsRequired int `json:"approvals_required,omitempty"`
+	// Approvals are the approvals recorded so far, one per reviewer.
+	Approvals []Approval `json:"approvals,omitempty"`
+
+	// ActorVerified records whether Actor came from a workload token. A
+	// standing grant made from this item carries it, so a grant for a
+	// verified agent is never satisfied by a caller that only claims the
+	// agent's name.
+	ActorVerified bool `json:"actor_verified,omitempty"`
+	// GrantEligible is false when the review came from a cause a standing
+	// grant must never cover (MCP tool drift or typosquatting, a destructive
+	// tool annotation, a denial spike, or a quorum rule). Approving such an
+	// item can only use scope "once".
+	GrantEligible bool `json:"grant_eligible,omitempty"`
+
+	// EscalatedAt is when a review.escalated event was sent for this item.
+	EscalatedAt *time.Time `json:"escalated_at,omitempty"`
+	// Execution is what the agent reported after running the redeemed call.
+	Execution *ExecutionReport `json:"execution,omitempty"`
+}
+
+// requiredApprovals is ApprovalsRequired with the 0 default resolved.
+func (r *ReviewRequest) requiredApprovals() int {
+	if r.ApprovalsRequired < 1 {
+		return 1
+	}
+	return r.ApprovalsRequired
 }
 
 // expiredIfStale reports the item's effective status, treating a pending item
@@ -151,13 +182,14 @@ func (r *ReviewRequest) expiredIfStale() Status {
 // loaded from it at startup, so reviews survive an engine restart without
 // Redis. The map stays the read path; SQLite is the system of record.
 type inMemoryStore struct {
-	mu    sync.Mutex
-	items map[string]*ReviewRequest
-	db    *sql.DB
+	mu     sync.Mutex
+	items  map[string]*ReviewRequest
+	grants map[string]*Grant
+	db     *sql.DB
 }
 
 func newInMemoryStore() *inMemoryStore {
-	return &inMemoryStore{items: make(map[string]*ReviewRequest)}
+	return &inMemoryStore{items: make(map[string]*ReviewRequest), grants: make(map[string]*Grant)}
 }
 
 // sqliteSchema holds one row per review, the full ReviewRequest as JSON.
@@ -363,6 +395,9 @@ func NewSQLite(db *sql.DB) (*Queue, error) {
 	store := newInMemoryStore()
 	store.db = db
 	if err := store.load(); err != nil {
+		return nil, err
+	}
+	if err := loadGrants(db, store.grants); err != nil {
 		return nil, err
 	}
 	return &Queue{inmem: store}, nil
@@ -676,7 +711,16 @@ func (q *Queue) resolve(ctx context.Context, id string, status Status, resolvedB
 		_, err := q.inmem.resolveIfPending(id, status, resolvedBy, note)
 		return err
 	}
+	// Serialised with quorum votes on the same item (see ApproveVote): a
+	// vote rewrites the item's payload, and without the lock it could write
+	// a pending payload over a denial that landed in between.
+	return q.withItemLock(ctx, id, func() error {
+		return q.resolveRedisLocked(ctx, id, status, resolvedBy, note)
+	})
+}
 
+// resolveRedisLocked is resolve's Redis path. Callers hold the item lock.
+func (q *Queue) resolveRedisLocked(ctx context.Context, id string, status Status, resolvedBy, note string) error {
 	// Confirm the item exists and is pending before claiming the lock, so a
 	// request for an unknown ID reports "not found" rather than leaving a
 	// lock behind for an item that never existed.

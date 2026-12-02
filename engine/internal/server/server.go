@@ -600,6 +600,9 @@ func New(
 	// Let the package-level audit metrics read this writer's counters.
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
 
+	// Off unless LELU_REVIEW_ESCALATE_AFTER is set (approvals.go).
+	h.startReviewEscalation()
+
 	return h, nil
 }
 
@@ -647,6 +650,9 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/queue/{id}/approve", h.handleQueueApprove)
 	mux.HandleFunc("POST /v1/queue/{id}/deny", h.handleQueueDeny)
 	mux.HandleFunc("POST /v1/queue/{id}/redeem", h.handleQueueRedeem)
+	mux.HandleFunc("POST /v1/queue/{id}/executed", h.handleQueueExecuted)
+	mux.HandleFunc("GET /v1/grants", h.handleGrantList)
+	mux.HandleFunc("DELETE /v1/grants/{id}", h.handleGrantRevoke)
 
 	// Output scanning — indirect injection defense
 	mux.HandleFunc("POST /v1/scan/output", h.handleScanOutput)
@@ -1412,12 +1418,28 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// Merged strictly via moreRestrictive so untrusted MCP annotations can
 	// only tighten a decision and never relax policy, confidence, or risk.
 	mcpEscalated := false
-	if om, mcpReason := mcpOutcome(mcpRes); om != outcomeAllow {
-		merged := moreRestrictive(finalOutcome, om)
+	mcpOut, mcpReason := mcpOutcome(mcpRes)
+	if mcpOut != outcomeAllow {
+		merged := moreRestrictive(finalOutcome, mcpOut)
 		if merged != finalOutcome {
 			finalOutcome = merged
 			finalReason = mcpReason
 			mcpEscalated = true
+		}
+	}
+
+	// A standing grant (approvals.go) can stand in for a human on a
+	// human_review outcome only (never a deny or read_only) and only when the
+	// review isn't one a grant must not cover.
+	approvalsRequired := 0
+	if evalDec.RequiresHumanReview {
+		approvalsRequired = evalDec.ApprovalsRequired
+	}
+	grantEligible := grantableReview(mcpOut != outcomeAllow, anomalyCount, approvalsRequired)
+	if finalOutcome == outcomeReview && grantEligible {
+		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
+			finalOutcome = outcomeAllow
+			finalReason = grantReason(g)
 		}
 	}
 
@@ -1507,6 +1529,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			ActingFor:          req.ActingFor,
 			PayloadFingerprint: effectFingerprint(req),
 			ReputationActor:    reputationActor,
+			ApprovalsRequired:  approvalsRequired,
+			ActorVerified:      actorVerified,
+			GrantEligible:      grantEligible,
 		})
 		if err != nil {
 			// The decision itself still stands and is audit-logged below — but
@@ -1898,7 +1923,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyApprovals := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
 		h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
@@ -1940,7 +1965,8 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 
 	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
 	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
-	if om, mcpReason := mcpOutcome(mcpRes); om == outcomeReview {
+	mcpOut, mcpReason := mcpOutcome(mcpRes)
+	if mcpOut == outcomeReview {
 		if downgradedScope != "" {
 			downgradedScope = ""
 			requiresReview = true
@@ -1950,12 +1976,37 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
+	// Same standing-grant rule as the main path. The workload token is not
+	// checked on this path, so only grants made for an unverified actor match.
+	approvalsRequired := 0
+	if policyReview {
+		approvalsRequired = policyApprovals
+	}
+	grantEligible := grantableReview(mcpOut != outcomeAllow, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	if requiresReview && grantEligible {
+		if g := h.matchStandingGrant(ctx, req, false); g != nil {
+			requiresReview = false
+			allowed = true
+			reason = grantReason(g)
+		}
+	}
+
 	h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, allowed, reason, 0, ms(start))
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
-		id, err := h.queue.Enqueue(ctx, req.TenantID, req.Actor, req.Action, req.Resource, 0, reason, req.ActingFor, effectFingerprint(req))
+		id, err := h.queue.EnqueueRequest(ctx, queue.ReviewRequest{
+			TenantID:           req.TenantID,
+			Actor:              req.Actor,
+			Action:             req.Action,
+			Resource:           req.Resource,
+			Reason:             reason,
+			ActingFor:          req.ActingFor,
+			PayloadFingerprint: effectFingerprint(req),
+			ApprovalsRequired:  approvalsRequired,
+			GrantEligible:      grantEligible,
+		})
 		if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
@@ -1987,9 +2038,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int) {
 	if h.eval == nil {
-		return false, false, ""
+		return false, false, "", 0
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:   req.TenantID,
@@ -2002,15 +2053,15 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		Args:       req.Args,
 	})
 	if err != nil || dec == nil {
-		return false, false, ""
+		return false, false, "", 0
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason
+		return false, true, dec.Reason, dec.ApprovalsRequired
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason
+		return true, false, dec.Reason, 0
 	}
-	return false, false, ""
+	return false, false, "", 0
 }
 
 func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeResponse {
@@ -2653,6 +2704,11 @@ func (h *Handler) handleQueueGet(w http.ResponseWriter, r *http.Request) {
 type resolveRequest struct {
 	ResolvedBy string `json:"resolved_by"`
 	Note       string `json:"note"`
+	// Scope and TTLSeconds apply to approve only: "once" (default) approves
+	// this call; "same_call" or "action" also create a standing grant for
+	// TTLSeconds. See approvals.go.
+	Scope      string `json:"scope,omitempty"`
+	TTLSeconds int64  `json:"ttl_seconds,omitempty"`
 }
 
 func (h *Handler) handleQueueApprove(w http.ResponseWriter, r *http.Request) {
@@ -2736,12 +2792,21 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	rawConfidence := item.ConfidenceScore
 
 	var err error
+	var vote queue.VoteResult
 	if approve {
-		err = h.queue.Approve(r.Context(), id, resolvedBy, req.Note)
+		if msg, code := checkApproval(item, req, reviewerAuthenticated); code != 0 {
+			writeError(w, code, msg)
+			return
+		}
+		vote, err = h.queue.ApproveVote(r.Context(), id, resolvedBy, req.Note)
 	} else {
 		err = h.queue.Deny(r.Context(), id, resolvedBy, req.Note)
 	}
 	if err != nil {
+		if errors.Is(err, queue.ErrDuplicateApprover) {
+			writeError(w, http.StatusConflict, "you have already approved this item; it needs approvals from other reviewers")
+			return
+		}
 		// A resolution that lost the race must not report success. Reporting
 		// {"success":true} to a reviewer whose denial was overwritten by a
 		// concurrent approval is the specific failure this distinguishes.
@@ -2759,6 +2824,30 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// A quorum vote that doesn't complete the quorum leaves the item pending:
+	// record the vote and stop. Nothing below may run until the item is
+	// actually resolved.
+	if approve && !vote.Approved {
+		h.audit.LogDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
+			map[string]string{
+				"review_id":          id,
+				"reviewed_actor":     item.Actor,
+				"reviewed_action":    item.Action,
+				"approvals":          strconv.Itoa(vote.Count),
+				"approvals_required": strconv.Itoa(vote.Required),
+			},
+			true, fmt.Sprintf("human_review %s: approval %d of %d by %s: %s", id, vote.Count, vote.Required, resolvedBy, req.Note), rawConfidence, 0)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"success":                true,
+			"status":                 string(queue.StatusPending),
+			"approvals":              vote.Count,
+			"approvals_required":     vote.Required,
+			"resolved_by":            resolvedBy,
+			"reviewer_authenticated": reviewerAuthenticated,
+		})
 		return
 	}
 
@@ -2808,11 +2897,24 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"success":                true,
 		"resolved_by":            resolvedBy,
 		"reviewer_authenticated": reviewerAuthenticated,
-	})
+	}
+	if approve {
+		resp["approvals"] = vote.Count
+		resp["approvals_required"] = vote.Required
+		// The approval stands even if the grant can't be stored; say so
+		// rather than failing a decision that has already been recorded.
+		if grant, gerr := h.createGrantFromApproval(r.Context(), item, req, resolvedBy); gerr != nil {
+			log.Printf("standing grant for review %s failed: %v", id, gerr)
+			resp["grant_error"] = gerr.Error()
+		} else if grant != nil {
+			resp["grant"] = grant
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleQueueRedeem re-checks an approval against the payload actually about

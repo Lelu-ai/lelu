@@ -368,6 +368,38 @@ class RevokeTokenResult(BaseModel):
 # ─── Human review queue (engine /v1/queue) ────────────────────────────────────
 
 
+class ExecutionReport(BaseModel):
+    """What happened when the agent ran a redeemed call."""
+
+    status: str  # succeeded | failed
+    output_hash: str | None = None
+    error: str | None = None
+    reported_at: datetime | None = None
+
+
+class StandingGrant(BaseModel):
+    """
+    A reviewer's standing approval, created by approving a review with
+    ``scope="same_call"`` or ``scope="action"``. Until it expires or is
+    revoked, matching calls that would otherwise go to human review are
+    allowed. It never overrides a deny.
+    """
+
+    id: str
+    tenant_id: str | None = None
+    actor: str
+    actor_verified: bool = False
+    action: str
+    scope: str  # same_call | action
+    fingerprint: str | None = None
+    review_id: str
+    granted_by: str
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+    revoked_by: str | None = None
+
+
 class ReviewItem(BaseModel):
     """A human-review queue item, as returned by the engine."""
 
@@ -384,6 +416,14 @@ class ReviewItem(BaseModel):
     resolved_at: datetime | None = None
     resolved_by: str | None = None
     resolution_note: str | None = None
+    #: Distinct reviewers the item needs (the rule's approvals_required). None means one.
+    approvals_required: int | None = None
+    #: Approvals recorded so far, one per reviewer: ``{"by", "at", "note"}``.
+    approvals: list[dict[str, Any]] | None = None
+    #: When a review.escalated event was sent for this item.
+    escalated_at: datetime | None = None
+    #: What the agent reported after running the redeemed call.
+    execution: ExecutionReport | None = None
 
     @property
     def pending(self) -> bool:

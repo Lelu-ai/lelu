@@ -1,0 +1,53 @@
+# Lelu sample policy: rules that look at a call's arguments.
+#
+# A top-level rule can carry a `when:` condition written in CEL
+# (https://cel.dev). The rule applies only when both `match` and `when` hold.
+# The condition sees:
+#
+#   action   the requested action (string)
+#   actor    the agent name (string)
+#   args     the call's arguments, from the request's "args" object
+#   context  tenant_id, acting_for, scope, confidence, and resource (a map)
+#
+# If a condition cannot be evaluated (a missing argument, a wrong type, or
+# too much work), the stricter outcome wins: a deny or human_review rule
+# applies, an allow rule does not, and a compute rule denies. Use
+# has(args.amount) where a missing argument should count as false.
+#
+# Run it:  POLICY_PATH=config/argument-conditions.yaml lelu-engine
+version: "1.0"
+
+rules:
+  # Large refunds to anyone outside the company need a person.
+  - id: large-external-refund
+    match: "refund*"
+    when: args.amount > 500 && !args.recipient.endsWith("@corp.com")
+    decision: human_review
+    reason: "Refunds over 500 to an external recipient need approval"
+
+  # Never touch the production database, whatever the action is called.
+  # Matching on the argument closes the "rename the action" gap that a
+  # name-only deny list has.
+  - id: no-prod-database
+    match: "*"
+    when: has(args.database) && args.database == "prod"
+    decision: deny
+    reason: "Agents may not act on the production database"
+
+  # Email only inside the company; anything else is denied.
+  - id: internal-email-only
+    match: "send_email"
+    when: '!args.to.endsWith("@corp.com")'
+    decision: deny
+    reason: "Agents may only email corp.com addresses"
+
+roles:
+  support_agent:
+    allow: [refund_payment, send_email, query_database, view_orders]
+
+agent_scopes:
+  support_bot:
+    inherits: support_agent
+    constraints:
+      - require_human_approval_if_confidence_below: 0.80
+      - hard_deny_if_confidence_below: 0.50

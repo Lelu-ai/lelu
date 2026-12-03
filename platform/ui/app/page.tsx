@@ -404,6 +404,36 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* ── EXPLAINER VIDEO ─────────────────────────────────────────── */}
+      <section id="watch" className="relative px-4 pt-16 sm:pt-24" aria-label="Lelu in 90 seconds">
+        <div className="mx-auto max-w-6xl">
+          <SectionHead
+            kicker="Lelu in 90 seconds"
+            title="What happens before your agent acts"
+            sub="Why agents need an authorization step, the four decisions Lelu returns, and the audit trail every decision leaves behind."
+          />
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: "-80px" }}
+            transition={{ duration: 0.6 }}
+            className="mx-auto mt-10 max-w-[960px]"
+          >
+            <video
+              src="/lelu-explainer.mp4"
+              poster="/lelu-explainer-poster.jpg"
+              controls
+              playsInline
+              preload="none"
+              width={1920}
+              height={1080}
+              aria-label="Lelu explainer video, 90 seconds, no audio"
+              className="w-full h-auto rounded-2xl border border-[#E7E5E4] dark:border-white/[0.08] bg-[#09090B] shadow-[0_10px_40px_rgba(0,0,0,0.08)] dark:shadow-[0_0_80px_rgba(59,130,246,0.08)]"
+            />
+          </motion.div>
+        </div>
+      </section>
+
       {/* ── LIVE WORKFLOW ───────────────────────────────────────────── */}
       <section className="relative px-4 py-16 sm:py-24" aria-label="Live request flow">
         <div className="mx-auto max-w-6xl">

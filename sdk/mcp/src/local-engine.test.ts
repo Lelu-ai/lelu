@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough } from "node:stream";
 import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets,
-  reviewerKeyPath, LOCAL_REVIEWER_NAME,
+  reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
 } from "./local-engine.js";
 
 describe("ensureLocalSecrets", () => {
@@ -168,5 +169,118 @@ describe("resolvePreset", () => {
     } finally {
       if (prev !== undefined) process.env["LELU_POLICY_PRESET"] = prev;
     }
+  });
+});
+
+// Issue #196: the engine log relay split each data chunk on "\n" and printed
+// the pieces, so a line that straddled two chunks came out as two lines.
+describe("createLineRelay", () => {
+  const collect = () => {
+    const lines: string[] = [];
+    return { lines, relay: createLineRelay((line) => lines.push(line)) };
+  };
+
+  it("relays a line split across two chunks as one line", () => {
+    const { lines, relay } = collect();
+    const audit = '{"seq":572,"decision":"human_review","signature":"TDcViy0Cy8fhKrl5FCkpw9ta_ZNS6ZjRvtDFjzwyrigNHQTobxDw"}';
+    const cut = audit.indexOf("ZjRv") + 4; // inside the signature
+    relay.write(Buffer.from(audit.slice(0, cut)));
+    expect(lines).toEqual([]); // nothing until the newline arrives
+    relay.write(Buffer.from(`${audit.slice(cut)}\n`));
+    expect(lines).toEqual([audit]);
+    expect(JSON.parse(lines[0]!).seq).toBe(572);
+  });
+
+  it("keeps a multi-byte character that is split across two chunks", () => {
+    const { lines, relay } = collect();
+    const line = "reason: café ✓ 審査 🔒 done";
+    const bytes = Buffer.from(`${line}\n`);
+    // Cut inside every multi-byte character in turn: é (2 bytes), ✓ and the
+    // CJK characters (3 bytes each), 🔒 (4 bytes).
+    for (let cut = 1; cut < bytes.length; cut++) {
+      relay.write(bytes.subarray(0, cut));
+      relay.write(bytes.subarray(cut));
+    }
+    expect(lines).toHaveLength(bytes.length - 1);
+    expect(new Set(lines)).toEqual(new Set([line]));
+    expect(lines.join("")).not.toContain("\uFFFD");
+  });
+
+  it("relays a line delivered one byte at a time", () => {
+    const { lines, relay } = collect();
+    const text = '{"seq":1,"note":"naïve 🔒"}\nsecond line\n';
+    for (const byte of Buffer.from(text)) relay.write(Buffer.from([byte]));
+    expect(lines).toEqual(['{"seq":1,"note":"naïve 🔒"}', "second line"]);
+  });
+
+  it("relays every line of a chunk that holds several, and carries the unfinished one", () => {
+    const { lines, relay } = collect();
+    relay.write(Buffer.from("one\ntwo\nthr"));
+    expect(lines).toEqual(["one", "two"]);
+    relay.write(Buffer.from("ee\nfour\n"));
+    expect(lines).toEqual(["one", "two", "three", "four"]);
+  });
+
+  it("drops blank lines and leaves the rest of a line untouched", () => {
+    const { lines, relay } = collect();
+    relay.write(Buffer.from("\n  \n  indented, trailing space \n\n"));
+    expect(lines).toEqual(["  indented, trailing space "]);
+  });
+
+  it("flushes a last line that has no newline on end, once", () => {
+    const { lines, relay } = collect();
+    relay.write(Buffer.from("done\nlast line without newline"));
+    expect(lines).toEqual(["done"]);
+    relay.end();
+    relay.end();
+    expect(lines).toEqual(["done", "last line without newline"]);
+    relay.write(Buffer.from("ignored after end\n"));
+    expect(lines).toEqual(["done", "last line without newline"]);
+  });
+
+  it("emits nothing on end when the stream ended on a newline", () => {
+    const { lines, relay } = collect();
+    relay.write(Buffer.from("only\n"));
+    relay.end();
+    expect(lines).toEqual(["only"]);
+  });
+
+  it("keeps a separate remainder per relay, so stdout and stderr lines are not joined", () => {
+    const lines: string[] = [];
+    const stdout = createLineRelay((line) => lines.push(line));
+    const stderr = createLineRelay((line) => lines.push(line));
+    // Half an audit line on stdout, then a whole log line on stderr, then the
+    // rest of the audit line. One shared remainder would relay
+    // '{"seq":7,"sig":"abc2026/12/02 engine log line'.
+    stdout.write(Buffer.from('{"seq":7,"sig":"abc'));
+    stderr.write(Buffer.from("2026/12/02 engine log line\n"));
+    stdout.write(Buffer.from('def"}\n'));
+    expect(lines).toEqual(["2026/12/02 engine log line", '{"seq":7,"sig":"abcdef"}']);
+  });
+});
+
+describe("relayLines", () => {
+  it("relays whole lines from a stream and flushes the last one when it ends", async () => {
+    const stream = new PassThrough();
+    const lines: string[] = [];
+    relayLines(stream, (line) => lines.push(line));
+    const bytes = Buffer.from('{"seq":1,"who":"zoë"}\n{"seq":2}\ntail without newline');
+    const cut = bytes.indexOf(0xc3) + 1; // between the two bytes of "ë"
+    stream.write(bytes.subarray(0, cut));
+    stream.write(bytes.subarray(cut));
+    stream.end();
+    await new Promise((resolve) => stream.once("close", resolve));
+    expect(lines).toEqual(['{"seq":1,"who":"zoë"}', '{"seq":2}', "tail without newline"]);
+  });
+
+  it("flushes the last line when the stream is destroyed without ending", async () => {
+    const stream = new PassThrough();
+    const lines: string[] = [];
+    relayLines(stream, (line) => lines.push(line));
+    stream.write(Buffer.from("partial"));
+    await new Promise((resolve) => setImmediate(resolve));
+    stream.destroy();
+    await new Promise((resolve) => stream.once("close", resolve));
+    expect(lines).toEqual(["partial"]);
   });
 });

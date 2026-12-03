@@ -38,6 +38,7 @@ import * as fsp from "node:fs/promises";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 const REPO = "Lelu-ai/lelu";
 
@@ -894,6 +895,70 @@ async function waitHealthy(url: string, child: ChildProcess, timeoutMs = 15_000)
   throw new Error(`Lelu engine did not become healthy within ${timeoutMs / 1000}s`);
 }
 
+/** Receives a stream's bytes and emits them one whole line at a time. */
+export interface LineRelay {
+  /** Feed the next chunk. Emits every line the chunk completes. */
+  write(chunk: Buffer): void;
+  /** The stream is over: emit a last line that had no newline. Safe to call twice. */
+  end(): void;
+}
+
+/**
+ * Splits a byte stream into lines without cutting any of them.
+ *
+ * A `data` chunk can end anywhere: in the middle of a line, or in the middle
+ * of a multi-byte UTF-8 character. The relay decodes with a StringDecoder,
+ * which holds back an incomplete character until its remaining bytes arrive,
+ * and carries the text after the last newline into the next chunk. Only
+ * complete lines reach `emit`; `end()` flushes what is left.
+ *
+ * Lines are passed on as written, without the newline. Blank lines are
+ * dropped. Use one relay per stream, since the carried-over text belongs to
+ * the stream it came from.
+ */
+export function createLineRelay(emit: (line: string) => void): LineRelay {
+  const decoder = new StringDecoder("utf8");
+  let rest = "";
+  let ended = false;
+  const emitLine = (line: string) => {
+    if (line.trim()) emit(line);
+  };
+  const push = (text: string) => {
+    rest += text;
+    let newline = rest.indexOf("\n");
+    while (newline !== -1) {
+      emitLine(rest.slice(0, newline));
+      rest = rest.slice(newline + 1);
+      newline = rest.indexOf("\n");
+    }
+  };
+  return {
+    write(chunk) {
+      if (ended) return;
+      push(decoder.write(chunk));
+    },
+    end() {
+      if (ended) return;
+      ended = true;
+      push(decoder.end());
+      const last = rest;
+      rest = "";
+      emitLine(last);
+    },
+  };
+}
+
+/** Relays `stream` to `emit` one whole line at a time, flushing the last line when the stream ends. */
+export function relayLines(stream: NodeJS.ReadableStream, emit: (line: string) => void): void {
+  const relay = createLineRelay(emit);
+  stream.on("data", (chunk: Buffer | string) => {
+    relay.write(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  });
+  // "close" covers a stream that is destroyed without ending.
+  stream.on("end", () => relay.end());
+  stream.on("close", () => relay.end());
+}
+
 /**
  * Downloads (if needed) and starts a local Lelu engine, returning its URL.
  * The child is killed when the MCP process exits.
@@ -936,13 +1001,11 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
   });
 
   // Engine logs go to stderr so they never pollute the MCP stdio stream.
-  const forward = (chunk: Buffer) => {
-    for (const line of chunk.toString().split("\n")) {
-      if (line.trim()) console.error(`[engine] ${line}`);
-    }
-  };
-  child.stdout?.on("data", forward);
-  child.stderr?.on("data", forward);
+  // One relay per stream: each keeps its own partial line, so the first half
+  // of an audit line on stdout is never joined to a log line from stderr.
+  const forward = (line: string) => console.error(`[engine] ${line}`);
+  if (child.stdout) relayLines(child.stdout, forward);
+  if (child.stderr) relayLines(child.stderr, forward);
 
   // Advertise the running engine so other local tools (the lelu-agent-auth
   // SDK) can discover its URL — the port is random per start. Removed on stop;

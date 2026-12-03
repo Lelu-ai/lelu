@@ -77,6 +77,16 @@ LELU_SIEM_TOKEN=<token>   # sent as "Authorization: Bearer ..."
         </P>
       </Section>
 
+      <Section title="Archive to S3">
+        <P>
+          The engine has no built-in S3 writer. For a searchable copy, point <C>LELU_OTLP_LOGS_ENDPOINT</C> at an
+          OpenTelemetry Collector and use its <C>awss3</C> exporter (in <C>otelcol-contrib</C>). Those records are
+          reshaped for search, so <C>lelu-cli audit verify</C> cannot check them. For an archive you can verify, ship the
+          engine&apos;s stdout lines to S3 unchanged with a shipper such as Vector. Both configurations are in{" "}
+          <A href={`${GITHUB}/docs/SIEM_EXPORT.md#archive-to-s3-or-other-object-storage`}>docs/SIEM_EXPORT.md</A>.
+        </P>
+      </Section>
+
       <Section title="Monitoring the exporters">
         <P>
           <C>/metrics</C> exposes <C>lelu_siem_events_total{"{sink, result}"}</C> (result is sent, dropped or failed)

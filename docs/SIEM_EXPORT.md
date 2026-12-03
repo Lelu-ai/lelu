@@ -184,3 +184,80 @@ LELU_SIEM_TOKEN=<token>   # sent as "Authorization: Bearer ..."
 
 The body is NDJSON, one OCSF object per line,
 `Content-Type: application/x-ndjson`.
+
+## Archive to S3 or other object storage
+
+The engine has no built-in S3 writer. Use one of these two routes, depending
+on what the archive is for.
+
+### A copy for search and retention: the OpenTelemetry Collector
+
+Point `LELU_OTLP_LOGS_ENDPOINT` at an OpenTelemetry Collector and let the
+Collector write to S3 with the `awss3` exporter. It ships in the
+`otelcol-contrib` distribution, not the core one.
+
+```yaml
+# otelcol-contrib config
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  awss3:
+    s3uploader:
+      region: us-east-1
+      s3_bucket: my-audit-bucket
+      s3_prefix: lelu/audit
+    marshaler: otlp_json
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [awss3]
+```
+
+For MinIO, R2 or another S3-compatible store, set `endpoint` and
+`s3_force_path_style: true` under `s3uploader`. The Collector takes AWS
+credentials the usual ways (environment, instance role, profile). Check the
+exporter's documentation for your Collector version, since option names have
+changed between releases.
+
+These records are reshaped for search: each audit field becomes an
+attribute. They carry `lelu.signature` and `lelu.prev_hash`, but they are not
+the signed lines themselves, so `lelu-cli audit verify` cannot check them.
+
+### An archive you can verify: ship the raw lines
+
+The engine writes each signed audit event as one JSON line on stdout. To keep
+an archive that `lelu-cli audit verify` and `lelu-cli audit evidence` can
+check, copy those lines to S3 unchanged. For example, with the engine's
+stdout written to a file and [Vector](https://vector.dev) tailing it:
+
+```bash
+lelu-engine > /var/log/lelu/audit.jsonl
+```
+
+```toml
+# vector.toml
+[sources.lelu_audit]
+type = "file"
+include = ["/var/log/lelu/audit.jsonl"]
+
+[sinks.audit_archive]
+type = "aws_s3"
+inputs = ["lelu_audit"]
+bucket = "my-audit-bucket"
+key_prefix = "lelu/audit/date=%Y-%m-%d/"
+region = "us-east-1"
+compression = "gzip"
+encoding.codec = "text"   # write each line exactly as the engine wrote it
+```
+
+Any shipper works as long as it writes the lines byte for byte, with no
+reformatting or added fields. To verify later, download the objects in order,
+decompress them, and run `lelu-cli audit verify` on the result
+([AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md)). Turn on S3 Object Lock or
+versioning on the bucket if the archive has to resist deletion.

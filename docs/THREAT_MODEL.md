@@ -56,7 +56,7 @@ see [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md).
   │                                    │            │
   │  MCP host ──(3)──► lelu-mcp proxy ─┼──► upstream MCP server
   └────────────────────────────────────┘            │
-                                                    └──(6)──► audit sink (stdout, file, S3)
+                                                    └──(6)──► audit sink (stdout, SIEM/OTLP)
 ```
 
 1. agent ↔ engine (`/v1/agent/authorize`, review, redeem, tokens)

@@ -140,7 +140,7 @@ export default function DocsConceptArchitecture() {
                 <h4 className="text-sm font-semibold text-white mb-1">4. Audit Logging</h4>
                 <p className="text-sm text-zinc-400">
                   Every decision is written to stdout as a signed, hash-chained event, and can be
-                  copied to S3 or a SIEM. Verify the log with{" "}
+                  streamed to a SIEM or an OpenTelemetry Collector. Verify the log with{" "}
                   <code className="text-xs bg-zinc-800 px-1 rounded">lelu-cli audit verify</code>.
                 </p>
               </li>

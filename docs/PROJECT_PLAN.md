@@ -159,7 +159,6 @@ Every `POST /v1/agent/authorize` request flows through these layers in order:
 | Behavioral analytics — alerting | `observability/alerting.go` |
 | Enforcement shadow mode | `server/server.go` (`EnforcementModeShadow`) |
 | Policy simulator / replay | `server/server.go` (`handleSimulatorReplay`) |
-| S3 audit sink | `audit/s3sink/` |
 
 ---
 

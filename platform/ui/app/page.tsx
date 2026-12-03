@@ -357,32 +357,6 @@ export default function HomePage() {
               )}
             </button>
           </motion.div>
-
-          {/* Hero visual: animated authorization flow */}
-          <motion.div
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, delay: 0.38 }}
-            className="mx-auto mt-14 max-w-[820px]"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/lelu-flow-light.svg"
-              alt="Agents built with LangChain, CrewAI, Claude Code (MCP), or plain REST call Lelu and receive allow, deny, human_review, or compute decisions — every decision written to the audit log"
-              width={760}
-              height={330}
-              className="w-full h-auto rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.06)] dark:hidden"
-            />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/lelu-flow.svg"
-              alt=""
-              aria-hidden="true"
-              width={760}
-              height={330}
-              className="w-full h-auto rounded-2xl shadow-[0_0_80px_rgba(59,130,246,0.08)] hidden dark:block"
-            />
-          </motion.div>
         </div>
       </section>
 

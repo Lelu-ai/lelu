@@ -107,34 +107,23 @@ export default function DocsHumanInLoop() {
 
         <section>
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">
-            Reviewing Requests in the UI
+            What a reviewer sees
           </h2>
-          <p className="text-zinc-600 dark:text-zinc-400 mb-6">
-            The Lelu Platform provides a built-in UI for reviewing pending requests. Operators can
-            see the agent's reasoning, the requested action, and the confidence score before making
-            a decision.
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            A review item (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">GET /v1/queue/pending</code> or <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">GET /v1/queue/{"{id}"}</code>) shows the
+            actor, the action, the resource, the confidence score and the reason it was sent for review. It doesn&apos;t
+            include the call&apos;s arguments, only a fingerprint of them, so for actions where the arguments matter
+            (an amount, a recipient), have the agent put what the reviewer needs in the resource or reason.
           </p>
-
-          <div className="bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 flex flex-col items-center justify-center text-center">
-            <svg
-              width="48"
-              height="48"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className="text-zinc-400 dark:text-zinc-500 mb-4"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-              <line x1="3" y1="9" x2="21" y2="9" />
-              <line x1="9" y1="21" x2="9" y2="9" />
-            </svg>
-            <h3 className="text-lg font-medium text-zinc-900 dark:text-white mb-2">
-              Built-in Approval Dashboard
-            </h3>
-            <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md">
-              Navigate to the "Policies" or "Queue" section in the Lelu UI to view and manage
-              pending authorization requests.
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            The dashboard doesn&apos;t have an approval screen yet: reviewers approve or deny through the API below.
+          </p>
+          <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl p-4">
+            <p className="text-sm text-amber-800 dark:text-amber-300">
+              Set <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_REVIEWER_KEYS</code> (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">name:secret</code> pairs) before relying on human
+              review. Without it, whoever holds the API key, including the agent that triggered the review, can approve
+              it. With it, approving needs a reviewer secret in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Reviewer-Key</code>, and the engine
+              records the reviewer&apos;s name from that key.
             </p>
           </div>
         </section>
@@ -144,8 +133,9 @@ export default function DocsHumanInLoop() {
             Handling Approvals via API
           </h2>
           <p className="text-zinc-600 dark:text-zinc-400 mb-6">
-            You can also build custom approval workflows (e.g., Slack integrations) using the Lelu
-            API.
+            Approve or deny with the reviewer&apos;s key. The agent then redeems the approval against the same
+            call before running it (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">waitAndRedeem</code> in the SDK). For approving
+            for a while, several reviewers, or escalation, see <a href="/docs/approvals" className="text-blue-600 dark:text-blue-400 hover:underline">Approvals</a>.
           </p>
 
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">

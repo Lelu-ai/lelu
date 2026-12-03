@@ -15,6 +15,21 @@ const nextConfig = {
     // a patched release. See Nate Howard's review.
     formats: ["image/webp"],
   },
+  // Docs pages removed because they described features or settings that do
+  // not exist. Each points at the closest page that is accurate.
+  async redirects() {
+    return [
+      { source: "/docs/plugins/audit-plugin", destination: "/docs/audit-trail", permanent: true },
+      { source: "/docs/plugins/confidence-plugin", destination: "/docs/confidence", permanent: true },
+      { source: "/docs/plugins/rate-limit", destination: "/docs/guides/production", permanent: true },
+      { source: "/docs/predictive-analytics", destination: "/docs/behavioral-analytics", permanent: true },
+      { source: "/docs/policies/versioning", destination: "/docs/concepts/policies", permanent: true },
+      { source: "/docs/slas", destination: "/docs/approvals", permanent: true },
+      { source: "/docs/workflow", destination: "/docs/quickstart", permanent: true },
+      { source: "/docs/cli-commands", destination: "/docs/concepts/cli", permanent: true },
+      { source: "/docs/api/agent", destination: "/docs/concepts/api", permanent: true },
+    ];
+  },
 };
 
 export default nextConfig;

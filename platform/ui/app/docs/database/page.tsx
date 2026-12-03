@@ -542,7 +542,7 @@ export default function DatabaseConfigPage() {
             </div>
           </a>
           <a
-            href="/docs/cli-commands"
+            href="/docs/concepts/cli"
             className="flex items-center gap-3 p-4 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg hover:border-zinc-300 dark:hover:border-zinc-700 transition-all group"
           >
             <div className="w-10 h-10 rounded-lg bg-purple-100 dark:bg-purple-500/10 flex items-center justify-center shrink-0">

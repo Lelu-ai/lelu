@@ -84,15 +84,16 @@ export default function DocsDatabases() {
             Redis (Engine Queue)
           </h2>
           <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            The Engine uses Redis as a queue and cache for in-flight authorization requests,
-            confidence scores, and human-in-the-loop polling state.
+            Optional. With REDIS_ADDR set, the Engine keeps its human-review queue in Redis; without
+            it, the queue lives in the Engine&apos;s SQLite database. The Engine doesn&apos;t use
+            PostgreSQL: that is the hosted platform&apos;s database.
           </p>
 
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
               <span className="text-xs text-zinc-500 font-mono">Environment variable</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300">{`REDIS_URL=redis://localhost:6379`}</pre>
+            <pre className="p-4 font-mono text-sm text-zinc-300">{`REDIS_ADDR=redis://localhost:6379`}</pre>
           </div>
 
           <h3 className="text-lg font-semibold text-zinc-900 dark:text-white mb-3">Key patterns</h3>
@@ -184,10 +185,10 @@ export default function DocsDatabases() {
           Previous: Mobile
         </a>
         <a
-          href="/docs/plugins/confidence-plugin"
+          href="/docs/databases/postgresql"
           className="inline-flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
         >
-          Next: Confidence Plugin
+          Next: PostgreSQL
           <svg
             width="16"
             height="16"

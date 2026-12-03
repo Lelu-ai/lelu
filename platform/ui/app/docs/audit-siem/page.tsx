@@ -1,104 +1,94 @@
-export default function DocsAuditSIEM() {
+import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
+
+export default function DocsAuditSiem() {
   return (
-    <div className="max-w-3xl">
-      <div className="mb-10">
-        <h1 className="text-4xl font-bold text-zinc-900 dark:text-white mb-4 tracking-tight">SIEM Export</h1>
-        <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Stream Lelu audit events to your SIEM — Datadog, Splunk, Elastic, or any system that
-          accepts webhooks or log forwarding. Every authorization decision is exported in
-          real time.
-        </p>
-      </div>
+    <DocPage
+      title="SIEM Export"
+      intro={
+        <>
+          A self-hosted engine can send a copy of every audit event to your SIEM: as OCSF events to Splunk,
+          Elastic or any HTTPS collector, or as OpenTelemetry logs. You configure it with environment variables on
+          the engine.
+        </>
+      }
+      prev={{ href: "/docs/audit-query", label: "Audit Query API" }}
+      next={{ href: "/docs/integrations/openai", label: "OpenAI" }}
+    >
+      <Section title="How the copy behaves">
+        <List
+          items={[
+            <><strong>It never slows or blocks a decision.</strong> Each exporter has its own bounded queue; when it is full, events are dropped and counted. <C>LELU_AUDIT_BLOCK_ON_FULL</C> applies to the primary log only.</>,
+            <><strong>It only sends what reached the primary log.</strong> An event is copied after it is written to stdout, with its signature (<C>prev_hash</C>, <C>signature</C>, <C>kid</C>) already set.</>,
+            <><strong>It is not evidence on its own.</strong> A copy can be incomplete, so use it for search and alerting, and the primary log with <C>lelu-cli audit verify</C> when you need to show the record is complete.</>,
+            <><strong>Retries.</strong> Network errors, timeouts, 408, 429 and 5xx are retried with backoff (0.5s doubling to 30s). Other 4xx responses, such as a bad token, are not retried.</>,
+          ]}
+        />
+      </Section>
 
-      <div className="space-y-12">
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Webhook delivery</h2>
-          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            Configure a webhook endpoint in Settings → Integrations. Lelu will POST each
-            event within 500ms of it being recorded.
+      <Section title="Settings">
+        <Table
+          head={["Variable", "Default", "Meaning"]}
+          rows={[
+            [<C key="1">LELU_SIEM_URL</C>, "unset", "Turns the SIEM exporter on."],
+            [<C key="2">LELU_SIEM_FORMAT</C>, <C key="2d">ocsf</C>, <><C>ocsf</C> (NDJSON), <C>splunk_hec</C> or <C>elastic</C> (<C>_bulk</C>).</>],
+            [<C key="3">LELU_SIEM_TOKEN</C>, "unset", "Sent as Splunk <t>, ApiKey <t> or Bearer <t>, depending on the format. Never logged."],
+            [<C key="4">LELU_SIEM_HEADERS</C>, "unset", "Extra headers as k=v,..."],
+            [<C key="5">LELU_SIEM_SPLUNK_SOURCETYPE</C>, <C key="5d">lelu:audit:ocsf</C>, "Splunk HEC sourcetype."],
+            [<C key="6">LELU_SIEM_SPLUNK_INDEX</C>, "unset", "Splunk HEC index."],
+            [<C key="7">LELU_SIEM_ELASTIC_INDEX</C>, <C key="7d">lelu-audit</C>, "Elastic index or data stream."],
+            [<C key="8">LELU_OTLP_LOGS_ENDPOINT</C>, "unset", "Turns on OTLP/HTTP JSON logs. /v1/logs is appended when the URL has no path."],
+            [<C key="9">OTEL_EXPORTER_OTLP_LOGS_HEADERS</C>, "unset", "OTLP headers (falls back to OTEL_EXPORTER_OTLP_HEADERS)."],
+            [<C key="10">LELU_SIEM_ALLOW_HTTP</C>, "false", "Allow http:// to a host that isn't loopback. Use only on a network you trust."],
+            [<><C key="11">LELU_SIEM_BATCH_SIZE</C>, <C key="11b">_FLUSH_INTERVAL</C>, <C key="11c">_QUEUE_DEPTH</C>, <C key="11d">_MAX_RETRIES</C>, <C key="11e">_TIMEOUT</C></>, "100, 2s, 10000, 5, 10s", "Tuning, shared by both exporters."],
+          ]}
+        />
+      </Section>
+
+      <Section title="Examples">
+        <CodeBlock file="Splunk (HTTP Event Collector)">{`LELU_SIEM_URL=https://splunk.example.com:8088/services/collector/event
+LELU_SIEM_FORMAT=splunk_hec
+LELU_SIEM_TOKEN=<HEC token>
+LELU_SIEM_SPLUNK_INDEX=security   # optional
+
+# Search: sourcetype="lelu:audit:ocsf" disposition="Blocked"`}</CodeBlock>
+        <CodeBlock file="Elasticsearch / Elastic Security">{`LELU_SIEM_URL=https://es.example.com:9200/_bulk
+LELU_SIEM_FORMAT=elastic
+LELU_SIEM_TOKEN=<base64 API key>           # sent as "Authorization: ApiKey ..."
+LELU_SIEM_ELASTIC_INDEX=logs-lelu.audit-default`}</CodeBlock>
+        <CodeBlock file="Any OpenTelemetry collector (Datadog, Grafana, Honeycomb, ...)">{`LELU_OTLP_LOGS_ENDPOINT=http://localhost:4318   # /v1/logs is appended
+# A collector on another host needs https, or LELU_SIEM_ALLOW_HTTP=true`}</CodeBlock>
+        <CodeBlock file="A generic HTTPS collector (Vector, Cribl, Fluent Bit, a webhook)">{`LELU_SIEM_URL=https://collector.example.com/lelu
+LELU_SIEM_FORMAT=ocsf
+LELU_SIEM_TOKEN=<token>   # sent as "Authorization: Bearer ..."
+# Body: NDJSON, one OCSF object per line`}</CodeBlock>
+        <P>
+          For Datadog, sending through an OpenTelemetry collector is the simplest route; its direct OTLP intake URL
+          depends on your Datadog site.
+        </P>
+      </Section>
+
+      <Section title="The OCSF mapping">
+        <P>
+          Events are OCSF 1.1.0 API Activity (<C>class_uid</C> 6003), activity &quot;Authorize&quot;, with the
+          security_control profile: allowed maps to disposition Allowed, denied to Blocked, human_review to Delayed and
+          compute to Custom Action. Lelu-specific fields (seq, trace_id, policy_digest, hashes, signature, kid) are under{" "}
+          <C>unmapped.lelu</C>. The full mapping is in{" "}
+          <A href={`${GITHUB}/docs/SIEM_EXPORT.md`}>docs/SIEM_EXPORT.md</A>.
+        </P>
+      </Section>
+
+      <Section title="Monitoring the exporters">
+        <P>
+          <C>/metrics</C> exposes <C>lelu_siem_events_total{"{sink, result}"}</C> (result is sent, dropped or failed)
+          and <C>lelu_siem_retries_total{"{sink}"}</C>. Alert on dropped and failed.
+        </P>
+        <Note title="Hosted cloud">
+          <p>
+            These settings are for a self-hosted engine. On the hosted service, read audit events with the{" "}
+            <A href="/docs/audit-query">Audit Query API</A>.
           </p>
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">Webhook payload</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`{
-  "event": "authorization.decision",
-  "id": 1042,
-  "trace_id": "req_a1b2c3d4",
-  "actor": "agent-prod",
-  "action": "transfer_funds",
-  "decision": "human_review",
-  "reason": "Financial operations require human approval.",
-  "rule": "review:financial-ops",
-  "latency_ms": 8,
-  "created_at": "2026-05-26T10:34:21Z"
-}`}</pre>
-          </div>
-        </section>
-
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Datadog</h2>
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">Datadog Log Forwarder</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`# Use Lelu's audit query API in your log pipeline
-curl "https://lelu-ai.com/api/v1/audit?from=\${LAST_RUN}" \\
-  -H "Authorization: Bearer \${LELU_API_KEY}" | \\
-  datadog-ci log submit --source lelu --service agent-auth`}</pre>
-          </div>
-        </section>
-
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Splunk HEC</h2>
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">splunk-forwarder.ts</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { setInterval } from "timers/promises";
-
-for await (const _ of setInterval(60_000)) {
-  const events = await fetchLeluAuditEvents({ from: lastRun });
-
-  await fetch(process.env.SPLUNK_HEC_URL!, {
-    method: "POST",
-    headers: { Authorization: \`Splunk \${process.env.SPLUNK_HEC_TOKEN}\` },
-    body: events.map((e) =>
-      JSON.stringify({ event: e, sourcetype: "lelu:authorization" })
-    ).join("\\n"),
-  });
-
-  lastRun = new Date().toISOString();
-}`}</pre>
-          </div>
-        </section>
-
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">CSV / compliance export</h2>
-          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            Download a CSV of all events from the Audit Log page, or via API:
-          </p>
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">curl</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300">{`curl "https://lelu-ai.com/api/v1/audit/export.csv" \\
-  -H "Authorization: Bearer lelu_sk_..." \\
-  -o audit-$(date +%F).csv`}</pre>
-          </div>
-        </section>
-      </div>
-
-      <div className="flex justify-between items-center pt-12 mt-12 border-t border-zinc-200 dark:border-white/10">
-        <a href="/docs/audit-query" className="inline-flex items-center gap-2 text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-          Previous: Audit Query
-        </a>
-        <a href="/docs/scaling" className="inline-flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-          Next: Scaling
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
-        </a>
-      </div>
-    </div>
+        </Note>
+      </Section>
+    </DocPage>
   );
 }

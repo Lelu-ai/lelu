@@ -78,17 +78,26 @@ export default function ActorsPage() {
           </p>
           <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
             <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">policy.rego</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`allow {
+            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`package lelu.authz
+
+import rego.v1
+
+# Unknown actors are denied by default.
+default allowed := false
+
+allowed if {
   input.actor == "billing-agent"
   input.action == "refund:process"
-  input.context.confidence >= 0.9
-}
-
-# Deny all unknown actors by default
-deny {
-  not startswith(input.actor, "org/")
+  input.confidence >= 0.9
 }`}</pre>
           </div>
+          <p className="text-[15px] text-[#737373] leading-[1.7] mt-4">
+            The actor name in a request is self-asserted: a caller can claim any name. A policy keyed on
+            the name only protects you when the caller presents a workload token in the 
+            <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">X-Lelu-Agent-Token</code> header, which the engine verifies against its agent
+            registry (the response then has <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">actor_verified: true</code>). See 
+            <a href="/docs/security/limits" className="underline hover:text-[#3B82F6] transition-colors">What Lelu does not do</a>.
+          </p>
         </section>
 
         <section className="flex gap-3 flex-wrap pt-2">

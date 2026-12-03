@@ -40,7 +40,7 @@ export default function DocsAnthropic() {
             Send an <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">actor</code> listed in your policy&apos;s 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">agent_scopes</code>; a default engine denies an unknown actor (&quot;unknown
             agent scope&quot;). Anthropic does not expose token log-probs, so Claude responses carry no
-            verified confidence signal (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LeluClient.signalFrom.anthropic()</code> always
+            confidence signal (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LeluClient.signalFrom.anthropic()</code> always
             returns <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">null</code>). Leave the signal out and the engine applies 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">CONFIDENCE_MISSING_MODE</code>. Its default, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">deny</code>,
             refuses every call (&quot;no confidence signal detected&quot;). These examples assume the

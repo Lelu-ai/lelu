@@ -39,8 +39,8 @@ export default function DocsQuickStart() {
           </pre>
         </div>
         <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-          Or wire it straight into your agent host — Claude Code, Claude Desktop, or Cursor —
-          so every tool call is policy-gated:
+          Or wire it straight into your agent host — Claude Code, Claude Desktop, or Cursor — so
+          your agent can check each action with Lelu before taking it:
         </p>
         <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-4">
           <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
@@ -62,6 +62,21 @@ export default function DocsQuickStart() {
           deploys go to human review. Edit the policy file and restart to change the rules. When you want
           cloud-managed policies and audit history, continue below.
         </p>
+        <p className="text-[14px] text-[#737373] leading-[1.65] mt-4">
+          An MCP tool only helps when the model chooses to call it. To enforce on every call, put 
+          <a href="/docs/integrations/mcp#proxy" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">lelu-mcp proxy</a> 
+          in front of an MCP server, or use the 
+          <a href="/docs/integrations/claude-code-plugin" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Claude Code and Codex hooks</a>.
+        </p>
+        <div className="mt-4 flex gap-3 p-4 rounded-md bg-amber-50 dark:bg-amber-900/10 border-l-[3px] border-amber-500">
+          <p className="text-[14px] text-[#0A0A0A] dark:text-[#FAFAFA] leading-relaxed">
+            <strong>Before you trust human review:</strong> only a reviewer key should be able to approve. 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu-mcp start</code> generates one and keeps it in 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">~/.lelu/engine.reviewer.key</code>; send it in the 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">X-Lelu-Reviewer-Key</code> header to approve or deny. For your own engine, set 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_REVIEWER_KEYS=name:secret</code>. Never give a reviewer key to the agent.
+          </p>
+        </div>
       </section>
 
       <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
@@ -82,15 +97,15 @@ export default function DocsQuickStart() {
           </div>
           <div className="pl-13 ml-13">
             <p className="text-[15px] text-[#737373] leading-[1.65] mb-5 ml-[52px]">
-              No account needed — Lelu is free while in beta. The local engine accepts{" "}
+              No account needed for a local engine: self-hosting is free and MIT licensed. The local engine accepts{" "}
               <strong className="text-[#0A0A0A] dark:text-white font-semibold">any API key you choose</strong>{" "}
               (whatever <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">API_KEY</code> you
-              start it with). Want the hosted engine instead? Ask for{" "}
+              start it with). Want the hosted engine instead? It has a free plan and paid plans; see{" "}
               <a
                 href="/pricing"
                 className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
               >
-                early access
+                pricing
               </a>
               .
             </p>
@@ -194,7 +209,7 @@ export default function DocsQuickStart() {
               and its starter policy sends anything matching{" "}
               <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">*payment*</code> to
               human review. The hosted cloud and a default self-hosted engine ignore a bare number: pass a
-              verified signal from your model&apos;s response instead, e.g.{" "}
+              confidence signal from your model&apos;s response instead, e.g.{" "}
               <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">context: {"{ signal: LeluClient.signalFrom.openai(completion) }"}</code>{" "}
               with an OpenAI completion requested with{" "}
               <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">logprobs: true</code>.
@@ -248,10 +263,12 @@ if (result.decision === "allow") {
             <p className="text-[15px] text-[#737373] leading-[1.65] mb-3">
               Or try the hosted API directly with your key. The hosted engine ignores a bare{" "}
               <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">confidence</code>{" "}
-              number and only uses a verified{" "}
+              number and only uses a{" "}
               <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">confidence_signal</code>,
               built from the token log-probs of the model response that proposed the call (the values
-              below are placeholders):
+              below are placeholders). This is the hosted endpoint, 
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">/api/v1/authorize</code>. A self-hosted engine&apos;s endpoint is 
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">POST /v1/agent/authorize</code>, which the SDK calls for you:
             </p>
             <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm">
               <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">

@@ -3,8 +3,53 @@ import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Decisions",
-  description: "The decision object returned by Lelu — allowed, denied, or queued for human review.",
+  description: "The decision Lelu returns: allow, deny, human_review or compute, and how an agent should act on each.",
 };
+
+const CODE = "text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded";
+const PARA = "text-[15px] text-[#737373] leading-[1.7]";
+const H2 = "text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4";
+
+function Snippet({ file, children }: { file: string; children: string }) {
+  return (
+    <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
+      <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">
+        {file}
+      </div>
+      <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+        {children}
+      </pre>
+    </div>
+  );
+}
+
+function FieldTable({ rows }: { rows: string[][] }) {
+  return (
+    <div className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] overflow-hidden">
+      <table className="w-full text-left border-collapse">
+        <thead>
+          <tr className="border-b border-[#E7E5E4] dark:border-[#20222B] bg-[#F5F5F4] dark:bg-[#0D0E13]">
+            <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Field</th>
+            <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Type</th>
+            <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([field, type, desc], i) => (
+            <tr
+              key={field}
+              className={`border-b border-[#E7E5E4] dark:border-[#20222B] last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-[#0A0B10]" : "bg-[#FAFAFA] dark:bg-[#0D0D0F]"}`}
+            >
+              <td className="px-4 py-3 font-mono text-[12px] text-[#0A0A0A] dark:text-[#E4E4E7]">{field}</td>
+              <td className="px-4 py-3 font-mono text-[12px] text-[#737373]">{type}</td>
+              <td className="px-4 py-3 text-[13px] text-[#737373]">{desc}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export default function DecisionsPage() {
   return (
@@ -14,117 +59,108 @@ export default function DecisionsPage() {
           Decisions
         </h1>
         <p className="text-[15px] text-[#737373] leading-relaxed">
-          Every call to <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded">agentAuthorize</code> returns
-          a decision object your agent uses to branch its behavior.
+          Every call to <code className={CODE}>authorize</code> returns one of four decisions, and your agent branches
+          on it.
         </p>
       </div>
 
       <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
 
       <div className="space-y-12">
-
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4">
-            Decision shape
-          </h2>
-          <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] mb-6">
-            <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">TypeScript</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`interface Decision {
-  allowed: boolean;
-  requiresHumanReview: boolean;
-  reason?: string;       // policy-provided explanation
-  reviewId?: string;     // present when requiresHumanReview is true
-  decisionId: string;    // unique ID for audit trail lookups
-  evaluatedAt: string;   // ISO-8601 timestamp
-}`}</pre>
-          </div>
-
-          <div className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#E7E5E4] dark:border-[#20222B] bg-[#F5F5F4] dark:bg-[#0D0E13]">
-                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Field</th>
-                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Type</th>
-                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Description</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  ["allowed", "boolean", "True if the policy returned allow"],
-                  ["requiresHumanReview", "boolean", "True if queued — agent should pause and poll"],
-                  ["reason", "string?", "Optional human-readable explanation from the policy"],
-                  ["reviewId", "string?", "ID to poll when requiresHumanReview is true"],
-                  ["decisionId", "string", "Unique identifier for this evaluation, usable in audit queries"],
-                  ["evaluatedAt", "string", "ISO-8601 timestamp of when the decision was made"],
-                ].map(([field, type, desc], i) => (
-                  <tr key={field as string} className={`border-b border-[#E7E5E4] dark:border-[#20222B] last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-[#0A0B10]" : "bg-[#FAFAFA] dark:bg-[#0D0D0F]"}`}>
-                    <td className="px-4 py-3 font-mono text-[12px] text-[#0A0A0A] dark:text-[#E4E4E7]">{field}</td>
-                    <td className="px-4 py-3 font-mono text-[12px] text-[#737373]">{type}</td>
-                    <td className="px-4 py-3 text-[13px] text-[#737373]">{desc}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <h2 className={H2}>The four decisions</h2>
+          <FieldTable
+            rows={[
+              ["allow", "run", "Run the action as asked."],
+              ["deny", "stop", "Don't run it. reason says why."],
+              ["human_review", "wait", "Don't run it yet. Wait for a reviewer, then redeem the approval against the same call."],
+              ["compute", "redirect", "Don't run the original action. Run safeTool with safeArgs instead."],
+            ]}
+          />
+          <p className={`${PARA} mt-4`}>
+            <code className={CODE}>allowed</code> is <code className={CODE}>true</code> only for{" "}
+            <code className={CODE}>allow</code>. A compute redirect and a read-only downgrade of a write both come
+            back with <code className={CODE}>allowed: false</code>, so a client that checks only{" "}
+            <code className={CODE}>allowed</code> never runs something the engine didn&apos;t permit.
+          </p>
         </section>
 
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4">
-            Branching on a decision
-          </h2>
-          <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
-            <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">TypeScript</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`const decision = await lelu.agentAuthorize({
+          <h2 className={H2}>Decision shape (TypeScript SDK)</h2>
+          <Snippet file="AuthDecision">{`interface AuthDecision {
+  decision: "allow" | "deny" | "human_review" | "compute";
+  allowed: boolean;          // true only for "allow"
+  reason: string;
+  requestId: string;         // trace id; use it to find the audit record
+  reviewId?: string;         // present for human_review: the queue id to wait on
+  computed: boolean;         // true for "compute"
+  safeTool?: string;         // compute only: the tool to run instead
+  safeArgs?: Record<string, unknown>;
+  downgradedScope?: string;  // "read_only" when confidence downgraded the call
+  timestamp: string;
+  // also: tool, rule, latencyMs, mode, inputHash, outputHash, policyDigest
+}`}</Snippet>
+          <p className={`${PARA} mt-4`}>
+            The engine&apos;s raw response to <code className={CODE}>POST /v1/agent/authorize</code> uses snake_case:{" "}
+            <code className={CODE}>allowed</code>, <code className={CODE}>requires_human_review</code>,{" "}
+            <code className={CODE}>review_id</code>, <code className={CODE}>trace_id</code>,{" "}
+            <code className={CODE}>downgraded_scope</code>, and for compute a{" "}
+            <code className={CODE}>redirect: {"{tool, args}"}</code> object. The older{" "}
+            <code className={CODE}>compute</code>, <code className={CODE}>safe_tool</code> and{" "}
+            <code className={CODE}>safe_args</code> fields are still sent for now; an engine started with{" "}
+            <code className={CODE}>LELU_LEGACY_COMPUTE=true</code> also sends <code className={CODE}>allowed: true</code>{" "}
+            on a redirect, for old clients.
+          </p>
+        </section>
+
+        <section>
+          <h2 className={H2}>Branching on a decision</h2>
+          <Snippet file="agent.ts">{`const request = {
   actor: "billing-agent",
-  action: "refund:process",
-  resource: "order/ord_abc123",
-  context: { confidence: 0.88, amount_usd: 250 },
-});
+  tool: "refund:process",
+  args: { order_id: "ord_abc123", amount_usd: 250 },
+};
+const decision = await lelu.authorize(request);
 
 if (decision.decision === "allow") {
-  // proceed — policy returned allow
-  await processRefund(orderId);
+  await processRefund(request.args);
 
 } else if (decision.decision === "compute") {
-  // redirected — run the safe tool with its safe args, never the original
-  if (!decision.safeTool) throw new Error("Redirected without a safe tool");
-  await runTool(decision.safeTool, decision.safeArgs ?? {});
+  // redirected: run the safe tool with its args, never the original
+  await runTool(decision.safeTool!, decision.safeArgs ?? {});
 
-} else if (decision.requiresHumanReview) {
-  // pause — queue the action and wait for human approval
-  await notifyReviewer(decision.reviewId);
-  // poll /v1/reviews/{reviewId} until resolved
+} else if (decision.decision === "human_review") {
+  // wait for a reviewer, then redeem the approval against this same request
+  const redeemed = await lelu.waitAndRedeem(decision, request);
+  if (redeemed.allowed) await processRefund(request.args);
 
 } else {
-  // blocked — policy returned deny
   console.log("Denied:", decision.reason);
-}`}</pre>
-          </div>
+}`}</Snippet>
+          <p className={`${PARA} mt-4`}>
+            <code className={CODE}>waitAndRedeem</code> long-polls{" "}
+            <code className={CODE}>GET /v1/queue/{"{id}"}/wait</code> and then calls{" "}
+            <code className={CODE}>POST /v1/queue/{"{id}"}/redeem</code> with the same request. Redeeming checks that the
+            call you are about to make is the one the reviewer approved, and an approval can be redeemed once. Don&apos;t
+            act on a status of <code className={CODE}>approved</code> without redeeming.
+          </p>
         </section>
 
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4">
-            Decision precedence
-          </h2>
-          <p className="text-[15px] text-[#737373] leading-[1.7] mb-4">
-            When multiple rules fire simultaneously, Lelu applies this order:
+          <h2 className={H2}>How the outcome is decided</h2>
+          <p className={`${PARA} mb-4`}>
+            The engine runs several checks and keeps the strictest result:
           </p>
-          <ol className="space-y-2">
-            {[
-              { n: "1", label: "deny", desc: "Any deny rule wins immediately." },
-              { n: "2", label: "require_human_review", desc: "Queues the action if no deny fired." },
-              { n: "3", label: "allow", desc: "Proceeds only if no deny or review rule fired." },
-              { n: "4", label: "implicit deny", desc: "No rule matched — denied by default." },
-            ].map((row) => (
-              <li key={row.n} className="flex items-start gap-3 text-[14px]">
-                <span className="flex-none w-6 h-6 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[12px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">{row.n}</span>
-                <span>
-                  <code className="text-[12px] font-mono font-bold text-[#0A0A0A] dark:text-[#E4E4E7] bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded">{row.label}</code>
-                  <span className="text-[#737373] ml-2">{row.desc}</span>
-                </span>
-              </li>
-            ))}
+          <ol className="space-y-2 list-decimal pl-5 text-[14px] text-[#737373]">
+            <li>The policy: in YAML, the first matching top-level rule, then roles and agent scopes. In Rego, <code className={CODE}>requires_human_review</code> beats <code className={CODE}>allowed</code>. Nothing matched means deny.</li>
+            <li>The confidence gate: a low score can turn an allow into review, read-only or deny.</li>
+            <li>The risk model: a high-criticality action, such as a delete or a refund, can go to review at any confidence.</li>
+            <li>Session taint and MCP tool checks, which can only tighten.</li>
           </ol>
+          <p className={`${PARA} mt-4`}>
+            The order of strictness is deny, then human review, then read-only, then allow. A standing grant from an
+            earlier approval can turn a review back into an allow; it never overrides a deny.
+          </p>
         </section>
 
         <section className="flex gap-3 flex-wrap pt-2">
@@ -135,7 +171,6 @@ if (decision.decision === "allow") {
             ← Policies
           </Link>
         </section>
-
       </div>
     </div>
   );

@@ -3,8 +3,36 @@ import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Policies",
-  description: "How Lelu policies work — Rego rules that define allow, deny, and require_human_review outcomes.",
+  description:
+    "How Lelu policies work: YAML rules or Rego that decide allow, deny, human_review or compute for every agent action.",
 };
+
+const CODE =
+  "text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]";
+const PARA = "text-[15px] text-[#737373] leading-[1.7]";
+const H2 = "text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4";
+const GH = "https://github.com/Lelu-ai/lelu/blob/main";
+
+function Snippet({ file, children }: { file: string; children: string }) {
+  return (
+    <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
+      <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">
+        {file}
+      </div>
+      <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+        {children}
+      </pre>
+    </div>
+  );
+}
+
+function Ext({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
+      {children}
+    </a>
+  );
+}
 
 export default function PoliciesConceptPage() {
   return (
@@ -14,57 +42,42 @@ export default function PoliciesConceptPage() {
           Policies
         </h1>
         <p className="text-[15px] text-[#737373] leading-relaxed">
-          Policies are Rego rules that control every authorization decision — allow, deny, or
-          route to human review.
+          A policy decides every authorization: allow, deny, send to a human, or redirect to a safer
+          alternative. Write it in YAML, or in Rego when you need more.
         </p>
       </div>
 
       <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
 
       <div className="space-y-12">
-
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-3">
-            Overview
-          </h2>
-          <p className="text-[15px] text-[#737373] leading-[1.7]">
-            Lelu uses{" "}
-            <a href="https://www.openpolicyagent.org/docs/latest/policy-language/" target="_blank" rel="noreferrer" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
-              Rego
-            </a>{" "}
-            — the same language as Open Policy Agent — for its policy engine. Policies are
-            stored server-side, versioned, and evaluated on every{" "}
-            <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">agentAuthorize</code> call.
-            Your application code never needs to change when policy rules change.
+          <h2 className={H2}>Overview</h2>
+          <p className={PARA}>
+            By default the engine reads a YAML policy from <code className={CODE}>POLICY_PATH</code>.{" "}
+            <code className={CODE}>npx lelu-mcp start</code> writes a starter one to{" "}
+            <code className={CODE}>~/.lelu/policy.yaml</code>. You can also replace it at runtime with{" "}
+            <code className={CODE}>PUT /v1/policy</code>, or let the engine pull it from the hosted control plane.
+            For logic YAML can&apos;t express, point <code className={CODE}>REGO_POLICY_PATH</code> at a Rego file
+            instead; see <Link href="/docs/policies/rego" className="underline underline-offset-2">Rego Policies</Link>.
+            Your application code doesn&apos;t change when the rules do.
+          </p>
+          <p className={`${PARA} mt-3`}>
+            Whatever the policy says, the engine&apos;s confidence gate and risk model run after it, and they can
+            only make a decision stricter.
           </p>
         </section>
 
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4">
-            The three outcomes
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <h2 className={H2}>The four outcomes</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
             {[
-              {
-                label: "allow",
-                color: "emerald",
-                desc: "The action proceeds immediately. The agent continues without interruption.",
-              },
-              {
-                label: "deny",
-                color: "red",
-                desc: "The action is blocked. The decision is logged and returned to the agent.",
-              },
-              {
-                label: "require_human_review",
-                color: "amber",
-                desc: "The action is queued. The agent waits until a human approves or rejects it.",
-              },
+              { label: "allow", color: "text-emerald-500", desc: "The action runs. The response has allowed: true." },
+              { label: "deny", color: "text-red-500", desc: "The action is blocked, with a reason. The decision is logged." },
+              { label: "human_review", color: "text-amber-500", desc: "The action is queued. The agent waits until a reviewer approves or denies it." },
+              { label: "compute", color: "text-sky-500", desc: "The original action must not run. The response's redirect names a safer tool to run instead." },
             ].map((o) => (
               <div key={o.label} className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] p-4">
-                <code className={`text-[12px] font-mono font-bold ${o.color === "emerald" ? "text-emerald-500" : o.color === "red" ? "text-red-500" : "text-amber-500"}`}>
-                  {o.label}
-                </code>
+                <code className={`text-[12px] font-mono font-bold ${o.color}`}>{o.label}</code>
                 <p className="text-[13px] text-[#737373] mt-2 leading-relaxed">{o.desc}</p>
               </div>
             ))}
@@ -72,41 +85,99 @@ export default function PoliciesConceptPage() {
         </section>
 
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4">
-            Policy structure
-          </h2>
-          <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
-            <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">policy.rego</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`package lelu
+          <h2 className={H2}>Policy structure (YAML)</h2>
+          <p className={`${PARA} mb-4`}>
+            Top-level <code className={CODE}>rules</code> are checked first, in order; the first rule whose{" "}
+            <code className={CODE}>match</code> (and <code className={CODE}>when</code>, if it has one) holds decides.
+            Then <code className={CODE}>roles</code> and <code className={CODE}>agent_scopes</code> decide what each
+            agent may do, and at what confidence.
+          </p>
+          <Snippet file="policy.yaml">{`version: "1.0"
 
-# Allow billing agent to process small refunds with high confidence
-allow {
-  input.actor == "billing-agent"
-  input.action == "refund:process"
-  input.context.confidence >= 0.9
-  input.context.amount_usd <= 100
-}
+rules:
+  - id: no-file-deletes
+    match: "file:delete*"
+    decision: deny
+    reason: "File deletions are never allowed"
 
-# Route large refunds to human review regardless of confidence
-require_human_review {
-  input.action == "refund:process"
-  input.context.amount_usd > 100
-}
+  - id: large-refunds
+    match: "refund:process"
+    when: has(args.amount_usd) && args.amount_usd > 100
+    decision: human_review
+    reason: "Refunds over $100 need a person"
 
-# Deny all file deletions
-deny {
-  startswith(input.action, "file:delete")
-}`}</pre>
-          </div>
+roles:
+  billing:
+    allow: ["refund:process", "view_invoices"]
+
+agent_scopes:
+  billing-agent:
+    inherits: billing
+    constraints:
+      - require_human_approval_if_confidence_below: 0.90
+      - downgrade_to_read_only_if_confidence_below: 0.70
+      - hard_deny_if_confidence_below: 0.50`}</Snippet>
+          <p className={`${PARA} mt-4`}>
+            A rule&apos;s <code className={CODE}>decision</code> is <code className={CODE}>allow</code>,{" "}
+            <code className={CODE}>deny</code>, <code className={CODE}>human_review</code> or{" "}
+            <code className={CODE}>compute</code> (with <code className={CODE}>safe_tool</code> and{" "}
+            <code className={CODE}>safe_args</code>). <code className={CODE}>match</code> takes{" "}
+            <code className={CODE}>*</code> wildcards. See{" "}
+            <Ext href={`${GH}/config/auth.yaml`}>config/auth.yaml</Ext> for a complete example.
+          </p>
+        </section>
+
+        <section id="conditions">
+          <h2 className={H2}>Conditions on arguments: when:</h2>
+          <p className={PARA}>
+            Matching on the action name alone can be sidestepped by renaming the action. A rule&apos;s{" "}
+            <code className={CODE}>when:</code> condition, written in{" "}
+            <Ext href="https://cel.dev">CEL</Ext>, checks the call itself. The rule applies only when both{" "}
+            <code className={CODE}>match</code> and <code className={CODE}>when</code> hold, and{" "}
+            <code className={CODE}>match: &quot;*&quot;</code> with a <code className={CODE}>when:</code> applies
+            whatever the action is called.
+          </p>
+          <ul className="mt-3 space-y-1.5 text-[14px] text-[#737373] list-disc pl-5">
+            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource).</li>
+            <li>A condition that doesn&apos;t compile, isn&apos;t a boolean, or is over 2048 characters is rejected when the policy loads.</li>
+            <li>If a condition can&apos;t be evaluated, the stricter outcome wins: deny and human_review rules apply, allow rules don&apos;t, compute rules deny. Write <code className={CODE}>has(args.x)</code> where a missing argument should count as false.</li>
+          </ul>
+          <p className={`${PARA} mt-3`}>
+            Example: <Ext href={`${GH}/config/argument-conditions.yaml`}>config/argument-conditions.yaml</Ext>.
+          </p>
+        </section>
+
+        <section id="approvals">
+          <h2 className={H2}>More than one reviewer</h2>
+          <p className={PARA}>
+            A <code className={CODE}>human_review</code> rule can set <code className={CODE}>approvals_required: 2</code>{" "}
+            (up to 10). The review is approved only after that many different reviewers approve, and any deny
+            denies it. This needs named reviewer keys (<code className={CODE}>LELU_REVIEWER_KEYS</code>). See{" "}
+            <Link href="/docs/approvals" className="underline underline-offset-2">Approvals</Link>.
+          </p>
+        </section>
+
+        <section id="session-taint">
+          <h2 className={H2}>Session taint: session_rules</h2>
+          <p className={PARA}>
+            Each check looks at one action, so an agent could read a secret and then send data out, with each step
+            allowed on its own. A top-level <code className={CODE}>session_rules</code> block closes that gap: after
+            a sensitive read in a session, every egress action in the same session goes to human review.
+          </p>
+          <Snippet file="policy.yaml">{`session_rules:
+  sensitive_read: ["read_secret*", "get_credentials", "*/.env", "*/.ssh/*"]
+  egress: ["http_*", "send_*", "*upload*", "git_push"]
+  ttl_seconds: 86400   # optional; default 24 hours`}</Snippet>
+          <p className={`${PARA} mt-3`}>
+            Send a <code className={CODE}>session_id</code> with each request (<code className={CODE}>context.sessionId</code>{" "}
+            in the TypeScript SDK). The engine trusts that id, so this protects an honest agent from prompt injection,
+            not a caller that changes the id on every call. Details:{" "}
+            <Ext href={`${GH}/docs/SESSION_TAINT.md`}>docs/SESSION_TAINT.md</Ext>.
+          </p>
         </section>
 
         <section>
-          <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4">
-            The input object
-          </h2>
-          <p className="text-[15px] text-[#737373] leading-[1.7] mb-4">
-            Every policy evaluation receives the following input:
-          </p>
+          <h2 className={H2}>The input a Rego policy sees</h2>
           <div className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -118,13 +189,19 @@ deny {
               </thead>
               <tbody>
                 {[
-                  ["input.actor", "string", "Identity making the request"],
-                  ["input.action", "string", "Operation being performed"],
-                  ["input.resource", "string", "Target of the action (optional)"],
-                  ["input.context", "object", "Arbitrary key-value metadata including confidence"],
-                  ["input.context.confidence", "number", "0.0–1.0 confidence score from the agent"],
+                  ["input.kind", "string", '"agent" (or "human" for /v1/authorize)'],
+                  ["input.actor", "string", "The agent's name. Self-asserted unless a workload token is presented"],
+                  ["input.action", "string", "The tool or operation being requested"],
+                  ["input.args", "object", "The call's arguments"],
+                  ["input.resource", "map of strings", "What the action targets (optional)"],
+                  ["input.confidence", "number", "0.0–1.0, from the confidence signal"],
+                  ["input.acting_for", "string", "The user the agent acts for (optional)"],
+                  ["input.scope", "string", "The requested scope (optional)"],
                 ].map(([field, type, desc], i) => (
-                  <tr key={field as string} className={`border-b border-[#E7E5E4] dark:border-[#20222B] last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-[#0A0B10]" : "bg-[#FAFAFA] dark:bg-[#0D0D0F]"}`}>
+                  <tr
+                    key={field}
+                    className={`border-b border-[#E7E5E4] dark:border-[#20222B] last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-[#0A0B10]" : "bg-[#FAFAFA] dark:bg-[#0D0D0F]"}`}
+                  >
                     <td className="px-4 py-3 font-mono text-[12px] text-[#0A0A0A] dark:text-[#E4E4E7]">{field}</td>
                     <td className="px-4 py-3 font-mono text-[12px] text-[#737373]">{type}</td>
                     <td className="px-4 py-3 text-[13px] text-[#737373]">{desc}</td>
@@ -133,6 +210,40 @@ deny {
               </tbody>
             </table>
           </div>
+          <p className={`${PARA} mt-4`}>
+            A Rego policy must produce <code className={CODE}>allowed</code> and, where needed,{" "}
+            <code className={CODE}>requires_human_review</code>, <code className={CODE}>downgraded_scope</code> and{" "}
+            <code className={CODE}>reason</code> under <code className={CODE}>data.lelu.authz</code>. Rules named{" "}
+            <code className={CODE}>allow</code> or <code className={CODE}>require_human_review</code> are ignored, so
+            everything would be denied.
+          </p>
+          <Snippet file="policy.rego">{`package lelu.authz
+
+import rego.v1
+
+# The engine reads allowed, requires_human_review, downgraded_scope and reason
+# from data.lelu.authz. Anything not allowed is denied.
+default allowed := false
+
+file_delete if startswith(input.action, "file:delete")
+
+large_refund if {
+  input.action == "refund:process"
+  input.args.amount_usd > 100
+}
+
+# The billing agent may process small refunds at high confidence.
+allowed if {
+  input.actor == "billing-agent"
+  input.action == "refund:process"
+  input.confidence >= 0.9
+  input.args.amount_usd <= 100
+}
+
+# Large refunds go to a person, whatever the confidence.
+requires_human_review if large_refund
+
+reason := "file deletions are never allowed" if file_delete`}</Snippet>
         </section>
 
         <section className="flex gap-3 flex-wrap pt-2">
@@ -143,7 +254,6 @@ deny {
             ← Resources
           </Link>
         </section>
-
       </div>
     </div>
   );

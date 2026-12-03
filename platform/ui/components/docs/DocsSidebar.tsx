@@ -42,6 +42,7 @@ const sections: NavSection[] = [
       { href: "/docs", label: "Introduction" },
       { href: "/docs/installation", label: "Installation" },
       { href: "/docs/quickstart", label: "Quickstart" },
+      { href: "/docs/security/limits", label: "What Lelu Does Not Do" },
     ],
   },
   {
@@ -83,7 +84,6 @@ const sections: NavSection[] = [
     items: [
       { href: "/docs/policies/rego", label: "Writing Rego" },
       { href: "/docs/guides/testing", label: "Testing" },
-      { href: "/docs/policies/versioning", label: "Versioning" },
     ],
   },
   {
@@ -102,7 +102,6 @@ const sections: NavSection[] = [
     items: [
       { href: "/docs/human-in-loop", label: "Routing" },
       { href: "/docs/approvals", label: "Approvals" },
-      { href: "/docs/slas", label: "SLAs" },
     ],
   },
   {
@@ -156,8 +155,8 @@ const sections: NavSection[] = [
     ),
     items: [
       { href: "/docs/guides/production", label: "Self-Hosting" },
-      { href: "/docs/docker", label: "Cloud" },
-      { href: "/docs/scaling", label: "Scaling" },
+      { href: "/docs/docker", label: "Docker" },
+      { href: "/docs/scaling", label: "High Availability" },
     ],
   },
   {

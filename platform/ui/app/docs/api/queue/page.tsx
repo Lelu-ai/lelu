@@ -153,10 +153,10 @@ export default function DocsApiQueue() {
           Previous: Authorize API
         </a>
         <a
-          href="/docs/api/agent"
+          href="/docs/api-keys"
           className="inline-flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
         >
-          Next: Agent API
+          Next: API Keys
           <svg
             width="16"
             height="16"

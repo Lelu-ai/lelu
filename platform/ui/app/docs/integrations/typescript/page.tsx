@@ -42,7 +42,7 @@ const lelu = createClient({
   apiKey: process.env.LELU_API_KEY,
 });
 
-// A verified confidence signal from the model response that proposed this
+// A confidence signal from the model response that proposed this
 // call (an OpenAI completion requested with logprobs: true). A bare
 // context.confidence number is only honoured by an engine started with
 // CONFIDENCE_ALLOW_UNVERIFIED=true, as \`npx lelu-mcp start\` does.

@@ -32,6 +32,16 @@ export default function ResourcesPage() {
             policies enforce fine-grained rules — for example, allowing a refund on orders under
             $100 but routing larger ones to human review regardless of confidence.
           </p>
+          <p className="text-[15px] text-[#737373] leading-[1.7] mt-3">
+            In the engine API, <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">resource</code> is
+            a map of strings, such as <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">{`{"order": "ord_abc123"}`}</code>,
+            and a Rego policy sees it as <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">input.resource</code>.
+            The SDK&apos;s <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">authorize()</code> sends
+            what the action targets as <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">args</code> instead,
+            which Rego reads as <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">input.args</code> and
+            a YAML rule&apos;s <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">when:</code> condition
+            reads as <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">args</code>.
+          </p>
         </section>
 
         <section>
@@ -69,28 +79,34 @@ export default function ResourcesPage() {
           </h2>
           <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] mb-6">
             <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">TypeScript</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`const decision = await lelu.agentAuthorize({
+            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`const decision = await lelu.authorize({
   actor: "billing-agent",
-  action: "refund:process",
-  resource: "order/ord_abc123",   // <-- the resource
-  context: { confidence: 0.88, amount_usd: 75 },
+  tool: "refund:process",
+  args: { order_id: "ord_abc123", amount_usd: 75 },  // <-- what it acts on
+  context: { confidence: 0.88 },
 });`}</pre>
           </div>
 
           <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
             <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">policy.rego</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`# Allow refunds under $100 automatically
-allow {
+            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`package lelu.authz
+
+import rego.v1
+
+default allowed := false
+
+# Refunds under $100 on an order are allowed automatically.
+allowed if {
   input.action == "refund:process"
-  startswith(input.resource, "order/")
-  input.context.amount_usd <= 100
-  input.context.confidence >= 0.85
+  startswith(input.args.order_id, "ord_")
+  input.args.amount_usd <= 100
+  input.confidence >= 0.85
 }
 
-# Route large refunds to human review
-require_human_review {
+# Larger refunds go to a person.
+requires_human_review if {
   input.action == "refund:process"
-  input.context.amount_usd > 100
+  input.args.amount_usd > 100
 }`}</pre>
           </div>
         </section>

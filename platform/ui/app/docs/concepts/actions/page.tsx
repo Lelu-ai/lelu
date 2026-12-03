@@ -92,22 +92,36 @@ export default function ActionsPage() {
           </p>
           <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
             <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">policy.rego</div>
-            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`# Exact match
-allow {
-  input.action == "refund:process"
-}
+            <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">{`package lelu.authz
 
-# Prefix match — allow any read action
-allow {
-  startswith(input.action, "read:")
-}
+import rego.v1
 
-# Route high-risk actions to human review
-require_human_review {
+default allowed := false
+
+# Exact match
+allowed if input.action == "refund:process"
+
+# Prefix match: allow any read action
+allowed if startswith(input.action, "read:")
+
+# Large refunds go to a person. Review wins over allowed.
+requires_human_review if {
   input.action == "refund:process"
-  input.context.amount_usd > 500
+  input.args.amount_usd > 500
 }`}</pre>
           </div>
+          <p className="text-[15px] text-[#737373] leading-[1.7] mt-4">
+            Matching on the action name alone can be sidestepped by calling the same operation under a
+            different name. Check the call&apos;s arguments as well: in Rego with <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">input.args</code>,
+            or in YAML with a rule&apos;s <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">when:</code> condition (see 
+            <a href="/docs/concepts/policies#conditions" className="underline hover:text-[#3B82F6] transition-colors">Policies</a>).
+          </p>
+          <p className="text-[15px] text-[#737373] leading-[1.7] mt-4">
+            The action name also matters when a decision is downgraded to <code className="text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]">read_only</code>: the
+            engine allows the call only if the name reads as a read (it contains a word like read, get, list,
+            search, view or fetch, and no write verb). Anything else, including a name it can&apos;t classify, is
+            denied.
+          </p>
         </section>
 
         <section className="flex gap-3 flex-wrap pt-2">

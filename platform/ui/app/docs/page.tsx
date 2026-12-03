@@ -288,9 +288,9 @@ export default function DocsPage() {
 
       {/* ── What is Lelu ── */}
       <p className="text-[15px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-[1.7] mb-6">
-        Lelu is a policy engine for AI-driven systems. It combines Rego-based authorization,
-        confidence-aware decisioning, human approval queues, and auditable enforcement so teams can
-        ship AI agents without giving up control.
+        Lelu is an authorization engine for AI agents. It combines policy (YAML rules or Rego),
+        confidence-aware decisions, human approval bound to the exact call, and a signed audit log so
+        teams can ship AI agents without giving up control.
       </p>
 
       <Callout type="tip">
@@ -299,11 +299,11 @@ export default function DocsPage() {
           npx -y lelu-mcp start
         </code>{" "}
         to get a policy-gated engine on your machine in one command — no account, no
-        signup, everything free while Lelu is in beta.{" "}
+        signup. Self-hosting is free and MIT licensed; the{" "}
         <a href="/pricing" className="underline hover:text-[#3B82F6] transition-colors">
-          Hosted cloud
+          hosted cloud
         </a>{" "}
-        is available as early access.
+        has a free plan and paid plans.
       </Callout>
 
       {/* ── Features ── */}
@@ -326,15 +326,15 @@ export default function DocsPage() {
           },
           {
             title: "Confidence-Aware Policies",
-            desc: "Author policies that branch on the model's self-reported confidence score, not just binary allow/deny. Low-confidence actions route to human review automatically.",
+            desc: "Policies can branch on a confidence signal, not just allow/deny. Low-confidence actions go to human review or are denied. Confidence only tightens a decision, never loosens it.",
           },
           {
             title: "Human-in-the-Loop",
-            desc: "Automatically queue risky or uncertain operations for human review. The agent pauses and waits for an approval or denial before continuing.",
+            desc: "Queue risky or uncertain operations for human review. The agent pauses until a reviewer approves or denies, and the approval is bound to the exact call that was reviewed.",
           },
           {
-            title: "Prompt Injection Defense",
-            desc: "Detect and block adversarial instructions embedded in user input or tool responses before they can manipulate agent behavior.",
+            title: "Prompt-Injection Screen",
+            desc: "An advisory screen for injected instructions in inputs and tool definitions. It matches a short list of English phrases, so treat it as a speed bump, not a defence.",
           },
           {
             title: "Observability & Tracing",
@@ -387,13 +387,15 @@ export default function DocsPage() {
 
       <Step n={1} title="Confidence-Aware Policies">
         <p>
-          Write authorization rules in Rego that branch on the AI's self-reported certainty. A high-confidence
-          action is allowed; a borderline one routes to a human. No binary allow/deny.
+          Write rules that branch on how sure the model was, in YAML or in Rego. A high-confidence action is
+          allowed; a borderline one routes to a human. Confidence can only make a decision stricter, because
+          the engine can&apos;t verify where the score came from.
         </p>
         <div className="mt-4 rounded-md bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] p-4 font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7]">
+          <div className="mb-3 text-[#737373]">package lelu.authz</div>
           <div className="mb-1">
-            <span className="text-rose-600 dark:text-rose-400">allow</span>{" "}
-            <span className="text-[#737373">{"{"}</span>
+            <span className="text-rose-600 dark:text-rose-400">allowed</span>{" "}
+            <span className="text-[#737373]">{"if {"}</span>
           </div>
           <div className="pl-4 mb-1">
             input.action == <span className="text-emerald-600 dark:text-emerald-400">"trade"</span>
@@ -405,8 +407,8 @@ export default function DocsPage() {
           </div>
           <div className="text-[#737373]">{"}"}</div>
           <div className="mt-3 mb-1">
-            <span className="text-rose-600 dark:text-rose-400">require_approval</span>{" "}
-            <span className="text-[#737373]">{"{"}</span>
+            <span className="text-rose-600 dark:text-rose-400">requires_human_review</span>{" "}
+            <span className="text-[#737373]">{"if {"}</span>
           </div>
           <div className="pl-4 mb-1">
             input.action == <span className="text-emerald-600 dark:text-emerald-400">"trade"</span>
@@ -422,17 +424,18 @@ export default function DocsPage() {
 
       <Step n={2} title="Human-in-the-Loop">
         <p>
-          When an action fails the confidence threshold, Lelu enqueues it for human review. The
-          agent pauses and polls until an operator approves or denies. This gives teams fine-grained
-          control without blocking the happy path.
+          When a policy or the confidence threshold calls for it, Lelu enqueues the action for human
+          review. The agent waits until a reviewer approves or denies, then redeems the approval
+          against the same call. Set <code>LELU_REVIEWER_KEYS</code> so only a reviewer, not the agent,
+          can approve.
         </p>
       </Step>
 
-      <Step n={3} title="Immutable Audit Trail">
+      <Step n={3} title="Signed Audit Trail">
         <p>
           Every authorization decision — the action requested, the policy matched, the confidence
-          score, the human reviewer if any — is recorded as an immutable event. Export to your SIEM
-          or query via the Audit API.
+          score, the human reviewer if any — is written as a signed, hash-chained event that you can
+          verify with <code>lelu-cli audit verify</code> and stream to your SIEM.
         </p>
       </Step>
 
@@ -448,7 +451,7 @@ export default function DocsPage() {
         <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
           POST /v1/agent/authorize
         </code>{" "}
-        call before every tool invocation. The engine evaluates your Rego policies — sub-50ms — and
+        call before every tool invocation. The engine evaluates your policy (YAML rules or Rego) and
         returns{" "}
         <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
           allow
@@ -457,10 +460,18 @@ export default function DocsPage() {
         <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
           deny
         </code>
+        ,{" "}
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
+          human_review
+        </code>
         , or{" "}
         <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
-          require_approval
-        </code>
+          compute
+        </code>{" "}
+        (run a safer alternative instead). It runs as a single process; see{" "}
+        <a href="/docs/security/limits" className="underline hover:text-[#3B82F6] transition-colors">
+          What Lelu does not do
+        </a>
         .
       </p>
 
@@ -478,18 +489,18 @@ export default function DocsPage() {
             <div className="flex items-center gap-2 px-3 py-2 rounded border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
               <span className="text-emerald-700 dark:text-emerald-400 text-[12px]">
-                allow — conf ≥ 90%
+                allow
               </span>
             </div>
             <div className="flex items-center gap-2 px-3 py-2 rounded border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-900/10">
               <div className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
               <span className="text-amber-700 dark:text-amber-400 text-[12px]">
-                review — conf &lt; 90%
+                human_review
               </span>
             </div>
             <div className="flex items-center gap-2 px-3 py-2 rounded border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10">
               <div className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-              <span className="text-red-700 dark:text-red-400 text-[12px]">deny — blocked</span>
+              <span className="text-red-700 dark:text-red-400 text-[12px]">deny</span>
             </div>
           </div>
         </div>
@@ -508,14 +519,13 @@ export default function DocsPage() {
       </p>
 
       <Callout type="info">
-        The Lelu MCP is powered by{" "}
-        <a
-          href="https://github.com/modelcontextprotocol/servers"
-          className="underline hover:text-[#3B82F6] transition-colors"
-        >
-          fastmcp
-        </a>
-        . The official MCP package is <code className="font-mono text-[12px] bg-[#F5F5F4] dark:bg-[#12141A] px-1.5 py-0.5 rounded">lelu-mcp</code> on npm.
+        The MCP package is <code className="font-mono text-[12px] bg-[#F5F5F4] dark:bg-[#12141A] px-1.5 py-0.5 rounded">lelu-mcp</code> on npm,
+        built on the official MCP TypeScript SDK. Its tools only help when the model chooses to call
+        them. To enforce on another MCP server, put{" "}
+        <a href="/docs/integrations/mcp#proxy" className="underline hover:text-[#3B82F6] transition-colors">
+          lelu-mcp proxy
+        </a>{" "}
+        in front of it: every tool call is then authorized before it reaches the server.
       </Callout>
 
       <h3

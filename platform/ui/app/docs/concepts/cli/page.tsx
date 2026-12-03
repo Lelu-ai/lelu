@@ -205,7 +205,7 @@ lelu policies list
 lelu policies get auth
 
 # Create or update a policy from file
-lelu policies set auth ./auth.rego
+lelu policies set auth ./auth.yaml
 
 # Delete a policy
 lelu policies delete old-policy
@@ -443,6 +443,58 @@ curl http://localhost:3003/healthz
                 ))}
               </tbody>
             </table>
+          </div>
+        </section>
+
+        <section id="lelu-cli">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">
+            Audit and policy tools: lelu-cli
+          </h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-cli</code> is the engine&apos;s Go command-line tool. Build it from the
+            repository with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">go build ./cmd/cli</code> in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">engine/</code>. It works on
+            files, so it needs no running engine.
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">terminal</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
+              {`# Check that an audit log is complete and unmodified
+lelu-cli audit verify audit.jsonl --jwks https://engine.example.com/.well-known/jwks.json
+
+# Build an evidence bundle for an auditor
+lelu-cli audit evidence --audit audit.jsonl --jwks jwks.json --out evidence.zip
+
+# See what a policy change would have done to past decisions
+lelu-cli policy replay --audit audit.jsonl --policy proposed.yaml --current policy.yaml
+
+# Evaluate one request against a policy file
+lelu-cli -policy policy.yaml -input request.json -type agent`}
+            </pre>
+          </div>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            Details: <a href="/docs/audit-trail" className="text-blue-600 dark:text-blue-400 hover:underline">Audit</a>.
+          </p>
+        </section>
+
+        <section id="proxy">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">
+            Enforcing on an MCP server: lelu-mcp proxy
+          </h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp proxy</code> starts a real MCP server behind it and authorizes every tool call
+            before forwarding it. Denied calls never reach the server. See 
+            <a href="/docs/integrations/mcp#proxy" className="text-blue-600 dark:text-blue-400 hover:underline">MCP</a>.
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">terminal</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
+              {`npx -y lelu-mcp proxy --server-name filesystem --preset coding-agent -- \\
+  npx -y @modelcontextprotocol/server-filesystem /path/to/project`}
+            </pre>
           </div>
         </section>
 

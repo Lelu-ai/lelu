@@ -40,7 +40,7 @@ export default function DocsOpenAI() {
             Two things a default engine needs, or it denies every call: an 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">actor</code> listed in your policy&apos;s 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">agent_scopes</code> (otherwise &quot;unknown agent scope&quot;), and a
-            verified confidence signal (otherwise &quot;no confidence signal detected&quot;). Request
+            confidence signal (otherwise &quot;no confidence signal detected&quot;). Request
             the completion with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">logprobs: true</code> and pass 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LeluClient.signalFrom.openai(response)</code> as 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">context.signal</code>; the engine computes the confidence from the token
@@ -70,7 +70,7 @@ const response = await openai.chat.completions.create({
   logprobs: true, // lets the engine verify the model's confidence
 });
 
-// A verified confidence signal built from the token log-probs (null without them).
+// A confidence signal built from the token log-probs (null without them).
 const signal = LeluClient.signalFrom.openai(response);
 
 for (const call of response.choices[0].message.tool_calls ?? []) {

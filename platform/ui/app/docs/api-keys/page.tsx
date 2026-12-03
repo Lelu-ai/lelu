@@ -183,7 +183,7 @@ const lelu = createClient({
               <tbody className="divide-y divide-[#E7E5E4] dark:divide-[#20222B]">
                 {[
                   { prop: "Format", val: "lelu_sk_<prefix>_<secret> — shown once, hash-stored" },
-                  { prop: "Free tier limit", val: "Fair-use while in beta" },
+                  { prop: "Free plan limit", val: "1,000 authorize calls a month (see /pricing for paid plans)" },
                   { prop: "Expiration", val: "Optional — set an expiry when creating the key" },
                   { prop: "Auth header", val: "Authorization: Bearer <key>" },
                   { prop: "Env variable", val: "LELU_API_KEY" },

@@ -63,12 +63,12 @@ export default function DocsConceptArchitecture() {
                 The Engine (Data Plane)
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                A lightweight, high-performance Go service that evaluates Rego policies in memory.
-                It handles all{" "}
+                A Go service that evaluates your policy (YAML or Rego) in memory and answers every{" "}
                 <code className="text-xs bg-zinc-200 dark:bg-zinc-800 px-1 rounded">
-                  /authorize
+                  /v1/agent/authorize
                 </code>{" "}
-                requests from your agents. It uses Redis for fast queueing and caching.
+                request from your agents. It runs as a single process and keeps its state in SQLite;
+                Redis is optional and holds only the review queue.
               </p>
             </div>
 
@@ -92,9 +92,8 @@ export default function DocsConceptArchitecture() {
                 The Platform (Control Plane)
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                A Go API and Next.js UI that manages policies, human-in-the-loop approvals, and the
-                audit trail. It uses PostgreSQL for persistent storage and syncs policies down to
-                the Engine.
+                A Go API and Next.js UI for the hosted service: accounts, API keys, policies and the
+                audit trail it receives. It uses PostgreSQL. A self-hosted engine runs without it.
               </p>
             </div>
           </div>
@@ -110,8 +109,10 @@ export default function DocsConceptArchitecture() {
                 <div className="absolute w-3 h-3 bg-blue-500 rounded-full -left-[7px] top-1.5"></div>
                 <h4 className="text-sm font-semibold text-white mb-1">1. Policy Sync</h4>
                 <p className="text-sm text-zinc-400">
-                  The Platform pushes updated Rego policies to the Engine via a secure gRPC/HTTP
-                  stream.
+                  The Engine loads a YAML policy file, or polls the Platform over HTTP when{" "}
+                  <code className="text-xs bg-zinc-800 px-1 rounded">CONTROL_PLANE_URL</code> is set.
+                  Set <code className="text-xs bg-zinc-800 px-1 rounded">CP_HMAC_SECRET</code> so it
+                  accepts only signed policy.
                 </p>
               </li>
               <li className="pl-6">
@@ -119,8 +120,8 @@ export default function DocsConceptArchitecture() {
                 <h4 className="text-sm font-semibold text-white mb-1">2. Authorization Request</h4>
                 <p className="text-sm text-zinc-400">
                   An AI agent calls the Engine's{" "}
-                  <code className="text-xs bg-zinc-800 px-1 rounded">/authorize</code> endpoint. The
-                  Engine evaluates the policy in &lt;2ms.
+                  <code className="text-xs bg-zinc-800 px-1 rounded">/v1/agent/authorize</code> endpoint
+                  before running a tool. The Engine evaluates the policy in process.
                 </p>
               </li>
               <li className="pl-6">
@@ -129,16 +130,18 @@ export default function DocsConceptArchitecture() {
                   3. Human-in-the-loop (If needed)
                 </h4>
                 <p className="text-sm text-zinc-400">
-                  If confidence is low, the Engine pushes the request to Redis. The Platform reads
-                  from Redis and displays it in the UI for human approval.
+                  If the decision is human_review, the Engine adds the request to its review queue
+                  (SQLite, or Redis). A reviewer approves or denies it through the queue API, and the
+                  agent redeems the approval against the same call.
                 </p>
               </li>
               <li className="pl-6">
                 <div className="absolute w-3 h-3 bg-green-500 rounded-full -left-[7px] top-1.5"></div>
                 <h4 className="text-sm font-semibold text-white mb-1">4. Audit Logging</h4>
                 <p className="text-sm text-zinc-400">
-                  Every decision is asynchronously batched and sent to the Platform (and optionally
-                  S3) for immutable audit logging.
+                  Every decision is written to stdout as a signed, hash-chained event, and can be
+                  copied to S3 or a SIEM. Verify the log with{" "}
+                  <code className="text-xs bg-zinc-800 px-1 rounded">lelu-cli audit verify</code>.
                 </p>
               </li>
             </ol>

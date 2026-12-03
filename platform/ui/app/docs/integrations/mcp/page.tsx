@@ -9,8 +9,8 @@ export default function DocsMCP() {
         </div>
         <h1 className="text-4xl font-bold text-zinc-900 dark:text-white mb-4 tracking-tight">MCP</h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Gate Model Context Protocol tool calls through Lelu. Works as a middleware between
-          any MCP client (Claude Desktop, Claude Code, custom hosts) and your MCP server.
+          Gate Model Context Protocol tool calls through Lelu: as a tool your agent can call, as an
+          enforcing proxy in front of any MCP server, or inside your own MCP server with the SDK.
         </p>
       </div>
 
@@ -86,41 +86,69 @@ claude mcp add --transport sse lelu http://localhost:3001/sse \\
         </section>
 
         <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">How it works</h2>
-          <p className="text-zinc-600 dark:text-zinc-400">
-            Lelu&apos;s MCP proxy sits between the client and your server. Every{" "}
-            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">tools/call</code>{" "}
-            request is forwarded to the Lelu authorize endpoint before reaching your handler.
-            Denied calls never reach your server. Calls that require human review are held until
-            approved.
+          <h2 id="tool-vs-proxy" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">A tool is not enforcement</h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            The <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu_agent_authorize</code> tool only helps when the model chooses to call it. A
+            prompt-injected or careless agent can skip it. To make every tool call go through Lelu, put the
+            proxy in front of the MCP server, or use the 
+            <a href="/docs/integrations/claude-code-plugin" className="text-blue-600 dark:text-blue-400 hover:underline">Claude Code and Codex hooks</a>.
           </p>
-          <div className="mt-4 p-4 rounded-lg bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 font-mono text-sm text-zinc-600 dark:text-zinc-400">
-            MCP client → Lelu proxy → your MCP server
-          </div>
         </section>
 
         <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Hosted proxy <span className="text-sm font-medium text-zinc-500 align-middle">(coming soon)</span></h2>
+          <h2 id="proxy" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Enforce on another MCP server: lelu-mcp proxy</h2>
           <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            A Lelu-managed proxy you point your MCP client at is planned but not yet generally
-            available. Today, use the zero-config local server above or the self-hosted middleware below.
+            Your MCP client starts the proxy instead of the server, and the proxy starts the server. Every 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">tools/call</code> is authorized before it is forwarded:
           </p>
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
+          <ul className="mb-4 space-y-1 text-zinc-600 dark:text-zinc-400">
+            <li>• <strong>allow:</strong> the call is forwarded.</li>
+            <li>• <strong>deny:</strong> the client gets an error result with the reason; the server never sees the call.</li>
+            <li>• <strong>human_review:</strong> the call is held until a person resolves the review, then the approval is redeemed against the exact same call and forwarded.</li>
+            <li>• <strong>compute:</strong> the redirect&apos;s tool runs with its arguments instead of the original.</li>
+          </ul>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-4">
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">claude_desktop_config.json</span>
+              <span className="text-xs text-zinc-500 font-mono">Claude Code</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`claude mcp add filesystem -- npx -y lelu-mcp proxy --server-name filesystem \\
+  --preset coding-agent -- npx -y @modelcontextprotocol/server-filesystem "$PWD"`}</pre>
+          </div>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-4">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">claude_desktop_config.json / .cursor/mcp.json</span>
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`{
   "mcpServers": {
-    "my-server": {
-      "url": "https://mcp.lelu-ai.com/proxy",
-      "headers": {
-        "X-Lelu-Key": "lelu_sk_...",
-        "X-Target-URL": "http://localhost:3001"
-      }
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "proxy", "--server-name", "filesystem", "--",
+               "npx", "-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"]
     }
   }
 }`}</pre>
           </div>
+          <ul className="mb-4 space-y-1 text-zinc-600 dark:text-zinc-400">
+            <li>• <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--server-name</code> names the server the engine pins tool definitions under; a tool whose description or schema changes later is flagged.</li>
+            <li>• <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--actor</code> (default <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">mcp_proxy</code>), <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--confidence</code> (default 1, or <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">none</code>) and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--review-timeout</code> (default 300000 ms). The engine options of <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">start</code> also apply.</li>
+            <li>• If the engine can&apos;t be reached, a review isn&apos;t resolved in time, or a redirect names a tool the server doesn&apos;t offer, the call is blocked.</li>
+            <li>• Only <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">tools/call</code> is checked; resources and prompts pass through. The server runs without the proxy&apos;s <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_*</code> variables.</li>
+          </ul>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            Full options: the 
+            <a href="https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp README</a>.
+          </p>
+        </section>
+
+        <section>
+          <h2 id="reviewer-key" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Approving reviews</h2>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp start</code> generates a reviewer key and keeps it in 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.lelu/engine.reviewer.key</code>. Approving or denying a review needs it in the 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Reviewer-Key</code> header, so the agent&apos;s API key alone can&apos;t approve its own
+            request. Keep the key away from the agent: an agent with shell access as the same user, or an MCP server
+            that can read your home directory, could read the file.
+          </p>
         </section>
 
         <section>
@@ -137,6 +165,8 @@ claude mcp add --transport sse lelu http://localhost:3001/sse \\
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createClient } from "lelu-agent-auth";
+import { promises as fs } from "node:fs";
+import { z } from "zod";
 
 const lelu = createClient({
   baseUrl: process.env.LELU_BASE_URL, // your engine, e.g. http://localhost:8083
@@ -145,10 +175,11 @@ const lelu = createClient({
 const server = new McpServer({ name: "my-server", version: "1.0.0" });
 
 server.tool("delete_file", { path: z.string() }, async ({ path }) => {
-  const { decision, reason } = await lelu.authorize({ tool: "delete_file" });
+  const { decision, reason } = await lelu.authorize({ tool: "delete_file", args: { path } });
 
-  if (decision === "deny") {
-    return { content: [{ type: "text", text: \`Blocked: \${reason}\` }] };
+  // Run only on a plain allow. human_review and compute must not fall through.
+  if (decision !== "allow") {
+    return { content: [{ type: "text", text: \`Not run (\${decision}): \${reason}\` }], isError: true };
   }
 
   await fs.unlink(path);
@@ -160,15 +191,24 @@ server.tool("delete_file", { path: z.string() }, async ({ path }) => {
         <section>
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Policy example</h2>
           <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            Create a policy in the dashboard that targets your MCP tool names:
+            Write rules against your MCP tool names. The action the policy sees is the tool&apos;s name:
           </p>
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">Policy rules</span>
+              <span className="text-xs text-zinc-500 font-mono">policy.yaml</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`deny   delete_file      — Never allow file deletion via MCP
-review send_email       — Require human approval before sending
-allow  read_file        — Read-only ops are always fine`}</pre>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`rules:
+  - id: no-deletes
+    match: "delete_file"
+    decision: deny
+    reason: "Never delete files via MCP"
+  - id: review-email
+    match: "send_email"
+    decision: human_review
+    reason: "A person approves outgoing email"
+  - id: reads-ok
+    match: "read_*"
+    decision: allow`}</pre>
           </div>
         </section>
       </div>

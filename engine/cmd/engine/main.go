@@ -289,19 +289,7 @@ func main() {
 	// indefinitely. These ceilings are high enough not to interfere with
 	// ordinary use and low enough to keep one key from saturating the log;
 	// set either to 0 to disable deliberately.
-	authLimit := parseIntOr(envOr("TENANT_AUTH_RATE_LIMIT", "6000"), 6000)
-	mintLimit := parseIntOr(envOr("TENANT_MINT_RATE_LIMIT", "600"), 600)
-	rl := ratelimit.New(ratelimit.Config{
-		Defaults: ratelimit.TenantLimits{
-			AuthChecksPerMinute: authLimit,
-			TokenMintsPerMinute: mintLimit,
-		},
-	})
-	if rl != nil {
-		log.Printf("tenant rate limiter enabled (auth=%d/min, mint=%d/min)", authLimit, mintLimit)
-	} else {
-		log.Printf("WARNING: tenant rate limiting is DISABLED (TENANT_AUTH_RATE_LIMIT and TENANT_MINT_RATE_LIMIT are both 0) — a single credential can saturate the audit writer")
-	}
+	rl := newTenantRateLimiter(os.Getenv("TENANT_AUTH_RATE_LIMIT"), os.Getenv("TENANT_MINT_RATE_LIMIT"))
 
 	// ── OAuth Token Vault ─────────────────────────────────────────────────────
 	var vaultSvc *vault.Service
@@ -670,6 +658,63 @@ func parseIntOr(value string, fallback int) int {
 		return fallback
 	}
 	return v
+}
+
+// Defaults for the tenant rate limiter, in calls per minute per tenant.
+const (
+	defaultTenantAuthRateLimit = 6000
+	defaultTenantMintRateLimit = 600
+)
+
+// parseRateLimit reads a per-minute rate limit setting. Unlike parseIntOr it
+// accepts 0, which means "no limit" for these settings. An empty value means
+// the setting is unset and yields the fallback silently. A value that is not
+// an integer, or is negative, also yields the fallback, and a line is logged
+// so the operator can see their setting was ignored.
+func parseRateLimit(name, value string, fallback int) int {
+	if value == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(value)
+	if err != nil || v < 0 {
+		log.Printf("WARNING: ignoring %s=%q (want an integer >= 0, where 0 disables the limit); using the default of %d/min", name, value, fallback)
+		return fallback
+	}
+	return v
+}
+
+// newTenantRateLimiter builds the tenant rate limiter from the raw values of
+// TENANT_AUTH_RATE_LIMIT and TENANT_MINT_RATE_LIMIT and logs the outcome. It
+// returns nil, meaning no limiting at all, only when both are 0. With one at
+// 0 the limiter is built and only that endpoint is left unlimited.
+func newTenantRateLimiter(authValue, mintValue string) *ratelimit.Limiter {
+	authLimit := parseRateLimit("TENANT_AUTH_RATE_LIMIT", authValue, defaultTenantAuthRateLimit)
+	mintLimit := parseRateLimit("TENANT_MINT_RATE_LIMIT", mintValue, defaultTenantMintRateLimit)
+	rl := ratelimit.New(ratelimit.Config{
+		Defaults: ratelimit.TenantLimits{
+			AuthChecksPerMinute: authLimit,
+			TokenMintsPerMinute: mintLimit,
+		},
+	})
+	if rl == nil {
+		log.Printf("WARNING: tenant rate limiting is DISABLED (TENANT_AUTH_RATE_LIMIT and TENANT_MINT_RATE_LIMIT are both 0) — a single credential can saturate the audit writer")
+		return nil
+	}
+	log.Printf("tenant rate limiter enabled (auth=%s, mint=%s)", describeRateLimit(authLimit), describeRateLimit(mintLimit))
+	if authLimit == 0 {
+		log.Printf("WARNING: TENANT_AUTH_RATE_LIMIT is 0 — authorize calls are not rate limited, and a single credential can saturate the audit writer")
+	}
+	if mintLimit == 0 {
+		log.Printf("WARNING: TENANT_MINT_RATE_LIMIT is 0 — token mint calls are not rate limited")
+	}
+	return rl
+}
+
+func describeRateLimit(limit int) string {
+	if limit == 0 {
+		return "unlimited"
+	}
+	return strconv.Itoa(limit) + "/min"
 }
 
 func parseFloatOr(value string, fallback float64) float64 {

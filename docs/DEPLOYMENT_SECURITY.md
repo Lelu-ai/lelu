@@ -30,8 +30,8 @@ explicitly, in both the configured and unconfigured cases.
 | Variable | Default | What it decides |
 |---|---|---|
 | `LELU_REVIEWER_KEYS` | unset | `name:secret` pairs, comma-separated. Presented in the `X-Lelu-Reviewer-Key` header. **Unset, human review is not a security control** — reviewer identity falls back to a `resolved_by` string the caller supplies, and an agent holding an API key can resolve the reviews it triggered under any name but its own. |
-| `TENANT_AUTH_RATE_LIMIT` | `6000`/min | Per-tenant authorize ceiling. At `0` the limiter is never constructed and a single credential can saturate the audit writer. |
-| `TENANT_MINT_RATE_LIMIT` | `600`/min | Per-tenant token-mint ceiling. Same. |
+| `TENANT_AUTH_RATE_LIMIT` | `6000`/min | Per-tenant authorize ceiling. `0` removes the ceiling, and a single credential can then saturate the audit writer. A negative or non-numeric value is ignored with a logged warning and the default applies. |
+| `TENANT_MINT_RATE_LIMIT` | `600`/min | Per-tenant token-mint ceiling. `0` removes it; invalid values are handled the same way. With both at `0` the limiter is never constructed. |
 | `LELU_AUDIT_STATE_PATH` | `<db dir>/audit-chain.json` | Receipt-chain continuity across restarts. Unset, every process start opens a fresh genesis and deleting one process lifetime of events leaves a log that still verifies. |
 | `LELU_AUDIT_BLOCK_ON_FULL` | `false` | `true` applies backpressure instead of dropping audit events, so a decision cannot be returned to a caller without its record being queued. Costs hot-path latency. Turn it on where the log is evidence rather than telemetry. |
 | `LELU_SIEM_URL` | unset | Sends a copy of every audit event to a SIEM (`LELU_SIEM_FORMAT`: `ocsf`, `splunk_hec` or `elastic`). Requires https unless the host is loopback or `LELU_SIEM_ALLOW_HTTP=true`. The copy is best effort: it drops rather than blocks, and `LELU_AUDIT_BLOCK_ON_FULL` does not apply to it. Keep the primary log (stdout) as the evidence. See [SIEM_EXPORT.md](SIEM_EXPORT.md). |

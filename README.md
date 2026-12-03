@@ -32,7 +32,11 @@
 
 ---
 
-lelu-explainer-720p-readme.mp4
+
+
+https://github.com/user-attachments/assets/f9dfae5e-48b6-4731-a457-dabf8464ad86
+
+
 
 
 ## What is Lelu?

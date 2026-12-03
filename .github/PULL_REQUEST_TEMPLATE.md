@@ -16,5 +16,5 @@
 
 - [ ] Tests added/updated for the change
 - [ ] Tests pass for the parts I changed (see [CONTRIBUTING.md](https://github.com/lelu-ai/lelu/blob/main/CONTRIBUTING.md#run-the-tests))
-- [ ] Docs and the component's `CHANGELOG.md` updated if users will notice the change
+- [ ] Docs updated if users will notice the change (don't edit `CHANGELOG.md`: it is generated from the PR title at release time)
 - [ ] Linked the related issue (if any)

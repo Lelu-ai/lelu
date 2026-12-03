@@ -32,12 +32,7 @@
 
 ---
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lelu-flow.svg">
-    <img src="docs/assets/lelu-flow-light.svg" alt="Animated diagram: agents built with LangChain, CrewAI, Claude Code (MCP), or plain REST call the Lelu authorization engine and receive allow, deny, human_review, or compute decisions — every decision written to the audit log" width="760" />
-  </picture>
-</p>
+
 
 
 ## What is Lelu?

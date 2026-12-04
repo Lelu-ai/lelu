@@ -42,7 +42,7 @@ lelu/
 │   ├── auth.yaml                   Example YAML policy
 │   ├── auth.rego                   Example OPA/Rego policy
 │   └── skills/                     Skill-specific Rego policies
-├── helm/prism/                     Kubernetes Helm chart
+├── helm/lelu/                      Kubernetes Helm chart
 └── docs/                           This directory
 ```
 

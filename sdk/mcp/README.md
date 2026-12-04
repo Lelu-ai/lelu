@@ -49,6 +49,14 @@ npx lelu-mcp add --open-code --write  # add it to ./opencode.json (Open Code's f
 
 At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Without `LELU_ENGINE_VERSION`, it looks up the newest engine release and replaces the cached binary when a newer one exists (the release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`; a binary cached by an older `lelu-mcp` has no record and is replaced). If GitHub can't be reached, the cached engine keeps running and a notice says why. With `LELU_ENGINE_VERSION` set, that release is used, downloaded if the cached binary is a different one, with no release lookup. Every download is checksum-verified before it replaces the cached binary.
 
+#### If the engine download fails or hangs
+
+A download that receives no data for 30 seconds is retried with backoff (up to 8 attempts, resuming where it stopped), and each retry is logged. If that isn't enough:
+
+- **`api.github.com` unreachable** (proxies or firewalls often block the API but not release downloads): pin a release so no API lookup is made, e.g. `LELU_ENGINE_VERSION=0.3.3 npx -y lelu-mcp start`.
+- **No release downloads at all**: download `lelu-engine-<os>-<arch>` from the [engine releases](https://github.com/Lelu-ai/lelu/releases?q=engine-v) yourself, or build it (`go build ./cmd/engine` in `engine/`), then run with `LELU_ENGINE_BINARY=/path/to/lelu-engine`.
+- **Engine already running elsewhere**: set `LELU_ENGINE_URL` to it and nothing is downloaded.
+
 The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns), `engine.vault.key` (`VAULT_KEY`) and `engine.reviewer.key` (the reviewer secret, see below). Setting `JWT_SIGNING_KEY`, `VAULT_KEY` or `LELU_REVIEWER_KEYS` yourself overrides them.
 
 ## Before you trust human review

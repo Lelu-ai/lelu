@@ -3,6 +3,12 @@
 import { useState, useEffect, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { DECISION_COLOR, ui } from "@/lib/ui";
+
+const MODAL =
+  "relative w-full rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.08] dark:bg-[#0E0F14]";
+const DANGER_BTN =
+  "inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 text-[14px] font-medium text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50";
 
 interface ApiKey {
   id: string;
@@ -32,26 +38,27 @@ function KeyRow({
   onRevoke: (id: string, name: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-4 py-4 border-b border-[#E7E5E4] dark:border-[#20222B] last:border-0">
+    <div className="flex items-center gap-4 px-5 py-3.5">
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1">
-          <span className="text-[14px] font-medium text-[#0A0A0A] dark:text-white truncate">
+          <span className="text-[14px] font-medium text-zinc-950 dark:text-white truncate">
             {k.name}
           </span>
           {k.revoked && (
-            <span className="shrink-0 px-1.5 py-0.5 rounded text-[11px] font-medium bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 border border-red-200/60 dark:border-red-800/40">
+            <span className={`${ui.badge} shrink-0 py-0 text-[11px]`}>
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: DECISION_COLOR.deny }} />
               Revoked
             </span>
           )}
         </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <code className="text-[12px] font-mono text-[#737373]">
+        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+          <code className="text-[13px] font-mono text-zinc-600 dark:text-zinc-400">
             lelu_sk_{k.keyPrefix}••••••••••••••
           </code>
-          <span className="text-[12px] text-[#A3A3A3]">
+          <span className="text-[12px] text-zinc-500">
             Created {formatDate(k.createdAt)}
           </span>
-          <span className="text-[12px] text-[#A3A3A3]">
+          <span className="text-[12px] text-zinc-500">
             Last used {formatDate(k.lastUsedAt)}
           </span>
         </div>
@@ -59,7 +66,7 @@ function KeyRow({
       {!k.revoked && (
         <button
           onClick={() => onRevoke(k.id, k.name)}
-          className="shrink-0 text-[12px] text-[#737373] hover:text-red-600 dark:hover:text-red-400 transition-colors"
+          className="shrink-0 rounded-md px-2.5 py-1.5 text-[13px] text-zinc-600 transition-colors hover:bg-red-500/10 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
         >
           Revoke
         </button>
@@ -106,30 +113,24 @@ function CreateModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      <div className="relative w-full max-w-[420px] bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-7 shadow-xl">
-        <h2 className="text-[18px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-1">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className={`${MODAL} max-w-[420px]`}>
+        <h2 className="mb-1 text-[18px] font-semibold text-zinc-950 dark:text-white">
           Create API key
         </h2>
-        <p className="text-[13px] text-[#737373] mb-6">
+        <p className="mb-5 text-[14px] text-zinc-600 dark:text-zinc-400">
           Give your key a name so you can identify it later.
         </p>
 
         <form onSubmit={submit} className="space-y-4">
           {error && (
-            <div className="px-3.5 py-3 rounded-lg bg-red-50 dark:bg-red-900/10 border border-red-200/70 dark:border-red-800/40 text-[13px] text-red-700 dark:text-red-400">
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
               {error}
             </div>
           )}
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="key-name"
-              className="block text-[13px] font-medium text-[#0A0A0A] dark:text-[#E4E4E7]"
-            >
+          <div>
+            <label htmlFor="key-name" className={ui.label}>
               Key name
             </label>
             <input
@@ -141,22 +142,18 @@ function CreateModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Production, Local dev, CI"
-              className="w-full h-11 px-3.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[#0A0A0A] dark:text-white placeholder:text-[#A3A3A3] text-[14px] focus:outline-none focus:ring-2 focus:ring-[#0A0A0A]/20 dark:focus:ring-white/10 focus:border-[#0A0A0A] dark:focus:border-white/30 transition-all"
+              className={ui.input}
             />
           </div>
 
-          <div className="flex gap-3 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 h-11 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] text-[14px] font-medium text-[#737373] dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-[#13151C] transition-colors"
-            >
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={onClose} className={ui.btnSecondary}>
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading || !name.trim()}
-              className="flex-1 h-11 rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[14px] font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className={`${ui.btnPrimary} disabled:cursor-not-allowed`}
             >
               {loading ? "Creating…" : "Create key"}
             </button>
@@ -188,26 +185,26 @@ function RevealModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
-      <div className="relative w-full max-w-[480px] bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-7 shadow-xl">
+      <div className="absolute inset-0 bg-black/50" />
+      <div className={`${MODAL} max-w-[480px]`}>
         {/* Header */}
-        <div className="flex items-center gap-3 mb-5">
-          <div className="w-10 h-10 rounded-full bg-emerald-50 dark:bg-emerald-900/20 flex items-center justify-center shrink-0">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2">
+        <div className="mb-5 flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 dark:border-white/[0.08]">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={DECISION_COLOR.allow} strokeWidth="2">
               <path d="M20 6 9 17l-5-5" />
             </svg>
           </div>
           <div>
-            <h2 className="text-[17px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white">
+            <h2 className="text-[18px] font-semibold text-zinc-950 dark:text-white">
               Key created
             </h2>
-            <p className="text-[13px] text-[#737373]">{keyName}</p>
+            <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{keyName}</p>
           </div>
         </div>
 
         {/* Warning */}
-        <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-amber-50 dark:bg-amber-900/10 border border-amber-200/70 dark:border-amber-800/40 text-[13px] text-amber-700 dark:text-amber-400 mb-4">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 mt-0.5">
+        <div className={`${ui.inset} mb-4 flex items-start gap-2.5 px-3.5 py-3 text-[13px] text-zinc-700 dark:text-zinc-300`}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={DECISION_COLOR.human_review} strokeWidth="2" className="shrink-0 mt-0.5">
             <path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
             <line x1="12" y1="9" x2="12" y2="13" />
             <line x1="12" y1="17" x2="12.01" y2="17" />
@@ -218,17 +215,14 @@ function RevealModal({
         </div>
 
         {/* Key block */}
-        <div className="bg-[#0A0A0A] rounded-xl p-4 mb-4">
-          <code className="block text-[12px] font-mono text-emerald-400 break-all leading-relaxed">
+        <div className={`${ui.code} mb-4`}>
+          <code className="block break-all text-zinc-950 dark:text-white">
             {fullKey}
           </code>
         </div>
 
-        <div className="flex gap-3">
-          <button
-            onClick={copy}
-            className="flex-1 h-11 rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[14px] font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-colors flex items-center justify-center gap-2"
-          >
+        <div className="flex gap-2">
+          <button onClick={copy} className={`${ui.btnPrimary} flex-1`}>
             {copied ? (
               <>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -246,10 +240,7 @@ function RevealModal({
               </>
             )}
           </button>
-          <button
-            onClick={onClose}
-            className="flex-1 h-11 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] text-[14px] font-medium text-[#737373] hover:bg-zinc-50 dark:hover:bg-[#13151C] transition-colors"
-          >
+          <button onClick={onClose} className={`${ui.btnSecondary} flex-1`}>
             Done
           </button>
         </div>
@@ -273,31 +264,21 @@ function RevokeModal({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      <div className="relative w-full max-w-[400px] bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-7 shadow-xl">
-        <h2 className="text-[17px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-2">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className={`${MODAL} max-w-[400px]`}>
+        <h2 className="mb-1 text-[18px] font-semibold text-zinc-950 dark:text-white">
           Revoke key?
         </h2>
-        <p className="text-[14px] text-[#737373] mb-6 leading-relaxed">
-          <strong className="text-[#0A0A0A] dark:text-white">{keyName}</strong> will
+        <p className="text-[14px] text-zinc-600 dark:text-zinc-400 mb-6 leading-relaxed">
+          <strong className="text-zinc-950 dark:text-white">{keyName}</strong> will
           stop working immediately. Any application using it will lose access.
           This cannot be undone.
         </p>
-        <div className="flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 h-11 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] text-[14px] font-medium text-[#737373] hover:bg-zinc-50 dark:hover:bg-[#13151C] transition-colors"
-          >
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className={ui.btnSecondary}>
             Cancel
           </button>
-          <button
-            onClick={onConfirm}
-            disabled={loading}
-            className="flex-1 h-11 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[14px] font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
+          <button onClick={onConfirm} disabled={loading} className={DANGER_BTN}>
             {loading ? "Revoking…" : "Yes, revoke"}
           </button>
         </div>
@@ -383,97 +364,103 @@ export default function ApiKeyPage() {
         />
       )}
 
-      <main className="min-h-screen bg-[#FAFAFA] dark:bg-[#0A0B10] pt-24 md:pt-32 pb-20 px-4">
-        <div className="max-w-2xl mx-auto">
-
-          {/* Header */}
-          <div className="flex items-start justify-between mb-10 gap-4">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#E7E5E4] dark:border-[#20222B] bg-white dark:bg-[#0D0E13] px-4 py-1.5 text-[13px] text-zinc-500 dark:text-zinc-400 mb-5">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#0A0A0A] dark:bg-white" />
-                API Keys
-              </div>
-              <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-[#0A0A0A] dark:text-white lowercase mb-2">
-                your api keys.
-              </h1>
-              <p className="text-zinc-500 dark:text-zinc-400 text-[15px] leading-relaxed">
-                Keys authenticate your application with the Lelu engine. Each key is shown only once at creation.
-              </p>
-            </div>
-            <button
-              onClick={() => setShowCreate(true)}
-              className="shrink-0 h-10 px-4 rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[13px] font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-colors flex items-center gap-2 mt-1"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-              New key
-            </button>
+      <main className="mx-auto max-w-6xl px-5 py-10">
+        {/* Header */}
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">API keys</h1>
+            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
+              Keys authenticate your application with the Lelu engine. Each key is shown only once at creation.
+            </p>
           </div>
+          <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} shrink-0 self-start sm:self-auto`}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            New key
+          </button>
+        </div>
 
-          {/* Active Keys */}
-          <div className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-xl overflow-hidden mb-4">
-            <div className="px-6 py-4 border-b border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-between">
-              <h2 className="text-[14px] font-semibold text-[#0A0A0A] dark:text-white">
-                Active keys
-              </h2>
-              <span className="text-[12px] text-[#A3A3A3]">
-                {activeKeys.length} {activeKeys.length === 1 ? "key" : "keys"}
-              </span>
-            </div>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <div className="space-y-6 lg:col-span-3">
+            {/* Active Keys */}
+            <div className={`${ui.card} overflow-hidden`}>
+              <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.06]">
+                <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Active keys</h2>
+                <span className="font-mono text-[12px] tabular-nums text-zinc-500">
+                  {activeKeys.length} {activeKeys.length === 1 ? "key" : "keys"}
+                </span>
+              </div>
 
-            <div className="px-6">
               {loading ? (
-                <div className="py-12 text-center text-[14px] text-[#A3A3A3]">
-                  Loading…
-                </div>
+                <div className="py-12 text-center text-[14px] text-zinc-500">Loading…</div>
               ) : activeKeys.length === 0 ? (
-                <div className="py-12 text-center">
-                  <div className="w-10 h-10 rounded-full bg-[#F4F4F5] dark:bg-[#20222B] flex items-center justify-center mx-auto mb-3">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A3A3A3" strokeWidth="1.5">
-                      <path d="m21 2-1 1M3.5 20.5l1-1M9 3.5l.7.7M14.3 20.3l.7.7M3.5 3.5l1 1M20.3 20.3l.7-.7M20.5 9h-1M4.5 15H3M17 7l-10 10M9 7l8 8" />
-                      <circle cx="17" cy="7" r="3" />
-                    </svg>
-                  </div>
-                  <p className="text-[14px] text-[#737373] mb-1">No active keys</p>
-                  <p className="text-[13px] text-[#A3A3A3]">
+                <div className="px-6 py-14 text-center">
+                  <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No active keys</p>
+                  <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
                     Create your first key to start making API requests.
                   </p>
+                  <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} mt-5`}>
+                    Create key
+                  </button>
                 </div>
               ) : (
-                activeKeys.map((k) => (
-                  <KeyRow
-                    key={k.id}
-                    k={k}
-                    onRevoke={(id, name) => setRevokeTarget({ id, name })}
-                  />
-                ))
+                <div className={`divide-y ${ui.divide}`}>
+                  {activeKeys.map((k) => (
+                    <KeyRow key={k.id} k={k} onRevoke={(id, name) => setRevokeTarget({ id, name })} />
+                  ))}
+                </div>
               )}
             </div>
+
+            {/* Revoked Keys (collapsed section) */}
+            {revokedKeys.length > 0 && (
+              <details className={`${ui.card} group overflow-hidden`}>
+                <summary className="flex cursor-pointer select-none list-none items-center justify-between px-5 py-3.5">
+                  <span className="text-[14px] font-medium text-zinc-600 dark:text-zinc-400">
+                    Revoked keys ({revokedKeys.length})
+                  </span>
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="text-zinc-400 transition-transform group-open:rotate-180"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </summary>
+                <div className={`divide-y border-t border-zinc-200 dark:border-white/[0.06] ${ui.divide}`}>
+                  {revokedKeys.map((k) => (
+                    <KeyRow key={k.id} k={k} onRevoke={() => {}} />
+                  ))}
+                </div>
+              </details>
+            )}
           </div>
 
           {/* Quick Start (visible only when there are active keys) */}
           {activeKeys.length > 0 && (
-            <div className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-xl p-6 mb-4">
-              <h3 className="text-[14px] font-semibold text-[#0A0A0A] dark:text-white mb-4">
-                Quick start
-              </h3>
-              <div className="space-y-3">
+            <div className={`${ui.card} self-start p-5 lg:col-span-2`}>
+              <h3 className="mb-4 text-[15px] font-semibold text-zinc-950 dark:text-white">Quick start</h3>
+              <div className="space-y-4">
                 {[
                   { label: "1. Install the SDK", code: "npm install lelu-agent-auth" },
                   { label: "2. Add to your .env", code: "LELU_API_KEY=lelu_sk_••••••••••••••" },
                 ].map((item) => (
                   <div key={item.label}>
-                    <p className="text-[12px] font-medium text-[#A3A3A3] mb-1.5">{item.label}</p>
-                    <div className="bg-[#0A0A0A] rounded-lg px-4 py-3">
-                      <code className="text-[12px] font-mono text-emerald-400">{item.code}</code>
+                    <p className="mb-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">{item.label}</p>
+                    <div className={`${ui.code} overflow-x-auto px-3 py-2.5`}>
+                      <code>{item.code}</code>
                     </div>
                   </div>
                 ))}
                 <div>
-                  <p className="text-[12px] font-medium text-[#A3A3A3] mb-1.5">3. Authorize an agent action</p>
-                  <div className="bg-[#0A0A0A] rounded-lg px-4 py-3 overflow-x-auto">
-                    <pre className="text-[12px] font-mono text-emerald-400">{`import { createClient } from "lelu-agent-auth";
+                  <p className="mb-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">3. Authorize an agent action</p>
+                  <div className={`${ui.code} overflow-x-auto px-3 py-2.5`}>
+                    <pre>{`import { createClient } from "lelu-agent-auth";
 
 const lelu = createClient({ apiKey: process.env.LELU_API_KEY });
 
@@ -487,54 +474,16 @@ if (!decision.allowed) throw new Error(decision.reason);`}</pre>
                   </div>
                 </div>
               </div>
-              <div className="mt-4 flex gap-3">
-                <Link
-                  href="/docs/quickstart"
-                  className="flex-1 py-2.5 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] rounded-lg text-center text-[13px] font-semibold hover:opacity-90 transition-opacity"
-                >
+              <div className="mt-5 flex gap-2">
+                <Link href="/docs/quickstart" className={`${ui.btnPrimary} flex-1`}>
                   Full documentation
                 </Link>
-                <Link
-                  href="/docs"
-                  className="flex-1 py-2.5 border border-[#E7E5E4] dark:border-[#20222B] text-zinc-700 dark:text-zinc-300 rounded-lg text-center text-[13px] font-medium hover:bg-zinc-50 dark:hover:bg-[#0D0E13] transition-colors"
-                >
+                <Link href="/docs" className={`${ui.btnSecondary} flex-1`}>
                   View examples
                 </Link>
               </div>
             </div>
           )}
-
-          {/* Revoked Keys (collapsed section) */}
-          {revokedKeys.length > 0 && (
-            <details className="group bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-xl overflow-hidden">
-              <summary className="px-6 py-4 cursor-pointer list-none flex items-center justify-between select-none">
-                <span className="text-[14px] font-semibold text-[#737373]">
-                  Revoked keys ({revokedKeys.length})
-                </span>
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#A3A3A3"
-                  strokeWidth="2"
-                  className="transition-transform group-open:rotate-180"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </summary>
-              <div className="px-6 border-t border-[#E7E5E4] dark:border-[#20222B]">
-                {revokedKeys.map((k) => (
-                  <KeyRow
-                    key={k.id}
-                    k={k}
-                    onRevoke={() => {}}
-                  />
-                ))}
-              </div>
-            </details>
-          )}
-
         </div>
       </main>
     </>

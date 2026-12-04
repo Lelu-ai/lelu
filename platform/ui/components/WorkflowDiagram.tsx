@@ -103,7 +103,7 @@ export default function WorkflowDiagram({
   const outcome = step >= total - 1; // outgoing side resolved
 
   return (
-    <div className="relative rounded-2xl border border-[#E7E5E4] dark:border-white/[0.06] bg-white/70 dark:bg-[#0D0E13]/40 p-4 sm:p-8">
+    <div className="relative rounded-2xl border border-zinc-200 dark:border-white/[0.06] bg-white/70 dark:bg-[#0D0E13]/40 p-4 sm:p-8">
       <style>{`
         @keyframes lelu-dash-bg { to { background-position: -14px 0; } }
         .lelu-dash { background-image: repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 14px); background-size: 14px 1.5px; background-repeat: repeat-x; background-position: 0 0; }
@@ -120,7 +120,7 @@ export default function WorkflowDiagram({
           className={`rounded-md border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] transition-colors ${
             scenario.key === "legit"
               ? "border-[#30A46C]/50 bg-[#30A46C]/10 text-[#30A46C]"
-              : "border-[#E7E5E4] dark:border-white/[0.08] text-[#8E8E93] dark:text-[#5A5C66] hover:text-[#0A0A0A] dark:hover:text-white"
+              : "border-zinc-200 dark:border-white/[0.08] text-zinc-500 dark:text-zinc-500 hover:text-zinc-950 dark:hover:text-white"
           }`}
         >
           ● Legitimate request
@@ -128,7 +128,7 @@ export default function WorkflowDiagram({
         <button
           onClick={() => pick(scenarioIdx === 0 ? 1 : 0)}
           aria-label="Switch scenario"
-          className={`relative h-6 w-11 shrink-0 rounded-full border border-[#D6D3D1] dark:border-white/[0.1] transition-colors ${
+          className={`relative h-6 w-11 shrink-0 rounded-full border border-zinc-300 dark:border-white/[0.1] transition-colors ${
             scenario.key === "malicious" ? "bg-[#E5484D]/30" : "bg-[#30A46C]/30"
           }`}
         >
@@ -143,7 +143,7 @@ export default function WorkflowDiagram({
           className={`rounded-md border px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] transition-colors ${
             scenario.key === "malicious"
               ? "border-[#E5484D]/50 bg-[#E5484D]/10 text-[#E5484D]"
-              : "border-[#E7E5E4] dark:border-white/[0.08] text-[#8E8E93] dark:text-[#5A5C66] hover:text-[#0A0A0A] dark:hover:text-white"
+              : "border-zinc-200 dark:border-white/[0.08] text-zinc-500 dark:text-zinc-500 hover:text-zinc-950 dark:hover:text-white"
           }`}
         >
           ● Malicious request
@@ -151,12 +151,12 @@ export default function WorkflowDiagram({
       </div>
 
       {/* Scenario banner */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7E5E4] dark:border-white/[0.06] bg-[#FAFAFA] dark:bg-[#0A0B10] px-4 py-3">
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 dark:border-white/[0.06] bg-[#FAFAFA] dark:bg-[#0A0B10] px-4 py-3">
         <div className="min-w-0">
-          <p className="text-[13.5px] font-medium text-[#0A0A0A] dark:text-white">{scenario.title}</p>
-          <p className="mt-1 truncate font-mono text-[11.5px] text-[#8E8E93] dark:text-[#5A5C66]">
+          <p className="text-[13.5px] font-medium text-zinc-950 dark:text-white">{scenario.title}</p>
+          <p className="mt-1 truncate font-mono text-[11.5px] text-zinc-500 dark:text-zinc-500">
             {scenario.request.agent} <span className="text-[#3B82F6]">→</span>{" "}
-            <span className="text-[#737373] dark:text-[#8B8D98]">{scenario.request.verb}</span> {scenario.request.target}
+            <span className="text-zinc-600 dark:text-zinc-400">{scenario.request.verb}</span> {scenario.request.target}
           </p>
         </div>
         <div
@@ -177,11 +177,11 @@ export default function WorkflowDiagram({
       {/* Flow diagram */}
       <div className="mt-6 grid items-center gap-4 md:grid-cols-[minmax(150px,1fr)_minmax(40px,80px)_auto_minmax(40px,80px)_minmax(150px,1fr)]">
         {/* Left: your agents */}
-        <div className={`rounded-xl border bg-[#FAFAFA] dark:bg-[#0A0B10] p-4 transition-colors ${flowing ? "border-[#3B82F6]/40" : "border-[#E7E5E4] dark:border-white/[0.08]"}`}>
+        <div className={`rounded-xl border bg-[#FAFAFA] dark:bg-[#0A0B10] p-4 transition-colors ${flowing ? "border-[#3B82F6]/40" : "border-zinc-200 dark:border-white/[0.08]"}`}>
           <p className="mb-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#60A5FA]">Your agents</p>
           <ul className="space-y-1.5">
             {["LangChain / CrewAI", "MCP servers", "Chatbots", "Apps + scripts"].map((t) => (
-              <li key={t} className="flex items-center gap-2 font-mono text-[11.5px] text-[#737373] dark:text-[#8B8D98]">
+              <li key={t} className="flex items-center gap-2 font-mono text-[11.5px] text-zinc-600 dark:text-zinc-400">
                 <span className="h-1 w-1 rounded-full bg-[#3B82F6]/60 shrink-0" /> {t}
               </li>
             ))}
@@ -191,14 +191,14 @@ export default function WorkflowDiagram({
         {/* Connector: SDK request */}
         <div className="relative hidden h-10 md:block">
           <div className={`lelu-dash absolute inset-x-0 top-1/2 h-[1.5px] ${flowing ? "text-[#3B82F6] lelu-dash-run" : "text-black/[0.15] dark:text-white/[0.12]"}`} />
-          <span className="absolute inset-x-0 top-0 text-center font-mono text-[9px] uppercase tracking-[0.08em] text-[#8E8E93] dark:text-[#5A5C66]">SDK request</span>
+          <span className="absolute inset-x-0 top-0 text-center font-mono text-[9px] uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-500">SDK request</span>
         </div>
 
         {/* Center: Lelu */}
-        <div className="rounded-xl border border-[#D6D3D1] dark:border-white/[0.1] bg-[#FAFAFA] dark:bg-[#0A0B10] p-4 shadow-[0_0_50px_rgba(37,99,235,0.08)]">
+        <div className="rounded-xl border border-zinc-300 dark:border-white/[0.1] bg-[#FAFAFA] dark:bg-[#0A0B10] p-4 shadow-[0_0_50px_rgba(37,99,235,0.08)]">
           <div className="mb-3 flex items-center gap-2">
             <svg width="14" height="15" viewBox="0 0 32 35" className="fill-[#0A0A0A] dark:fill-[#FAFAFA]"><rect x="0" y="0" width="26" height="9" rx="4.5"/><rect x="3" y="13" width="26" height="9" rx="4.5"/><rect x="6" y="26" width="26" height="9" rx="4.5"/></svg>
-            <span className="text-[14px] font-semibold text-[#0A0A0A] dark:text-white">lelu</span>
+            <span className="text-[14px] font-semibold text-zinc-950 dark:text-white">lelu</span>
           </div>
           <div className="grid grid-cols-2 gap-2">
             {MODULES.map((m) => {
@@ -208,11 +208,11 @@ export default function WorkflowDiagram({
                   key={m.key}
                   className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 transition-all duration-300 ${
                     active
-                      ? "border-[#2563EB]/60 bg-[#60A5FA]/10 text-[#0A0A0A] dark:text-white"
-                      : "border-[#E7E5E4] dark:border-white/[0.07] text-[#737373] dark:text-[#8B8D98]"
+                      ? "border-[#2563EB]/60 bg-[#60A5FA]/10 text-zinc-950 dark:text-white"
+                      : "border-zinc-200 dark:border-white/[0.07] text-zinc-600 dark:text-zinc-400"
                   }`}
                 >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={active ? "text-[#60A5FA]" : "text-[#8E8E93] dark:text-[#5A5C66]"}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={active ? "text-[#60A5FA]" : "text-zinc-500 dark:text-zinc-500"}>
                     <path d={m.icon} />
                   </svg>
                   <span className="font-mono text-[11.5px] whitespace-nowrap">{m.label}</span>
@@ -236,7 +236,7 @@ export default function WorkflowDiagram({
           {outcome && scenario.blocked && (
             <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#E5484D]/60 bg-[#FAFAFA] dark:bg-[#0A0B10] px-1.5 font-mono text-[10px] font-bold text-[#E5484D]">✕</span>
           )}
-          <span className="absolute inset-x-0 top-0 text-center font-mono text-[9px] uppercase tracking-[0.08em] text-[#8E8E93] dark:text-[#5A5C66] whitespace-nowrap">
+          <span className="absolute inset-x-0 top-0 text-center font-mono text-[9px] uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-500 whitespace-nowrap">
             {outcome && scenario.blocked ? "blocked" : "tool call"}
           </span>
         </div>
@@ -244,18 +244,18 @@ export default function WorkflowDiagram({
         {/* Right: external services */}
         <div
           className={`rounded-xl border bg-[#FAFAFA] dark:bg-[#0A0B10] p-4 transition-all duration-300 ${
-            outcome && !scenario.blocked ? "border-[#30A46C]/40" : "border-[#E7E5E4] dark:border-white/[0.08]"
+            outcome && !scenario.blocked ? "border-[#30A46C]/40" : "border-zinc-200 dark:border-white/[0.08]"
           } ${outcome && scenario.blocked ? "opacity-40" : "opacity-100"}`}
         >
-          <p className="mb-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#737373] dark:text-[#8B8D98]">External services</p>
+          <p className="mb-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.1em] text-zinc-600 dark:text-zinc-400">External services</p>
           <ul className="space-y-1.5">
             {["Databases", "Email + Slack", "Payments", "SaaS APIs"].map((t) => (
-              <li key={t} className="flex items-center gap-2 font-mono text-[11.5px] text-[#737373] dark:text-[#8B8D98]">
+              <li key={t} className="flex items-center gap-2 font-mono text-[11.5px] text-zinc-600 dark:text-zinc-400">
                 <span className="h-1 w-1 rounded-full bg-black/25 dark:bg-white/25 shrink-0" /> {t}
               </li>
             ))}
           </ul>
-          <p className="mt-2.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#8E8E93] dark:text-[#5A5C66]">tools + APIs</p>
+          <p className="mt-2.5 font-mono text-[9.5px] uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-500">tools + APIs</p>
         </div>
       </div>
 
@@ -264,11 +264,11 @@ export default function WorkflowDiagram({
         <div className="flex flex-col justify-end">
           <div className="mb-3 hidden md:flex items-center gap-2 pl-6">
             <div className="lelu-dash-v h-10 w-[1.5px] text-black/[0.15] dark:text-white/[0.12]" />
-            <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-[#8E8E93] dark:text-[#5A5C66]">human review</span>
+            <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-500">human review</span>
           </div>
-          <div className="rounded-xl border border-[#E7E5E4] dark:border-white/[0.08] bg-[#FAFAFA] dark:bg-[#0A0B10] px-4 py-3">
+          <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-[#FAFAFA] dark:bg-[#0A0B10] px-4 py-3">
             <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#F5A623]">Humans</p>
-            <p className="mt-1.5 flex items-center gap-2 text-[12px] text-[#737373] dark:text-[#8B8D98]">
+            <p className="mt-1.5 flex items-center gap-2 text-[12px] text-zinc-600 dark:text-zinc-400">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 5.5 0 0 1 13 0"/></svg>
               Approve risky actions in Slack
             </p>
@@ -276,7 +276,7 @@ export default function WorkflowDiagram({
         </div>
 
         {/* Event log */}
-        <div className="rounded-xl border border-[#E7E5E4] dark:border-white/[0.06] bg-[#FAFAFA] dark:bg-[#0A0B10] p-4">
+        <div className="rounded-xl border border-zinc-200 dark:border-white/[0.06] bg-[#FAFAFA] dark:bg-[#0A0B10] p-4">
           <p className="mb-3 flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-[#30A46C]">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
             Event log
@@ -290,9 +290,9 @@ export default function WorkflowDiagram({
                   key={`${scenario.key}-${i}`}
                   className={`flex items-baseline gap-3 font-mono text-[12px] transition-all duration-400 ${
                     shown ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1"
-                  } ${latest ? "text-[#60A5FA]" : "text-[#737373] dark:text-[#8B8D98]"}`}
+                  } ${latest ? "text-[#60A5FA]" : "text-zinc-600 dark:text-zinc-400"}`}
                 >
-                  <span className="text-[#8E8E93] dark:text-[#5A5C66] w-3 shrink-0 text-right">{i + 1}</span>
+                  <span className="text-zinc-500 dark:text-zinc-500 w-3 shrink-0 text-right">{i + 1}</span>
                   {s.text}
                 </li>
               );
@@ -304,7 +304,7 @@ export default function WorkflowDiagram({
       {/* Pause */}
       <button
         onClick={() => setPaused((p) => !p)}
-        className={`${hideControls ? "hidden" : "inline-flex"} mt-5 items-center gap-1.5 rounded-md border border-[#E7E5E4] dark:border-white/[0.08] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[#8E8E93] dark:text-[#5A5C66] hover:text-[#0A0A0A] dark:hover:text-white transition-colors`}
+        className={`${hideControls ? "hidden" : "inline-flex"} mt-5 items-center gap-1.5 rounded-md border border-zinc-200 dark:border-white/[0.08] px-3 py-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-zinc-500 dark:text-zinc-500 hover:text-zinc-950 dark:hover:text-white transition-colors`}
       >
         {paused ? (
           <><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> Play</>

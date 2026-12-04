@@ -5,9 +5,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { LeluMark } from "@/components/ui/LeluMark";
 import { OAuthButtons } from "@/components/OAuthButtons";
+import { DecisionPill } from "@/components/home/DecisionConsole";
+import { DECISION_COLOR, ui } from "@/lib/ui";
 
-const inputCls =
-  "w-full h-11 px-3.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[#0A0A0A] dark:text-white placeholder:text-[#A3A3A3] text-[14px] focus:outline-none focus:ring-2 focus:ring-[#0A0A0A]/20 dark:focus:ring-white/10 focus:border-[#0A0A0A] dark:focus:border-white/30 transition-all";
+const inputCls = `${ui.input} h-11`;
 
 function LoginForm() {
   const router = useRouter();
@@ -108,196 +109,239 @@ function LoginForm() {
   return (
     <>
       <OAuthButtons next={next} />
-    <form onSubmit={submit} className="space-y-5">
-      {(verified || registered || reset) && (
-        <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-200/70 dark:border-emerald-800/40 text-[13px] text-emerald-700 dark:text-emerald-400">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 mt-0.5">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-          {reset
-            ? "Password updated! Sign in with your new password."
-            : registered && verifyPending
-            ? "Account created! Check your inbox for a verification link before signing in."
-            : registered
-            ? "Account created! Sign in to continue."
-            : "Email verified! You can now sign in."}
-        </div>
-      )}
-      {(error || queryErrorMsg) && (
-        <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-red-50 dark:bg-red-900/10 border border-red-200/70 dark:border-red-800/40 text-[13px] text-red-700 dark:text-red-400">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 mt-0.5">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="12" y1="8" x2="12" y2="12" />
-            <line x1="12" y1="16" x2="12.01" y2="16" />
-          </svg>
-          {error || queryErrorMsg}
-        </div>
-      )}
-      {showResend && (
-        <div className="px-3.5 py-3 rounded-lg bg-amber-50 dark:bg-amber-900/10 border border-amber-200/70 dark:border-amber-800/40 text-[13px] text-amber-700 dark:text-amber-400">
-          {resendState === "sent" ? (
-            "Verification email sent — check your inbox."
-          ) : (
-            <>
-              Didn&apos;t get the email?{" "}
-              <button
-                type="button"
-                onClick={resendVerification}
-                disabled={!email.trim() || resendState === "sending"}
-                className="font-semibold underline underline-offset-2 hover:text-amber-900 dark:hover:text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {resendState === "sending" ? "Sending…" : "Resend verification link"}
-              </button>
-              {!email.trim() && " (enter your email above first)"}
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="space-y-1.5">
-        <label className="block text-[13px] font-medium text-[#0A0A0A] dark:text-[#E4E4E7]" htmlFor="email">
-          Email address
-        </label>
-        <input
-          id="email"
-          type="email"
-          autoComplete="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@example.com"
-          className={inputCls}
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          <label className="text-[13px] font-medium text-[#0A0A0A] dark:text-[#E4E4E7]" htmlFor="password">
-            Password
-          </label>
-          <Link href="/forgot-password" className="text-[12px] text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white transition-colors">
-            Forgot password?
-          </Link>
-        </div>
-        <div className="relative">
-          <input
-            id="password"
-            type={showPw ? "text" : "password"}
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••"
-            className={`${inputCls} pr-11`}
-          />
-          <button
-            type="button"
-            onClick={() => setShowPw((v) => !v)}
-            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#A3A3A3] hover:text-[#0A0A0A] dark:hover:text-white transition-colors"
-            tabIndex={-1}
-            aria-label={showPw ? "Hide password" : "Show password"}
-          >
-            {showPw ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-                <line x1="1" y1="1" x2="23" y2="23" />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-            )}
-          </button>
-        </div>
-      </div>
-
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full h-11 mt-1 rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[14px] font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-      >
-        {loading ? (
-          <span className="flex items-center justify-center gap-2">
-            <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-            </svg>
-            Signing in…
-          </span>
-        ) : (
-          "Sign in"
+      <form onSubmit={submit} className="space-y-4">
+        {(verified || registered || reset) && (
+          <div className={`${ui.inset} flex items-start gap-2.5 px-3.5 py-3 text-[13px] text-zinc-700 dark:text-zinc-300`}>
+            <CheckIcon />
+            {reset
+              ? "Password updated! Sign in with your new password."
+              : registered && verifyPending
+              ? "Account created! Check your inbox for a verification link before signing in."
+              : registered
+              ? "Account created! Sign in to continue."
+              : "Email verified! You can now sign in."}
+          </div>
         )}
-      </button>
-    </form>
+        {(error || queryErrorMsg) && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-700 dark:border-red-500/20 dark:bg-red-500/[0.06] dark:text-red-400">
+            <AlertIcon />
+            {error || queryErrorMsg}
+          </div>
+        )}
+        {showResend && (
+          <div className={`${ui.inset} px-3.5 py-3 text-[13px] text-zinc-700 dark:text-zinc-300`}>
+            {resendState === "sent" ? (
+              "Verification email sent — check your inbox."
+            ) : (
+              <>
+                Didn&apos;t get the email?{" "}
+                <button
+                  type="button"
+                  onClick={resendVerification}
+                  disabled={!email.trim() || resendState === "sending"}
+                  className="font-medium text-zinc-950 underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:text-white"
+                >
+                  {resendState === "sending" ? "Sending…" : "Resend verification link"}
+                </button>
+                {!email.trim() && " (enter your email above first)"}
+              </>
+            )}
+          </div>
+        )}
+
+        <div>
+          <label className={ui.label} htmlFor="email">
+            Email address
+          </label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            className={inputCls}
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between">
+            <label className={ui.label} htmlFor="password">
+              Password
+            </label>
+            <Link href="/forgot-password" className="mb-1.5 text-[12px] text-zinc-500 transition-colors hover:text-zinc-950 dark:hover:text-white">
+              Forgot password?
+            </Link>
+          </div>
+          <div className="relative">
+            <input
+              id="password"
+              type={showPw ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className={`${inputCls} pr-11`}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPw((v) => !v)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 transition-colors hover:text-zinc-950 dark:text-zinc-500 dark:hover:text-white"
+              tabIndex={-1}
+              aria-label={showPw ? "Hide password" : "Show password"}
+            >
+              <EyeIcon open={!showPw} />
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" disabled={loading} className={`${ui.btnPrimary} mt-2 h-11 w-full disabled:cursor-not-allowed`}>
+          {loading ? (
+            <>
+              <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+              </svg>
+              Signing in…
+            </>
+          ) : (
+            "Sign in"
+          )}
+        </button>
+      </form>
     </>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mt-0.5 shrink-0" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+function AlertIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mt-0.5 shrink-0" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+function EyeIcon({ open }: { open: boolean }) {
+  return open ? (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  );
+}
+
+/* Static sample of what the product does — the same shape as the homepage
+   decision console's audit log. Colour appears only on decisions. */
+const SAMPLE_LOG: { action: string; decision: keyof typeof DECISION_COLOR; reason: string }[] = [
+  { action: "read_invoices", decision: "allow", reason: "Allowed by role refunds_agent" },
+  { action: "approve_refunds", decision: "human_review", reason: "Low confidence, sent for review" },
+  { action: "delete_invoices", decision: "deny", reason: "Denied by policy" },
+  { action: "deploy_app", decision: "compute", reason: "Rerouted to staging" },
+];
+
+function BrandPanel() {
+  return (
+    <aside className="relative hidden overflow-hidden border-l border-zinc-200 bg-white lg:flex lg:flex-col lg:justify-center dark:border-white/[0.06] dark:bg-white/[0.015]">
+      <div className="mx-auto w-full max-w-[440px] px-10">
+        <LeluMark size={36} />
+        <p className="mt-8 text-[30px] font-semibold leading-[1.1] tracking-[-0.035em] text-zinc-950 dark:text-white">
+          Every agent action, checked before it runs.
+        </p>
+        <p className={`mt-4 ${ui.body}`}>
+          Allow, deny, send to a person, or reroute — with a reason and a trace for every call.
+        </p>
+
+        <div className={`mt-10 ${ui.inset} p-4`}>
+          <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-400 dark:text-zinc-500">Audit log</p>
+          <ul className="space-y-3">
+            {SAMPLE_LOG.map((row) => (
+              <li key={row.action} className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-[12.5px] text-zinc-800 dark:text-zinc-200">{row.action}</p>
+                  <p className="truncate text-[12px] text-zinc-500">{row.reason}</p>
+                </div>
+                <DecisionPill decision={row.decision} size="sm" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </aside>
   );
 }
 
 export default function LoginPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAFA] dark:bg-[#0A0B10]">
-      {/* Subtle grid background */}
+    <div className={`${ui.page} relative grid lg:grid-cols-[1fr_1fr]`}>
+      {/* faint grid, like the homepage hero */}
       <div
-        className="fixed inset-0 pointer-events-none opacity-[0.03] dark:opacity-[0.06]"
+        aria-hidden
+        className="pointer-events-none absolute inset-0 text-zinc-900/[0.05] dark:text-white/[0.035]"
         style={{
-          backgroundImage:
-            "linear-gradient(#000 1px, transparent 1px), linear-gradient(90deg, #000 1px, transparent 1px)",
-          backgroundSize: "40px 40px",
+          backgroundImage: "linear-gradient(to right, currentColor 1px, transparent 1px), linear-gradient(to bottom, currentColor 1px, transparent 1px)",
+          backgroundSize: "56px 56px",
+          maskImage: "radial-gradient(ellipse 70% 50% at 25% 0%, black 30%, transparent 75%)",
+          WebkitMaskImage: "radial-gradient(ellipse 70% 50% at 25% 0%, black 30%, transparent 75%)",
         }}
       />
 
-      <div className="flex-1 flex flex-col items-center justify-center px-4 py-12 relative">
-        {/* Logo */}
-        <Link href="/" className="flex items-center gap-2 mb-10 group">
-          <LeluMark size={22} />
-          <span
-            className="font-bold text-[16px] text-[#0A0A0A] dark:text-white"
-            style={{ letterSpacing: "-0.02em" }}
-          >
-            lelu
-          </span>
+      <div className="relative flex min-h-screen flex-col px-5 py-8 sm:px-10">
+        <Link href="/" className="flex w-fit items-center gap-2">
+          <LeluMark size={20} />
+          <span className="text-[15px] font-bold uppercase tracking-[0.08em] text-zinc-950 dark:text-white">Lelu</span>
         </Link>
 
-        <div className="w-full max-w-[400px]">
-          <div className="text-center mb-8">
-            <h1 className="text-[28px] font-bold tracking-[-0.03em] text-[#0A0A0A] dark:text-white mb-2">
+        <div className="flex flex-1 items-center justify-center py-12">
+          <div className="w-full max-w-[380px]">
+            <h1 className="text-[34px] font-semibold leading-[1.05] tracking-[-0.04em] text-zinc-950 sm:text-[40px] dark:text-white">
               Welcome back
             </h1>
-            <p className="text-[14px] text-[#737373]">
-              Sign in to your Lelu account
-            </p>
-          </div>
+            <p className={`mt-3 mb-8 ${ui.body}`}>Sign in to your Lelu account.</p>
 
-          <div className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-8 shadow-[0_1px_3px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.04)] dark:shadow-none">
             <Suspense>
               <LoginForm />
             </Suspense>
-          </div>
 
-          <p className="mt-5 text-center text-[13px] text-[#737373]">
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/register"
-              className="text-[#0A0A0A] dark:text-white font-semibold hover:underline underline-offset-2"
-            >
-              Create one
-            </Link>
-          </p>
+            <p className="mt-8 text-[13px] text-zinc-600 dark:text-zinc-400">
+              Don&apos;t have an account?{" "}
+              <Link href="/register" className="font-medium text-zinc-950 underline-offset-2 hover:underline dark:text-white">
+                Create one
+              </Link>
+            </p>
+          </div>
         </div>
 
-        {/* Footer */}
-        <p className="mt-10 text-center text-[12px] text-[#A3A3A3]">
+        <p className="text-[12px] text-zinc-500">
           By signing in, you agree to our{" "}
-          <a href="/terms" className="hover:text-[#737373] transition-colors underline underline-offset-2">
+          <a href="/terms" className="underline underline-offset-2 transition-colors hover:text-zinc-950 dark:hover:text-white">
             Terms
           </a>{" "}
           and{" "}
-          <a href="/privacy" className="hover:text-[#737373] transition-colors underline underline-offset-2">
+          <a href="/privacy" className="underline underline-offset-2 transition-colors hover:text-zinc-950 dark:hover:text-white">
             Privacy Policy
           </a>
+          .
         </p>
       </div>
+
+      <BrandPanel />
     </div>
   );
 }

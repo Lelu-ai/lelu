@@ -3,7 +3,8 @@ import { getCurrentUser } from "@/lib/auth";
 import { PLANS } from "@/lib/billing/plans";
 import { getUserPlan } from "@/lib/quota";
 import { AuditTable } from "@/components/AuditTable";
-import LeluFooter from "@/components/LeluFooter";
+import { Badge } from "@/components/Badge";
+import { DECISION_COLOR, ui } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -73,305 +74,229 @@ export default async function AuditPage({
     .filter((event) => event.decision === "denied" || event.decision === "human_review" || event.decision === "compute")
     .slice(0, 8);
 
+  const pct = (n: number) => (total > 0 ? `${Math.round((n / total) * 100)}% of total` : "No events yet");
+  const tiles = [
+    { label: "Total events", value: total, sub: sinceDays ? `Last ${sinceDays} days` : "All time", color: null },
+    { label: "Allowed", value: allowed, sub: pct(allowed), color: DECISION_COLOR.allow },
+    { label: "Denied", value: denied, sub: pct(denied), color: DECISION_COLOR.deny },
+    { label: "Human review", value: review, sub: pct(review), color: DECISION_COLOR.human_review },
+  ];
+  const searchIcon = (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <circle cx="11" cy="11" r="8"></circle>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+    </svg>
+  );
+
   return (
-    <main className="relative bg-white dark:bg-black-100 flex flex-col items-center overflow-hidden mx-auto sm:px-10 px-5 pt-24 md:pt-32">
-      <div className="max-w-7xl w-full">
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10">
-          <div>
-            <h1 className="text-3xl font-bold text-zinc-900 dark:text-zinc-100 mb-2">Audit Log</h1>
-            <p className="text-zinc-600 dark:text-zinc-400">Hash-chained, signed event trail</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <button className="flex items-center gap-2 px-4 py-2 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-900 dark:text-zinc-200 rounded-md text-sm font-medium transition-colors">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-              </svg>
-              Export CSV
-            </button>
-          </div>
-        </header>
-
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-10">
-          <div className="p-5 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800/50">
-            <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-              Total Events
-            </div>
-            <div className="text-3xl font-bold text-zinc-900 dark:text-zinc-100">{total}</div>
-            <div className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400 mt-2">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
-                <polyline points="16 7 22 7 22 13"></polyline>
-              </svg>
-              +12% this week
-            </div>
-          </div>
-          <div className="p-5 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800/50">
-            <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400 mb-1">Allowed</div>
-            <div className="text-3xl font-bold text-green-600 dark:text-green-400">{allowed}</div>
-            <div className="flex items-center gap-1 text-xs text-zinc-500 mt-2">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-              Stable
-            </div>
-          </div>
-          <div className="p-5 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800/50">
-            <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400 mb-1">Denied</div>
-            <div className="text-3xl font-bold text-red-600 dark:text-red-400">{denied}</div>
-            <div className="flex items-center gap-1 text-xs text-red-600 dark:text-red-400 mt-2">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="22 17 13.5 8.5 8.5 13.5 2 7"></polyline>
-                <polyline points="16 17 22 17 22 11"></polyline>
-              </svg>
-              -5% this week
-            </div>
-          </div>
-          <div className="p-5 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800/50">
-            <div className="text-sm font-medium text-zinc-500 dark:text-zinc-400 mb-1">
-              Human Review
-            </div>
-            <div className="text-3xl font-bold text-yellow-600 dark:text-yellow-400">{review}</div>
-            <div className="flex items-center gap-1 text-xs text-zinc-500 mt-2">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-              </svg>
-              Stable
-            </div>
-          </div>
+    <main className="mx-auto max-w-6xl px-5 py-10">
+      <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Audit log</h1>
+          <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
+            Hash-chained, signed trail of every authorization decision.
+          </p>
         </div>
-
-        <div className="mb-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/30 p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Activity (last 60m — 5-min buckets)
-            </h2>
-            <span className="text-xs text-zinc-500 dark:text-zinc-400">enforce mode</span>
-          </div>
-          <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2 bg-white dark:bg-zinc-900/40">
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">Allow</p>
-              <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{allowed}</p>
-            </div>
-            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2 bg-white dark:bg-zinc-900/40">
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">Review</p>
-              <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{review}</p>
-            </div>
-            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2 bg-white dark:bg-zinc-900/40">
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">Deny</p>
-              <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{denied}</p>
-            </div>
-          </div>
-          <div className="mt-3 rounded-lg border border-zinc-200 dark:border-zinc-800 px-2 py-2 bg-white dark:bg-zinc-900/40">
+        <div className="flex items-center gap-2">
+          <button className={ui.btnSecondary}>
             <svg
-              viewBox="0 0 240 48"
-              className="h-12 w-full"
-              role="img"
-              aria-label="Decision activity sparkline"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
             >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            Export CSV
+          </button>
+        </div>
+      </header>
+
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {tiles.map((t) => (
+          <div key={t.label} className={`${ui.card} p-5`}>
+            <p className="flex items-center gap-2 text-[13px] text-zinc-600 dark:text-zinc-400">
+              {t.color && <span className="h-1.5 w-1.5 rounded-full" style={{ background: t.color }} />}
+              {t.label}
+            </p>
+            <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">
+              {t.value.toLocaleString()}
+            </p>
+            <p className="mt-1 text-[12px] text-zinc-500">{t.sub}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <section className={`${ui.card} p-5 lg:col-span-2`}>
+          <div className="flex items-center justify-between">
+            <h2 className="text-[14px] font-semibold text-zinc-950 dark:text-white">Activity</h2>
+            <span className="font-mono text-[11px] text-zinc-500">last 60m · 5-min buckets</span>
+          </div>
+          <div className="mt-4 rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-3 dark:border-white/[0.06] dark:bg-black/30">
+            <svg viewBox="0 0 240 48" className="h-14 w-full" role="img" aria-label="Decision activity sparkline">
               <polyline
                 fill="none"
                 stroke="currentColor"
-                className="text-zinc-700 dark:text-zinc-300"
-                strokeWidth="2"
+                className="text-zinc-950 dark:text-white"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
                 points={sparklinePoints}
               />
             </svg>
           </div>
-        </div>
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[12px] text-zinc-600 dark:text-zinc-400">
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: DECISION_COLOR.allow }} />
+              allow <span className="tabular-nums text-zinc-950 dark:text-white">{allowed}</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: DECISION_COLOR.human_review }} />
+              review <span className="tabular-nums text-zinc-950 dark:text-white">{review}</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: DECISION_COLOR.deny }} />
+              deny <span className="tabular-nums text-zinc-950 dark:text-white">{denied}</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: DECISION_COLOR.compute }} />
+              compute <span className="tabular-nums text-zinc-950 dark:text-white">{compute}</span>
+            </span>
+          </div>
+        </section>
 
-        <div className="mb-10 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/30 p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Recent High-Risk Incidents
-            </h2>
-            <div className="flex items-center gap-3 text-xs">
+        <section className={`${ui.card} overflow-hidden lg:col-span-3`}>
+          <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.06]">
+            <h2 className="text-[14px] font-semibold text-zinc-950 dark:text-white">Recent high-risk decisions</h2>
+            <div className="flex items-center gap-3 text-[12px]">
               <a
                 href="/audit?decision=denied"
-                className="text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+                className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
               >
                 Denied
               </a>
               <a
                 href="/audit?decision=human_review"
-                className="text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+                className="text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
               >
                 Human review
               </a>
             </div>
           </div>
-          <div className="mt-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 overflow-hidden">
-            {highRiskIncidents.length === 0 ? (
-              <p className="px-3 py-3 text-sm text-zinc-600 dark:text-zinc-400">
-                No high-risk incidents in current view.
-              </p>
-            ) : (
-              <ul>
-                {highRiskIncidents.map((event, index) => (
-                  <li
-                    key={`${event.id}-${event.trace_id}-${index}`}
-                    className="px-3 py-3 border-b last:border-b-0 border-zinc-200 dark:border-zinc-800 flex flex-col md:flex-row md:items-center md:justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm text-zinc-900 dark:text-zinc-100 truncate">
-                        <span className="font-medium">{event.actor}</span> · {event.action}
-                      </p>
-                      <p className="text-xs text-zinc-600 dark:text-zinc-400 truncate">
-                        {event.reason || "Policy-triggered escalation"} · {event.trace_id}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs border ${
-                          event.decision === "denied"
-                            ? "text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/60"
-                            : event.decision === "compute"
-                            ? "text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-900/60"
-                            : "text-yellow-600 dark:text-yellow-400 border-yellow-200 dark:border-yellow-900/60"
-                        }`}
-                      >
-                        {event.decision === "denied" ? "Denied" : event.decision === "compute" ? "Compute" : "Human review"}
-                      </span>
-                      <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {formatAgo(event.created_at)}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+          {highRiskIncidents.length === 0 ? (
+            <p className="px-5 py-10 text-center text-[14px] text-zinc-600 dark:text-zinc-400">
+              No denied, reviewed or rerouted calls in this view.
+            </p>
+          ) : (
+            <ul className={`divide-y ${ui.divide}`}>
+              {highRiskIncidents.map((event, index) => (
+                <li
+                  key={`${event.id}-${event.trace_id}-${index}`}
+                  className="flex flex-col gap-2 px-5 py-3 md:flex-row md:items-center md:justify-between"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[14px] text-zinc-950 dark:text-white">
+                      <span className="font-medium">{event.actor}</span>
+                      <span className="text-zinc-400"> · </span>
+                      <span className="font-mono text-[13px] text-zinc-700 dark:text-zinc-300">{event.action}</span>
+                    </p>
+                    <p className="truncate text-[12px] text-zinc-500">
+                      {event.reason || "Policy-triggered escalation"} ·{" "}
+                      <span className="font-mono">{event.trace_id}</span>
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <Badge decision={event.decision} />
+                    <span className="w-14 text-right font-mono text-[12px] text-zinc-500">
+                      {formatAgo(event.created_at)}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
 
-        <form
-          method="GET"
-          className="flex flex-col md:flex-row gap-3 mb-8 p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/30 border border-zinc-200 dark:border-zinc-800/50"
-        >
-          <div className="relative flex-1">
-            <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-zinc-500">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-            </div>
-            <input
-              name="actor"
-              defaultValue={params.actor}
-              placeholder="Filter by actor..."
-              className="w-full pl-10 pr-4 py-2 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md text-sm text-zinc-900 dark:text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
-            />
+      <form method="GET" className="mb-4 flex flex-col gap-2 md:flex-row">
+        <div className="relative flex-1">
+          <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-zinc-500">
+            {searchIcon}
           </div>
-          <div className="relative flex-1">
-            <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-zinc-500">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-            </div>
-            <input
-              name="action"
-              defaultValue={params.action}
-              placeholder="Filter by action..."
-              className="w-full pl-10 pr-4 py-2 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md text-sm text-zinc-900 dark:text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
-            />
-          </div>
-          <select
-            name="decision"
-            defaultValue={params.decision ?? ""}
-            className="flex-1 px-4 py-2 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-md text-sm text-zinc-900 dark:text-zinc-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all appearance-none"
-          >
-            <option value="">All decisions</option>
-            <option value="allowed">Allowed</option>
-            <option value="denied">Denied</option>
-            <option value="human_review">Human review</option>
-            <option value="compute">Compute</option>
-          </select>
-          <button
-            type="submit"
-            className="px-6 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-md text-sm font-medium transition-colors"
-          >
-            Filter
-          </button>
-        </form>
-
-        <div className="mb-20 rounded-xl border border-zinc-200 dark:border-zinc-800 overflow-hidden bg-white dark:bg-zinc-900/30">
-          <AuditTable events={safeEvents.map((e) => ({
-            id: e.id,
-            trace_id: e.trace_id,
-            timestamp: e.created_at,
-            actor: e.actor,
-            action: e.action,
-            decision: e.decision,
-            reason: e.reason,
-            confidence_score: e.confidence,
-            latency_ms: e.latency_ms,
-            created_at: e.created_at,
-          }))} />
+          <input
+            name="actor"
+            defaultValue={params.actor}
+            placeholder="Filter by actor…"
+            className={`${ui.input} pl-9`}
+          />
         </div>
+        <div className="relative flex-1">
+          <div className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-zinc-500">
+            {searchIcon}
+          </div>
+          <input
+            name="action"
+            defaultValue={params.action}
+            placeholder="Filter by action…"
+            className={`${ui.input} pl-9`}
+          />
+        </div>
+        <select name="decision" defaultValue={params.decision ?? ""} className="h-10 w-full rounded-lg border border-zinc-300 bg-white px-3 text-[14px] text-zinc-950 outline-none transition focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10 md:w-48 dark:border-white/[0.12] dark:bg-[#0E0F14] dark:text-white dark:focus:border-white/40 dark:focus:ring-white/10">
+          <option value="">All decisions</option>
+          <option value="allowed">Allowed</option>
+          <option value="denied">Denied</option>
+          <option value="human_review">Human review</option>
+          <option value="compute">Compute</option>
+        </select>
+        <button type="submit" className={ui.btnPrimary}>
+          Filter
+        </button>
+      </form>
+
+      <div className={`${ui.card} overflow-hidden`}>
+        {safeEvents.length === 0 && !params.actor && !params.action && !params.decision ? (
+          <div className="px-6 py-16 text-center">
+            <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No decisions yet</p>
+            <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
+              Every call your agents make to authorize shows up here. Send your first one to get started.
+            </p>
+            <a href="/docs/quickstart" className={`${ui.btnPrimary} mt-5`}>
+              Read the quickstart
+            </a>
+          </div>
+        ) : (
+          <AuditTable
+            events={safeEvents.map((e) => ({
+              id: e.id,
+              trace_id: e.trace_id,
+              timestamp: e.created_at,
+              actor: e.actor,
+              action: e.action,
+              decision: e.decision,
+              reason: e.reason,
+              confidence_score: e.confidence,
+              latency_ms: e.latency_ms,
+              created_at: e.created_at,
+            }))}
+          />
+        )}
       </div>
     </main>
   );

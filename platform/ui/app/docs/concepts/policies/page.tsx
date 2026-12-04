@@ -8,18 +8,18 @@ export const metadata: Metadata = {
 };
 
 const CODE =
-  "text-[13px] font-mono bg-[#F5F5F4] dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-[#0A0A0A] dark:text-[#E4E4E7]";
-const PARA = "text-[15px] text-[#737373] leading-[1.7]";
-const H2 = "text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4";
+  "text-[13px] font-mono bg-zinc-100 dark:bg-[#0D0E13] px-1.5 py-0.5 rounded text-zinc-950 dark:text-zinc-200";
+const PARA = "text-[15px] text-zinc-500 leading-[1.7]";
+const H2 = "text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-4";
 const GH = "https://github.com/Lelu-ai/lelu/blob/main";
 
 function Snippet({ file, children }: { file: string; children: string }) {
   return (
-    <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
-      <div className="px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B] text-[11px] font-semibold text-[#737373] tracking-[0.06em] uppercase">
+    <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08]">
+      <div className="px-3 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 tracking-[0.06em] uppercase">
         {file}
       </div>
-      <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+      <pre className="p-5 bg-white dark:bg-[#0A0B10] text-[13px] font-mono text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
         {children}
       </pre>
     </div>
@@ -28,7 +28,7 @@ function Snippet({ file, children }: { file: string; children: string }) {
 
 function Ext({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
+    <a href={href} target="_blank" rel="noreferrer" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
       {children}
     </a>
   );
@@ -38,16 +38,16 @@ export default function PoliciesConceptPage() {
   return (
     <div className="w-full">
       <div className="mb-8">
-        <h1 className="text-[34px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white leading-tight mb-3">
+        <h1 className="text-[34px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white leading-tight mb-3">
           Policies
         </h1>
-        <p className="text-[15px] text-[#737373] leading-relaxed">
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
           A policy decides every authorization: allow, deny, send to a human, or redirect to a safer
           alternative. Write it in YAML, or in Rego when you need more.
         </p>
       </div>
 
-      <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
+      <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
 
       <div className="space-y-12">
         <section>
@@ -76,9 +76,9 @@ export default function PoliciesConceptPage() {
               { label: "human_review", color: "text-amber-500", desc: "The action is queued. The agent waits until a reviewer approves or denies it." },
               { label: "compute", color: "text-sky-500", desc: "The original action must not run. The response's redirect names a safer tool to run instead." },
             ].map((o) => (
-              <div key={o.label} className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] p-4">
+              <div key={o.label} className="rounded-lg border border-zinc-200 dark:border-white/[0.08] p-4">
                 <code className={`text-[12px] font-mono font-bold ${o.color}`}>{o.label}</code>
-                <p className="text-[13px] text-[#737373] mt-2 leading-relaxed">{o.desc}</p>
+                <p className="text-[13px] text-zinc-600 dark:text-zinc-400 mt-2 leading-relaxed">{o.desc}</p>
               </div>
             ))}
           </div>
@@ -137,7 +137,7 @@ agent_scopes:
             <code className={CODE}>match: &quot;*&quot;</code> with a <code className={CODE}>when:</code> applies
             whatever the action is called.
           </p>
-          <ul className="mt-3 space-y-1.5 text-[14px] text-[#737373] list-disc pl-5">
+          <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
             <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource).</li>
             <li>A condition that doesn&apos;t compile, isn&apos;t a boolean, or is over 2048 characters is rejected when the policy loads.</li>
             <li>If a condition can&apos;t be evaluated, the stricter outcome wins: deny and human_review rules apply, allow rules don&apos;t, compute rules deny. Write <code className={CODE}>has(args.x)</code> where a missing argument should count as false.</li>
@@ -178,13 +178,13 @@ agent_scopes:
 
         <section>
           <h2 className={H2}>The input a Rego policy sees</h2>
-          <div className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] overflow-hidden">
+          <div className="rounded-lg border border-zinc-200 dark:border-white/[0.08] overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E7E5E4] dark:border-[#20222B] bg-[#F5F5F4] dark:bg-[#0D0E13]">
-                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Field</th>
-                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Type</th>
-                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-[#737373]">Description</th>
+                <tr className="border-b border-zinc-200 dark:border-white/[0.08] bg-zinc-100 dark:bg-[#0D0E13]">
+                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-zinc-600 dark:text-zinc-400">Field</th>
+                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-zinc-600 dark:text-zinc-400">Type</th>
+                  <th className="px-4 py-3 text-[12px] font-semibold tracking-[0.04em] uppercase text-zinc-600 dark:text-zinc-400">Description</th>
                 </tr>
               </thead>
               <tbody>
@@ -200,11 +200,11 @@ agent_scopes:
                 ].map(([field, type, desc], i) => (
                   <tr
                     key={field}
-                    className={`border-b border-[#E7E5E4] dark:border-[#20222B] last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-[#0A0B10]" : "bg-[#FAFAFA] dark:bg-[#0D0D0F]"}`}
+                    className={`border-b border-zinc-200 dark:border-white/[0.08] last:border-0 ${i % 2 === 0 ? "bg-white dark:bg-[#0A0B10]" : "bg-[#FAFAFA] dark:bg-[#0D0D0F]"}`}
                   >
-                    <td className="px-4 py-3 font-mono text-[12px] text-[#0A0A0A] dark:text-[#E4E4E7]">{field}</td>
-                    <td className="px-4 py-3 font-mono text-[12px] text-[#737373]">{type}</td>
-                    <td className="px-4 py-3 text-[13px] text-[#737373]">{desc}</td>
+                    <td className="px-4 py-3 font-mono text-[12px] text-zinc-950 dark:text-zinc-200">{field}</td>
+                    <td className="px-4 py-3 font-mono text-[12px] text-zinc-600 dark:text-zinc-400">{type}</td>
+                    <td className="px-4 py-3 text-[13px] text-zinc-600 dark:text-zinc-400">{desc}</td>
                   </tr>
                 ))}
               </tbody>
@@ -247,10 +247,10 @@ reason := "file deletions are never allowed" if file_delete`}</Snippet>
         </section>
 
         <section className="flex gap-3 flex-wrap pt-2">
-          <Link href="/docs/concepts/decisions" className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] rounded-md hover:opacity-80 transition-opacity">
+          <Link href="/docs/concepts/decisions" className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 rounded-md hover:opacity-80 transition-opacity">
             Next: Decisions →
           </Link>
-          <Link href="/docs/concepts/resources" className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-medium border border-[#E7E5E4] dark:border-[#20222B] text-[#0A0A0A] dark:text-white rounded-md hover:bg-[#F5F5F4] dark:hover:bg-[#0D0E13] transition-colors">
+          <Link href="/docs/concepts/resources" className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-medium border border-zinc-200 dark:border-white/[0.08] text-zinc-950 dark:text-white rounded-md hover:bg-zinc-100 dark:hover:bg-[#0D0E13] transition-colors">
             ← Resources
           </Link>
         </section>

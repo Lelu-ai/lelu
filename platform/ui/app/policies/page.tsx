@@ -2,6 +2,14 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Trash2, Shield, ToggleLeft, ToggleRight, ChevronDown, ChevronRight, Edit2, Check, X } from "lucide-react";
+import { Badge } from "@/components/Badge";
+import { DECISION_COLOR, ui } from "@/lib/ui";
+
+const FIELD =
+  "rounded-lg border border-zinc-300 bg-white text-zinc-950 outline-none transition placeholder:text-zinc-400 focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10 dark:border-white/[0.12] dark:bg-[#0E0F14] dark:text-white dark:placeholder:text-zinc-600 dark:focus:border-white/40 dark:focus:ring-white/10";
+const SMALL_FIELD = `h-8 px-2.5 text-[12px] ${FIELD}`;
+const MODAL =
+  "relative w-full rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-white/[0.08] dark:bg-[#0E0F14]";
 
 type Decision = "allow" | "deny" | "human_review" | "compute";
 
@@ -21,13 +29,6 @@ interface Policy {
   createdAt: string;
   updatedAt: string;
 }
-
-const DECISION_CONFIG: Record<Decision, { label: string; color: string; bg: string; dot: string }> = {
-  allow: { label: "Allow", color: "text-emerald-700 dark:text-emerald-400", bg: "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-700/40", dot: "bg-emerald-500" },
-  deny: { label: "Deny", color: "text-red-700 dark:text-red-400", bg: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-700/40", dot: "bg-red-500" },
-  human_review: { label: "Human Review", color: "text-amber-700 dark:text-amber-400", bg: "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-700/40", dot: "bg-amber-500" },
-  compute: { label: "Compute", color: "text-violet-700 dark:text-violet-400", bg: "bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-700/40", dot: "bg-violet-500" },
-};
 
 const DEFAULT_RULES: Omit<PolicyRule, "id">[] = [
   { pattern: "delete|drop|truncate|destroy", decision: "deny", reason: "Destructive operations are blocked." },
@@ -204,40 +205,37 @@ export default function PoliciesPage() {
     setRules(rules.filter(r => r.id !== id));
   }
 
-  const inputCls = "w-full h-9 px-3 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[#0A0A0A] dark:text-white text-[13px] placeholder:text-[#A3A3A3] focus:outline-none focus:ring-2 focus:ring-[#0A0A0A]/10 dark:focus:ring-white/10 focus:border-[#0A0A0A] dark:focus:border-white/20 transition-all";
+  const inputCls = `w-full h-10 px-3 text-[14px] ${FIELD}`;
 
   if (loading) return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="h-8 w-8 border-2 border-[#0A0A0A] dark:border-white border-t-transparent rounded-full animate-spin" />
+    <div className="flex min-h-[60vh] items-center justify-center">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-950 dark:border-white/15 dark:border-t-white" />
     </div>
   );
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
+    <div className="mx-auto max-w-6xl px-5 py-10">
       {/* Header */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[28px] font-bold tracking-[-0.03em] text-[#0A0A0A] dark:text-white mb-1">Policies</h1>
-          <p className="text-[14px] text-[#737373]">
+          <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Policies</h1>
+          <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
             Rules that control what your agents can do. Evaluated top-to-bottom — first match wins.
           </p>
         </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[13px] font-semibold rounded-lg hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-colors"
-        >
+        <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} self-start sm:self-auto`}>
           <Plus className="w-4 h-4" />
-          New Policy
+          New policy
         </button>
       </div>
 
-      {error && <p className="text-sm text-red-500 mb-6">{error}</p>}
+      {error && <p className="mb-6 text-[14px] text-red-600 dark:text-red-400">{error}</p>}
 
       {/* How it works banner */}
-      <div className="mb-6 bg-[#F4F4F5] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-xl px-4 py-3 flex items-start gap-3">
-        <Shield className="w-4 h-4 text-[#737373] shrink-0 mt-0.5" />
-        <p className="text-[12px] text-[#737373] leading-relaxed">
-          Active policies are applied to your real API key requests at <code className="font-mono bg-[#E7E5E4] dark:bg-[#1C1C1E] px-1 py-0.5 rounded">POST /api/v1/authorize</code>.
+      <div className={`${ui.inset} mb-6 flex items-start gap-3 px-4 py-3`}>
+        <Shield className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
+        <p className="text-[13px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          Active policies are applied to your real API key requests at <code className="rounded bg-zinc-200 px-1 py-0.5 font-mono text-[12px] text-zinc-950 dark:bg-white/[0.08] dark:text-white">POST /api/v1/authorize</code>.
           Each rule has a pattern (matched against the tool name) and a decision.
           The first matching rule wins. If no rule matches, the request is allowed.
         </p>
@@ -245,16 +243,13 @@ export default function PoliciesPage() {
 
       {/* Empty state */}
       {policies.length === 0 && (
-        <div className="text-center py-16 bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl">
-          <div className="w-12 h-12 rounded-full bg-[#F4F4F5] dark:bg-[#20222B] flex items-center justify-center mx-auto mb-4">
-            <Shield className="w-5 h-5 text-[#A3A3A3]" />
-          </div>
-          <p className="text-[14px] font-medium text-[#0A0A0A] dark:text-white mb-1">No policies yet</p>
-          <p className="text-[13px] text-[#737373] mb-5">Create your first policy to start controlling agent authorization.</p>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="px-4 py-2 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[13px] font-semibold rounded-lg hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-colors"
-          >
+        <div className={`${ui.card} px-6 py-14 text-center`}>
+          <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No policies yet</p>
+          <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
+            Create your first policy to start controlling agent authorization.
+          </p>
+          <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} mt-5`}>
+            <Plus className="w-4 h-4" />
             Create policy
           </button>
         </div>
@@ -269,12 +264,12 @@ export default function PoliciesPage() {
           const result = testResult[policy.id];
 
           return (
-            <div key={policy.id} className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl overflow-hidden">
+            <div key={policy.id} className={`${ui.card} overflow-hidden`}>
               {/* Policy header */}
               <div className="flex items-center gap-3 px-5 py-4">
                 <button
                   onClick={() => setExpandedId(isExpanded ? null : policy.id)}
-                  className="shrink-0 text-[#A3A3A3] hover:text-[#0A0A0A] dark:hover:text-white transition-colors"
+                  className="shrink-0 text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition-colors"
                 >
                   {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                 </button>
@@ -284,23 +279,24 @@ export default function PoliciesPage() {
                     <input
                       value={draft.name}
                       onChange={e => setEditDraft(d => d ? { ...d, name: e.target.value } : d)}
-                      className={inputCls + " h-8 text-[14px] font-semibold"}
+                      className={`h-8 w-full px-2.5 text-[14px] font-semibold ${FIELD}`}
                     />
                   ) : (
-                    <p className="text-[14px] font-semibold text-[#0A0A0A] dark:text-white truncate">{policy.name}</p>
+                    <p className="text-[14px] font-semibold text-zinc-950 dark:text-white truncate">{policy.name}</p>
                   )}
                   {policy.description && !isEditing && (
-                    <p className="text-[12px] text-[#737373] truncate mt-0.5">{policy.description}</p>
+                    <p className="text-[12px] text-zinc-600 dark:text-zinc-400 truncate mt-0.5">{policy.description}</p>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[11px] text-[#A3A3A3] hidden sm:inline">{policy.rules.length} rule{policy.rules.length !== 1 ? "s" : ""}</span>
+                  <span className="hidden font-mono text-[12px] text-zinc-500 sm:inline">{policy.rules.length} rule{policy.rules.length !== 1 ? "s" : ""}</span>
 
                   {/* Active toggle */}
                   <button
                     onClick={() => handleToggleActive(policy)}
-                    className={`transition-colors ${policy.isActive ? "text-emerald-500" : "text-[#A3A3A3] hover:text-[#737373]"}`}
+                    className={`transition-colors ${policy.isActive ? "" : "text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"}`}
+                    style={policy.isActive ? { color: DECISION_COLOR.allow } : undefined}
                     title={policy.isActive ? "Active — click to deactivate" : "Inactive — click to activate"}
                   >
                     {policy.isActive ? <ToggleRight className="w-5 h-5" /> : <ToggleLeft className="w-5 h-5" />}
@@ -308,15 +304,15 @@ export default function PoliciesPage() {
 
                   {isEditing ? (
                     <>
-                      <button onClick={() => { setEditingPolicyId(null); setEditDraft(null); }} className="p-1.5 text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white"><X className="w-4 h-4" /></button>
-                      <button onClick={saveEdit} disabled={saving} className="flex items-center gap-1.5 px-3 py-1.5 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[12px] font-semibold rounded-lg disabled:opacity-50">
+                      <button onClick={() => { setEditingPolicyId(null); setEditDraft(null); }} className="p-1.5 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white"><X className="w-4 h-4" /></button>
+                      <button onClick={saveEdit} disabled={saving} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-950 px-3 text-[13px] font-medium text-white transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-200">
                         {saving ? "Saving…" : <><Check className="w-3 h-3" />Save</>}
                       </button>
                     </>
                   ) : (
                     <>
-                      <button onClick={() => startEdit(policy)} className="p-1.5 text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white transition-colors"><Edit2 className="w-3.5 h-3.5" /></button>
-                      <button onClick={() => setDeleteId(policy.id)} className="p-1.5 text-[#737373] hover:text-red-500 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => startEdit(policy)} className="p-1.5 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition-colors"><Edit2 className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => setDeleteId(policy.id)} className="p-1.5 text-zinc-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button>
                     </>
                   )}
                 </div>
@@ -324,11 +320,11 @@ export default function PoliciesPage() {
 
               {/* Expanded body */}
               {isExpanded && (
-                <div className="border-t border-[#E7E5E4] dark:border-[#20222B] px-5 py-4 space-y-4">
+                <div className="border-t border-zinc-200 dark:border-white/[0.06] px-5 py-4 space-y-4">
                   {/* Description edit */}
                   {isEditing && (
                     <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-[#737373] uppercase tracking-widest">Description</label>
+                      <label className={ui.label}>Description</label>
                       <input
                         value={draft.description}
                         onChange={e => setEditDraft(d => d ? { ...d, description: e.target.value } : d)}
@@ -341,11 +337,11 @@ export default function PoliciesPage() {
                   {/* Rules */}
                   <div>
                     <div className="flex items-center justify-between mb-3">
-                      <span className="text-[11px] font-bold uppercase tracking-widest text-[#737373]">Rules</span>
+                      <span className="text-[13px] font-medium text-zinc-700 dark:text-zinc-300">Rules</span>
                       {isEditing && (
                         <button
                           onClick={() => addRule(draft.rules, rules => setEditDraft(d => d ? { ...d, rules } : d))}
-                          className="flex items-center gap-1 text-[11px] font-semibold text-[#0A0A0A] dark:text-white hover:text-[#737373] transition-colors"
+                          className="flex items-center gap-1 text-[13px] font-medium text-zinc-950 transition-colors hover:text-zinc-600 dark:text-white dark:hover:text-zinc-300"
                         >
                           <Plus className="w-3 h-3" /> Add rule
                         </button>
@@ -353,53 +349,52 @@ export default function PoliciesPage() {
                     </div>
 
                     {draft.rules.length === 0 && (
-                      <p className="text-[12px] text-[#A3A3A3] italic">No rules — all requests default to allow.</p>
+                      <p className="text-[13px] text-zinc-500">No rules — all requests default to allow.</p>
                     )}
 
                     <div className="space-y-2">
                       {draft.rules.map((rule, idx) => {
-                        const dcfg = DECISION_CONFIG[rule.decision];
                         return (
-                          <div key={rule.id} className={`rounded-xl border p-3 ${dcfg.bg}`}>
+                          <div key={rule.id} className={`${ui.inset} p-3`}>
                             {isEditing ? (
                               <div className="space-y-2">
                                 <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-bold text-[#737373] uppercase tracking-widest w-6 shrink-0">{idx + 1}</span>
+                                  <span className="w-6 shrink-0 font-mono text-[11px] text-zinc-500">{idx + 1}</span>
                                   <input
                                     value={rule.pattern}
                                     onChange={e => updateRule(draft.rules, rules => setEditDraft(d => d ? { ...d, rules } : d), rule.id, "pattern", e.target.value)}
                                     placeholder="Pattern (e.g. delete|drop)"
-                                    className="flex-1 h-8 px-2.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[#0A0A0A] dark:text-white font-mono text-[12px] placeholder:text-[#A3A3A3] focus:outline-none focus:ring-1 focus:ring-[#0A0A0A]/10"
+                                    className={`min-w-0 flex-1 font-mono ${SMALL_FIELD}`}
                                   />
                                   <select
                                     value={rule.decision}
                                     onChange={e => updateRule(draft.rules, rules => setEditDraft(d => d ? { ...d, rules } : d), rule.id, "decision", e.target.value)}
-                                    className="h-8 px-2 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[12px] text-[#0A0A0A] dark:text-white focus:outline-none"
+                                    className={SMALL_FIELD}
                                   >
                                     <option value="allow">Allow</option>
                                     <option value="deny">Deny</option>
                                     <option value="human_review">Human Review</option>
                                     <option value="compute">Compute</option>
                                   </select>
-                                  <button onClick={() => removeRule(draft.rules, rules => setEditDraft(d => d ? { ...d, rules } : d), rule.id)} className="text-[#A3A3A3] hover:text-red-500 transition-colors"><X className="w-3.5 h-3.5" /></button>
+                                  <button onClick={() => removeRule(draft.rules, rules => setEditDraft(d => d ? { ...d, rules } : d), rule.id)} className="text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"><X className="w-3.5 h-3.5" /></button>
                                 </div>
                                 <input
                                   value={rule.reason}
                                   onChange={e => updateRule(draft.rules, rules => setEditDraft(d => d ? { ...d, rules } : d), rule.id, "reason", e.target.value)}
                                   placeholder="Reason shown in the API response"
-                                  className="w-full h-8 px-2.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[#0A0A0A] dark:text-white text-[12px] placeholder:text-[#A3A3A3] focus:outline-none focus:ring-1 focus:ring-[#0A0A0A]/10"
+                                  className={`w-full ${SMALL_FIELD}`}
                                 />
                               </div>
                             ) : (
                               <div className="flex items-start gap-3">
-                                <span className="text-[10px] font-bold text-[#A3A3A3] w-4 shrink-0 mt-0.5">{idx + 1}</span>
+                                <span className="w-4 shrink-0 pt-0.5 font-mono text-[11px] text-zinc-500">{idx + 1}</span>
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <code className="text-[11px] font-mono text-[#0A0A0A] dark:text-white bg-black/5 dark:bg-white/10 px-1.5 py-0.5 rounded">{rule.pattern}</code>
-                                    <span className="text-[#A3A3A3] text-[11px]">→</span>
-                                    <span className={`text-[11px] font-bold ${dcfg.color}`}>{dcfg.label.toUpperCase()}</span>
+                                    <code className="font-mono text-[13px] text-zinc-950 dark:text-white">{rule.pattern}</code>
+                                    <span className="text-zinc-400 text-[12px]">→</span>
+                                    <Badge decision={rule.decision} />
                                   </div>
-                                  {rule.reason && <p className="text-[11px] text-[#737373] mt-0.5">{rule.reason}</p>}
+                                  {rule.reason && <p className="mt-1 text-[13px] text-zinc-600 dark:text-zinc-400">{rule.reason}</p>}
                                 </div>
                               </div>
                             )}
@@ -411,8 +406,8 @@ export default function PoliciesPage() {
 
                   {/* Test this policy */}
                   {!isEditing && (
-                    <div className="pt-2 border-t border-[#F4F4F5] dark:border-[#1C1C1E]">
-                      <p className="text-[11px] font-bold uppercase tracking-widest text-[#737373] mb-2">Test this policy</p>
+                    <div className="pt-4 border-t border-zinc-200 dark:border-white/[0.06]">
+                      <p className={ui.label}>Test this policy</p>
                       <div className="flex gap-2">
                         <input
                           type="text"
@@ -425,19 +420,18 @@ export default function PoliciesPage() {
                         <button
                           onClick={() => testPolicy(policy.id, policy)}
                           disabled={testing === policy.id || !testTool[policy.id]?.trim()}
-                          className="px-4 py-2 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[12px] font-semibold rounded-lg disabled:opacity-50 transition-colors shrink-0"
+                          className={`${ui.btnPrimary} shrink-0`}
                         >
                           {testing === policy.id ? "…" : "Test"}
                         </button>
                       </div>
                       {result && (
-                        <div className={`mt-2 rounded-xl border px-3 py-2.5 flex items-start gap-3 ${DECISION_CONFIG[result.decision].bg}`}>
-                          <span className={`w-2 h-2 rounded-full shrink-0 mt-1 ${DECISION_CONFIG[result.decision].dot}`} />
-                          <div>
-                            <span className={`text-[12px] font-bold ${DECISION_CONFIG[result.decision].color}`}>{DECISION_CONFIG[result.decision].label.toUpperCase()}</span>
-                            <p className="text-[11px] text-[#737373] mt-0.5">{result.reason}</p>
-                            <code className="text-[10px] text-[#A3A3A3] font-mono">{result.rule}</code>
+                        <div className={`${ui.inset} mt-2 flex flex-col gap-1.5 px-3 py-2.5`}>
+                          <div className="flex items-center gap-2">
+                            <Badge decision={result.decision} size="md" />
+                            <code className="font-mono text-[11px] text-zinc-500">{result.rule}</code>
                           </div>
+                          <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{result.reason}</p>
                         </div>
                       )}
                     </div>
@@ -452,31 +446,31 @@ export default function PoliciesPage() {
       {/* Create Policy Modal */}
       {showCreate && (
         <div className="fixed inset-0 flex items-center justify-center p-4 z-[100]">
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowCreate(false)} />
-          <div className="relative bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl w-full max-w-2xl shadow-2xl max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#E7E5E4] dark:border-[#20222B]">
-              <h2 className="text-[16px] font-bold text-[#0A0A0A] dark:text-white">New Policy</h2>
-              <button onClick={() => setShowCreate(false)} className="text-[#A3A3A3] hover:text-[#0A0A0A] dark:hover:text-white"><X className="w-4 h-4" /></button>
+          <div className="absolute inset-0 bg-black/50" onClick={() => setShowCreate(false)} />
+          <div className={`${MODAL} flex max-h-[90vh] max-w-2xl flex-col`}>
+            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 dark:border-white/[0.06]">
+              <h2 className="text-[18px] font-semibold text-zinc-950 dark:text-white">New policy</h2>
+              <button onClick={() => setShowCreate(false)} className="text-zinc-400 hover:text-zinc-950 dark:hover:text-white"><X className="w-4 h-4" /></button>
             </div>
 
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-              {createError && <p className="text-[13px] text-red-500">{createError}</p>}
+              {createError && <p className="text-[14px] text-red-600 dark:text-red-400">{createError}</p>}
 
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold text-[#737373] uppercase tracking-widest">Name <span className="text-red-400">*</span></label>
+                <label className={ui.label}>Name <span className="text-red-500">*</span></label>
                 <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g. Production Safety Policy" className={inputCls} autoFocus />
               </div>
               <div className="space-y-1.5">
-                <label className="block text-[11px] font-semibold text-[#737373] uppercase tracking-widest">Description</label>
+                <label className={ui.label}>Description</label>
                 <input value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="Optional description" className={inputCls} />
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="block text-[11px] font-semibold text-[#737373] uppercase tracking-widest">Rules</label>
+                  <label className="block text-[13px] font-medium text-zinc-700 dark:text-zinc-300">Rules</label>
                   <button
                     onClick={() => addRule(newRules, setNewRules)}
-                    className="flex items-center gap-1 text-[11px] font-semibold text-[#0A0A0A] dark:text-white hover:text-[#737373]"
+                    className="flex items-center gap-1 text-[13px] font-medium text-zinc-950 transition-colors hover:text-zinc-600 dark:text-white dark:hover:text-zinc-300"
                   >
                     <Plus className="w-3 h-3" /> Add rule
                   </button>
@@ -484,31 +478,31 @@ export default function PoliciesPage() {
 
                 <div className="space-y-2">
                   {newRules.map((rule, idx) => (
-                    <div key={rule.id} className="bg-[#F9F9F9] dark:bg-[#13151C] rounded-xl p-3 space-y-2">
+                    <div key={rule.id} className={`${ui.inset} space-y-2 p-3`}>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold text-[#A3A3A3] w-5 shrink-0">{idx + 1}</span>
+                        <span className="w-5 shrink-0 font-mono text-[11px] text-zinc-500">{idx + 1}</span>
                         <input
                           value={rule.pattern}
                           onChange={e => updateRule(newRules, setNewRules, rule.id, "pattern", e.target.value)}
                           placeholder="Pattern (e.g. delete|drop|truncate)"
-                          className="flex-1 h-8 px-2.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#0F0F10] text-[#0A0A0A] dark:text-white font-mono text-[12px] placeholder:text-[#A3A3A3] focus:outline-none focus:ring-1 focus:ring-[#0A0A0A]/10"
+                          className={`min-w-0 flex-1 font-mono ${SMALL_FIELD}`}
                         />
                         <select
                           value={rule.decision}
                           onChange={e => updateRule(newRules, setNewRules, rule.id, "decision", e.target.value)}
-                          className="h-8 px-2 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#0F0F10] text-[12px] text-[#0A0A0A] dark:text-white focus:outline-none"
+                          className={SMALL_FIELD}
                         >
                           <option value="allow">Allow</option>
                           <option value="deny">Deny</option>
                           <option value="human_review">Human Review</option>
                         </select>
-                        <button onClick={() => removeRule(newRules, setNewRules, rule.id)} className="text-[#A3A3A3] hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => removeRule(newRules, setNewRules, rule.id)} className="text-zinc-400 transition-colors hover:text-red-600 dark:hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
                       </div>
                       <input
                         value={rule.reason}
                         onChange={e => updateRule(newRules, setNewRules, rule.id, "reason", e.target.value)}
                         placeholder="Reason shown in the API response"
-                        className="w-full h-8 px-2.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#0F0F10] text-[#0A0A0A] dark:text-white text-[12px] placeholder:text-[#A3A3A3] focus:outline-none focus:ring-1 focus:ring-[#0A0A0A]/10"
+                        className={`w-full ${SMALL_FIELD}`}
                       />
                     </div>
                   ))}
@@ -516,14 +510,14 @@ export default function PoliciesPage() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-[#E7E5E4] dark:border-[#20222B] flex gap-3 justify-end">
-              <button onClick={() => setShowCreate(false)} className="px-4 py-2 text-[13px] font-medium text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white transition-colors">Cancel</button>
+            <div className="flex justify-end gap-2 border-t border-zinc-200 px-6 py-4 dark:border-white/[0.06]">
+              <button onClick={() => setShowCreate(false)} className={ui.btnSecondary}>Cancel</button>
               <button
                 onClick={handleCreate}
                 disabled={creating || !newName.trim()}
-                className="px-5 py-2 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[13px] font-semibold rounded-lg disabled:opacity-50 transition-colors"
+                className={ui.btnPrimary}
               >
-                {creating ? "Creating…" : "Create Policy"}
+                {creating ? "Creating…" : "Create policy"}
               </button>
             </div>
           </div>
@@ -533,13 +527,13 @@ export default function PoliciesPage() {
       {/* Delete Confirm */}
       {deleteId && (
         <div className="fixed inset-0 flex items-center justify-center p-4 z-[100]">
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setDeleteId(null)} />
-          <div className="relative bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 w-full max-w-sm shadow-2xl">
-            <h3 className="text-[16px] font-bold text-[#0A0A0A] dark:text-white mb-2">Delete Policy?</h3>
-            <p className="text-[13px] text-[#737373] mb-6">This cannot be undone. The policy will stop affecting authorization immediately.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setDeleteId(null)} className="flex-1 py-2.5 border border-[#E7E5E4] dark:border-[#20222B] rounded-xl text-[13px] font-medium hover:bg-[#F4F4F5] dark:hover:bg-[#1C1C1E] transition-colors">Cancel</button>
-              <button onClick={() => handleDelete(deleteId)} disabled={deleting} className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-[13px] font-semibold hover:bg-red-600 disabled:opacity-50 transition-colors">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setDeleteId(null)} />
+          <div className={`${MODAL} max-w-sm p-6`}>
+            <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white">Delete policy?</h3>
+            <p className="mt-1 mb-6 text-[14px] text-zinc-600 dark:text-zinc-400">This cannot be undone. The policy will stop affecting authorization immediately.</p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setDeleteId(null)} className={ui.btnSecondary}>Cancel</button>
+              <button onClick={() => handleDelete(deleteId)} disabled={deleting} className="inline-flex h-10 items-center justify-center rounded-lg bg-red-600 px-4 text-[14px] font-medium text-white transition hover:bg-red-700 disabled:opacity-50">
                 {deleting ? "Deleting…" : "Delete"}
               </button>
             </div>

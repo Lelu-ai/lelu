@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import {
-  Bot, Plus, Trash2, PauseCircle, Zap, ChevronDown,
-  Shield, Clock, Tag, CheckCircle, XCircle, AlertCircle,
-} from "lucide-react";
-import FlowBackground from "@/components/modern/FlowBackground";
+import { Bot, Plus, Trash2, PauseCircle, MoreHorizontal, Shield } from "lucide-react";
+import { DECISION_COLOR, ui } from "@/lib/ui";
+
+const MODAL =
+  "relative w-full rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.08] dark:bg-[#0E0F14]";
 
 type AgentType = "autonomous" | "assistant" | "workflow";
 type AgentStatus = "active" | "suspended" | "revoked";
@@ -28,17 +28,18 @@ const TYPE_LABELS: Record<AgentType, string> = {
   workflow: "Workflow",
 };
 
-const STATUS_CONFIG: Record<AgentStatus, { label: string; icon: React.ReactNode; color: string }> = {
-  active:    { label: "Active",    icon: <CheckCircle className="w-3.5 h-3.5" />, color: "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-700/40" },
-  suspended: { label: "Suspended", icon: <AlertCircle className="w-3.5 h-3.5" />, color: "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-700/40" },
-  revoked:   { label: "Revoked",   icon: <XCircle className="w-3.5 h-3.5" />,     color: "text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-700/40" },
+const STATUS_CONFIG: Record<AgentStatus, { label: string; color: string }> = {
+  active: { label: "Active", color: DECISION_COLOR.allow },
+  suspended: { label: "Suspended", color: DECISION_COLOR.human_review },
+  revoked: { label: "Revoked", color: DECISION_COLOR.deny },
 };
 
 function StatusBadge({ status }: { status: AgentStatus }) {
   const cfg = STATUS_CONFIG[status];
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${cfg.color}`}>
-      {cfg.icon}{cfg.label}
+    <span className="inline-flex items-center gap-1.5 text-[13px] text-zinc-700 dark:text-zinc-300">
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.color }} />
+      {cfg.label}
     </span>
   );
 }
@@ -138,153 +139,148 @@ export default function AgentsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-10 w-10 border-2 border-[#0A0A0A] dark:border-white border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-mono text-zinc-500 uppercase tracking-widest">Loading…</p>
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-950 dark:border-white/15 dark:border-t-white" />
+          <p className="text-[13px] text-zinc-500">Loading…</p>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="relative min-h-screen">
-      <div className="fixed inset-0 opacity-40 pointer-events-none">
-        <FlowBackground />
-      </div>
+  const stats = [
+    { label: "Total agents", value: agents.length, sub: "Registered in this account", icon: Bot },
+    { label: "Active", value: activeCount, sub: "Allowed to request actions", icon: Shield },
+    { label: "Suspended", value: suspendedCount, sub: "Blocked until reactivated", icon: PauseCircle },
+  ];
 
-      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+  return (
+    <div className="relative">
+      <main className="mx-auto max-w-6xl px-5 py-10">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8 sm:mb-12">
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-white mb-2">
-              Agent Registry
-            </h1>
-            <p className="text-zinc-500 dark:text-zinc-400 text-sm sm:text-base">
+            <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Agents</h1>
+            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
               Register and govern the AI agents operating in your environment.
             </p>
           </div>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="self-start sm:self-auto flex items-center gap-2 px-4 py-2 text-sm font-bold bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] rounded-lg hover:bg-zinc-800 dark:hover:bg-zinc-100 active:scale-95 transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            Register Agent
+          <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} self-start sm:self-auto`}>
+            <Plus className="h-4 w-4" />
+            Register agent
           </button>
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 mb-8 sm:mb-12">
-          {[
-            { label: "Total Agents", value: agents.length, icon: <Bot className="w-5 h-5" /> },
-            { label: "Active", value: activeCount, icon: <Shield className="w-5 h-5 text-emerald-500" /> },
-            { label: "Suspended", value: suspendedCount, icon: <PauseCircle className="w-5 h-5 text-amber-500" /> },
-          ].map(stat => (
-            <div key={stat.label} className="p-4 sm:p-6 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white/40 dark:bg-black/40 backdrop-blur-xl">
-              <div className="flex items-center gap-2 mb-2 text-zinc-500 dark:text-zinc-400">
-                {stat.icon}
-                <span className="text-xs font-bold uppercase tracking-widest">{stat.label}</span>
+        <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
+          {stats.map((stat) => (
+            <div key={stat.label} className={`${ui.card} p-5`}>
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] text-zinc-600 dark:text-zinc-400">{stat.label}</span>
+                <stat.icon className="h-4 w-4 text-zinc-400 dark:text-zinc-500" />
               </div>
-              <p className="text-3xl sm:text-4xl font-bold text-zinc-900 dark:text-white">{stat.value}</p>
+              <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">
+                {stat.value}
+              </p>
+              <p className="mt-1 text-[12px] text-zinc-500">{stat.sub}</p>
             </div>
           ))}
         </div>
 
         {/* Agents table */}
-        <div className="rounded-2xl sm:rounded-[2rem] border border-zinc-200 dark:border-white/10 bg-white/40 dark:bg-black/40 backdrop-blur-xl shadow-xl overflow-hidden">
-          <div className="px-4 sm:px-8 py-4 sm:py-6 border-b border-zinc-200 dark:border-white/10 flex items-center gap-3">
-            <Bot className="w-5 h-5 text-violet-500" />
-            <h2 className="text-base sm:text-lg font-bold">Registered Agents</h2>
+        <div className={`${ui.card} overflow-hidden`}>
+          <div className="border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.06]">
+            <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Registered agents</h2>
           </div>
 
-          {error && <div className="px-6 py-4 text-sm text-red-500">{error}</div>}
+          {error && <div className="px-5 py-3 text-[14px] text-red-600 dark:text-red-400">{error}</div>}
 
           {agents.length === 0 && !error ? (
-            <div className="px-6 py-16 text-center">
-              <Bot className="w-10 h-10 text-zinc-300 dark:text-zinc-700 mx-auto mb-4" />
-              <p className="text-zinc-500 text-sm mb-4">No agents registered yet.</p>
-              <button
-                onClick={() => setShowCreate(true)}
-                className="px-4 py-2 text-sm font-bold bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] rounded-lg hover:bg-zinc-800 dark:hover:bg-zinc-100 transition-all"
-              >
+            <div className="px-6 py-14 text-center">
+              <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No agents registered yet</p>
+              <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
+                Register an agent to give it an identity, an owner and the scopes it may act within.
+              </p>
+              <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} mt-5`}>
+                <Plus className="h-4 w-4" />
                 Register your first agent
               </button>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left min-w-[640px]">
+              <table className="w-full min-w-[640px] text-left text-[14px]">
                 <thead>
-                  <tr className="border-b border-zinc-100 dark:border-white/5 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
-                    <th className="px-4 sm:px-8 py-3 sm:py-4">Name</th>
-                    <th className="px-4 sm:px-8 py-3 sm:py-4">Type</th>
-                    <th className="px-4 sm:px-8 py-3 sm:py-4">Status</th>
-                    <th className="px-4 sm:px-8 py-3 sm:py-4">Scopes</th>
-                    <th className="px-4 sm:px-8 py-3 sm:py-4">Last Seen</th>
-                    <th className="px-4 sm:px-8 py-3 sm:py-4 text-right">Actions</th>
+                  <tr className="border-b border-zinc-200 bg-zinc-50 text-[12px] text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.02]">
+                    <th className="px-5 py-2.5 font-medium">Name</th>
+                    <th className="px-5 py-2.5 font-medium">Type</th>
+                    <th className="px-5 py-2.5 font-medium">Status</th>
+                    <th className="px-5 py-2.5 font-medium">Scopes</th>
+                    <th className="px-5 py-2.5 font-medium">Last seen</th>
+                    <th className="px-5 py-2.5 text-right font-medium">
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-white/5">
-                  {agents.map(agent => (
-                    <tr key={agent.id} className="group hover:bg-zinc-50/50 dark:hover:bg-white/[0.02] transition-colors">
-                      <td className="px-4 sm:px-8 py-4 sm:py-5">
-                        <div>
-                          <p className="font-semibold text-sm">{agent.name}</p>
-                          {agent.description && (
-                            <p className="text-xs text-zinc-500 mt-0.5 truncate max-w-[180px]">{agent.description}</p>
-                          )}
-                        </div>
+                <tbody className={`divide-y ${ui.divide}`}>
+                  {agents.map((agent) => (
+                    <tr key={agent.id} className="group transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.02]">
+                      <td className="px-5 py-3">
+                        <p className="font-mono text-[13px] font-medium text-zinc-950 dark:text-white">{agent.name}</p>
+                        {agent.description && (
+                          <p className="mt-0.5 max-w-[220px] truncate text-[12px] text-zinc-500">{agent.description}</p>
+                        )}
                       </td>
-                      <td className="px-4 sm:px-8 py-4 sm:py-5">
-                        <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400 bg-zinc-100 dark:bg-white/5 px-2.5 py-1 rounded-full">
-                          {TYPE_LABELS[agent.agentType] ?? agent.agentType}
-                        </span>
+                      <td className="px-5 py-3 text-[13px] text-zinc-600 dark:text-zinc-400">
+                        {TYPE_LABELS[agent.agentType] ?? agent.agentType}
                       </td>
-                      <td className="px-4 sm:px-8 py-4 sm:py-5">
+                      <td className="px-5 py-3">
                         <StatusBadge status={agent.status} />
                       </td>
-                      <td className="px-4 sm:px-8 py-4 sm:py-5">
+                      <td className="px-5 py-3">
                         <div className="flex flex-wrap gap-1">
-                          {agent.scopes.length === 0
-                            ? <span className="text-xs text-zinc-400">—</span>
-                            : agent.scopes.slice(0, 3).map(sc => (
-                                <span key={sc} className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-zinc-100 dark:bg-white/5 text-zinc-600 dark:text-zinc-400 font-mono">
-                                  <Tag className="w-2.5 h-2.5" />{sc}
-                                </span>
-                              ))
-                          }
+                          {agent.scopes.length === 0 ? (
+                            <span className="text-[13px] text-zinc-400">—</span>
+                          ) : (
+                            agent.scopes.slice(0, 3).map((sc) => (
+                              <span
+                                key={sc}
+                                className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-300"
+                              >
+                                {sc}
+                              </span>
+                            ))
+                          )}
                           {agent.scopes.length > 3 && (
-                            <span className="text-[10px] text-zinc-400">+{agent.scopes.length - 3}</span>
+                            <span className="px-1 font-mono text-[11px] text-zinc-500">+{agent.scopes.length - 3}</span>
                           )}
                         </div>
                       </td>
-                      <td className="px-4 sm:px-8 py-4 sm:py-5 text-sm text-zinc-500">
-                        <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5" />
-                          {formatAgo(agent.lastSeenAt ?? agent.createdAt)}
-                        </div>
+                      <td className="px-5 py-3 font-mono text-[12px] text-zinc-500">
+                        {formatAgo(agent.lastSeenAt ?? agent.createdAt)}
                       </td>
-                      <td className="px-4 sm:px-8 py-4 sm:py-5 text-right">
+                      <td className="px-5 py-3 text-right">
                         {agent.status === "active" && (
                           <div className="relative inline-block">
                             <button
                               onClick={() => setOpenMenuId(openMenuId === agent.id ? null : agent.id)}
-                              className="p-2 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/10 transition-all flex items-center gap-1"
+                              className="flex items-center rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:hover:bg-white/[0.08] dark:hover:text-white"
+                              aria-label="Agent actions"
                             >
-                              <ChevronDown className="w-4 h-4" />
+                              <MoreHorizontal className="h-4 w-4" />
                             </button>
                             {openMenuId === agent.id && (
-                              <div className="absolute right-0 top-full mt-1 w-40 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-xl shadow-lg z-20 overflow-hidden">
+                              <div className="absolute right-0 top-full z-20 mt-1 w-40 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-white/[0.08] dark:bg-[#0E0F14]">
                                 <button
                                   onClick={() => { setOpenMenuId(null); setActionId(agent.id); setActionType("suspend"); }}
-                                  className="w-full text-left px-4 py-2.5 text-sm text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/10 flex items-center gap-2 transition-colors"
+                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]"
                                 >
-                                  <PauseCircle className="w-4 h-4" /> Suspend
+                                  <PauseCircle className="h-4 w-4" /> Suspend
                                 </button>
                                 <button
                                   onClick={() => { setOpenMenuId(null); setActionId(agent.id); setActionType("revoke"); }}
-                                  className="w-full text-left px-4 py-2.5 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/10 flex items-center gap-2 transition-colors"
+                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
                                 >
-                                  <Trash2 className="w-4 h-4" /> Revoke
+                                  <Trash2 className="h-4 w-4" /> Revoke
                                 </button>
                               </div>
                             )}
@@ -302,11 +298,11 @@ export default function AgentsPage() {
 
       {/* Create modal */}
       {showCreate && (
-        <div className="fixed inset-0 flex items-end sm:items-center justify-center p-0 sm:p-6 z-[100]">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowCreate(false)} />
-          <div className="relative bg-white dark:bg-zinc-900 rounded-t-[2rem] sm:rounded-[2rem] w-full sm:max-w-lg p-6 sm:p-8 shadow-2xl border border-zinc-200 dark:border-white/10 max-h-[90vh] overflow-y-auto">
-            <h3 className="text-xl font-bold mb-6">Register Agent</h3>
-            {createError && <p className="text-sm text-red-500 mb-4">{createError}</p>}
+        <div className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-6">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setShowCreate(false)} />
+          <div className={`${MODAL} max-h-[90vh] overflow-y-auto rounded-b-none sm:max-w-lg sm:rounded-b-2xl`}>
+            <h3 className="mb-5 text-[18px] font-semibold text-zinc-950 dark:text-white">Register agent</h3>
+            {createError && <p className="mb-4 text-[14px] text-red-600 dark:text-red-400">{createError}</p>}
             <div className="space-y-4">
               {[
                 { label: "Name *", key: "name", placeholder: "e.g. billing-agent-prod", type: "text" },
@@ -315,27 +311,27 @@ export default function AgentsPage() {
                 { label: "Scopes (comma-separated)", key: "scopes", placeholder: "payments:read, reports:write", type: "text" },
               ].map(field => (
                 <div key={field.key}>
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-zinc-500 mb-1.5">{field.label}</label>
+                  <label className={ui.label}>{field.label}</label>
                   <input
                     type={field.type}
                     value={form[field.key as keyof typeof form]}
                     onChange={e => setForm(f => ({ ...f, [field.key]: e.target.value }))}
                     placeholder={field.placeholder}
-                    className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200 dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-400 transition-all"
+                    className={ui.input}
                   />
                 </div>
               ))}
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-widest text-zinc-500 mb-1.5">Agent Type</label>
+                <label className={ui.label}>Agent type</label>
                 <div className="grid grid-cols-3 gap-2">
                   {(["autonomous", "assistant", "workflow"] as AgentType[]).map(t => (
                     <button
                       key={t}
                       onClick={() => setForm(f => ({ ...f, agentType: t }))}
-                      className={`py-2.5 rounded-xl text-sm font-semibold border transition-all ${
+                      className={`h-10 rounded-lg border text-[14px] font-medium transition-colors ${
                         form.agentType === t
-                          ? "bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] border-transparent"
-                          : "border-zinc-200 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/5"
+                          ? "border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950"
+                          : "border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.14] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
                       }`}
                     >
                       {TYPE_LABELS[t]}
@@ -344,18 +340,11 @@ export default function AgentsPage() {
                 </div>
               </div>
             </div>
-            <div className="flex gap-3 mt-6">
-              <button
-                onClick={() => setShowCreate(false)}
-                className="flex-1 py-3 border border-zinc-200 dark:border-white/10 rounded-xl font-bold text-sm hover:bg-zinc-50 dark:hover:bg-white/5 transition-colors"
-              >
+            <div className="mt-6 flex justify-end gap-2">
+              <button onClick={() => setShowCreate(false)} className={ui.btnSecondary}>
                 Cancel
               </button>
-              <button
-                onClick={handleCreate}
-                disabled={!form.name.trim() || creating}
-                className="flex-1 py-3 bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] rounded-xl font-bold text-sm hover:bg-zinc-800 dark:hover:bg-zinc-100 disabled:opacity-50 active:scale-95 transition-all"
-              >
+              <button onClick={handleCreate} disabled={!form.name.trim() || creating} className={ui.btnPrimary}>
                 {creating ? "Registering…" : "Register"}
               </button>
             </div>
@@ -365,23 +354,29 @@ export default function AgentsPage() {
 
       {/* Confirm action modal */}
       {actionId && actionType && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-[100]">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { setActionId(null); setActionType(null); }} />
-          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-sm p-6 sm:p-8 shadow-2xl border border-zinc-200 dark:border-white/10">
-            <h3 className="text-lg font-bold mb-2">
-              {actionType === "revoke" ? "Revoke Agent?" : "Suspend Agent?"}
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => { setActionId(null); setActionType(null); }} />
+          <div className={`${MODAL} max-w-sm`}>
+            <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white">
+              {actionType === "revoke" ? "Revoke agent?" : "Suspend agent?"}
             </h3>
-            <p className="text-sm text-zinc-500 mb-6">
+            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
               {actionType === "revoke"
                 ? "This agent will be permanently revoked. All associated tokens will stop working immediately."
                 : "This agent will be suspended and cannot take actions until reactivated."}
             </p>
-            <div className="flex gap-3">
-              <button onClick={() => { setActionId(null); setActionType(null); }} className="flex-1 py-3 border border-zinc-200 dark:border-white/10 rounded-xl font-bold text-sm">Cancel</button>
+            <div className="mt-6 flex justify-end gap-2">
+              <button onClick={() => { setActionId(null); setActionType(null); }} className={ui.btnSecondary}>
+                Cancel
+              </button>
               <button
                 onClick={handleAction}
                 disabled={actioning}
-                className={`flex-1 py-3 rounded-xl font-bold text-sm text-white disabled:opacity-50 transition-colors ${actionType === "revoke" ? "bg-red-500 hover:bg-red-600" : "bg-amber-500 hover:bg-amber-600"}`}
+                className={
+                  actionType === "revoke"
+                    ? "inline-flex h-10 items-center justify-center rounded-lg bg-red-600 px-4 text-[14px] font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
+                    : ui.btnPrimary
+                }
               >
                 {actioning ? "…" : actionType === "revoke" ? "Revoke" : "Suspend"}
               </button>

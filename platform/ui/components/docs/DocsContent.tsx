@@ -122,18 +122,18 @@ export function Note({ kind = "info", title, children }: { kind?: "info" | "warn
 
 export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-[#E7E5E4] dark:border-[#20222B]">
+    <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-white/[0.08]">
       <table className="w-full text-sm">
         <thead>
-          <tr className="bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
+          <tr className="bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
             {head.map((h) => (
-              <th key={h} className="text-left px-4 py-2.5 text-[#0A0A0A] dark:text-white font-semibold">
+              <th key={h} className="text-left px-4 py-2.5 text-zinc-950 dark:text-white font-semibold">
                 {h}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-[#E7E5E4] dark:divide-[#20222B]">
+        <tbody className="divide-y divide-zinc-200 dark:divide-white/[0.06]">
           {rows.map((row, i) => (
             <tr key={i} className="bg-white dark:bg-[#0A0B10]">
               {row.map((cell, j) => (

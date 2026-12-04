@@ -7,117 +7,117 @@ export default function DocsQuickStart() {
       <div className="mb-8">
         <h1
           id="quickstart"
-          className="text-[34px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white leading-tight mb-3"
+          className="text-[34px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white leading-tight mb-3"
         >
           Quickstart
         </h1>
-        <p className="text-[15px] text-[#737373] leading-relaxed">
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Authorize your first agent action in under 2 minutes — no account, no Docker, no server setup.
         </p>
       </div>
 
-      <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
+      <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
 
       {/* Zero-setup path */}
       <section className="mb-14">
         <h2
           id="zero-setup"
-          className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-3"
+          className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-3"
         >
           Fastest path: zero setup, no account
         </h2>
-        <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
           One command downloads the Lelu engine, starts it on your machine with a starter
           policy, and serves it over MCP. Everything runs locally — nothing is sent to our cloud.
         </p>
-        <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-4">
-          <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-            <span className="text-[12px] text-[#737373] font-mono">terminal</span>
+        <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-4">
+          <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+            <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">terminal</span>
           </div>
-          <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+          <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`npx -y lelu-mcp start`}
           </pre>
         </div>
-        <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
           Or wire it straight into your agent host — Claude Code, Claude Desktop, or Cursor — so
           your agent can check each action with Lelu before taking it:
         </p>
-        <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-4">
-          <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-            <span className="text-[12px] text-[#737373] font-mono">Claude Code</span>
+        <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-4">
+          <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+            <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">Claude Code</span>
           </div>
-          <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+          <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent`}
           </pre>
         </div>
-        <p className="text-[14px] text-[#737373] leading-[1.65]">
+        <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65]">
           The general starter policy lands in{" "}
-          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">~/.lelu/policy.yaml</code>
+          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/policy.yaml</code>
           {" "}— it denies destructive actions, routes payments to human review, allows reads,
           and default-denies the rest. The Claude Code command above uses the{" "}
-          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">coding-agent</code>{" "}
+          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">coding-agent</code>{" "}
           preset instead, written to{" "}
-          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">~/.lelu/policy.coding-agent.yaml</code>:
+          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/policy.coding-agent.yaml</code>:
           editing files, running tests and local git are allowed; package installs, pushes and
           deploys go to human review. Edit the policy file and restart to change the rules. When you want
           cloud-managed policies and audit history, continue below.
         </p>
-        <p className="text-[14px] text-[#737373] leading-[1.65] mt-4">
+        <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mt-4">
           An MCP tool only helps when the model chooses to call it. To enforce on every call, put 
-          <a href="/docs/integrations/mcp#proxy" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">lelu-mcp proxy</a> 
+          <a href="/docs/integrations/mcp#proxy" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">lelu-mcp proxy</a> 
           in front of an MCP server, or use the 
-          <a href="/docs/integrations/claude-code-plugin" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Claude Code and Codex hooks</a>.
+          <a href="/docs/integrations/claude-code-plugin" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Claude Code and Codex hooks</a>.
         </p>
         <div className="mt-4 flex gap-3 p-4 rounded-md bg-amber-50 dark:bg-amber-900/10 border-l-[3px] border-amber-500">
-          <p className="text-[14px] text-[#0A0A0A] dark:text-[#FAFAFA] leading-relaxed">
+          <p className="text-[14px] text-zinc-950 dark:text-white leading-relaxed">
             <strong>Before you trust human review:</strong> only a reviewer key should be able to approve. 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu-mcp start</code> generates one and keeps it in 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">~/.lelu/engine.reviewer.key</code>; send it in the 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">X-Lelu-Reviewer-Key</code> header to approve or deny. For your own engine, set 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_REVIEWER_KEYS=name:secret</code>. Never give a reviewer key to the agent.
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-mcp start</code> generates one and keeps it in 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/engine.reviewer.key</code>; send it in the 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">X-Lelu-Reviewer-Key</code> header to approve or deny. For your own engine, set 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_REVIEWER_KEYS=name:secret</code>. Never give a reviewer key to the agent.
           </p>
         </div>
       </section>
 
-      <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
+      <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
 
       <div className="space-y-14">
         {/* Step 1 — API key */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               1
             </div>
             <h2
               id="get-api-key"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Get an API key
             </h2>
           </div>
           <div className="pl-13 ml-13">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-5 ml-[52px]">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-5 ml-[52px]">
               No account needed for a local engine: self-hosting is free and MIT licensed. The local engine accepts{" "}
-              <strong className="text-[#0A0A0A] dark:text-white font-semibold">any API key you choose</strong>{" "}
-              (whatever <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">API_KEY</code> you
+              <strong className="text-zinc-950 dark:text-white font-semibold">any API key you choose</strong>{" "}
+              (whatever <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">API_KEY</code> you
               start it with). Want the hosted engine instead? It has a free plan and paid plans; see{" "}
               <a
                 href="/pricing"
-                className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
+                className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
               >
                 pricing
               </a>
               .
             </p>
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-5 ml-[52px]">
-              Prefer to run everything locally? <strong className="text-[#0A0A0A] dark:text-white font-semibold">No account or key needed</strong> —{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">npx -y lelu-mcp start</code>{" "}
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-5 ml-[52px]">
+              Prefer to run everything locally? <strong className="text-zinc-950 dark:text-white font-semibold">No account or key needed</strong> —{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx -y lelu-mcp start</code>{" "}
               runs the engine on your machine with a self-generated key, and the TypeScript SDK discovers that engine automatically. A self-hosted engine accepts any key you set at startup. See the{" "}
-              <a href="/docs/integrations/mcp" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
+              <a href="/docs/integrations/mcp" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
                 MCP guide
               </a>{" "}
               or{" "}
-              <a href="/docs/installation" className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
+              <a href="/docs/installation" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">
                 self-hosting
               </a>
               .
@@ -138,12 +138,12 @@ export default function DocsQuickStart() {
                   <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                   <polyline points="22 4 12 14.01 9 11.01" />
                 </svg>
-                <p className="text-[14px] text-[#0A0A0A] dark:text-[#FAFAFA] leading-relaxed">
+                <p className="text-[14px] text-zinc-950 dark:text-white leading-relaxed">
                   Copy the key and store it as{" "}
-                  <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
+                  <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
                     LELU_API_KEY
                   </code>{" "}
-                  in your <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">.env</code> file. Never commit it to version control.
+                  in your <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.env</code> file. Never commit it to version control.
                 </p>
               </div>
             </div>
@@ -153,25 +153,25 @@ export default function DocsQuickStart() {
         {/* Step 2 — Install */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               2
             </div>
             <h2
               id="install"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Install the SDK
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-              Add <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu-agent-auth</code> to your project:
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+              Add <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-agent-auth</code> to your project:
             </p>
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">terminal</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">terminal</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 overflow-x-auto">
 {`npm install lelu-agent-auth
 # or: pnpm add lelu-agent-auth  |  yarn add lelu-agent-auth`}
               </pre>
@@ -182,43 +182,43 @@ export default function DocsQuickStart() {
         {/* Step 3 — Connect */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               3
             </div>
             <h2
               id="connect"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Connect and authorize
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-              The SDK talks to a Lelu engine. If <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">npx lelu-mcp start</code> is
-              running on your machine, <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu()</code> finds
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+              The SDK talks to a Lelu engine. If <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx lelu-mcp start</code> is
+              running on your machine, <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu()</code> finds
               it automatically — its address and key live in{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">~/.lelu</code>, so
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu</code>, so
               there is nothing to configure:
             </p>
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               This example targets that local engine.{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">npx lelu-mcp start</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx lelu-mcp start</code>{" "}
               runs it with{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">CONFIDENCE_ALLOW_UNVERIFIED=true</code>, so it accepts a
-              bare <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">confidence</code> number,
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">CONFIDENCE_ALLOW_UNVERIFIED=true</code>, so it accepts a
+              bare <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">confidence</code> number,
               and its starter policy sends anything matching{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">*payment*</code> to
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">*payment*</code> to
               human review. The hosted cloud and a default self-hosted engine ignore a bare number: pass a
               confidence signal from your model&apos;s response instead, e.g.{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">context: {"{ signal: LeluClient.signalFrom.openai(completion) }"}</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">context: {"{ signal: LeluClient.signalFrom.openai(completion) }"}</code>{" "}
               with an OpenAI completion requested with{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">logprobs: true</code>.
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">logprobs: true</code>.
             </p>
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">TypeScript</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">TypeScript</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`import { lelu } from "lelu-agent-auth";
 
 // Zero-config: discovers the engine \`npx lelu-mcp start\` is running.
@@ -251,30 +251,30 @@ if (result.decision === "allow") {
 }`}
               </pre>
             </div>
-            <p className="text-[14px] text-[#737373] leading-[1.65] mb-5">
+            <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-5">
               The instance also exposes the full engine API under{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">auth.api</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">auth.api</code>{" "}
               (tokens, review queue, audit, policies) and a mountable{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">auth.handler</code>{" "}
-              for Next.js / Express routes. <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">createClient()</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">auth.handler</code>{" "}
+              for Next.js / Express routes. <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">createClient()</code>{" "}
               from earlier versions keeps working unchanged.
             </p>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-3">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-3">
               Or try the hosted API directly with your key. The hosted engine ignores a bare{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">confidence</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">confidence</code>{" "}
               number and only uses a{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">confidence_signal</code>,
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">confidence_signal</code>,
               built from the token log-probs of the model response that proposed the call (the values
               below are placeholders). This is the hosted endpoint, 
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">/api/v1/authorize</code>. A self-hosted engine&apos;s endpoint is 
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">POST /v1/agent/authorize</code>, which the SDK calls for you:
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">/api/v1/authorize</code>. A self-hosted engine&apos;s endpoint is 
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">POST /v1/agent/authorize</code>, which the SDK calls for you:
             </p>
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">bash</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">bash</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`curl -X POST ${CLOUD_URL}/api/v1/authorize \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer $LELU_API_KEY" \\
@@ -290,25 +290,25 @@ if (result.decision === "allow") {
         {/* Step 4 — Response */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               4
             </div>
             <h2
               id="response"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Read the response
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               The hosted API evaluates the request against your policies and returns one of four decisions:
             </p>
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-6">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">json</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-6">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">json</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`{
   "requestId": "req_7f30c2a4e1b8",
   "tool":      "refund_payment",
@@ -337,10 +337,10 @@ if (result.decision === "allow") {
                 },
               ].map((r) => (
                 <div key={r.field} className="flex gap-3">
-                  <code className="font-mono text-[12px] px-2 py-1 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded shrink-0 h-fit">
+                  <code className="font-mono text-[12px] px-2 py-1 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded shrink-0 h-fit">
                     {r.field}
                   </code>
-                  <span className="text-[#737373] leading-relaxed">{r.desc}</span>
+                  <span className="text-zinc-600 dark:text-zinc-400 leading-relaxed">{r.desc}</span>
                 </div>
               ))}
             </dl>
@@ -350,25 +350,25 @@ if (result.decision === "allow") {
         {/* Step 5 — Framework integrations */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               5
             </div>
             <h2
               id="framework"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Add to your AI framework
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               Lelu ships framework wrappers so you can gate tool calls with one line:
             </p>
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5">
-              <div className="flex items-center gap-1 px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373]">Vercel AI SDK</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5">
+              <div className="flex items-center gap-1 px-3 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400">Vercel AI SDK</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`import { secureTool } from "lelu-agent-auth";
 import { tool } from "ai";
 import { z } from "zod";
@@ -396,7 +396,7 @@ const processRefund = secureTool({
                 <li key={l.href}>
                   <a
                     href={l.href}
-                    className="text-[#0A0A0A] dark:text-white font-medium hover:underline underline-offset-2"
+                    className="text-zinc-950 dark:text-white font-medium hover:underline underline-offset-2"
                   >
                     {l.label}
                   </a>
@@ -408,10 +408,10 @@ const processRefund = secureTool({
       </div>
 
       {/* Prev / Next */}
-      <div className="flex justify-between items-center pt-10 mt-14 border-t border-[#E7E5E4] dark:border-[#20222B]">
+      <div className="flex justify-between items-center pt-10 mt-14 border-t border-zinc-200 dark:border-white/[0.08]">
         <a
           href="/docs"
-          className="flex items-center gap-2 text-[14px] font-medium text-[#0A0A0A] dark:text-white hover:opacity-70 transition-opacity"
+          className="flex items-center gap-2 text-[14px] font-medium text-zinc-950 dark:text-white hover:opacity-70 transition-opacity"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -420,7 +420,7 @@ const processRefund = secureTool({
         </a>
         <a
           href="/docs/installation"
-          className="flex items-center gap-2 text-[14px] font-medium text-[#0A0A0A] dark:text-white hover:opacity-70 transition-opacity"
+          className="flex items-center gap-2 text-[14px] font-medium text-zinc-950 dark:text-white hover:opacity-70 transition-opacity"
         >
           Installation
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

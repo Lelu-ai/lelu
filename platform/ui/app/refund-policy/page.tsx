@@ -2,6 +2,7 @@ import Link from "next/link";
 import { FiMail } from "react-icons/fi";
 import { OVERAGE_BLOCK, OVERAGE_USD_PER_BLOCK } from "@/lib/billing/plans";
 import { CONTACT_EMAIL as CONTACT } from "@/lib/contact";
+import { ui } from "@/lib/ui";
 
 // Refund policy for the hosted cloud plans. Paddle, our merchant of record,
 // processes every payment and refund, so this page has to agree with what
@@ -15,32 +16,28 @@ export const metadata = {
 const UPDATED = "November 23, 2026";
 const OVERAGE = `$${OVERAGE_USD_PER_BLOCK.toFixed(2)} per ${OVERAGE_BLOCK.toLocaleString("en-US")} calls`;
 
-const CARD = "bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4";
-const H2 = "text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white";
-const STRONG = "text-[#0A0A0A] dark:text-white";
-const LINK = "text-[#0A0A0A] dark:text-white font-semibold underline";
+const CARD =
+  "scroll-mt-24 space-y-4 border-t border-zinc-200 pt-10 first:border-t-0 first:pt-0 dark:border-white/[0.08]";
+const H2 = "text-[22px] font-semibold leading-snug tracking-[-0.02em] text-zinc-950 sm:text-[24px] dark:text-white";
+const STRONG = "font-medium text-zinc-950 dark:text-white";
+const LINK = "font-medium text-zinc-950 underline underline-offset-2 hover:decoration-2 dark:text-white";
 
 export default function RefundPolicyPage() {
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0A0B10] text-[#0A0A0A] dark:text-zinc-100">
-      <div className="max-w-[820px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
-        <div className="mb-10 border-b border-[#E7E5E4] dark:border-[#20222B] pb-8">
-          <div className="flex items-center gap-2 mb-3">
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-widest bg-zinc-200/70 dark:bg-white/10 text-zinc-800 dark:text-zinc-200">
-              Legal & Billing
-            </span>
-            <span className="text-[12px] text-[#737373]">Last updated: {UPDATED}</span>
-          </div>
-          <h1 className="text-[32px] sm:text-[42px] font-bold tracking-[-0.03em] text-[#0A0A0A] dark:text-white leading-tight mb-4">
-            Refund Policy
-          </h1>
-          <p className="text-[16px] text-[#737373] leading-relaxed">
+    <div className={ui.page}>
+      <div className="mx-auto max-w-3xl px-5 pb-24 pt-20 sm:pb-32 sm:pt-28">
+        <header className={`mb-14 border-b pb-12 ${ui.border}`}>
+          <p className={ui.eyebrow}>
+            Legal &amp; Billing <span className="text-zinc-400 dark:text-zinc-600">·</span> Last updated {UPDATED}
+          </p>
+          <h1 className={`mt-5 ${ui.h1}`}>Refund Policy</h1>
+          <p className={`mt-6 max-w-[65ch] ${ui.lead}`}>
             This policy covers the paid plans of Lelu&apos;s hosted cloud (Starter, Growth and their usage charges).
             The open-source engine, SDKs and MCP server are free and are not sold. Lelu is operated by Lelu-ai, a business owned by Abenezer Getachew Birhane, based in Addis Ababa, Ethiopia.
           </p>
-        </div>
+        </header>
 
-        <main className="space-y-8 text-[14px] text-[#52525B] dark:text-zinc-300 leading-relaxed">
+        <main className="space-y-10 text-[16px] leading-[1.75] text-zinc-600 dark:text-zinc-400">
           <section className={CARD}>
             <h2 className={H2}>1. Who processes your payment</h2>
             <p>
@@ -78,7 +75,7 @@ export default function RefundPolicyPage() {
 
           <section className={CARD}>
             <h2 className={H2}>4. Cancelling and changing plans</h2>
-            <ul className="list-disc pl-5 space-y-2 text-[#737373] dark:text-zinc-400">
+            <ul className="list-disc space-y-2.5 pl-5 marker:text-zinc-400 dark:marker:text-zinc-600">
               <li>
                 Cancel any time from <strong className={STRONG}>Manage billing</strong> on your dashboard. Your plan stays active
                 until the end of the period you paid for, then moves to the free tier. Cancelling does not delete your account or
@@ -107,16 +104,16 @@ export default function RefundPolicyPage() {
               </a>
               . Approved refunds go back to the original payment method; your bank may take 5 to 10 business days to show them.
             </p>
-            <div className="pt-2 flex flex-col sm:flex-row gap-3">
+            <div className="flex flex-col gap-3 pt-4 sm:flex-row">
               <a
                 href={`mailto:${CONTACT}?subject=Refund%20request`}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] font-bold text-[13px] hover:opacity-90 transition-opacity"
+                className={ui.btnPrimary}
               >
                 <FiMail size={15} /> Request a refund
               </a>
               <Link
                 href="/terms#billing"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#E7E5E4] dark:border-[#20222B] text-[#0A0A0A] dark:text-white font-bold text-[13px] hover:bg-[#F5F5F4] dark:hover:bg-[#12141A] transition-colors"
+                className={ui.btnSecondary}
               >
                 Billing terms
               </Link>

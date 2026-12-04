@@ -10,6 +10,7 @@ import {
 } from "@/lib/billing/checkout-state";
 import type { SelfServePlan } from "@/lib/billing/plans";
 import { CONTACT_EMAIL, contactMailto } from "@/lib/contact";
+import { ui } from "@/lib/ui";
 import { changePlan, openCheckout, waitForPlan } from "./paddle-client";
 
 // A paid plan's button on /pricing. It does what the label says:
@@ -21,10 +22,8 @@ import { changePlan, openCheckout, waitForPlan } from "./paddle-client";
 // When the visitor returns with ?upgrade=<plan> (after signing in), that plan's
 // checkout opens by itself, once.
 
-const BUTTON =
-  "mt-6 rounded-md bg-gradient-to-r from-[#8B5CF6] to-[#3B82F6] px-4 py-2.5 text-center text-[13.5px] font-semibold text-white hover:opacity-90 transition-opacity disabled:opacity-60";
-const BUTTON_QUIET =
-  "mt-6 rounded-md border border-[#D6D3D1] dark:border-white/[0.12] px-4 py-2.5 text-center text-[13.5px] font-medium text-[#0A0A0A] dark:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors disabled:opacity-60";
+const BUTTON = `${ui.btnPrimary} mt-6 w-full`;
+const BUTTON_QUIET = `${ui.btnSecondary} mt-6 w-full`;
 
 export default function PlanCta({ plan, label, primary = true }: { plan: SelfServePlan; label: string; primary?: boolean }) {
   const [state, setState] = useState<CheckoutState | null>(null);
@@ -102,12 +101,12 @@ export default function PlanCta({ plan, label, primary = true }: { plan: SelfSer
         {text}
       </button>
       {message && (
-        <p className="mt-2 text-center text-[12px] text-[#737373] dark:text-[#8B8D98]">
+        <p className="mt-2 text-center text-[13px] leading-snug text-zinc-600 dark:text-zinc-400">
           {message}
           {askToEmail ? (
             <>
               {" "}
-              <a href={contactMailto(`Lelu ${plan} plan`)} className="underline">
+              <a href={contactMailto(`Lelu ${plan} plan`)} className="font-medium text-zinc-950 underline dark:text-white">
                 {CONTACT_EMAIL}
               </a>
             </>

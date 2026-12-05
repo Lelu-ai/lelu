@@ -283,8 +283,12 @@ and a reason that names the tool or resource but never includes the
 content). The engine then treats the session as tainted, so its
 `session_rules` apply to later calls just as after a sensitive read. The
 report is sent in the background and never holds up or fails the tool
-result. If it fails, or the engine is older and answers 404, the proxy says
-so once on stderr and the taint is recorded by the proxy only.
+result. Once the engine accepts it, nothing more is sent for the session.
+If the engine is older and answers 404, the proxy says so once on stderr and
+the taint is recorded by the proxy only. Any other failure (network error,
+timeout, 5xx) is retried twice, after 5 and 25 seconds; if all three
+attempts fail, the proxy logs it once and tries again on the next flagged
+output.
 
 What to know:
 

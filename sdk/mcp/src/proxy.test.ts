@@ -613,16 +613,85 @@ describe("taint report", () => {
     expect(session.taint).toBeDefined();
   });
 
-  it("logs a failed report once and never holds up or fails the tool result", async () => {
+  it("retries a failed report in the background, three attempts over about 30 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const { upstream } = injected();
+      const logs: string[] = [];
+      let n = 0;
+      const engine = fakeEngine(decision({ allowed: true }), {
+        taint: async () => (++n < 3 ? { status: 503, tainted: false } : { status: 200, tainted: true }),
+      });
+      const session = newProxySession();
+      const res = await gateToolCall("write_file", {}, engine, upstream, { ...opts, session, log: (m) => logs.push(m) });
+      // The result is back after the first attempt; the retries haven't run.
+      expect(res.isError).toBeUndefined();
+      expect(engine.reportTaint).toHaveBeenCalledTimes(1);
+      expect(session.taintReportState).toBe("pending");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(engine.reportTaint).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(25_000);
+      await session.taintReport;
+      expect(engine.reportTaint).toHaveBeenCalledTimes(3);
+      expect(session.taintReportState).toBe("sent");
+      expect(logs.some((l) => /reporting the taint .* failed/.test(l))).toBe(false);
+      expect(logs.filter((l) => /engine marked session .* tainted/.test(l))).toHaveLength(1);
+      // Every attempt carries the same body.
+      expect(new Set(engine.taints.map((t) => JSON.stringify(t)))).toHaveProperty("size", 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("after a round of failures, logs once and retries on the next flagged output; a 2xx then stops reports", async () => {
     const { upstream } = injected();
     const logs: string[] = [];
-    const failing = fakeEngine(decision({ allowed: true }), { taint: async () => { throw new Error("ECONNREFUSED"); } });
+    let fail = true;
+    const engine = fakeEngine(decision({ allowed: true }), {
+      taint: async () => { if (fail) throw new Error("ECONNREFUSED"); return { status: 200, tainted: true }; },
+    });
     const session = newProxySession();
-    const res = await gateToolCall("write_file", {}, failing, upstream, { ...opts, session, log: (m) => logs.push(m) });
+    const o = { ...opts, session, log: (m: string) => logs.push(m), taintRetryDelaysMs: [1, 1] };
+    const res = await gateToolCall("write_file", {}, engine, upstream, o);
     await session.taintReport;
     expect(res.isError).toBeUndefined();
-    expect(logs.filter((l) => /reporting the taint to the engine failed \(ECONNREFUSED\)/.test(l))).toHaveLength(1);
+    expect(engine.reportTaint).toHaveBeenCalledTimes(3);
+    expect(session.taintReportState).toBe("failed");
+    const failures = () => logs.filter((l) => /reporting the taint to the engine failed after 3 attempts \(ECONNREFUSED\)/.test(l));
+    expect(failures()).toHaveLength(1);
 
+    // Another failed round on the next flagged output: still logged only once.
+    await gateToolCall("write_file", {}, engine, upstream, o);
+    await session.taintReport;
+    expect(engine.reportTaint).toHaveBeenCalledTimes(6);
+    expect(failures()).toHaveLength(1);
+
+    // The engine is back: the next flagged output gets through, and that's the last report.
+    fail = false;
+    await gateToolCall("write_sandbox_file", {}, engine, upstream, o);
+    await session.taintReport;
+    expect(engine.reportTaint).toHaveBeenCalledTimes(7);
+    expect(session.taintReportState).toBe("sent");
+    expect(engine.taints[6]!.body.reason).toBe('prompt injection detected in output of tool "write_sandbox_file" (exact)');
+    await gateToolCall("write_file", {}, engine, upstream, o);
+    expect(engine.reportTaint).toHaveBeenCalledTimes(7);
+    // The session keeps the first taint it saw.
+    expect(session.taint?.source).toBe('tool "write_file"');
+  });
+
+  it("does not start a second round while one is still retrying", async () => {
+    const { upstream } = injected();
+    const engine = fakeEngine(decision({ allowed: true }), { taint: async () => ({ status: 500, tainted: false }) });
+    const session = newProxySession();
+    const o = { ...opts, session, taintRetryDelaysMs: [50, 50] };
+    await gateToolCall("write_file", {}, engine, upstream, o);
+    await gateToolCall("write_file", {}, engine, upstream, o);
+    await session.taintReport;
+    expect(engine.reportTaint).toHaveBeenCalledTimes(3);
+  });
+
+  it("never holds up the tool result while a report hangs", async () => {
+    const { upstream } = injected();
     // A report that never answers doesn't hold up the result either.
     const hanging = fakeEngine(decision({ allowed: true }), { taint: () => new Promise(() => {}) });
     const s2 = newProxySession();

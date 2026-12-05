@@ -87,6 +87,80 @@ rules:
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
 
+  # ── cloud_customer argument denies ──────────────────────────────────────────
+  # The name-based denies above miss a destructive call behind a harmless name,
+  # such as sql_query(query="DROP TABLE users"). These look at the arguments.
+  # Each checks only the arguments the call sent, and only when they are
+  # strings, so a call without them is not denied by the "stricter outcome on
+  # error" rule (see config/argument-conditions.yaml). Case does not matter.
+  #
+  # Each regex is kept short and in its own rule because a condition's CEL
+  # cost grows with argument length times regex length. With these, an
+  # argument up to about 8 KB is checked; a longer one goes over the cost
+  # limit, and that error denies the call.
+  #
+  # SQL in args.query, args.sql or args.statement.
+  - id: cloud-deny-sql-ddl
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\b(drop|truncate|grant|revoke)\s+\w'))
+    decision: deny
+    reason: "Destructive SQL (DROP, TRUNCATE, GRANT, REVOKE) is denied for cloud agents"
+  - id: cloud-deny-sql-alter-drop
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?is)\balter\s.*\bdrop\b'))
+    decision: deny
+    reason: "Destructive SQL (ALTER ... DROP) is denied for cloud agents"
+  # DELETE with no WHERE anywhere in the text.
+  - id: cloud-deny-sql-delete-no-where
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\bdelete\s+from\b|^\s*delete\s+\w') && !args[k].matches(r'(?i)\bwhere\b'))
+    decision: deny
+    reason: "DELETE without a WHERE clause is denied for cloud agents"
+  # A DELETE statement that ends right after the table name, even when a later
+  # statement has a WHERE ("DELETE FROM users; SELECT ... WHERE ...").
+  - id: cloud-deny-sql-delete-ends
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\bdelete\s+(from\s+)?\S+\s*(;|$)'))
+    decision: deny
+    reason: "DELETE without a WHERE clause is denied for cloud agents"
+  # Shell in args.command or args.cmd.
+  - id: cloud-deny-cmd-rm-rf
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\brm\s+(-\S+\s+)*(-\w*(rf|fr)|-r\s+-f|-f\s+-r)'))
+    decision: deny
+    reason: "rm -rf is denied for cloud agents"
+  - id: cloud-deny-cmd-pipe-to-shell
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b'))
+    decision: deny
+    reason: "Piping a download into a shell is denied for cloud agents"
+  - id: cloud-deny-cmd-shell-substitution
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\b(ba|z|da)?sh\b[^|;]*[<$]\(\s*(curl|wget)\b'))
+    decision: deny
+    reason: "Running a download in a shell is denied for cloud agents"
+
   # ── Bulk data movement (all agents) ─────────────────────────────────────────
   - id: bulk-export-review
     match: "*export*"

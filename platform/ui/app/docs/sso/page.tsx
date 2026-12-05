@@ -294,9 +294,16 @@ LELU_SSO_REQUIRED=false                      # true: password, Google and GitHub
               <span className="text-xs text-zinc-500 font-mono">.env</span>
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose overflow-x-auto">
-              {`# Okta\nOIDC_ISSUER_URL=https://your-tenant.okta.com\nOIDC_AUDIENCE=0oa1b2c3d4e5f6g7h8i9\n\n# Auth0\nOIDC_ISSUER_URL=https://your-tenant.auth0.com/\nOIDC_AUDIENCE=your-auth0-api-audience\n\n# Azure AD\nOIDC_ISSUER_URL=https://login.microsoftonline.com/TENANT_ID/v2.0\nOIDC_AUDIENCE=api://your-application-id`}
+              {`# Okta\nOIDC_ISSUER_URL=https://your-tenant.okta.com\nOIDC_AUDIENCE=0oa1b2c3d4e5f6g7h8i9\n\n# Auth0\nOIDC_ISSUER_URL=https://your-tenant.auth0.com/\nOIDC_AUDIENCE=your-auth0-api-audience\n\n# Azure AD\nOIDC_ISSUER_URL=https://login.microsoftonline.com/TENANT_ID/v2.0\nOIDC_AUDIENCE=api://your-application-id\n\n# Assign all SSO callers to a fixed tenant (defaults to "default")\nLELU_SSO_TENANT=default\n# Or derive each OIDC caller's tenant from a verified token claim; a missing claim is rejected\n# LELU_SSO_TENANT_CLAIM=org_id`}
             </pre>
           </div>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-6">
+            Set <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_TENANT</code> to assign
+            a fixed tenant to SSO callers (default <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">default</code>).
+            For OIDC, set <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_TENANT_CLAIM</code> to
+            read each caller&apos;s tenant from a verified token claim; a token without that claim is rejected.
+            Trusted-header callers always use the fixed <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_TENANT</code>.
+          </p>
 
           <h3 className="text-lg font-medium text-zinc-900 dark:text-white mb-4">
             3. Restart and test
@@ -368,13 +375,19 @@ LELU_SSO_REQUIRED=false                      # true: password, Google and GitHub
               only be injectable by your proxy, never by end users.
             </p>
           </div>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-6">
+            When <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">SSO_TRUSTED_HEADER</code> is set,
+            also configure at least one proxy check: a shared secret or the proxy&apos;s source IP/CIDR. With the secret,
+            configure your proxy to send it in <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Proxy-Secret</code>;
+            secrets must be at least 16 characters. If both checks are configured, both must pass.
+          </p>
           <div className="space-y-4">
             <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
               <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
                 <span className="text-xs text-zinc-500 font-mono">.env</span>
               </div>
               <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose overflow-x-auto">
-                {`# The HTTP header your proxy injects\nSSO_TRUSTED_HEADER=X-Forwarded-Email\n\n# Optional: restrict to a specific email domain\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
+                {`# The HTTP header your proxy injects\nSSO_TRUSTED_HEADER=X-Forwarded-Email\n\n# Required: set a random secret (16+ characters); your proxy sends it as X-Lelu-Proxy-Secret\nSSO_TRUSTED_PROXY_SECRET=replace-with-a-random-secret\n# Or, alternatively/additionally, allow only requests from these proxy IPs/CIDRs\n# SSO_TRUSTED_PROXY_CIDRS=10.0.0.0/8\n\n# Fixed tenant for trusted-header callers (defaults to "default")\nLELU_SSO_TENANT=default\n# Optional: restrict to a specific email domain\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
               </pre>
             </div>
             <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
@@ -382,7 +395,7 @@ LELU_SSO_REQUIRED=false                      # true: password, Google and GitHub
                 <span className="text-xs text-zinc-500 font-mono">Example: Cloudflare Access</span>
               </div>
               <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose overflow-x-auto">
-                {`SSO_TRUSTED_HEADER=Cf-Access-Authenticated-User-Email\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
+                {`SSO_TRUSTED_HEADER=Cf-Access-Authenticated-User-Email\n# Configure Cloudflare Access to send this custom origin header\nSSO_TRUSTED_PROXY_SECRET=replace-with-a-random-secret\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
               </pre>
             </div>
           </div>

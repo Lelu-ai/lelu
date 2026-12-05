@@ -64,6 +64,40 @@ import {
 import { agentTracer } from "./observability/tracer.js";
 import { discoverLocalEngine } from "./local.js";
 
+/** Added to errors for a response that suggests the endpoint isn't served here. */
+const MISSING_ENDPOINT_HINT =
+  "This endpoint may not exist on this server; the hosted cloud (lelu-ai.com) does not serve the review queue yet.";
+
+/** Longest piece of a non-JSON body kept on an error. */
+const BODY_PREVIEW_CHARS = 100;
+
+type JsonBody =
+  | { ok: true; json: Record<string, unknown> }
+  | { ok: false; contentType: string; bodyPreview: string };
+
+/**
+ * Parses a response body as JSON without throwing on HTML or text. An empty
+ * body reads as `{}`. Falls back to res.json() for minimal Response-like
+ * objects that have no text().
+ */
+async function readJsonBody(res: Response): Promise<JsonBody> {
+  const contentType = res.headers?.get?.("content-type") ?? "";
+  if (typeof res.text !== "function") {
+    try {
+      return { ok: true, json: (await res.json()) as Record<string, unknown> };
+    } catch {
+      return { ok: false, contentType, bodyPreview: "" };
+    }
+  }
+  const text = await res.text();
+  if (text.trim() === "") return { ok: true, json: {} };
+  try {
+    return { ok: true, json: JSON.parse(text) as Record<string, unknown> };
+  } catch {
+    return { ok: false, contentType, bodyPreview: text.slice(0, BODY_PREVIEW_CHARS) };
+  }
+}
+
 /** The engine's reviewer credential header (see LELU_REVIEWER_KEYS). */
 function reviewerHeaders(reviewerKey: string | undefined): Record<string, string> | undefined {
   return reviewerKey ? { "X-Lelu-Reviewer-Key": reviewerKey } : undefined;
@@ -350,6 +384,7 @@ export class LeluClient {
     if (ctx?.scope)                    body.scope       = ctx.scope;
     if (ctx?.sessionId)                body.session_id  = ctx.sessionId;
     if (validated.args)                body.args        = validated.args;
+    if (validated.resource)            body.resource    = validated.resource;
     return body;
   }
 
@@ -435,26 +470,31 @@ export class LeluClient {
    */
   async agentAuthorize(req: AgentAuthRequest): Promise<AgentAuthDecision> {
     const validated = AgentAuthRequestSchema.parse(req);
+    const ctx = validated.context;
 
     return await agentTracer.withAgentSpan(
       "ai.agent.authorize",
       {
         agentId: validated.actor,
         action: validated.action,
-        ...(validated.context.confidence !== undefined ? { confidence: validated.context.confidence } : {}),
-        ...(validated.context.actingFor && { actingFor: validated.context.actingFor }),
-        ...(validated.context.scope && { scope: validated.context.scope }),
+        ...(ctx?.confidence !== undefined ? { confidence: ctx.confidence } : {}),
+        ...(ctx?.actingFor ? { actingFor: ctx.actingFor } : {}),
+        ...(ctx?.scope ? { scope: ctx.scope } : {}),
       },
       async () => {
+        // resource and args go through too: they are policy input, and part
+        // of the payload an approval is bound to.
         const decision = await this.authorize({
           tool: validated.action,
           actor: validated.actor,
-          context: validated.context,
+          ...(ctx !== undefined ? { context: ctx } : {}),
+          ...(validated.resource !== undefined ? { resource: validated.resource } : {}),
+          ...(validated.args !== undefined ? { args: validated.args } : {}),
         });
         return {
           ...decision,
           requiresHumanReview: decision.decision === "human_review",
-          confidenceUsed: validated.context.confidence ?? 0,
+          confidenceUsed: ctx?.confidence ?? 0,
           traceId: decision.requestId,
         };
       }
@@ -799,7 +839,9 @@ export class LeluClient {
         // The engine answers 408 with the item when it is still pending at the
         // end of the long-poll. That is an answer, not an error: loop, and the
         // deadline check above returns the pending item.
-        const item = await this.parseResponse<ReviewQueueItem>(res, [408]);
+        const item = await this.parseResponse<ReviewQueueItem>(
+          res, "GET", `/v1/queue/${encodeURIComponent(reviewId)}/wait`, [408],
+        );
         if (item.status !== "pending") return item;
         // Still pending — loop and issue the next long-poll.
       }
@@ -855,7 +897,7 @@ export class LeluClient {
         body: policy,
         signal: ctrl.signal,
       });
-      return await this.parseResponse<PolicyValidationResult>(res);
+      return await this.parseResponse<PolicyValidationResult>(res, "POST", "/v1/policy/validate");
     } finally {
       clearTimeout(timer);
     }
@@ -878,7 +920,7 @@ export class LeluClient {
         body: policy,
         signal: ctrl.signal,
       });
-      return await this.parseResponse<PolicyUpdateResult>(res);
+      return await this.parseResponse<PolicyUpdateResult>(res, "PUT", "/v1/policy");
     } finally {
       clearTimeout(timer);
     }
@@ -915,7 +957,7 @@ export class LeluClient {
         limit: number;
         cursor: number;
         next_cursor: number;
-      }>(res);
+      }>(res, "GET", "/api/v1/audit");
 
       return {
         events: data.events || [],
@@ -940,7 +982,7 @@ export class LeluClient {
         headers: this.headers(),
         signal: ctrl.signal,
       });
-      const data = await this.parseResponse<{ policies: Policy[]; count: number }>(res);
+      const data = await this.parseResponse<{ policies: Policy[]; count: number }>(res, "GET", "/api/policies");
       return { policies: data.policies || [], count: data.count };
     } finally {
       clearTimeout(timer);
@@ -956,7 +998,9 @@ export class LeluClient {
         headers: this.headers(),
         signal: ctrl.signal,
       });
-      const data = await this.parseResponse<{ policy: Policy }>(res);
+      const data = await this.parseResponse<{ policy: Policy }>(
+        res, "GET", `/api/policies/${encodeURIComponent(req.id)}`,
+      );
       return data.policy;
     } finally {
       clearTimeout(timer);
@@ -983,7 +1027,9 @@ export class LeluClient {
         headers: this.headers(),
         signal: ctrl.signal,
       });
-      return await this.parseResponse<DeletePolicyResult>(res);
+      return await this.parseResponse<DeletePolicyResult>(
+        res, "DELETE", `/api/policies/${encodeURIComponent(req.id)}`,
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -1337,7 +1383,7 @@ export class LeluClient {
         body: JSON.stringify(body),
         signal: ctrl.signal,
       });
-      return this.parseResponse<T>(res, opts?.allowStatuses);
+      return this.parseResponse<T>(res, "POST", path, opts?.allowStatuses);
     } finally {
       clearTimeout(timer);
     }
@@ -1352,7 +1398,7 @@ export class LeluClient {
         headers: this.headers(),
         signal: ctrl.signal,
       });
-      return this.parseResponse<T>(res);
+      return this.parseResponse<T>(res, "DELETE", path);
     } finally {
       clearTimeout(timer);
     }
@@ -1367,20 +1413,54 @@ export class LeluClient {
         headers: this.headers(),
         signal: ctrl.signal,
       });
-      return this.parseResponse<T>(res);
+      return this.parseResponse<T>(res, "GET", path);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async parseResponse<T>(res: Response, allowStatuses: number[] = []): Promise<T> {
-    const json = (await res.json()) as Record<string, unknown>;
-    if (!res.ok && !allowStatuses.includes(res.status)) {
+  /**
+   * Reads a JSON response, or throws an AuthEngineError that says what went
+   * wrong. A server that does not serve `path` (the hosted cloud does not
+   * serve the review queue, for one) often answers with an HTML page; that
+   * becomes a clear error naming the request and status rather than a JSON
+   * SyntaxError.
+   */
+  private async parseResponse<T>(
+    res: Response,
+    method: string,
+    path: string,
+    allowStatuses: number[] = [],
+  ): Promise<T> {
+    const where = `${method} ${path.split("?")[0]}`;
+    const read = await readJsonBody(res);
+    if (!read.ok) {
+      const contentType = read.contentType || "no content-type";
       throw new AuthEngineError(
-        (json["error"] as string) ?? "engine error",
+        `${where} returned HTTP ${res.status} with a non-JSON body (${contentType}). ${MISSING_ENDPOINT_HINT}`,
         res.status,
-        json
+        { contentType: read.contentType, bodyPreview: read.bodyPreview },
+        {
+          method,
+          path: path.split("?")[0]!,
+          ...(read.contentType ? { contentType: read.contentType } : {}),
+          bodyPreview: read.bodyPreview,
+        },
       );
+    }
+    const json = read.json;
+    if (!res.ok && !allowStatuses.includes(res.status)) {
+      const err = typeof json?.["error"] === "string" ? (json["error"] as string) : undefined;
+      const info = { method, path: path.split("?")[0]! };
+      if (res.status === 404 || res.status === 501) {
+        throw new AuthEngineError(
+          err ? `${where} returned HTTP ${res.status}: ${err}` : `${where} returned HTTP ${res.status}. ${MISSING_ENDPOINT_HINT}`,
+          res.status,
+          json,
+          info,
+        );
+      }
+      throw new AuthEngineError(err ?? "engine error", res.status, json, info);
     }
     return json as T;
   }

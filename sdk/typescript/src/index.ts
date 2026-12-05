@@ -66,6 +66,7 @@ export type {
   PolicyUpdateResult,
   SimulatorReplayRequest,
   SimulatorReplayResponse,
+  AuthEngineErrorInfo,
 } from "./types.js";
 
 export {

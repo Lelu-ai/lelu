@@ -292,6 +292,118 @@ describe("LeluClient", () => {
         })
       ).rejects.toThrow();
     });
+
+    it("sends resource, args, scope and acting_for in the engine's shape", async () => {
+      mockOK(authorizeResponse("allow", "t-res"));
+      await client.agentAuthorize({
+        actor: "invoice_bot",
+        action: "approve_refunds",
+        resource: { invoice_id: "inv-7", region: "eu" },
+        args: { amount: 120 },
+        context: { confidence: 0.9, actingFor: "user_123", scope: "billing" },
+      });
+      const body = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+      expect(body).toEqual({
+        action: "approve_refunds",
+        actor: "invoice_bot",
+        resource: { invoice_id: "inv-7", region: "eu" },
+        args: { amount: 120 },
+        confidence: 0.9,
+        acting_for: "user_123",
+        scope: "billing",
+      });
+    });
+
+    it("accepts a call without context, as the engine does", async () => {
+      mockOK(authorizeResponse("deny", "t-noctx"));
+      const dec = await client.agentAuthorize({ actor: "bot", action: "read_file" });
+      const body = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+      expect(body).toEqual({ action: "read_file", actor: "bot" });
+      expect(dec.confidenceUsed).toBe(0);
+    });
+
+    it("rejects a resource with non-string values", async () => {
+      await expect(
+        client.agentAuthorize({
+          actor: "bot",
+          action: "act",
+          // @ts-expect-error – resource values must be strings
+          resource: { id: 7 },
+        })
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("authorize() resource", () => {
+    it("sends resource to the engine", async () => {
+      mockOK(authorizeResponse("allow", "t-ares"));
+      await client.authorize({ tool: "read_file", resource: { path: "/tmp/a" } });
+      const body = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+      expect(body.resource).toEqual({ path: "/tmp/a" });
+    });
+  });
+
+  // ── Non-JSON and missing-endpoint responses ───────────────────────────────
+
+  describe("error responses", () => {
+    const html = "<!DOCTYPE html><html><head><title>404</title></head><body>" + "x".repeat(500) + "</body></html>";
+
+    function mockRaw(status: number, body: string, contentType: string) {
+      mockFetch.mockResolvedValueOnce(
+        new Response(body, { status, headers: { "content-type": contentType } }),
+      );
+    }
+
+    it("turns an HTML 404 into a clear AuthEngineError", async () => {
+      mockRaw(404, html, "text/html; charset=utf-8");
+      const err = await client.getQueueItem("rv-1").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AuthEngineError);
+      const e = err as AuthEngineError;
+      expect(e.message).toBe(
+        "GET /v1/queue/rv-1 returned HTTP 404 with a non-JSON body (text/html; charset=utf-8). " +
+          "This endpoint may not exist on this server; the hosted cloud (lelu-ai.com) does not serve the review queue yet.",
+      );
+      expect(e.message).not.toContain("DOCTYPE");
+      expect(e.status).toBe(404);
+      expect(e.method).toBe("GET");
+      expect(e.path).toBe("/v1/queue/rv-1");
+      expect(e.contentType).toBe("text/html; charset=utf-8");
+      expect(e.bodyPreview).toHaveLength(100);
+    });
+
+    it("handles a non-JSON 200 too (a server that serves HTML for every path)", async () => {
+      mockRaw(200, html, "text/html");
+      const err = await client.listQueue().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AuthEngineError);
+      expect((err as Error).message).toContain("GET /v1/queue/pending returned HTTP 200 with a non-JSON body (text/html)");
+    });
+
+    it("names the long-poll path without its query string", async () => {
+      mockRaw(404, html, "text/html");
+      const err = await client.waitForApproval("rv-2", { timeoutMs: 30 }).catch((e: unknown) => e);
+      expect((err as Error).message).toContain("GET /v1/queue/rv-2/wait returned HTTP 404 with a non-JSON body");
+    });
+
+    it("surfaces the error field of a JSON 404 with the request and status", async () => {
+      mockRaw(404, JSON.stringify({ error: "review item not found" }), "application/json");
+      const err = (await client.getQueueItem("rv-9").catch((e: unknown) => e)) as AuthEngineError;
+      expect(err.message).toBe("GET /v1/queue/rv-9 returned HTTP 404: review item not found");
+      expect(err.details).toEqual({ error: "review item not found" });
+    });
+
+    it("surfaces the error field of a JSON 501", async () => {
+      mockRaw(501, JSON.stringify({ error: "not implemented" }), "application/json");
+      const err = (await client.authorize({ tool: "x" }).catch((e: unknown) => e)) as AuthEngineError;
+      expect(err.message).toBe("POST /v1/agent/authorize returned HTTP 501: not implemented");
+      expect(err.status).toBe(501);
+    });
+
+    it("keeps the engine's error message as-is for other statuses", async () => {
+      mockRaw(403, JSON.stringify({ error: "forbidden" }), "application/json");
+      const err = (await client.listQueue().catch((e: unknown) => e)) as AuthEngineError;
+      expect(err.message).toBe("forbidden");
+      expect(err.status).toBe(403);
+    });
   });
 
   // ── mintToken ─────────────────────────────────────────────────────────────

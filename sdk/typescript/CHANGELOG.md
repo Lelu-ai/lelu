@@ -9,6 +9,8 @@
 
 ### Fixes
 
+* **`agentAuthorize()` sends `resource` and `args`.** It dropped `resource` from the request body; it is now sent as the engine's `resource` map (and is part of the payload an approval is bound to). `authorize()` takes `resource` too. `context` is optional in `agentAuthorize()`, as it is for the engine.
+* **Clear errors for non-JSON and 404/501 responses.** A server that does not serve an endpoint (the hosted cloud does not serve the review queue) answered with an HTML page, which surfaced as `Unexpected token '<', "<!DOCTYPE "... is not valid JSON`. `AuthEngineError` now says `<METHOD> <path> returned HTTP <status> with a non-JSON body (<content-type>)`, and a JSON 404/501 names the request and status with the server's `error` message. The error has new `method`, `path`, `contentType` and `bodyPreview` (at most 100 characters) fields.
 * **LangChain imports no longer require `openai`** (#105). `SemanticPolicyGenerator` loads the optional peer on its first generation call and explains how to install it when unavailable.
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.

@@ -60,6 +60,12 @@ export const AuthorizeRequestSchema = z.object({
   actor: z.string().optional(),
   context: AgentContextSchema.optional(),
   args: z.record(z.string(), z.unknown()).optional(),
+  /**
+   * The resource the action targets, as string key/value pairs (the engine's
+   * `resource` field, a map[string]string). Available to policy as
+   * input.resource, and part of the payload an approval is bound to.
+   */
+  resource: z.record(z.string(), z.string()).optional(),
 });
 
 // Legacy schemas kept for backward compatibility
@@ -73,7 +79,13 @@ export const AgentAuthRequestSchema = z.object({
   actor: z.string().min(1, "actor is required"),
   action: z.string().min(1, "action is required"),
   resource: z.record(z.string(), z.string()).optional(),
-  context: AgentContextSchema,
+  /** Structured call arguments, forwarded to policy as input.args. */
+  args: z.record(z.string(), z.unknown()).optional(),
+  /**
+   * Optional, as it is for the engine: without a confidence or signal the
+   * engine applies its MissingSignalMode policy.
+   */
+  context: AgentContextSchema.optional(),
 });
 
 export const MintTokenRequestSchema = z.object({
@@ -290,14 +302,36 @@ export interface ClientConfig {
 
 // ─── Error type ───────────────────────────────────────────────────────────────
 
+/** Where a failed request went and what came back, when known. */
+export interface AuthEngineErrorInfo {
+  /** HTTP method of the failed request, e.g. "GET". */
+  method?: string;
+  /** Request path without the base URL or query string, e.g. "/v1/queue/pending". */
+  path?: string;
+  /** The response's Content-Type header, when it had one. */
+  contentType?: string;
+  /** At most the first 100 characters of a non-JSON response body. */
+  bodyPreview?: string;
+}
+
 export class AuthEngineError extends Error {
+  public readonly method?: string;
+  public readonly path?: string;
+  public readonly contentType?: string;
+  public readonly bodyPreview?: string;
+
   constructor(
     message: string,
     public readonly status?: number,
-    public readonly details?: unknown
+    public readonly details?: unknown,
+    info: AuthEngineErrorInfo = {}
   ) {
     super(message);
     this.name = "AuthEngineError";
+    if (info.method !== undefined) this.method = info.method;
+    if (info.path !== undefined) this.path = info.path;
+    if (info.contentType !== undefined) this.contentType = info.contentType;
+    if (info.bodyPreview !== undefined) this.bodyPreview = info.bodyPreview;
   }
 }
 

@@ -248,8 +248,14 @@ class AgentAuthRequest(BaseModel):
 
     actor: str = Field(..., min_length=1, description="Agent identifier")
     action: str = Field(..., min_length=1, description="Action to authorize")
-    resource: dict[str, str] | None = Field(default=None)
-    context: AgentContext
+    resource: dict[str, str] | None = Field(
+        default=None, description="Target resource attributes forwarded to the policy"
+    )
+    args: dict[str, Any] | None = Field(default=None, description="Optional tool arguments")
+    # Optional, as it is for the engine: with no confidence or signal the
+    # engine applies its MissingSignalMode policy. Defaults to an empty
+    # context so ``req.context.<field>`` keeps working.
+    context: AgentContext = Field(default_factory=AgentContext)
 
 
 class MintTokenRequest(BaseModel):
@@ -726,12 +732,32 @@ class DeletePolicyResult(BaseModel):
 
 
 class AuthEngineError(Exception):
-    """Raised when the Lelu platform returns an error response."""
+    """Raised when the Lelu platform returns an error response.
 
-    def __init__(self, message: str, status: int | None = None, details: Any = None) -> None:
+    ``method`` and ``path`` name the failed request when known. For a
+    response whose body is not JSON (an HTML 404 page from a server that does
+    not serve the endpoint, say), ``content_type`` is its Content-Type and
+    ``body_preview`` at most its first 100 characters.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        details: Any = None,
+        *,
+        method: str | None = None,
+        path: str | None = None,
+        content_type: str | None = None,
+        body_preview: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.details = details
+        self.method = method
+        self.path = path
+        self.content_type = content_type
+        self.body_preview = body_preview
 
     def __repr__(self) -> str:
         return f"AuthEngineError(message={str(self)!r}, status={self.status})"

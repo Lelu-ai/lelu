@@ -76,6 +76,15 @@ from .observability import (
 
 LELU_CLOUD_URL = "https://lelu-ai.com"
 
+#: Added to errors for a response that suggests the endpoint isn't served here.
+_MISSING_ENDPOINT_HINT = (
+    "This endpoint may not exist on this server; the hosted cloud "
+    "(lelu-ai.com) does not serve the review queue yet."
+)
+
+#: Longest piece of a non-JSON body kept on an error.
+_BODY_PREVIEW_CHARS = 100
+
 
 def _reviewer_headers(reviewer_key: str | None) -> dict[str, str] | None:
     """The engine's reviewer credential header (see ``LELU_REVIEWER_KEYS``)."""
@@ -499,7 +508,11 @@ class LeluClient:
             else:
                 return f"Blocked: {result.reason}"
         """
+        started = time.perf_counter()
         data = await self._post("/v1/agent/authorize", self._authorize_body(req))
+        # Round trip as the caller saw it, including the network, as the
+        # TypeScript SDK reports it.
+        latency_ms = (time.perf_counter() - started) * 1000.0
 
         # Derive the decision from the engine's boolean flags. A compute
         # decision with no safe tool has no safe alternative to run, so it is
@@ -537,9 +550,12 @@ class LeluClient:
             tool=req.tool,
             decision=decision,
             reason=reason,
-            rule="",
+            # Every decision here comes from the engine's pipeline; the engine
+            # does not return the matching policy rule. Same value the
+            # TypeScript SDK and the cloud's audit log use.
+            rule="engine",
             policy_name=None,
-            latency_ms=0.0,
+            latency_ms=latency_ms,
             mode="live",
             key_id=None,
             timestamp=datetime.now(timezone.utc).isoformat(),
@@ -585,8 +601,16 @@ class LeluClient:
             },
         ) as _span:
             # Pass the full context through — confidence, acting_for and scope
-            # must reach the engine, not be dropped on the floor.
-            auth_req = AuthorizeRequest(tool=req.action, actor=req.actor, context=req.context)
+            # must reach the engine, not be dropped on the floor. So must
+            # resource and args: they are policy input, and part of the
+            # payload an approval is bound to.
+            auth_req = AuthorizeRequest(
+                tool=req.action,
+                actor=req.actor,
+                context=req.context,
+                resource=req.resource,
+                args=req.args,
+            )
             decision = await self.authorize(auth_req)
             return AgentAuthDecision(
                 request_id=decision.request_id,
@@ -634,8 +658,7 @@ class LeluClient:
             params={"timeout_ms": str(timeout_ms)},
             timeout=(timeout_ms / 1000) + 10,
         )
-        if resp.status_code not in (200, 408):
-            await self._raise_for_status(resp)
+        await self._raise_for_status(resp, allow_statuses=(408,))
         return ReviewItem(**resp.json())
 
     async def approve_review(
@@ -788,8 +811,7 @@ class LeluClient:
         )
         # 403 is the engine's refusal, and carries the reason in its body.
         # Anything else unexpected is a genuine transport/server fault.
-        if resp.status_code not in (200, 403):
-            await self._raise_for_status(resp)
+        await self._raise_for_status(resp, allow_statuses=(403,))
         return RedeemResult(**resp.json())
 
     async def wait_and_redeem(
@@ -1323,15 +1345,65 @@ class LeluClient:
         return resp.json()  # type: ignore[no-any-return]
 
     @staticmethod
-    async def _raise_for_status(resp: httpx.Response) -> None:
-        if not resp.is_error:
-            return
+    async def _raise_for_status(
+        resp: httpx.Response, allow_statuses: tuple[int, ...] = ()
+    ) -> None:
+        """Raise :class:`AuthEngineError` unless ``resp`` is a usable JSON answer.
+
+        A body that is not JSON raises whatever the status: a server that
+        does not serve the endpoint (the hosted cloud does not serve the
+        review queue, for one) often answers with an HTML page, and that
+        should read as a clear error rather than a JSON decode failure.
+        Statuses in ``allow_statuses`` carry an answer in their body and are
+        not errors.
+        """
         try:
-            detail = resp.json().get("error", resp.text)
-        except Exception:
-            detail = resp.text
+            method = resp.request.method
+            path = resp.request.url.path
+        except RuntimeError:  # a Response built without a request
+            method, path = "", ""
+        where = f"{method} {path}".strip() or "request"
+        text = resp.text
+        content_type = resp.headers.get("content-type")
+
+        parsed: Any = None
+        if text.strip():
+            try:
+                parsed = resp.json()
+            except ValueError:
+                preview = text[:_BODY_PREVIEW_CHARS]
+                raise AuthEngineError(
+                    message=(
+                        f"{where} returned HTTP {resp.status_code} with a non-JSON body "
+                        f"({content_type or 'no content-type'}). {_MISSING_ENDPOINT_HINT}"
+                    ),
+                    status=resp.status_code,
+                    details=preview,
+                    method=method or None,
+                    path=path or None,
+                    content_type=content_type,
+                    body_preview=preview,
+                ) from None
+
+        if not resp.is_error or resp.status_code in allow_statuses:
+            return
+
+        error = parsed.get("error") if isinstance(parsed, dict) else None
+        if resp.status_code in (404, 501):
+            message = (
+                f"{where} returned HTTP {resp.status_code}: {error}"
+                if isinstance(error, str) and error
+                else f"{where} returned HTTP {resp.status_code}. {_MISSING_ENDPOINT_HINT}"
+            )
+        elif error is not None:
+            message = str(error)
+        else:
+            message = text
         raise AuthEngineError(
-            message=str(detail),
+            message=message,
             status=resp.status_code,
-            details=resp.text,
+            details=text,
+            method=method or None,
+            path=path or None,
+            content_type=content_type,
         )

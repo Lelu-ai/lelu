@@ -219,7 +219,13 @@ jobs:
           fi
           npm ci
           npm run build
-          npm publish --access public --provenance
+          set -o pipefail
+          if ! npm publish --access public --provenance 2>&1 | tee /tmp/npm-publish.log; then
+            if grep -q "EOTP" /tmp/npm-publish.log; then
+              echo "::error::npm asked for a one-time password, so $NAME has no Trusted Publisher for this workflow and NPM_TOKEN needs 2FA. Fix: on npmjs.com open $NAME > Settings > Trusted Publisher > GitHub Actions and set Lelu-ai / lelu / release-please.yml with no environment. Then publish this version with: gh workflow run release-please.yml -f publish=typescript"
+            fi
+            exit 1
+          fi
 
       - name: Build and Publish MCP server
         if: ${{ !cancelled() && steps.want.outputs.mcp == 'true' }}
@@ -234,7 +240,13 @@ jobs:
           npm ci
           npm test
           # prepublishOnly builds and checks server.json matches package.json.
-          npm publish --access public --provenance
+          set -o pipefail
+          if ! npm publish --access public --provenance 2>&1 | tee /tmp/npm-publish.log; then
+            if grep -q "EOTP" /tmp/npm-publish.log; then
+              echo "::error::npm asked for a one-time password, so $NAME has no Trusted Publisher for this workflow and NPM_TOKEN needs 2FA. Fix: on npmjs.com open $NAME > Settings > Trusted Publisher > GitHub Actions and set Lelu-ai / lelu / release-please.yml with no environment. Then publish this version with: gh workflow run release-please.yml -f publish=mcp"
+            fi
+            exit 1
+          fi
 
       - name: Build and Publish OpenClaw plugin
         if: ${{ !cancelled() && steps.want.outputs.openclaw == 'true' }}
@@ -248,7 +260,13 @@ jobs:
           fi
           npm ci
           # prepublishOnly type-checks, tests and builds.
-          npm publish --access public --provenance
+          set -o pipefail
+          if ! npm publish --access public --provenance 2>&1 | tee /tmp/npm-publish.log; then
+            if grep -q "EOTP" /tmp/npm-publish.log; then
+              echo "::error::npm asked for a one-time password, so $NAME has no Trusted Publisher for this workflow and NPM_TOKEN needs 2FA. Fix: on npmjs.com open $NAME > Settings > Trusted Publisher > GitHub Actions and set Lelu-ai / lelu / release-please.yml with no environment. Then publish this version with: gh workflow run release-please.yml -f publish=openclaw"
+            fi
+            exit 1
+          fi
 
       # Publish Python SDK to PyPI
       - name: Setup Python

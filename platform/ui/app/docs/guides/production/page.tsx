@@ -47,6 +47,7 @@ export default function DocsGuidesProduction() {
           rows={[
             [<C key="1">API_KEY</C>, "none", "The engine's static key. Callers send it as a Bearer token."],
             [<C key="2">LELU_REVIEWER_KEYS</C>, "unset", "Who can approve or deny a review (X-Lelu-Reviewer-Key header)."],
+            [<C key="dashboard-tenant">LELU_DASHBOARD_TENANT</C>, "user ID", "Tenant for all signed-in dashboard users on a single-tenant self-host. Source docker-compose.yml passes default; other compose files must pass it to the UI."],
             [<C key="3">POLICY_PATH</C>, "/etc/lelu/auth.yaml", "The YAML policy file. REGO_POLICY_PATH loads Rego instead."],
             [<C key="4">DATABASE_PATH</C>, "/var/lib/lelu/lelu.db", "The engine's SQLite database."],
             [<C key="5">REDIS_ADDR</C>, "unset", "Optional Redis for the review queue (a redis:// URL)."],

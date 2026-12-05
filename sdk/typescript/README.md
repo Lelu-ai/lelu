@@ -68,7 +68,7 @@ The instance gives you three things:
 Skip this if you're running locally — it's only needed to point `lelu()` at
 an engine that *isn't* on your machine.
 
-Sign in at **[lelu-ai.com](https://lelu-ai.com)** and create a key at **[/api-key](https://lelu-ai.com/api-key)**. Keys belong to your account (`lelu_sk_…`), are shown once at creation, and can be revoked anytime.
+Sign in at **[lelu-ai.com](https://lelu-ai.com)** and create a key from the **[/api-key dashboard](https://lelu-ai.com/api-key)**. Key creation requires an authenticated dashboard session; an API key cannot create another API key. Keys belong to your account (`lelu_sk_…`), are shown once at creation, and can be revoked anytime.
 
 ```ts
 export const auth = lelu({
@@ -77,14 +77,7 @@ export const auth = lelu({
 });
 ```
 
-You can also mint keys programmatically — authenticate with your session or an existing key:
-
-```bash
-curl -X POST https://lelu-ai.com/api/v1/keys \
-  -H "Authorization: Bearer $LELU_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "ci-agent", "expiresInDays": 90}'
-```
+Create and manage hosted API keys from the dashboard while signed in. The key-management API does not accept an API key for creating keys; use the dashboard session instead.
 
 ## Mount the handler (optional)
 

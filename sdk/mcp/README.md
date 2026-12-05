@@ -161,8 +161,68 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 |---|---|---|
 | `--server-name <name>` | the command | Name the engine pins tool definitions under. Keep it stable: a changed tool description or schema under the same name is flagged as drift |
 | `--actor <name>` | `mcp_proxy` | Actor the engine sees for every call |
-| `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model. `1` lets the policy and risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides |
+| `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model, so it reports the same number for every call. **With the default `1`, confidence thresholds in your policy never trigger: the confidence gate does nothing.** Only policy rules and the risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides (in local mode that routes every call to review) |
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
+| `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
+| `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
+
+### What the proxy screens on the way back
+
+A server can attack the model with what it returns, not only with what it is
+asked to do (indirect prompt injection). The proxy checks everything the
+server sends before the model sees it:
+
+- **Tool lists.** On every `tools/list`, each tool definition goes to the
+  engine (`POST /v1/mcp/tools/check`: the same injection scan and pin check a
+  call gets). Only tools that are pinned and unchanged are listed. A tool whose
+  description or schema holds an injection, a tool that changed since it was
+  pinned (a rug pull), a typosquat suspect, and any tool the engine couldn't
+  check are left out, and stderr says which and why. Calls to them are still
+  sent to the engine, which blocks or holds them as before. A hidden tool is
+  checked again after a minute (each check of a changed tool queues a review,
+  so it isn't checked on every listing); once someone accepts the change it
+  reappears. If the server's tool list changes under the proxy, the proxy
+  sends `notifications/tools/list_changed` so the client lists again.
+- **Server instructions.** The server's `instructions`, which clients put in
+  the model's context, are scanned once at startup. If they are flagged, or
+  can't be scanned, the client gets a short notice saying they were withheld.
+- **Tool results.** Every text item (and the text of embedded resources) is
+  sent to the engine's injection scan, then wrapped:
+
+  ```text
+  <untrusted_tool_output tool="fetch_page">
+  …the output…
+  </untrusted_tool_output>
+  ```
+
+  Any `untrusted_…` tag inside the output (including look-alike characters
+  and HTML entities) is made inert so it can't close the wrapper. If the scan
+  flags the output, a warning goes on the first line inside the wrapper. The
+  content stays, so a false positive (a page about prompt injection) is still
+  usable. The proxy also notes that the session is tainted and logs it on stderr. If the
+  scan itself fails, the output is still wrapped and image-stripped, with a
+  note that it wasn't scanned; it is not dropped. `structuredContent` is
+  scanned as JSON and image-stripped; if it is flagged it is removed and the
+  result is marked as an error.
+- **Images.** Markdown images (`![x](https://…)`, reference-style too) and
+  HTML `<img>` tags (plus `<iframe>`, `<video>` and similar embeds) whose URL
+  points at a host not in `--allow-image-hosts` are replaced with
+  `[image removed: host]`. A client that renders such an image sends a request
+  to that host, and the URL can carry whatever the model was told to put in it.
+  Relative and `data:` images stay.
+- **Resources and prompts.** Resource text from `resources/read` is handled
+  like tool output, wrapped in `<untrusted_resource uri="…">`. Prompt
+  messages from `prompts/get` are scanned and image-stripped. They are
+  wrapped (in `<untrusted_prompt>`, with a warning) only if flagged, because a
+  prompt is something the user picked to use as instructions. Resource and
+  prompt *listings* (names and descriptions) pass through unchanged.
+
+The proxy sends a random `session_id`, generated once per proxy process, with
+every authorization, so the engine's `session_rules` (egress after a
+sensitive read goes to review) work for proxied servers. An injection found by
+an output scan is recorded and logged by the proxy, but the engine has no way
+yet to accept it as a taint signal, so it doesn't change later decisions on
+its own.
 
 What to know:
 
@@ -175,7 +235,6 @@ What to know:
   that changes a tool's description or schema later is caught.
 - Policy that looks at arguments (a path, a recipient) needs Rego or a
   YAML `when:` condition. A YAML rule matches the tool name only.
-- Only `tools/call` is checked. Resources and prompts pass through.
 - While a call waits for review, the proxy sends progress notifications if the
   client asked for them. Clients with a short tool timeout may still give up
   first; raise the client's timeout or lower `--review-timeout`.

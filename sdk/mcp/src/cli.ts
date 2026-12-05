@@ -29,12 +29,15 @@
  *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
  *   LELU_POLICY_PATH     Policy file for the local engine (default ~/.lelu/policy.yaml)
  *   LELU_POLICY_PRESET   Starter policy preset: general | coding-agent
+ *   LELU_SCAN_OUTPUT     proxy: "off" disables output scanning (default on)
+ *   LELU_IMAGE_ALLOWLIST proxy: hosts images in server output may load from
  *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY  Proxy for the engine download
  */
 
 import { runAdd } from "./add.js";
 import { runStdio, runHttp } from "./server.js";
 import { runProxy } from "./proxy.js";
+import { parseHostList } from "./sanitize.js";
 import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
@@ -105,10 +108,17 @@ server; human_review holds the call until a person resolves it; compute runs
 the redirect's tool instead. The engine options above apply.
   --server-name <name>    Name tool definitions are pinned under (default: the command)
   --actor <name>          Actor sent to the engine (default: mcp_proxy)
-  --confidence <0-1|none> Confidence reported for every call (default: 1, so the
-                          policy and risk model decide; none lets the engine's
-                          missing-signal mode decide)
+  --confidence <0-1|none> Confidence reported for every call (default: 1). The
+                          proxy has no real confidence signal, so with 1 any
+                          confidence threshold in your policy never fires; none
+                          lets the engine's missing-signal mode decide
   --review-timeout <ms>   How long to hold a call for human review (default: 300000)
+  --no-scan-output        Don't send tool output, resource and prompt text to the
+                          engine's injection scan (or LELU_SCAN_OUTPUT=off). Output
+                          is still wrapped in <untrusted_tool_output> and image-stripped
+  --allow-image-hosts <h> Comma-separated hosts that images in server output may
+                          load from (or LELU_IMAGE_ALLOWLIST; default: none, so
+                          every remote image is replaced with a placeholder)
 
 Tools exposed to the AI agent:
   lelu_agent_authorize   Authorize an agent action (confidence-aware)
@@ -260,11 +270,19 @@ async function main() {
       console.error("--review-timeout must be a positive integer (milliseconds)");
       process.exit(1);
     }
+    const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
+    const scanOutputs = flags["no-scan-output"] !== "true" && !["off", "false", "0", "no"].includes(scanEnv);
+    if (flags["allow-image-hosts"] === "true") {
+      console.error("--allow-image-hosts needs a comma-separated list of hosts");
+      process.exit(1);
+    }
+    const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
     const [upstreamCommand, ...upstreamArgs] = upstreamArgv as [string, ...string[]];
     const serverName = flags["server-name"] ?? upstreamCommand;
     console.error(`[lelu-mcp] Starting enforcing proxy`);
     console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
     console.error(`[lelu-mcp]   Upstream   : ${upstreamArgv.join(" ")}`);
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
     try {
       await runProxy({
         engineUrl,
@@ -276,6 +294,8 @@ async function main() {
           serverName,
           ...(confidence !== undefined ? { confidence } : {}),
           reviewTimeoutMs,
+          scanOutputs,
+          imageAllowlist,
         },
       });
       localEngine?.stop();

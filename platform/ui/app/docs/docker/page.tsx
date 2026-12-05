@@ -235,7 +235,11 @@ cd lelu`}
                       <span className="text-xs text-zinc-500 font-mono">terminal</span>
                     </div>
                     <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
-                      {`# Build and start all services
+                      {`# The MCP container refuses to start without a token (16+ characters).
+# Set one first; the other services start either way.
+export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
+
+# Build and start all services
 docker compose up -d --build
 
 # Or without building (if images exist)
@@ -326,13 +330,13 @@ docker compose up -d`}
                 </a>
               </div>
               <div>
-                • <strong>Engine API:</strong> https://lelu-ai.com
+                • <strong>Engine API:</strong> http://localhost:8083
               </div>
               <div>
-                • <strong>Platform API:</strong> http://localhost:9091
+                • <strong>Platform API:</strong> http://localhost:9091 (bound to 127.0.0.1; reachable only from this host)
               </div>
               <div>
-                • <strong>MCP Server:</strong> http://localhost:3003
+                • <strong>MCP Server:</strong> http://localhost:3003 (send <code>Authorization: Bearer $MCP_AUTH_TOKEN</code>)
               </div>
             </div>
           </div>
@@ -363,8 +367,12 @@ docker compose up -d`}
               {`# Required: Generate secure keys
 JWT_SIGNING_KEY=your_jwt_signing_key_here
 API_KEY=your_api_key_here
-PLATFORM_API_KEY=your_platform_api_key_here
+# Replace with a random secret of at least 16 characters (e.g. openssl rand -hex 32)
+PLATFORM_API_KEY=replace-with-a-random-platform-secret
 POSTGRES_PASSWORD=your_secure_postgres_password
+
+# Single-tenant dashboard: docker-compose.yml defaults this to "default"
+LELU_DASHBOARD_TENANT=default
 
 # Optional: Incident webhooks
 INCIDENT_WEBHOOK_URL=https://hooks.slack.com/your-webhook

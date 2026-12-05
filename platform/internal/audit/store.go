@@ -7,9 +7,14 @@ package audit
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrTenantRequired is returned by reads that were not given a tenant. Every
+// read is scoped to one tenant; an empty tenant must never mean "all tenants".
+var ErrTenantRequired = errors.New("audit: tenant is required")
 
 // Event is a single immutable authorization decision record.
 type Event struct {
@@ -77,8 +82,12 @@ func (s *Store) Append(e Event) (int64, error) {
 	return id, nil
 }
 
-// Query returns audit events matching the filter, newest first.
+// Query returns audit events matching the filter, newest first. f.TenantID
+// is required.
 func (s *Store) Query(f QueryFilter) ([]Event, error) {
+	if f.TenantID == "" {
+		return nil, ErrTenantRequired
+	}
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
@@ -89,15 +98,10 @@ func (s *Store) Query(f QueryFilter) ([]Event, error) {
 	q := `SELECT id, tenant_id, trace_id, timestamp, actor, action, resource,
 		         confidence_score, decision, reason, downgraded_scope,
 		         latency_ms, engine_version, policy_version, created_at
-		  FROM audit_events WHERE 1=1`
-	args := []any{}
-	n := 1
+		  FROM audit_events WHERE tenant_id = $1`
+	args := []any{f.TenantID}
+	n := 2
 
-	if f.TenantID != "" {
-		q += fmt.Sprintf(" AND tenant_id = $%d", n)
-		args = append(args, f.TenantID)
-		n++
-	}
 	if f.Actor != "" {
 		q += fmt.Sprintf(" AND actor = $%d", n)
 		args = append(args, f.Actor)
@@ -174,7 +178,15 @@ func (s *Store) Query(f QueryFilter) ([]Event, error) {
 	return events, rows.Err()
 }
 
-// GetByTraceID returns all events for a given trace, ordered by sequence ID.
-func (s *Store) GetByTraceID(traceID string) ([]Event, error) {
-	return s.Query(QueryFilter{TraceID: traceID, Limit: 500})
+// GetByTraceID returns the tenant's events for a trace, newest first. Both
+// tenantID and traceID are required: a trace ID alone must never reach
+// another tenant's events.
+func (s *Store) GetByTraceID(tenantID, traceID string) ([]Event, error) {
+	if tenantID == "" {
+		return nil, ErrTenantRequired
+	}
+	if traceID == "" {
+		return nil, errors.New("audit: trace id is required")
+	}
+	return s.Query(QueryFilter{TenantID: tenantID, TraceID: traceID, Limit: 500})
 }

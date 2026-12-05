@@ -41,11 +41,13 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
+	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
 	"github.com/lelu-ai/lelu/engine/internal/observability"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/shadow"
+	"github.com/lelu-ai/lelu/engine/internal/simulate"
 	"github.com/lelu-ai/lelu/engine/internal/telemetry"
 	"github.com/lelu-ai/lelu/engine/internal/tokens"
 	"github.com/lelu-ai/lelu/engine/internal/vault"
@@ -153,6 +155,12 @@ type Handler struct {
 	advertiseAS bool
 	// metricsPublic exempts /metrics from authentication. Off by default.
 	metricsPublic bool
+	// legacyCompute keeps allowed:true on compute redirects, the behaviour
+	// before #115. Off unless LELU_LEGACY_COMPUTE=true; to be removed in the
+	// release after.
+	legacyCompute bool
+	// sessionTaint remembers sessions that made a sensitive read (#151).
+	sessionTaint *sessionTaintStore
 	// receiptKey is the public half of the audit receipt signing key, held
 	// here so /.well-known/jwks.json does not depend on the database.
 	receiptKey   *rsa.PublicKey
@@ -192,6 +200,10 @@ type Handler struct {
 	// Feature 2: Durable Agent Identity + MCP OAuth 2.1
 	identityReg *identity.Registry
 	mcpAuth     *mcpauth.Server
+
+	// MCP tool definition pinning, description injection screening, and
+	// server-name typosquatting guard (#147).
+	mcpTools *mcptools.Registry
 
 	// Feature 3: NHI Discovery + ISPM
 	nhiInventory *nhi.Inventory
@@ -466,6 +478,7 @@ func New(
 	var alertMgr *observability.AlertManager
 
 	var shadowDet *shadow.Detector
+	var mcpToolReg *mcptools.Registry
 	if db != nil {
 		// Initialize Phase 2 components with database
 		reputationMgr = observability.NewReputationManager(db, observability.DefaultReputationConfig())
@@ -481,8 +494,18 @@ func New(
 			log.Printf("shadow agent detector ready")
 		}
 
+		var mcpErr error
+		mcpToolReg, mcpErr = mcptools.NewSQLite(db)
+		if mcpErr != nil {
+			log.Printf("warning: MCP tool registry SQLite init failed (falling back to in-memory): %v", mcpErr)
+			mcpToolReg = mcptools.NewInMemory()
+		} else {
+			log.Printf("MCP tool pinning registry ready (SQLite)")
+		}
+
 		log.Printf("Phase 2 behavioral analytics initialized")
 	} else {
+		mcpToolReg = mcptools.NewInMemory()
 		log.Printf("Phase 2 behavioral analytics disabled (no database)")
 	}
 
@@ -550,6 +573,8 @@ func New(
 		reviewers:      reviewers,
 		advertiseAS:    advertiseAS,
 		metricsPublic:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
+		legacyCompute:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
+		sessionTaint:   newSessionTaintStore(),
 		confCfg:        confCfg.withDefaults(),
 		mode:           mode,
 		shadow:         newShadowStats(),
@@ -573,10 +598,25 @@ func New(
 		extAuditor:     extAuditor,
 		confScorer:     confScorer,
 		confEscalator:  confEscalator,
+		mcpTools:       mcpToolReg,
+	}
+
+	// Under LELU_AUDIT_PAYLOAD_MODE=redact or hash, the review item's copy of
+	// the args is redacted the way a reviewer still needs it (keys on the
+	// redact list and secret shapes replaced, everything else shown), and
+	// dropped once the item is resolved: from then on only the audit log
+	// needs it, and the audit log follows its own mode.
+	if q != nil && auditWriter != nil {
+		if pol := auditWriter.PayloadPolicy(); pol.Mode() != audit.PayloadModeFull {
+			q.SetArgsPrivacy(queue.ArgsPrivacy{Redact: pol.RedactArgs, ClearOnResolve: true})
+		}
 	}
 
 	// Let the package-level audit metrics read this writer's counters.
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
+
+	// Off unless LELU_REVIEW_ESCALATE_AFTER is set (approvals.go).
+	h.startReviewEscalation()
 
 	return h, nil
 }
@@ -613,6 +653,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/authorize", h.handleAuthorize)
 	mux.HandleFunc("POST /v1/agent/authorize", h.handleAgentAuthorize)
 	mux.HandleFunc("POST /v1/agent/delegate", h.handleAgentDelegate) // multi-agent delegation
+	// External taint signal (#216), e.g. from the MCP proxy's output scan.
+	mux.HandleFunc("POST /v1/sessions/{session_id}/taint", h.handleSessionTaint)
 	mux.HandleFunc("POST /v1/simulator/replay", h.handleSimulatorReplay)
 	mux.HandleFunc("GET /v1/shadow/summary", h.handleShadowSummary)
 	mux.HandleFunc("POST /v1/tokens/mint", h.handleMintToken)
@@ -625,9 +667,19 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/queue/{id}/approve", h.handleQueueApprove)
 	mux.HandleFunc("POST /v1/queue/{id}/deny", h.handleQueueDeny)
 	mux.HandleFunc("POST /v1/queue/{id}/redeem", h.handleQueueRedeem)
+	mux.HandleFunc("POST /v1/queue/{id}/executed", h.handleQueueExecuted)
+	mux.HandleFunc("GET /v1/grants", h.handleGrantList)
+	mux.HandleFunc("DELETE /v1/grants/{id}", h.handleGrantRevoke)
 
 	// Output scanning — indirect injection defense
 	mux.HandleFunc("POST /v1/scan/output", h.handleScanOutput)
+
+	// MCP tool definition pinning, description injection scan, and typosquat guard (#147)
+	mux.HandleFunc("POST /v1/mcp/tools/check", h.handleMCPToolCheck)
+	mux.HandleFunc("GET /v1/mcp/tools", h.handleMCPToolList)
+	mux.HandleFunc("POST /v1/mcp/tools/accept", h.handleMCPToolAccept)
+	mux.HandleFunc("POST /v1/mcp/servers/trust", h.handleMCPServerTrust)
+	mux.HandleFunc("GET /v1/mcp/servers", h.handleMCPServerList)
 
 	// Policy management (admin API key required)
 	mux.HandleFunc("GET /v1/policy", h.handlePolicyGet)
@@ -806,8 +858,21 @@ type agentAuthorizeRequest struct {
 	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
 	ActingFor  string             `json:"acting_for"`
 	Scope      string             `json:"scope"`
+	// SessionID groups calls from one agent session for session taint
+	// (#151). Optional and chosen by the caller.
+	SessionID string `json:"session_id,omitempty"`
 	// Args are structured call arguments forwarded to Rego as input.args.
 	Args map[string]interface{} `json:"args,omitempty"`
+	// MCPTool optionally carries the MCP tool definition (name, title,
+	// description, inputSchema, outputSchema, annotations) for pinning, drift
+	// detection, description injection scanning, and server typosquat checks.
+	MCPTool *mcptools.ToolDefinition `json:"mcp_tool,omitempty"`
+
+	// injectionReview is set by checkPromptInjection when the screen found a
+	// low-confidence injection signal. The request still goes through the
+	// policy pipeline, which then requires human review at least. Never
+	// decoded from the request body.
+	injectionReview *injection.Result
 }
 
 type agentAuthorizeResponse struct {
@@ -850,7 +915,13 @@ type agentAuthorizeResponse struct {
 	WouldHaveAllowed             *bool   `json:"would_have_allowed,omitempty"`
 	WouldHaveReason              string  `json:"would_have_reason,omitempty"`
 	WouldHaveRequiresHumanReview *bool   `json:"would_have_requires_human_review,omitempty"`
-	// Compute decision fields — present when the engine routes to a safe alternative.
+	// Redirect is set when the engine routes the call to a safe alternative.
+	// Allowed is false alongside it: the original action must not run, the
+	// redirect's tool runs instead (#115).
+	Redirect *computeRedirect `json:"redirect,omitempty"`
+	// Compute, SafeTool and SafeArgs are the older form of Redirect, kept so
+	// existing SDKs keep recognising a compute decision. Deprecated: read
+	// Redirect.
 	Compute  bool                   `json:"compute,omitempty"`
 	SafeTool string                 `json:"safe_tool,omitempty"`
 	SafeArgs map[string]interface{} `json:"safe_args,omitempty"`
@@ -858,6 +929,18 @@ type agentAuthorizeResponse struct {
 	InputHash    string `json:"input_hash,omitempty"`
 	OutputHash   string `json:"output_hash,omitempty"`
 	PolicyDigest string `json:"policy_digest,omitempty"`
+	// MCP tool pinning / drift fields — present when mcp_tool was supplied.
+	MCPToolHash       string   `json:"mcp_tool_hash,omitempty"`
+	MCPPinStatus      string   `json:"mcp_pin_status,omitempty"`
+	MCPChangedFields  []string `json:"mcp_changed_fields,omitempty"`
+	MCPDriftSeverity  string   `json:"mcp_drift_severity,omitempty"`
+	MCPTyposquatMatch string   `json:"mcp_typosquat_match,omitempty"`
+}
+
+// computeRedirect names the safe alternative a compute decision routes to.
+type computeRedirect struct {
+	Tool string                 `json:"tool"`
+	Args map[string]interface{} `json:"args,omitempty"`
 }
 
 // payloadHash returns the SHA-256 hex of v serialised as JSON.
@@ -910,23 +993,88 @@ func externalEvidenceAuditRefs(args map[string]interface{}) (string, string) {
 // encoding has to be unambiguous. Two different payloads must never
 // canonicalize to the same bytes.
 func effectFingerprint(req agentAuthorizeRequest) string {
+	return effectFingerprintOf(req.Actor, req.TenantID, req.Action, req.Resource, req.Args, req.ActingFor, req.Scope, mcpToolRef(req))
+}
+
+// mcpToolRef names the MCP tool definition a call's fingerprint binds, or
+// nil for a call made without one.
+func mcpToolRef(req agentAuthorizeRequest) *queue.MCPToolRef {
+	if req.MCPTool == nil {
+		return nil
+	}
+	toolHash, _ := mcptools.CanonicalHash(*req.MCPTool)
+	return &queue.MCPToolRef{
+		Server: strings.TrimSpace(req.MCPTool.Server),
+		Name:   strings.TrimSpace(req.MCPTool.Name),
+		Hash:   toolHash,
+	}
+}
+
+// effectFingerprintOf is effectFingerprint over the individual fields. The
+// two struct layouts are the fingerprint's wire format: changing a field,
+// its order or its JSON name changes every fingerprint and strands every
+// approval issued before the change.
+func effectFingerprintOf(actor, tenantID, action string, resource map[string]string, args map[string]interface{}, actingFor, scope string, tool *queue.MCPToolRef) string {
+	if tool == nil {
+		return payloadHash(struct {
+			Actor     string                 `json:"actor"`
+			TenantID  string                 `json:"tenant_id"`
+			Action    string                 `json:"action"`
+			Resource  map[string]string      `json:"resource"`
+			Args      map[string]interface{} `json:"args"`
+			ActingFor string                 `json:"acting_for"`
+			Scope     string                 `json:"scope"`
+		}{
+			Actor:     actor,
+			TenantID:  tenantID,
+			Action:    action,
+			Resource:  resource,
+			Args:      args,
+			ActingFor: actingFor,
+			Scope:     scope,
+		})
+	}
 	return payloadHash(struct {
-		Actor     string                 `json:"actor"`
-		TenantID  string                 `json:"tenant_id"`
-		Action    string                 `json:"action"`
-		Resource  map[string]string      `json:"resource"`
-		Args      map[string]interface{} `json:"args"`
-		ActingFor string                 `json:"acting_for"`
-		Scope     string                 `json:"scope"`
+		Actor       string                 `json:"actor"`
+		TenantID    string                 `json:"tenant_id"`
+		Action      string                 `json:"action"`
+		Resource    map[string]string      `json:"resource"`
+		Args        map[string]interface{} `json:"args"`
+		ActingFor   string                 `json:"acting_for"`
+		Scope       string                 `json:"scope"`
+		MCPServer   string                 `json:"mcp_server"`
+		MCPToolName string                 `json:"mcp_tool_name"`
+		MCPToolHash string                 `json:"mcp_tool_hash"`
 	}{
-		Actor:     req.Actor,
-		TenantID:  req.TenantID,
-		Action:    req.Action,
-		Resource:  req.Resource,
-		Args:      req.Args,
-		ActingFor: req.ActingFor,
-		Scope:     req.Scope,
+		Actor:       actor,
+		TenantID:    tenantID,
+		Action:      action,
+		Resource:    resource,
+		Args:        args,
+		ActingFor:   actingFor,
+		Scope:       scope,
+		MCPServer:   tool.Server,
+		MCPToolName: tool.Name,
+		MCPToolHash: tool.Hash,
 	})
+}
+
+// reviewItemFor builds the review item for an agent call: the effect fields,
+// the fingerprint over them, and the same args and scope for the reviewer to
+// see. Both enqueue paths go through here so the two can't drift apart.
+func reviewItemFor(req agentAuthorizeRequest) queue.ReviewRequest {
+	tool := mcpToolRef(req)
+	return queue.ReviewRequest{
+		TenantID:           req.TenantID,
+		Actor:              req.Actor,
+		Action:             req.Action,
+		Resource:           req.Resource,
+		ActingFor:          req.ActingFor,
+		Args:               req.Args,
+		Scope:              req.Scope,
+		MCPTool:            tool,
+		PayloadFingerprint: effectFingerprintOf(req.Actor, req.TenantID, req.Action, req.Resource, req.Args, req.ActingFor, req.Scope, tool),
+	}
 }
 
 // checkShadowAgent runs shadow-agent detection for an agent authorize request.
@@ -983,6 +1131,7 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 			Actor:    req.Actor,
 			Action:   req.Action,
 			Resource: req.Resource,
+			Args:     req.Args,
 			Decision: "shadow_detected",
 			Reason:   "shadow agent detected: " + res.Reason,
 		})
@@ -1000,24 +1149,62 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 	return false
 }
 
-// checkPromptInjection runs the prompt-injection pre-filter. It returns true when
-// an injection is detected and a denial response has already been written (the
-// caller must stop); otherwise it returns false and the pipeline continues.
-func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) bool {
+// checkPromptInjection runs the prompt-injection pre-filter.
+//
+// A high-confidence hit (an exact override phrase, decoded smuggled text, a
+// fake tool-result boundary; see injection.Result.HighConfidence) is denied
+// here: the denial response is written and handled is true, so the caller
+// must stop.
+//
+// A low-confidence hit (fuzzy, structural or entropy heuristics, softer
+// phrases, quoted mentions, anything scoring below 0.9) is not reliable enough
+// to deny: those layers flag benign text such as "set CSS override; bypass
+// cache". It is audited and reported, and returned as review so the caller
+// runs the normal pipeline with the outcome raised to at least human review.
+// The policy can still deny, and a standing grant cannot stand in for the
+// reviewer.
+func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result) {
 	hit := injection.DetectRequest(req.Action, req.Scope, req.Resource, req.Args)
 	if !hit.Detected {
-		return false
+		return false, nil
+	}
+	injectionAttemptsTotal.Inc()
+
+	if !hit.HighConfidence() {
+		reason := injectionReviewReason(hit)
+		// Monitoring event, not an authorization decision: the pipeline
+		// still runs and records its own decision for this request.
+		h.audit.Log(audit.Event{
+			TenantID: req.TenantID,
+			Actor:    req.Actor,
+			Action:   req.Action,
+			Resource: req.Resource,
+			Args:     req.Args,
+			Decision: "injection_suspected",
+			Reason:   reason,
+		})
+		h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
+			Type:                "security.injection_attempt",
+			Severity:            "high",
+			TenantID:            req.TenantID,
+			Actor:               req.Actor,
+			Action:              req.Action,
+			Reason:              reason,
+			Decision:            "human_review",
+			RequiresHumanReview: true,
+			Resource:            req.Resource,
+		}, false, true)
+		return false, &hit
 	}
 
 	traceID := audit.NewTraceID()
 	reason := fmt.Sprintf("prompt injection detected in %s: %q", hit.Source, hit.Pattern)
-	h.audit.LogDecision(r.Context(), req.TenantID, req.Actor, req.Action, req.Resource, false, reason, 0, ms(start))
-	injectionAttemptsTotal.Inc()
+	h.audit.LogDecisionArgs(r.Context(), req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, reason, 0, ms(start))
 
 	// Record enhanced metrics
 	observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "injection_denied")
 
-	h.notifyIncident(r.Context(), incident.Event{
+	h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
 		Type:     "security.injection_attempt",
 		Severity: "critical",
 		TenantID: req.TenantID,
@@ -1040,7 +1227,13 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 		Reason:  reason,
 		TraceID: traceID,
 	}))
-	return true
+	return true, nil
+}
+
+// injectionReviewReason is the decision reason for a low-confidence
+// injection hit routed to review.
+func injectionReviewReason(hit injection.Result) string {
+	return fmt.Sprintf("possible prompt injection in %s (%s, score %.2f): %q; human review required", hit.Source, hit.Method, hit.Score, hit.Pattern)
 }
 
 // recordAsyncAnalytics fires the post-decision observability work that must not
@@ -1176,6 +1369,14 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		req.TenantID = principal.UserID
 	}
 
+	// MCP tool definition pinning, description injection scanning, and server
+	// typosquatting check (#147). Runs after actor/tenant identity resolution
+	// so audit and pin namespaces bind to the verified principal.
+	mcpRes, mcpHandled := h.evaluateMCPToolForAuthorize(ctx, w, req, span, start)
+	if mcpHandled {
+		return agentDecisionResult{}, true
+	}
+
 	confidenceScore, missingSignal, providerSignalPresent, err := h.resolveConfidence(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
@@ -1187,7 +1388,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 
 	if missingSignal {
 		traceID := audit.NewTraceID()
-		resp := h.decisionForMissingSignal(r.Context(), req, traceID, start)
+		resp := h.decisionForMissingSignal(r.Context(), req, traceID, start, mcpRes)
 
 		// Record enhanced metrics
 		observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "missing_signal")
@@ -1195,7 +1396,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			observability.RecordHumanReview(req.Actor, "missing_confidence_signal")
 		}
 
-		h.notifyIncident(r.Context(), incident.Event{
+		evt := incident.Event{
 			Type:                eventTypeFrom(resp.Allowed, resp.RequiresHumanReview),
 			Severity:            severityFrom(resp.Allowed, resp.RequiresHumanReview),
 			TenantID:            req.TenantID,
@@ -1208,7 +1409,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			RequiresHumanReview: resp.RequiresHumanReview,
 			ConfidenceUsed:      resp.ConfidenceUsed,
 			Resource:            req.Resource,
-		}, resp.Allowed, resp.RequiresHumanReview)
+		}
+		reviewIncidentFields(&evt, req, resp.ReviewID)
+		h.notifyIncidentArgs(r.Context(), req.Args, evt, resp.Allowed, resp.RequiresHumanReview)
 
 		if h.agentTracer != nil && span != nil {
 			h.agentTracer.RecordDecision(span, resp.Allowed, resp.RequiresHumanReview, resp.ConfidenceUsed, 0, "missing_signal")
@@ -1323,6 +1526,56 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalReason = riskDec.Reason
 		}
 	}
+	// MCP tool guard layer (drift, typosquatting, and destructiveHint).
+	// Merged strictly via moreRestrictive so untrusted MCP annotations can
+	// only tighten a decision and never relax policy, confidence, or risk.
+	mcpEscalated := false
+	mcpOut, mcpReason := mcpOutcome(mcpRes)
+	if mcpOut != outcomeAllow {
+		merged := moreRestrictive(finalOutcome, mcpOut)
+		if merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = mcpReason
+			mcpEscalated = true
+		}
+	}
+	// Session taint (#151, #216): egress after a sensitive read or an
+	// external taint, in the same session or by the same principal, goes to
+	// review (session_taint.go). Like the MCP layer, it is about the session,
+	// not the agent's own confidence, so it doesn't count toward reputation.
+	// A tainted egress is never covered by a standing grant: the grant was
+	// given for the action, not for sending data out after this read.
+	taintEscalated := false
+	if o, reason, escalated := h.applySessionTaint(ctx, req, actorVerified, finalOutcome, finalReason, time.Now()); escalated {
+		finalOutcome, finalReason = o, reason
+		mcpEscalated = true
+		taintEscalated = true
+	}
+	// A low-confidence prompt-injection hit (see checkPromptInjection) needs
+	// a human. Like the MCP layer it is about the request's content, not the
+	// agent's own confidence, so the verdict doesn't count toward reputation.
+	if req.injectionReview != nil {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = injectionReviewReason(*req.injectionReview)
+		}
+		mcpEscalated = true
+	}
+
+	// A standing grant (approvals.go) can stand in for a human on a
+	// human_review outcome only (never a deny or read_only) and only when the
+	// review isn't one a grant must not cover.
+	approvalsRequired := 0
+	if evalDec.RequiresHumanReview {
+		approvalsRequired = evalDec.ApprovalsRequired
+	}
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
+	if finalOutcome == outcomeReview && grantEligible {
+		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
+			finalOutcome = outcomeAllow
+			finalReason = grantReason(g)
+		}
+	}
 
 	allowed := false
 	requiresReview := false
@@ -1333,9 +1586,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	case outcomeAllow:
 		allowed = true
 	case outcomeReadOnly:
-		allowed = true
+		// A read_only downgrade lets a read run and stops a write. A client
+		// that checks only `allowed` must not run update_customer_record or
+		// send_email because the scope was narrowed (#114).
 		downgradedScope = "read_only"
 		effectiveScope = "read_only"
+		if isReadOnlyAction(req.Action) {
+			allowed = true
+		} else {
+			finalReason += "; " + readOnlyWriteBlockedReason(req.Action)
+		}
 	case outcomeReview:
 		requiresReview = true
 	case outcomeDeny:
@@ -1390,20 +1650,17 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		// about the action, so it doesn't count — even if a gate also
 		// flagged it.
 		reputationActor := ""
-		if actorVerified && !evalDec.RequiresHumanReview {
+		if actorVerified && !evalDec.RequiresHumanReview && !mcpEscalated {
 			reputationActor = req.Actor
 		}
-		id, err := h.queue.EnqueueRequest(r.Context(), queue.ReviewRequest{
-			TenantID:           req.TenantID,
-			Actor:              req.Actor,
-			Action:             req.Action,
-			Resource:           req.Resource,
-			ConfidenceScore:    confidenceScore,
-			Reason:             finalReason,
-			ActingFor:          req.ActingFor,
-			PayloadFingerprint: effectFingerprint(req),
-			ReputationActor:    reputationActor,
-		})
+		item := reviewItemFor(req)
+		item.ConfidenceScore = confidenceScore
+		item.Reason = finalReason
+		item.ReputationActor = reputationActor
+		item.ApprovalsRequired = approvalsRequired
+		item.ActorVerified = actorVerified
+		item.GrantEligible = grantEligible
+		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if err != nil {
 			// The decision itself still stands and is audit-logged below — but
 			// without an ID there is nothing for a caller to poll or resolve,
@@ -1412,6 +1669,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
 			reviewID = id
+			if mcpNeedsPendingReviewBinding(mcpRes) && h.mcpTools != nil {
+				if aerr := h.mcpTools.AttachReviewID(r.Context(), req.TenantID, mcpRes.Server, mcpRes.ToolName, mcpRes.ToolHash, id); aerr != nil {
+					log.Printf("mcp tool attach review_id error for %s/%s: %v", mcpRes.Server, mcpRes.ToolName, aerr)
+				}
+			}
 		}
 	}
 
@@ -1420,8 +1682,20 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// didn't override it to deny/review).
 	isCompute := evalDec.Compute && allowed && !requiresReview
 
+	// A compute decision is not permission to run the original action, so
+	// allowed is false. LELU_LEGACY_COMPUTE=true restores the old
+	// allowed:true for one release, for clients that have not moved to the
+	// redirect field yet.
+	respAllowed := allowed
+	var redirect *computeRedirect
+	if isCompute {
+		redirect = &computeRedirect{Tool: evalDec.SafeTool, Args: evalDec.SafeArgs}
+		respAllowed = h.legacyCompute
+	}
+
 	resp := agentAuthorizeResponse{
-		Allowed:               allowed,
+		Allowed:               respAllowed,
+		Redirect:              redirect,
 		Reason:                finalReason,
 		TraceID:               traceID,
 		DowngradedScope:       downgradedScope,
@@ -1441,6 +1715,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		PolicyDigest:          evalDec.PolicyDigest,
 		InputHash:             inputHash,
 	}
+	attachMCPFields(&resp, mcpRes)
 	resp.OutputHash = payloadHash(struct {
 		TraceID  string `json:"trace_id"`
 		Decision string `json:"decision"`
@@ -1451,41 +1726,47 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// only by its reference and digest, never by the complete provider payload.
 	evidenceRef, evidenceReceiptDigest := externalEvidenceAuditRefs(req.Args)
 	h.audit.Log(audit.Event{
-		TenantID:              req.TenantID,
-		TraceID:               traceID,
-		Actor:                 req.Actor,
-		Action:                req.Action,
-		Resource:              req.Resource,
-		ConfidenceScore:       confidenceScore,
-		ProviderSignalPresent: providerSignalPresent,
-		ActorVerified:         actorVerified,
-		Decision:              decisionStringFull(allowed, requiresReview, isCompute),
-		Reason:                finalReason,
-		DowngradedScope:       downgradedScope,
-		LatencyMS:             totalLatency,
-		InputHash:             inputHash,
-		OutputHash:            resp.OutputHash,
-		PolicyDigest:                   evalDec.PolicyDigest,
+		TenantID:                      req.TenantID,
+		TraceID:                       traceID,
+		Actor:                         req.Actor,
+		Action:                        req.Action,
+		Resource:                      req.Resource,
+		Args:                          req.Args,
+		ConfidenceScore:               confidenceScore,
+		ProviderSignalPresent:         providerSignalPresent,
+		ActorVerified:                 actorVerified,
+		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
+		Reason:                        finalReason,
+		DowngradedScope:               downgradedScope,
+		LatencyMS:                     totalLatency,
+		InputHash:                     inputHash,
+		OutputHash:                    resp.OutputHash,
+		PolicyDigest:                  evalDec.PolicyDigest,
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
 	})
-	h.notifyIncident(r.Context(), incident.Event{
-		Type:                eventTypeFrom(resp.Allowed, resp.RequiresHumanReview),
-		Severity:            severityFrom(resp.Allowed, resp.RequiresHumanReview),
+	// A compute redirect reports allowed:false to the caller, but the agent
+	// did nothing wrong: count it as permitted for incidents and anomalies.
+	permitted := resp.Allowed || resp.Redirect != nil
+	evt := incident.Event{
+		Type:                eventTypeFrom(permitted, resp.RequiresHumanReview),
+		Severity:            severityFrom(permitted, resp.RequiresHumanReview),
 		TenantID:            req.TenantID,
 		Actor:               req.Actor,
 		ActingFor:           req.ActingFor,
 		Action:              req.Action,
 		TraceID:             traceID,
 		Reason:              resp.Reason,
-		Decision:            decisionString(resp.Allowed, resp.RequiresHumanReview),
+		Decision:            decisionString(permitted, resp.RequiresHumanReview),
 		RequiresHumanReview: resp.RequiresHumanReview,
 		ConfidenceUsed:      confidenceScore,
 		Resource:            req.Resource,
-	}, resp.Allowed, resp.RequiresHumanReview)
+	}
+	reviewIncidentFields(&evt, req, resp.ReviewID)
+	h.notifyIncidentArgs(r.Context(), req.Args, evt, permitted, resp.RequiresHumanReview)
 
 	// Anomaly tracking — record denials to the sliding window tracker.
-	if !resp.Allowed && !resp.RequiresHumanReview {
+	if !permitted && !resp.RequiresHumanReview {
 		if spike := h.anomaly.record(req.Actor); spike {
 			anomalyAlertsTotal.WithLabelValues(req.Actor).Inc()
 			observability.UpdateAgentAnomalyScore(req.Actor, 1.0) // High anomaly score during spike
@@ -1583,9 +1864,11 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── Prompt injection pre-filter (fastest path, before confidence gate) ──
-	if h.checkPromptInjection(w, r, req, span, start) {
+	handled, injectionReview := h.checkPromptInjection(w, r, req, span, start)
+	if handled {
 		return
 	}
+	req.injectionReview = injectionReview
 
 	res, handled := h.evaluateAgentDecision(ctx, w, r, req, span, start, inputHash)
 	if handled {
@@ -1673,7 +1956,7 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !dec.Allowed {
 		traceID := audit.NewTraceID()
-		h.audit.LogDecision(r.Context(), req.TenantID, req.Delegator,
+		h.audit.LogEngineDecision(r.Context(), req.TenantID, req.Delegator,
 			"agent:delegate", map[string]string{"delegatee": req.Delegatee},
 			false, dec.Reason, req.Confidence, ms(start))
 
@@ -1716,7 +1999,7 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	traceID := audit.NewTraceID()
-	h.audit.LogDecision(r.Context(), req.TenantID, req.Delegator,
+	h.audit.LogEngineDecision(r.Context(), req.TenantID, req.Delegator,
 		"agent:delegate", map[string]string{"delegatee": req.Delegatee, "scope": scope},
 		true, dec.Reason, req.Confidence, ms(start))
 
@@ -1761,7 +2044,7 @@ func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, m
 	return 0, true, false, nil
 }
 
-func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time) agentAuthorizeResponse {
+func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time, mcpRes *mcptools.CheckResult) agentAuthorizeResponse {
 	var reason string
 	var allowed bool
 	var requiresReview bool
@@ -1773,17 +2056,19 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyApprovals := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
-		h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, false, policyReason, 0, ms(start))
+		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
-		return agentAuthorizeResponse{
+		resp := agentAuthorizeResponse{
 			Allowed:               false,
 			Reason:                policyReason,
 			TraceID:               traceID,
 			ConfidenceUsed:        0,
 			ProviderSignalPresent: false,
 		}
+		attachMCPFields(&resp, mcpRes)
+		return resp
 	}
 
 	// Only point at CONFIDENCE_MISSING_MODE=review when it isn't already the
@@ -1811,20 +2096,61 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		reason = "no confidence signal detected; request denied" + missingSignalHint
 	}
 
-	h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, allowed, reason, 0, ms(start))
+	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
+	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
+	mcpOut, mcpReason := mcpOutcome(mcpRes)
+	// A low-confidence prompt-injection hit tightens this path the same way.
+	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
+		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
+	}
+	if mcpOut == outcomeReview {
+		if downgradedScope != "" {
+			downgradedScope = ""
+			requiresReview = true
+			reason = mcpReason
+		} else if requiresReview && !policyReview {
+			reason = mcpReason + " (no confidence signal was supplied)"
+		}
+	}
+
+	// Same standing-grant rule as the main path. The workload token is not
+	// checked on this path, so only grants made for an unverified actor match.
+	approvalsRequired := 0
+	if policyReview {
+		approvalsRequired = policyApprovals
+	}
+	grantEligible := grantableReview(mcpOut != outcomeAllow, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	if requiresReview && grantEligible {
+		if g := h.matchStandingGrant(ctx, req, false); g != nil {
+			requiresReview = false
+			allowed = true
+			reason = grantReason(g)
+		}
+	}
+
+	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
-		id, err := h.queue.Enqueue(ctx, req.TenantID, req.Actor, req.Action, req.Resource, 0, reason, req.ActingFor, effectFingerprint(req))
+		item := reviewItemFor(req)
+		item.Reason = reason
+		item.ApprovalsRequired = approvalsRequired
+		item.GrantEligible = grantEligible
+		id, err := h.queue.EnqueueRequest(ctx, item)
 		if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
 			reviewID = id
+			if mcpNeedsPendingReviewBinding(mcpRes) && h.mcpTools != nil {
+				if aerr := h.mcpTools.AttachReviewID(ctx, req.TenantID, mcpRes.Server, mcpRes.ToolName, mcpRes.ToolHash, id); aerr != nil {
+					log.Printf("mcp tool attach review_id error for %s/%s: %v", mcpRes.Server, mcpRes.ToolName, aerr)
+				}
+			}
 		}
 	}
 
-	return agentAuthorizeResponse{
+	resp := agentAuthorizeResponse{
 		Allowed:               allowed,
 		Reason:                reason,
 		TraceID:               traceID,
@@ -1834,6 +2160,8 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		ConfidenceUsed:        0,
 		ProviderSignalPresent: false,
 	}
+	attachMCPFields(&resp, mcpRes)
+	return resp
 }
 
 // policyVerdictAtFullConfidence evaluates the policy as if the caller had
@@ -1841,9 +2169,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int) {
 	if h.eval == nil {
-		return false, false, ""
+		return false, false, "", 0
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:   req.TenantID,
@@ -1856,22 +2184,22 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		Args:       req.Args,
 	})
 	if err != nil || dec == nil {
-		return false, false, ""
+		return false, false, "", 0
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason
+		return false, true, dec.Reason, dec.ApprovalsRequired
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason
+		return true, false, dec.Reason, 0
 	}
-	return false, false, ""
+	return false, false, "", 0
 }
 
 func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeResponse {
 	if h.mode != EnforcementModeShadow {
 		return resp
 	}
-	h.shadow.record(outcomeFrom(resp.Allowed, resp.RequiresHumanReview))
+	h.shadow.record(outcomeFrom(resp.Allowed || resp.Redirect != nil, resp.RequiresHumanReview))
 	resp.ShadowMode = true
 	resp.WouldHaveAllowed = boolPtr(resp.Allowed)
 	resp.WouldHaveReason = resp.Reason
@@ -2011,28 +2339,11 @@ type simulatorReplayRequest struct {
 	Traces             []simulatorTraceItem `json:"traces"`
 }
 
-type simulatorTraceItem struct {
-	ID         string             `json:"id,omitempty"`
-	Kind       string             `json:"kind"` // "human" | "agent"
-	TenantID   string             `json:"tenant_id"`
-	UserID     string             `json:"user_id,omitempty"`
-	Actor      string             `json:"actor,omitempty"`
-	Action     string             `json:"action"`
-	Resource   map[string]string  `json:"resource,omitempty"`
-	ActingFor  string             `json:"acting_for,omitempty"`
-	Scope      string             `json:"scope,omitempty"`
-	Confidence *float64           `json:"confidence,omitempty"`
-	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
-}
+// The simulator's trace and decision types live in internal/simulate, shared
+// with `lelu-cli policy replay`.
+type simulatorTraceItem = simulate.Trace
 
-type simulatorDecision struct {
-	Allowed             bool    `json:"allowed"`
-	RequiresHumanReview bool    `json:"requires_human_review"`
-	DowngradedScope     string  `json:"downgraded_scope,omitempty"`
-	Reason              string  `json:"reason"`
-	Outcome             string  `json:"outcome"` // allow | review | deny
-	ConfidenceUsed      float64 `json:"confidence_used,omitempty"`
-}
+type simulatorDecision = simulate.Decision
 
 type simulatorReplayDelta struct {
 	ID      string            `json:"id,omitempty"`
@@ -2120,93 +2431,8 @@ func (h *Handler) handleSimulatorReplay(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) evaluateTraceForSimulator(ctx context.Context, eval *evaluator.Evaluator, tr simulatorTraceItem) (simulatorDecision, error) {
-	kind := strings.ToLower(strings.TrimSpace(tr.Kind))
-	switch kind {
-	case "human":
-		dec, err := eval.Evaluate(ctx, evaluator.AuthRequest{
-			TenantID: tr.TenantID,
-			UserID:   tr.UserID,
-			Action:   tr.Action,
-			Resource: tr.Resource,
-		})
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-		return simulatorDecision{
-			Allowed: dec.Allowed,
-			Reason:  dec.Reason,
-			Outcome: simulatorOutcome(dec.Allowed, false),
-		}, nil
-
-	case "agent":
-		if strings.TrimSpace(tr.Actor) == "" {
-			return simulatorDecision{}, fmt.Errorf("actor is required for agent traces")
-		}
-		confidenceScore, err := h.resolveSimulatorConfidence(tr)
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-
-		// extract → calibrate → gate (no-op until the calibrator is fitted).
-		confDec, err := h.confGate.Evaluate(ctx, h.confCalibrator.Calibrate(confidenceScore), nil)
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-		if confDec.Level == confidence.LevelHardDeny {
-			return simulatorDecision{
-				Allowed:        false,
-				Reason:         confDec.Reason,
-				Outcome:        "deny",
-				ConfidenceUsed: confidenceScore,
-			}, nil
-		}
-
-		evalDec, err := eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-			TenantID:   tr.TenantID,
-			Actor:      tr.Actor,
-			Action:     tr.Action,
-			Resource:   tr.Resource,
-			Confidence: confidenceScore,
-			ActingFor:  tr.ActingFor,
-			Scope:      tr.Scope,
-		})
-		if err != nil {
-			return simulatorDecision{}, err
-		}
-
-		requiresReview := evalDec.RequiresHumanReview || confDec.RequiresHumanReview
-		return simulatorDecision{
-			Allowed:             evalDec.Allowed,
-			RequiresHumanReview: requiresReview,
-			DowngradedScope:     evalDec.DowngradedScope,
-			Reason:              evalDec.Reason,
-			Outcome:             simulatorOutcome(evalDec.Allowed, requiresReview),
-			ConfidenceUsed:      confidenceScore,
-		}, nil
-
-	default:
-		return simulatorDecision{}, fmt.Errorf("kind must be one of: human, agent")
-	}
-}
-
-func (h *Handler) resolveSimulatorConfidence(tr simulatorTraceItem) (float64, error) {
-	if tr.Signal != nil {
-		return confidence.ExtractScore(tr.Signal)
-	}
-	if tr.Confidence != nil {
-		return *tr.Confidence, nil
-	}
-	return 0, fmt.Errorf("agent trace requires confidence or confidence_signal")
-}
-
-func simulatorOutcome(allowed, requiresReview bool) string {
-	if requiresReview {
-		return "review"
-	}
-	if allowed {
-		return "allow"
-	}
-	return "deny"
+	sim := simulate.Evaluator{Gate: h.confGate, Calibrator: h.confCalibrator}
+	return sim.Evaluate(ctx, eval, tr)
 }
 
 func (h *Handler) incrementTransitionCounter(summary *simulatorReplaySummary, before, after string) {
@@ -2507,6 +2733,11 @@ func (h *Handler) handleQueueGet(w http.ResponseWriter, r *http.Request) {
 type resolveRequest struct {
 	ResolvedBy string `json:"resolved_by"`
 	Note       string `json:"note"`
+	// Scope and TTLSeconds apply to approve only: "once" (default) approves
+	// this call; "same_call" or "action" also create a standing grant for
+	// TTLSeconds. See approvals.go.
+	Scope      string `json:"scope,omitempty"`
+	TTLSeconds int64  `json:"ttl_seconds,omitempty"`
 }
 
 func (h *Handler) handleQueueApprove(w http.ResponseWriter, r *http.Request) {
@@ -2590,12 +2821,21 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	rawConfidence := item.ConfidenceScore
 
 	var err error
+	var vote queue.VoteResult
 	if approve {
-		err = h.queue.Approve(r.Context(), id, resolvedBy, req.Note)
+		if msg, code := checkApproval(item, req, reviewerAuthenticated); code != 0 {
+			writeError(w, code, msg)
+			return
+		}
+		vote, err = h.queue.ApproveVote(r.Context(), id, resolvedBy, req.Note)
 	} else {
 		err = h.queue.Deny(r.Context(), id, resolvedBy, req.Note)
 	}
 	if err != nil {
+		if errors.Is(err, queue.ErrDuplicateApprover) {
+			writeError(w, http.StatusConflict, "you have already approved this item; it needs approvals from other reviewers")
+			return
+		}
 		// A resolution that lost the race must not report success. Reporting
 		// {"success":true} to a reviewer whose denial was overwritten by a
 		// concurrent approval is the specific failure this distinguishes.
@@ -2616,6 +2856,30 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		return
 	}
 
+	// A quorum vote that doesn't complete the quorum leaves the item pending:
+	// record the vote and stop. Nothing below may run until the item is
+	// actually resolved.
+	if approve && !vote.Approved {
+		h.audit.LogEngineDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
+			map[string]string{
+				"review_id":          id,
+				"reviewed_actor":     item.Actor,
+				"reviewed_action":    item.Action,
+				"approvals":          strconv.Itoa(vote.Count),
+				"approvals_required": strconv.Itoa(vote.Required),
+			},
+			true, fmt.Sprintf("human_review %s: approval %d of %d by %s: %s", id, vote.Count, vote.Required, resolvedBy, req.Note), rawConfidence, 0, req.Note)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"success":                true,
+			"status":                 string(queue.StatusPending),
+			"approvals":              vote.Count,
+			"approvals_required":     vote.Required,
+			"resolved_by":            resolvedBy,
+			"reviewer_authenticated": reviewerAuthenticated,
+		})
+		return
+	}
+
 	h.confCalibrator.RecordReview(rawConfidence, approve)
 
 	// The resolution is a decision in its own right and goes in the signed
@@ -2626,14 +2890,14 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	if approve {
 		verb, past = "approve", "approved"
 	}
-	h.audit.LogDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
+	h.audit.LogEngineDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
 		map[string]string{
 			"review_id":              id,
 			"reviewed_actor":         item.Actor,
 			"reviewed_action":        item.Action,
 			"reviewer_authenticated": strconv.FormatBool(reviewerAuthenticated),
 		},
-		approve, fmt.Sprintf("human_review %s %s by %s: %s", id, past, resolvedBy, req.Note), rawConfidence, 0)
+		approve, fmt.Sprintf("human_review %s %s by %s: %s", id, past, resolvedBy, req.Note), rawConfidence, 0, req.Note)
 
 	// The verdict is the outcome signal for the agent's reputation (#74), but
 	// only an authenticated reviewer's: a self-asserted resolved_by would let
@@ -2645,11 +2909,41 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	// If this review item was raised for an MCP tool definition drift or
+	// server typosquat, propagate the human resolution to the pin registry.
+	if h.mcpTools != nil {
+		principal, _ := principalFromContext(r.Context())
+		if approve {
+			if acc, found, aerr := h.mcpTools.AcceptByReviewID(r.Context(), item.TenantID, principal.IsStaticAdminKey, id, resolvedBy); aerr != nil {
+				log.Printf("mcp tool accept on review %s failed: %v", id, aerr)
+			} else if found {
+				h.logMCPToolAccepted(acc, id, reviewerAuthenticated)
+			}
+		} else {
+			if _, rerr := h.mcpTools.RejectByReviewID(r.Context(), item.TenantID, principal.IsStaticAdminKey, id); rerr != nil {
+				log.Printf("mcp tool reject on review %s failed: %v", id, rerr)
+			}
+		}
+	}
+
+	resp := map[string]any{
 		"success":                true,
 		"resolved_by":            resolvedBy,
 		"reviewer_authenticated": reviewerAuthenticated,
-	})
+	}
+	if approve {
+		resp["approvals"] = vote.Count
+		resp["approvals_required"] = vote.Required
+		// The approval stands even if the grant can't be stored; say so
+		// rather than failing a decision that has already been recorded.
+		if grant, gerr := h.createGrantFromApproval(r.Context(), item, req, resolvedBy); gerr != nil {
+			log.Printf("standing grant for review %s failed: %v", id, gerr)
+			resp["grant_error"] = gerr.Error()
+		} else if grant != nil {
+			resp["grant"] = grant
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleQueueRedeem re-checks an approval against the payload actually about
@@ -2715,6 +3009,7 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 		Actor:     req.Actor,
 		Action:    req.Action,
 		Resource:  req.Resource,
+		Args:      req.Args,
 		Decision:  decision,
 		Reason:    "redeem review " + id + ": " + res.Reason,
 		Timestamp: time.Now().UTC(),
@@ -2754,8 +3049,13 @@ func (h *Handler) handleQueueWait(w http.ResponseWriter, r *http.Request) {
 
 	deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
 	// The server-wide WriteTimeout (10 s) would cut a long poll off with no
-	// response. Extend the write deadline for this request only.
-	_ = http.NewResponseController(w).SetWriteDeadline(deadline.Add(5 * time.Second))
+	// response. Extend the write deadline for this request only. This needs
+	// every ResponseWriter wrapper between the server and here to implement
+	// Unwrap; if one doesn't, the call fails and the wait is cut off at 10 s,
+	// so say so in the log rather than failing silently.
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline.Add(5 * time.Second)); err != nil {
+		log.Printf("queue wait %s: could not extend write deadline, response may be cut off by the server WriteTimeout: %v", id, err)
+	}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -2840,10 +3140,14 @@ func (h *Handler) handlePolicyValidate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"valid":  true,
 		"digest": probe.PolicyDigest(),
-	})
+	}
+	if warnings := probe.PolicyWarnings(); len(warnings) > 0 {
+		out["warnings"] = warnings
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
@@ -2906,6 +3210,9 @@ func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
 	// Swap — cannot fail: identical bytes were just parsed successfully.
 	prev := h.eval.PolicyDigest()
 	_ = h.eval.LoadPolicyBytes(body)
+	for _, warning := range h.eval.PolicyWarnings() {
+		log.Printf("policy warning: %s", warning)
+	}
 
 	h.audit.Log(audit.Event{
 		Actor:     apiKeyPrefix(r),
@@ -3020,6 +3327,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	// health endpoint what is running should get an answer.
 	deps["identity_registry"] = map[string]any{"configured": h.identityReg != nil}
 	deps["mcp_oauth"] = map[string]any{"configured": h.mcpAuth != nil, "advertised": h.advertiseAS}
+	deps["mcp_tool_pinning"] = map[string]any{"configured": h.mcpTools != nil}
 	deps["human_review"] = map[string]any{
 		"configured":             h.queue != nil,
 		"reviewer_credentials":   h.reviewers != nil,
@@ -3078,6 +3386,15 @@ type responseRecorder struct {
 func (rec *responseRecorder) WriteHeader(statusCode int) {
 	rec.statusCode = statusCode
 	rec.ResponseWriter.WriteHeader(statusCode)
+}
+
+// Unwrap lets http.ResponseController reach the underlying ResponseWriter.
+// Without it, SetWriteDeadline and SetReadDeadline on any request passing
+// through the logging middleware (every request) return ErrNotSupported and
+// change nothing, so the long-poll wait could not extend the server's 10 s
+// timeouts and the client got an empty reply.
+func (rec *responseRecorder) Unwrap() http.ResponseWriter {
+	return rec.ResponseWriter
 }
 
 // defaultMaxBodyBytes caps the size of request bodies the engine will read.
@@ -3164,7 +3481,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// leave the engine open.
 		if h.apiKey == "" && h.keyVerify == nil {
 			if strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
-				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true}))
+				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}))
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -3180,7 +3497,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 			expected := "Bearer " + h.apiKey
 			// Constant-time comparison to avoid leaking the key via response timing.
 			if subtle.ConstantTimeCompare([]byte(authHeader), []byte(expected)) == 1 {
-				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true}))
+				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: credentialID("static", h.apiKey)}))
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -3190,7 +3507,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		if h.keyVerify != nil {
 			if token, ok := strings.CutPrefix(authHeader, "Bearer "); ok && strings.HasPrefix(token, "lelu_sk_") {
 				if userID, valid := h.keyVerify.verify(r.Context(), token); valid {
-					r = r.WithContext(withPrincipal(r.Context(), Principal{UserID: userID}))
+					r = r.WithContext(withPrincipal(r.Context(), Principal{UserID: userID, CredentialID: credentialID("key", token)}))
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -3252,7 +3569,33 @@ func minFloat(a, b float64) float64 {
 	return b
 }
 
-func (h *Handler) notifyIncident(_ context.Context, evt incident.Event, allowed, requiresReview bool) {
+// incidentPayload says which parts of an incident event are a caller's
+// payload, so incident webhooks follow the audit log's payload mode
+// (LELU_AUDIT_PAYLOAD_MODE): an operator who keeps payloads out of the audit
+// log should not find them in Slack or PagerDuty instead.
+type incidentPayload struct {
+	// Args are the call's arguments. Never sent; used to find argument
+	// values echoed in the reason.
+	Args map[string]any
+	// Engine marks a Resource the engine built (review IDs, MCP pin
+	// hashes) rather than copied from the request.
+	Engine bool
+	// Text lists substrings of the reason that came from a caller or tool.
+	Text []string
+}
+
+// notifyIncident sends an incident whose Resource, if any, is the caller's
+// request resource, or (for mcp.* events) the engine's MCP pin record.
+func (h *Handler) notifyIncident(ctx context.Context, evt incident.Event, allowed, requiresReview bool) {
+	h.notifyIncidentWith(ctx, incidentPayload{Engine: strings.HasPrefix(evt.Type, "mcp.")}, evt, allowed, requiresReview)
+}
+
+// notifyIncidentArgs is notifyIncident for an event about a call with args.
+func (h *Handler) notifyIncidentArgs(ctx context.Context, args map[string]any, evt incident.Event, allowed, requiresReview bool) {
+	h.notifyIncidentWith(ctx, incidentPayload{Args: args}, evt, allowed, requiresReview)
+}
+
+func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt incident.Event, allowed, requiresReview bool) {
 	if h.mode == EnforcementModeShadow {
 		return
 	}
@@ -3262,6 +3605,19 @@ func (h *Handler) notifyIncident(_ context.Context, evt incident.Event, allowed,
 	if allowed && !requiresReview {
 		return
 	}
+	if h.audit != nil {
+		scrubbed := h.audit.PayloadPolicy().Apply(audit.Event{
+			Actor:          evt.Actor,
+			Action:         evt.Action,
+			Resource:       evt.Resource,
+			Reason:         evt.Reason,
+			Args:           p.Args,
+			EngineResource: p.Engine,
+			PayloadText:    p.Text,
+		})
+		evt.Resource, evt.Reason = scrubbed.Resource, scrubbed.Reason
+	}
+	h.reviewArgsForIncident(&evt)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -3269,6 +3625,49 @@ func (h *Handler) notifyIncident(_ context.Context, evt incident.Event, allowed,
 			log.Printf("incident webhook notify failed: %v", err)
 		}
 	}()
+}
+
+// reviewArgsForIncident prepares the args of a review event for a chat or
+// webhook message. A reviewer has to see what they approve, so args are
+// sent, but the message leaves the engine for a third-party service, so they
+// follow the audit payload mode: as stored on the review item in full mode
+// (capped at queue.MaxReviewArgsBytes), redacted the same way as the item's
+// copy in redact mode, and withheld in hash mode, where the message points at
+// the review item instead (which an authorised reviewer can open).
+func (h *Handler) reviewArgsForIncident(evt *incident.Event) {
+	if evt.Args == nil {
+		return
+	}
+	mode := audit.PayloadModeFull
+	var pol audit.PayloadPolicy
+	if h.audit != nil {
+		pol = h.audit.PayloadPolicy()
+		mode = pol.Mode()
+	}
+	switch mode {
+	case audit.PayloadModeHash:
+		evt.Args = nil
+		evt.ArgsTruncated = false
+		evt.ArgsNote = "Arguments withheld from this message (LELU_AUDIT_PAYLOAD_MODE=hash). Open the review item to see them before deciding: GET /v1/queue/" + evt.ReviewID
+		return
+	case audit.PayloadModeRedact:
+		evt.Args, _ = pol.RedactArgs(evt.Args)
+	case audit.PayloadModeFull:
+	}
+	var cut bool
+	evt.Args, cut = queue.PreviewArgs(evt.Args, queue.MaxReviewArgsBytes)
+	evt.ArgsTruncated = evt.ArgsTruncated || cut
+}
+
+// reviewIncidentFields fills in the review fields of an incident event for
+// a call that went to review, so the alert shows what an approval binds.
+func reviewIncidentFields(evt *incident.Event, req agentAuthorizeRequest, reviewID string) {
+	if reviewID == "" {
+		return
+	}
+	evt.ReviewID = reviewID
+	evt.Scope = req.Scope
+	evt.Args = req.Args
 }
 
 func eventTypeFrom(allowed, requiresReview bool) string {
@@ -3681,7 +4080,27 @@ func (h *Handler) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "agent identity registry not configured")
 		return
 	}
-	agentID := r.PathValue("agentID")
+	agent, ok := h.agentForCaller(w, r, r.PathValue("agentID"))
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, agent)
+}
+
+// agentForCaller fetches a registered agent and checks that the caller may
+// act for the account that owns it. When it returns false it has already
+// written the response.
+//
+// Fetch before checking, not the other way round: the agent's own TenantID
+// is what ownership is checked against, and there's no way to know it
+// without reading the record first. An agent owned by another account is
+// reported exactly like a missing one (404, not 403), so a caller with no
+// right to it can't confirm the ID exists. See Nate Howard's review.
+//
+// Every handler that reads or acts on one agent by ID must go through this:
+// registry methods such as SetStatus and IssueToken take an ID alone and
+// check no ownership themselves.
+func (h *Handler) agentForCaller(w http.ResponseWriter, r *http.Request, agentID string) (*identity.RegisteredAgent, bool) {
 	agent, err := h.identityReg.Get(r.Context(), agentID)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
@@ -3689,18 +4108,13 @@ func (h *Handler) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}
-		return
+		return nil, false
 	}
-	// Fetch before checking, not the other way round: the agent's own
-	// TenantID is what ownership is checked against, and there's no way to
-	// know it without reading the record first. Returning 404 rather than
-	// 403 for an out-of-tenant agent avoids confirming the ID exists at all
-	// to a caller with no right to it. See Nate Howard's review.
 	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, agent.TenantID) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("agent %q not found", agentID))
-		return
+		return nil, false
 	}
-	writeJSON(w, http.StatusOK, agent)
+	return agent, true
 }
 
 func (h *Handler) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {
@@ -3712,17 +4126,7 @@ func (h *Handler) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {
 	// Fetch first — SetStatus mutates by ID alone with no ownership check,
 	// so without reading the record first any authenticated caller could
 	// revoke any tenant's agent. See Nate Howard's review.
-	agent, err := h.identityReg.Get(r.Context(), agentID)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			writeError(w, http.StatusNotFound, fmt.Sprintf("agent %q not found", agentID))
-		} else {
-			writeError(w, http.StatusInternalServerError, err.Error())
-		}
-		return
-	}
-	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, agent.TenantID) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("agent %q not found", agentID))
+	if _, ok := h.agentForCaller(w, r, agentID); !ok {
 		return
 	}
 	if err := h.identityReg.SetStatus(r.Context(), agentID, identity.AgentStatusRevoked); err != nil {
@@ -3742,17 +4146,7 @@ func (h *Handler) handleSuspendAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agentID := r.PathValue("agentID")
-	agent, err := h.identityReg.Get(r.Context(), agentID)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			writeError(w, http.StatusNotFound, fmt.Sprintf("agent %q not found", agentID))
-		} else {
-			writeError(w, http.StatusInternalServerError, err.Error())
-		}
-		return
-	}
-	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, agent.TenantID) {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("agent %q not found", agentID))
+	if _, ok := h.agentForCaller(w, r, agentID); !ok {
 		return
 	}
 	if err := h.identityReg.SetStatus(r.Context(), agentID, identity.AgentStatusSuspended); err != nil {
@@ -3772,6 +4166,12 @@ func (h *Handler) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	agentID := r.PathValue("agentID")
+	// IssueToken looks the agent up by ID alone. Without this check any
+	// authenticated caller could get a workload token for another account's
+	// agent, while reading or revoking that agent answered 404.
+	if _, ok := h.agentForCaller(w, r, agentID); !ok {
+		return
+	}
 	tok, err := h.identityReg.IssueToken(r.Context(), agentID)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {

@@ -1,94 +1,77 @@
+import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section } from "@/components/docs/DocsContent";
+
 export default function DocsScaling() {
   return (
-    <div className="max-w-3xl">
-      <div className="mb-10">
-        <h1 className="text-4xl font-bold text-zinc-900 dark:text-white mb-4 tracking-tight">Scaling</h1>
-        <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Lelu is designed for high-throughput AI workloads. The hosted service handles
-          millions of authorization requests per day. For self-hosted deployments, here&apos;s
-          how to scale the engine.
-        </p>
-      </div>
-
-      <div className="space-y-12">
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Performance characteristics</h2>
-          <div className="grid grid-cols-3 gap-4">
-            {[
-              { label: "p50 latency", value: "< 2ms" },
-              { label: "p99 latency", value: "< 15ms" },
-              { label: "Throughput", value: "50k req/s" },
-            ].map((stat) => (
-              <div key={stat.label} className="p-4 rounded-lg bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 text-center">
-                <p className="text-2xl font-bold text-zinc-900 dark:text-white">{stat.value}</p>
-                <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-          <p className="mt-4 text-sm text-zinc-500 dark:text-zinc-400">
-            Measured on a single 2-vCPU Cloud Run instance. Latency includes policy evaluation, DB write, and response serialization.
+    <DocPage
+      title="High Availability Status"
+      intro={
+        <>
+          The self-hosted engine runs as a single process. This page says what that means for availability today,
+          and how to run one engine reliably.
+        </>
+      }
+      prev={{ href: "/docs/docker", label: "Docker" }}
+      next={{ href: "/docs/security/limits", label: "What Lelu does not do" }}
+    >
+      <Section title="Run exactly one engine">
+        <Note kind="warning" title="Don't run more than one engine replica">
+          <p>
+            The engine keeps its state in a SQLite database (<C>DATABASE_PATH</C>) and in process memory. Several
+            replicas behind a load balancer don&apos;t share that state, so a request can land on a replica that
+            hasn&apos;t seen what another one recorded.
           </p>
-        </section>
+        </Note>
+        <P>Some of the state that is per process today, and what goes wrong when it is split:</P>
+        <List
+          items={[
+            <>Tenant rate limits (<C>TENANT_AUTH_RATE_LIMIT</C>, <C>TENANT_MINT_RATE_LIMIT</C>) count per process, so each replica adds its own ceiling.</>,
+            <>Session taint, actor reputation and anomaly windows are kept in memory, so an agent can avoid them by reaching a different replica.</>,
+            <>Registered and suspended agents, MCP OAuth tokens and MCP tool pins live in each replica&apos;s SQLite file.</>,
+            <><C>PUT /v1/policy</C> reloads only the replica that received it.</>,
+            <>Each replica writes its own audit chain, so a missing replica&apos;s log is harder to notice.</>,
+          ]}
+        />
+        <P>
+          This limit is listed in the README&apos;s <A href="/docs/security/limits">What Lelu does not do</A> and, as
+          not yet planned, in the <A href={`${GITHUB}/docs/SECURITY_ROADMAP.md`}>security roadmap</A>.
+        </P>
+      </Section>
 
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Horizontal scaling</h2>
-          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            The Lelu engine is stateless — all state lives in Postgres and Redis. Scale
-            horizontally by running multiple instances behind a load balancer.
-          </p>
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">docker-compose.yml</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`services:
+      <Section title="Running one engine reliably">
+        <List
+          items={[
+            <>Run one replica and let your platform restart it on failure. The Helm chart&apos;s engine <C>replicaCount</C> is 1; keep it there.</>,
+            <>Put <C>DATABASE_PATH</C> and the audit chain state (<C>LELU_AUDIT_STATE_PATH</C>) on a persistent volume, and back them up.</>,
+            <>Set <C>REDIS_ADDR</C> if you want the review queue in Redis. Redis holds only the queue; the rest stays in SQLite.</>,
+            <>Keep the hosted control plane or a policy file as the source of truth for policy, so a restarted engine loads the same rules.</>,
+          ]}
+        />
+        <CodeBlock file="docker-compose.yml">{`services:
   engine:
     build:
       context: .
       dockerfile: engine/Dockerfile
-    deploy:
-      replicas: 4
+    # One replica: the engine is a single process.
     environment:
-      DATABASE_URL: postgres://...
-      REDIS_ADDR: redis:6379`}</pre>
-          </div>
-        </section>
+      DATABASE_PATH: /var/lib/lelu/lelu.db
+      LELU_AUDIT_STATE_PATH: /var/lib/lelu/audit-chain.json
+      # REDIS_ADDR: redis://redis:6379   # optional, review queue only
+    volumes:
+      - lelu-data:/var/lib/lelu
+    restart: unless-stopped
 
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Policy caching</h2>
-          <p className="text-zinc-600 dark:text-zinc-400">
-            Policies are cached in-memory per engine instance and refreshed from Postgres every
-            30 seconds. You can force an immediate refresh after a policy update:
-          </p>
-          <div className="mt-4 bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">curl</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300">{`curl -X POST http://engine:8082/v1/cache/invalidate \\
-  -H "Authorization: Bearer \${ENGINE_API_KEY}"`}</pre>
-          </div>
-        </section>
+volumes:
+  lelu-data:`}</CodeBlock>
+      </Section>
 
-        <section>
-          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Connection pooling</h2>
-          <p className="text-zinc-600 dark:text-zinc-400">
-            Use PgBouncer or Supabase Pooler in transaction mode between your engine instances
-            and Postgres to avoid connection exhaustion under load. Set{" "}
-            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">DB_MAX_CONNS=5</code>{" "}
-            per engine instance when behind a pooler.
-          </p>
-        </section>
-      </div>
-
-      <div className="flex justify-between items-center pt-12 mt-12 border-t border-zinc-200 dark:border-white/10">
-        <a href="/docs/docker" className="inline-flex items-center gap-2 text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition-colors">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-          Previous: Docker
-        </a>
-        <a href="/docs/slas" className="inline-flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-          Next: SLAs
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
-        </a>
-      </div>
-    </div>
+      <Section title="Performance">
+        <P>
+          Authorization is evaluated in process, so latency is low, but we don&apos;t publish a latency or throughput
+          figure for self-hosted engines. Measure it on your own hardware and policy. Remember that{" "}
+          <C>LELU_AUDIT_BLOCK_ON_FULL=true</C>, which stops audit events being dropped under load, trades some
+          throughput for a complete log.
+        </P>
+      </Section>
+    </DocPage>
   );
 }

@@ -20,7 +20,24 @@ export function db(): ReturnType<typeof postgres> {
   return _sql;
 }
 
-export async function ensureSchema(): Promise<void> {
+// Run the schema setup once per server instance, not on every request. It is
+// ~29 statements, several of which take an exclusive lock on lelu_users even
+// when there is nothing to change, so running it per request slowed every
+// route and made concurrent requests wait on each other. A failure is not
+// cached: the next call tries again.
+let schemaReady: Promise<void> | undefined;
+
+export function ensureSchema(): Promise<void> {
+  if (!schemaReady) {
+    schemaReady = applySchema().catch((err) => {
+      schemaReady = undefined;
+      throw err;
+    });
+  }
+  return schemaReady;
+}
+
+async function applySchema(): Promise<void> {
   const sql = db();
 
   await sql`
@@ -57,6 +74,42 @@ export async function ensureSchema(): Promise<void> {
       ON lelu_users (stripe_customer_id) WHERE stripe_customer_id IS NOT NULL
   `;
 
+  // Provider-neutral billing columns (Paddle today). stripe_customer_id above
+  // is kept for accounts created through the Stripe routes. plan_event_at is
+  // the timestamp of the last billing event applied, so a retried or
+  // out-of-order webhook can never overwrite a newer plan.
+  await sql`ALTER TABLE lelu_users ADD COLUMN IF NOT EXISTS billing_provider TEXT`;
+  await sql`ALTER TABLE lelu_users ADD COLUMN IF NOT EXISTS billing_customer_id TEXT`;
+  await sql`ALTER TABLE lelu_users ADD COLUMN IF NOT EXISTS billing_subscription_id TEXT`;
+  await sql`ALTER TABLE lelu_users ADD COLUMN IF NOT EXISTS plan_event_at TIMESTAMPTZ`;
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_lelu_users_billing_customer
+      ON lelu_users (billing_provider, billing_customer_id) WHERE billing_customer_id IS NOT NULL
+  `;
+
+  // Per-account monthly call volume (Enterprise, or a one-off arrangement).
+  // NULL means the plan's own amount. See lib/billing/plans.ts.
+  await sql`ALTER TABLE lelu_users ADD COLUMN IF NOT EXISTS call_limit_override BIGINT`;
+
+  // One row per account per month of overage billed. The primary key makes
+  // the monthly job safe to re-run: a month is charged at most once, and a
+  // failed charge stays 'failed' until a later run retries it.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_overage_charges (
+      user_id          TEXT NOT NULL,
+      period_start     DATE NOT NULL,
+      plan             TEXT NOT NULL,
+      included_calls   BIGINT NOT NULL,
+      used_calls       BIGINT NOT NULL,
+      blocks           INTEGER NOT NULL,
+      status           TEXT NOT NULL DEFAULT 'pending',
+      error            TEXT,
+      created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, period_start)
+    )
+  `;
+
   // Backfill for databases created before OAuth-only (no password) users existed.
   await sql`
     ALTER TABLE lelu_users ALTER COLUMN password_hash DROP NOT NULL
@@ -77,6 +130,26 @@ export async function ensureSchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_lelu_oauth_accounts_user ON lelu_oauth_accounts (user_id)
   `;
 
+  // OpenID Connect SSO identities. (issuer, subject) is the stable key; email,
+  // role and groups are refreshed from the ID token on every sign-in.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_sso_identities (
+      issuer        TEXT NOT NULL,
+      subject       TEXT NOT NULL,
+      user_id       TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      email         TEXT NOT NULL,
+      role          TEXT NOT NULL,
+      groups        JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_login_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (issuer, subject)
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_sso_identities_user ON lelu_sso_identities (user_id)
+  `;
+
   await sql`
     CREATE TABLE IF NOT EXISTS lelu_email_tokens (
       token      TEXT PRIMARY KEY,
@@ -93,6 +166,21 @@ export async function ensureSchema(): Promise<void> {
       expires_at TIMESTAMPTZ NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+
+  // Server-side record of each login. The session cookie carries a random
+  // session id; a session is valid only while its row exists, so logout and
+  // password reset can end it. Only the SHA-256 of the id is stored.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_sessions (
+      id_hash    TEXT PRIMARY KEY,
+      user_id    TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_sessions_user ON lelu_sessions (user_id)
   `;
 
   await sql`
@@ -167,6 +255,19 @@ export async function ensureSchema(): Promise<void> {
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_lelu_audit_decision ON lelu_audit_events (decision, created_at DESC)
+  `;
+
+  // Per-user, per-month count of live authorize calls, incremented atomically
+  // before a call is served on a plan with a hard limit (lib/quota.ts
+  // reserveQuota). Counting audit rows alone let parallel bursts past the
+  // Free limit, since rows are written after the response.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_call_counters (
+      user_id      TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      period_start TIMESTAMPTZ NOT NULL,
+      used         BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, period_start)
+    )
   `;
 
   await sql`

@@ -1,7 +1,7 @@
 # Lelu — GCP Cloud Run Deployment
 
 > Looking for AWS? See [`../aws/`](../aws/) for the ECS Fargate + Terraform path.
-> For Kubernetes (EKS, GKE, AKS), see [`../../helm/prism/`](../../helm/prism/).
+> For Kubernetes (EKS, GKE, AKS), see [`../../helm/lelu/`](../../helm/lelu/).
 
 This directory contains the GCP Cloud Run deployment for teams already on Google Cloud.
 
@@ -96,11 +96,15 @@ If those images are currently built by Render, pull the build commands from your
 
 ### Step 6 — Trigger the first deployment
 
+The workflow runs only on manual dispatch — pushing to `main` does not deploy.
+
+**GitHub → Actions → Deploy to GCP Cloud Run → Run workflow** (service: `all`), or:
+
 ```bash
-git push origin main
+gh workflow run deploy-gcp.yml -f service=all
 ```
 
-This triggers `.github/workflows/deploy-gcp.yml` which:
+This runs `.github/workflows/deploy-gcp.yml`, which:
 1. Builds all 4 Docker images and pushes to Artifact Registry
 2. Deploys each service to Cloud Run in order (engine → platform → ui → mcp)
 3. Wires service URLs between ui/mcp and engine/platform
@@ -140,10 +144,12 @@ curl "${ENGINE_URL}/healthz"
 
 ## Ongoing deployments
 
-Every push to `main` triggers a full rebuild and deploy of all 4 services.
-
-To deploy only one service manually:
+Deploys are manual. Run the workflow with `service=all` to rebuild and deploy all 4 services, or pick a single one:
 **GitHub → Actions → Deploy to GCP Cloud Run → Run workflow → select service**
+
+```bash
+gh workflow run deploy-gcp.yml -f service=engine
+```
 
 ---
 
@@ -172,6 +178,7 @@ Upgrade Cloud SQL to `db-g1-small` or better for production load.
 | `lelu-platform-api-key` | platform, ui | Bearer token for platform API |
 | `lelu-database-url` | platform | PostgreSQL connection string |
 | `lelu-redis-addr` | engine | Redis host:port |
+| `lelu-mcp-auth-token` | mcp | Bearer token MCP clients must send (min 16 chars) |
 | `lelu-evidence-signing-key` | platform | Optional evidence signing key |
 
 Update any secret with:
@@ -206,7 +213,8 @@ gcloud artifacts repositories delete lelu --location="$GCP_REGION" --quiet
 
 # Delete secrets
 for s in lelu-jwt-signing-key lelu-api-key lelu-platform-api-key \
-         lelu-database-url lelu-redis-addr lelu-evidence-signing-key; do
+         lelu-database-url lelu-redis-addr lelu-evidence-signing-key \
+         lelu-mcp-auth-token; do
   gcloud secrets delete "$s" --quiet 2>/dev/null || true
 done
 

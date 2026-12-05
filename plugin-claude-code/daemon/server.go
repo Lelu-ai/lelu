@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -9,11 +11,14 @@ import (
 type Request struct {
 	SessionID      string            `json:"session_id"`
 	Tool           string            `json:"tool"`
-	Command        string            `json:"command,omitempty"`   // Bash
-	FilePath       string            `json:"file_path,omitempty"` // Edit/Write
+	Command        string            `json:"command,omitempty"`    // Bash
+	FilePath       string            `json:"file_path,omitempty"`  // Edit/Write
 	NewString      string            `json:"new_string,omitempty"` // Edit
 	OldString      string            `json:"old_string,omitempty"` // Edit
 	Content        string            `json:"content,omitempty"`    // Write
+	URL            string            `json:"url,omitempty"`        // WebFetch
+	Path           string            `json:"path,omitempty"`       // Grep, Glob: folder or file searched
+	Glob           string            `json:"glob,omitempty"`       // Grep's glob, Glob's pattern
 	Cwd            string            `json:"cwd"`
 	TranscriptPath string            `json:"transcript_path,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
@@ -26,7 +31,15 @@ type Response struct {
 	Reason  string  `json:"reason,omitempty"`
 	Rule    string  `json:"rule,omitempty"`
 	Shadow  bool    `json:"shadow"`
+
+	// selfProtect is set when the call may change Lelu's own files or
+	// the agent's plugin, hook or settings files, whatever rule decided the
+	// outcome.
+	selfProtect bool
 }
+
+// selfProtectionReason explains a self-protection ask.
+const selfProtectionReason = "this changes Lelu's own files or the agent's plugin, hook or settings files, which could switch Lelu off; routing to human review"
 
 // Engine ties policy evaluation, the audit ledger, and shadow-mode state
 // together into the single decision path every request goes through.
@@ -35,7 +48,10 @@ type Engine struct {
 	Ledger *Ledger
 	Loop   *LoopTracker
 	Budget *BudgetTracker
-	Home   string
+	// Taint tracks sessions that read a sensitive path (#151). nil turns
+	// the check off.
+	Taint *TaintTracker
+	Home  string
 
 	// ShadowMode returns whether decisions should be logged but not enforced.
 	// A func rather than a bool field so callers can back it with a file
@@ -71,18 +87,32 @@ func (e *Engine) Decide(req Request) Response {
 		}
 	}
 
+	real, taintPath := e.applyTaint(req, real, time.Now())
+
 	_ = e.Ledger.Record(LedgerEntry{
 		SessionID: req.SessionID,
 		Tool:      req.Tool,
 		Command:   req.Command,
 		FilePath:  req.FilePath,
+		URL:       req.URL,
+		Path:      req.Path,
+		Glob:      req.Glob,
 		Cwd:       req.Cwd,
 		Outcome:   real.Outcome,
 		Rule:      real.Rule,
 		Reason:    real.Reason,
 		Shadow:    shadow,
+		Taint:     taintPath,
 	})
 
+	// Shadow mode still asks before a change to Lelu's own files: a change
+	// made while Lelu only records would still be in place once enforcement
+	// is turned on, so letting it through would let an agent switch Lelu
+	// off before it ever enforces.
+	if shadow && real.selfProtect {
+		return Response{Outcome: OutcomeAsk, Shadow: true, Rule: "self-protection",
+			Reason: selfProtectionReason + " (asked in shadow mode too)"}
+	}
 	if shadow && real.Outcome != OutcomeAllow {
 		return Response{Outcome: OutcomeAllow, Shadow: true, Rule: real.Rule, Reason: "[shadow mode] would have been " + string(real.Outcome) + ": " + real.Reason}
 	}
@@ -99,6 +129,7 @@ func (e *Engine) decideReal(req Request) Response {
 	hookify := e.decideHookify(req)
 
 	if severityRank(hookify.Outcome) > severityRank(tier1.Outcome) {
+		hookify.selfProtect = tier1.selfProtect
 		return hookify
 	}
 	return tier1
@@ -109,17 +140,49 @@ func (e *Engine) decideTier1(req Request) Response {
 	case "Bash":
 		a := AnalyzeCommand(req.Command, req.Cwd, req.Env)
 		d := e.Policy.Evaluate(a, e.effectiveHome(req))
-		return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule}
+		return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule, selfProtect: d.SelfProtect}
 
-	case "Edit", "Write":
-		if e.Policy.pathIsProtectedContains(req.FilePath) {
-			return Response{Outcome: OutcomeDeny, Reason: "target path matches a protected-path rule", Rule: "protected-path"}
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		guarded := e.Policy.PathIsGuarded(req.FilePath, e.effectiveHome(req))
+		if e.Policy.pathIsProtected(req.FilePath) {
+			return Response{Outcome: OutcomeDeny, Reason: "target path matches a protected-path rule", Rule: "protected-path", selfProtect: guarded}
+		}
+		if guarded {
+			return Response{Outcome: OutcomeAsk, Reason: selfProtectionReason, Rule: "self-protection", selfProtect: true}
 		}
 		return Response{Outcome: OutcomeAllow}
 
-	default:
+	case "Grep", "Glob":
+		if p, ok := e.Policy.searchTouchesSensitive(req.Path, req.Glob, req.Cwd, e.effectiveHome(req)); ok {
+			return Response{Outcome: OutcomeAsk, Reason: "searching a credential, key or env file (" + p + "); routing to human review", Rule: "sensitive-read"}
+		}
+		return Response{Outcome: OutcomeAllow}
+
+	case "Read":
+		if e.Policy.pathIsSensitive(req.FilePath, e.effectiveHome(req)) {
+			return Response{Outcome: OutcomeAsk, Reason: "reading a credential, key or env file; routing to human review", Rule: "sensitive-read"}
+		}
+		return Response{Outcome: OutcomeAllow}
+
+	case "WebFetch":
+		host, ok := e.Policy.webFetchHostAllowed(req.URL)
+		if !ok && claudeAllowsWebFetch(host, req.Cwd, e.effectiveHome(req)) {
+			ok = true
+		}
+		if !ok {
+			return Response{Outcome: OutcomeAsk, Reason: fmt.Sprintf("fetching %q: host %q is not on the web-fetch allow list; routing to human review", req.URL, host), Rule: "web-fetch-host"}
+		}
 		return Response{Outcome: OutcomeAllow}
 	}
+
+	// MCP tools are allowed here as before; checking MCP servers and their
+	// tool definitions is tracked separately (#147).
+	if strings.HasPrefix(req.Tool, "mcp__") || e.Policy.toolAllowed(req.Tool) {
+		return Response{Outcome: OutcomeAllow}
+	}
+	// A tool Lelu has no rule for, including one Claude Code adds later, is
+	// not waved through: a human decides.
+	return Response{Outcome: OutcomeAsk, Reason: fmt.Sprintf("Lelu has no rule for the %q tool; routing to human review", req.Tool), Rule: "unknown-tool"}
 }
 
 // decideHookify evaluates any imported hookify rules found under the
@@ -161,10 +224,52 @@ func (e *Engine) effectiveHome(req Request) string {
 	return e.Home
 }
 
-// pathIsProtectedContains checks only the "contains" protected-path rules,
-// since Edit/Write already carry a concrete file path with no shell
-// expansion involved — an exact "$HOME" rule wouldn't be meaningful here.
-func (ps *PolicySet) pathIsProtectedContains(path string) bool {
+// pathIsSensitive reports whether path matches a sensitive-path rule
+// (credentials, keys, env files). Read carries a concrete path, as Edit and
+// Write do.
+func (ps *PolicySet) pathIsSensitive(path, home string) bool {
+	for _, rule := range ps.SensitivePaths {
+		if rule.matches(path, home) {
+			return true
+		}
+	}
+	return false
+}
+
+// toolAllowed reports whether tool is on the policy's list of tools that need
+// no check of their own.
+func (ps *PolicySet) toolAllowed(tool string) bool {
+	for _, t := range ps.Tools.Allow {
+		if t == tool {
+			return true
+		}
+	}
+	return false
+}
+
+// webFetchHostAllowed reports whether rawURL's host is on the web-fetch allow
+// list, either exactly or as a subdomain. It also returns the host it
+// checked. A URL that does not parse, or is not http or https, is never
+// allowed.
+func (ps *PolicySet) webFetchHostAllowed(rawURL string) (string, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, allowed := range ps.Tools.WebFetchAllowedHosts {
+		allowed = strings.ToLower(allowed)
+		if host == allowed || strings.HasSuffix(host, "."+allowed) {
+			return host, true
+		}
+	}
+	return host, false
+}
+
+// pathIsProtected checks the protected-path rules other than "exact" ones
+// against a file an edit tool changes. An exact "$HOME" or "/" rule guards
+// against deleting a whole folder, which an edit of one file can't do.
+func (ps *PolicySet) pathIsProtected(path string) bool {
 	for _, rule := range ps.ProtectedPaths {
 		if rule.Exact != "" {
 			continue

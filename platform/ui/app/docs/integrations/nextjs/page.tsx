@@ -22,7 +22,7 @@ export default function DocsIntegrationsNextjs() {
         </h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Integrate Lelu into a Next.js application using Route Handlers (App Router) or API Routes
-          (Pages Router). This guide also covers adding the approval UI widget to your dashboard.
+          (Pages Router), and approve reviews from your own admin pages.
         </p>
       </div>
 
@@ -51,70 +51,91 @@ export default function DocsIntegrationsNextjs() {
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
               <span className="text-xs text-zinc-500 font-mono">app/api/agent-action/route.ts</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { createClient } from "lelu-agent-auth";
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { createClient, LeluClient } from "lelu-agent-auth";
 import { NextResponse } from "next/server";
+import OpenAI from "openai";
 
+const openai = new OpenAI();
+// The engine to call. An API key alone does not select one.
 const lelu = createClient({
-  apiKey: process.env.LELU_API_KEY!,
-  apiKey: process.env.LELU_API_KEY!,
+  baseUrl: process.env.LELU_BASE_URL,
+  apiKey: process.env.LELU_API_KEY,
 });
 
 export async function POST(request: Request) {
-  const { action, confidence } = await request.json();
+  const { prompt } = await request.json();
 
-  const decision = await lelu.authorize({ action, confidence });
-
-  if (decision.requiresHumanReview) {
-    // Return 202 and let the client poll for approval
-    return NextResponse.json(
-      { status: "pending", requestId: decision.requestId },
-      { status: 202 }
-    );
+  // Ask the model on the server, so the confidence signal comes from the
+  // model response itself and not from the browser.
+  const completion = await openai.chat.completions.create({
+    model: "gpt-4o",
+    messages: [{ role: "user", content: prompt }],
+    tools,
+    logprobs: true,
+  });
+  const call = completion.choices[0].message.tool_calls?.[0];
+  if (!call || call.type !== "function") {
+    return NextResponse.json({ status: "no_action" });
   }
 
-  if (!decision.allowed) {
-    return NextResponse.json({ error: "Denied" }, { status: 403 });
-  }
+  const signal = LeluClient.signalFrom.openai(completion);
+  const decision = await lelu.authorize({
+    tool: call.function.name, // \`tool\` is required
+    actor: "support-agent",   // an agent listed in your policy's agent_scopes
+    args: JSON.parse(call.function.arguments),
+    context: signal ? { signal } : {},
+  });
 
-  // Proceed with the action
-  return NextResponse.json({ status: "allowed" });
+  switch (decision.decision) {
+    case "allow":
+      // Proceed with the action
+      return NextResponse.json({ status: "allowed" });
+
+    case "compute":
+      // Run decision.safeTool with decision.safeArgs, never the original action.
+      if (!decision.safeTool) {
+        return NextResponse.json({ error: "Denied", reason: decision.reason }, { status: 403 });
+      }
+      return NextResponse.json({
+        status: "redirected",
+        safeTool: decision.safeTool,
+        safeArgs: decision.safeArgs,
+      });
+
+    case "human_review":
+      // 202 with the review handle. It is reviewId: requestId is only the
+      // trace ID and is not a queue key. Resume with
+      // lelu.waitAndRedeem(reviewId, sameRequest) once a reviewer decides.
+      return NextResponse.json(
+        { status: "pending", reviewId: decision.reviewId },
+        { status: 202 }
+      );
+
+    default: // "deny"
+      return NextResponse.json({ error: "Denied", reason: decision.reason }, { status: 403 });
+  }
 }`}</pre>
           </div>
         </section>
 
         <section>
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">
-            Approval UI Component
+            Approving reviews from your app
           </h2>
-          <p className="text-zinc-600 dark:text-zinc-400 mb-6">
-            The Lelu React SDK includes a pre-built{" "}
-            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">
-              LeluApprovalUI
-            </code>{" "}
-            component you can embed in your admin dashboard. It polls the engine for pending
-            approvals.
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            Build the approval view in your admin app on the engine&apos;s queue API, called from the
+            server: <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">GET /v1/queue/pending</code> to list reviews, and 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">POST /v1/queue/{"{id}"}/approve</code> or <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">/deny</code> with the
+            reviewer&apos;s <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Reviewer-Key</code>. Keep reviewer keys with people, never with
+            the agent or the browser. See the <a href="/docs/api/queue" className="text-blue-600 dark:text-blue-400 hover:underline">Queue API</a>.
           </p>
-
-          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
-            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">app/admin/approvals/page.tsx</span>
-            </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`"use client";
-import { LeluApprovalUI } from "lelu/react";
-
-export default function ApprovalsPage() {
-  return (
-    <main className="p-8">
-      <h1 className="text-2xl font-bold mb-6">Pending AI Approvals</h1>
-      <LeluApprovalUI
-        engineUrl={process.env.NEXT_PUBLIC_LELU_URL!}
-        apiKey={process.env.NEXT_PUBLIC_LELU_KEY!}
-        onApprove={(id) => console.log("approved", id)}
-        onDeny={(id) => console.log("denied", id)}
-      />
-    </main>
-  );
-}`}</pre>
+          <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/50 rounded-xl p-4">
+            <p className="text-sm text-amber-800 dark:text-amber-300">
+              The <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LeluApprovalUI</code> component in 
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-agent-auth/react</code> calls <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">/v1/reviews/*</code>, which the
+              engine doesn&apos;t serve, and sends no credentials, so it doesn&apos;t work against an engine
+              today. Use the queue API above until it is fixed.
+            </p>
           </div>
         </section>
 
@@ -126,13 +147,10 @@ export default function ApprovalsPage() {
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
               <span className="text-xs text-zinc-500 font-mono">.env.local</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose">{`# Server-side (Engine API — keep secret)
-LELU_API_KEY=your_key_here
-LELU_API_KEY=your_engine_api_key
-
-# Client-side (if using the approval UI widget)
-NEXT_PUBLIC_LELU_URL=https://lelu-ai.com
-NEXT_PUBLIC_LELU_KEY=your_public_key`}</pre>
+            <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose">{`# Server-side only. Never prefix these with NEXT_PUBLIC_:
+# that would ship the key to every browser.
+LELU_BASE_URL=http://localhost:8083
+LELU_API_KEY=your_engine_api_key`}</pre>
           </div>
         </section>
       </div>

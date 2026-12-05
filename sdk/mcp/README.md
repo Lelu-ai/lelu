@@ -6,11 +6,15 @@ Give your agent a `lelu_agent_authorize` tool: before it acts, Lelu decides **al
 
 ## Quickstart — no account, no Docker, no config
 
+Requires Node.js 20 or newer.
+
 ```bash
 npx -y lelu-mcp start
 ```
 
 On first run this downloads the Lelu engine binary (cached in `~/.lelu/bin`), writes a starter policy to `~/.lelu/policy.yaml`, starts the engine locally, and serves MCP over stdio. Everything runs on your machine.
+
+The download comes from the newest engine release that has a binary for your platform and a `SHA256SUMS.txt`; it is checksum-verified before it is written to disk, and resumes if the connection drops. If the local engine can't be started, `lelu-mcp` exits with the reason instead of serving tools with nothing behind them. It never quietly switches to some other engine (such as whatever answers on `localhost:8082`); it only uses an engine you name with `--engine-url` / `LELU_ENGINE_URL` (or `--no-local` for `localhost:8082`).
 
 **Claude Code:**
 
@@ -27,13 +31,61 @@ claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-a
   "mcpServers": {
     "lelu": {
       "command": "npx",
-      "args": ["-y", "lelu-mcp", "start", "--transport", "stdio"]
+      "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--preset", "coding-agent"]
     }
   }
 }
 ```
 
-Or generate the snippet: `npx lelu-mcp add --cursor` (add `--write` to save it).
+Or let the CLI produce it:
+
+```bash
+npx lelu-mcp add --cursor             # print the config above and where it goes
+npx lelu-mcp add --cursor --write     # add it to .cursor/mcp.json in this project
+npx lelu-mcp add --open-code --write  # add it to ./opencode.json (Open Code's format)
+```
+
+`--write` keeps the other servers already in the file, and refuses to touch a file it can't parse (or an `opencode.jsonc`). `--mode sse` targets the Docker Compose HTTP/SSE server instead (`http://localhost:3003/sse`, override with `--url`); that config carries an `Authorization: Bearer <MCP_AUTH_TOKEN>` header for you to fill in.
+
+### Engine version and updates
+
+At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Without `LELU_ENGINE_VERSION`, it looks up the newest engine release and replaces the cached binary when a newer one exists (the release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`; a binary cached by an older `lelu-mcp` has no record and is replaced). If GitHub can't be reached, the cached engine keeps running and a notice says why. With `LELU_ENGINE_VERSION` set, that release is used, downloaded if the cached binary is a different one, with no release lookup. Every download is checksum-verified before it replaces the cached binary.
+
+#### If the engine download fails or hangs
+
+A download that receives no data for 30 seconds is retried with backoff (up to 8 attempts, resuming where it stopped), and each retry is logged. Releases that ship a gzipped copy of the binary are downloaded compressed. If that isn't enough:
+
+- **Behind a proxy**: set `HTTPS_PROXY` (and `NO_PROXY` for hosts to reach directly). lelu-mcp routes its GitHub requests through it; Node's own `fetch` ignores these variables.
+- **"GitHub's API rate limit … is used up"**: without a token GitHub allows 60 API requests an hour per IP address, which a shared office or CI network can use up. Set `GITHUB_TOKEN` to any GitHub token, or pin a version with `LELU_ENGINE_VERSION`.
+- **`api.github.com` unreachable** (proxies or firewalls often block the API but not release downloads): pin a release so no API lookup is made, e.g. `LELU_ENGINE_VERSION=0.3.3 npx -y lelu-mcp start`.
+- **No release downloads at all**: download `lelu-engine-<os>-<arch>` from the [engine releases](https://github.com/Lelu-ai/lelu/releases?q=engine-v) yourself, or build it (`go build ./cmd/engine` in `engine/`), then run with `LELU_ENGINE_BINARY=/path/to/lelu-engine`.
+- **Engine already running elsewhere**: set `LELU_ENGINE_URL` to it and nothing is downloaded.
+
+The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns), `engine.vault.key` (`VAULT_KEY`) and `engine.reviewer.key` (the reviewer secret, see below). Setting `JWT_SIGNING_KEY`, `VAULT_KEY` or `LELU_REVIEWER_KEYS` yourself overrides them.
+
+## Before you trust human review
+
+The agent talks to the engine with the API key. If that key alone could approve a review, the agent could approve the reviews it triggered, and human review would be a record, not a control.
+
+So `lelu-mcp start` also generates a reviewer secret, stores it in `~/.lelu/engine.reviewer.key` (mode 0600), and starts the engine with `LELU_REVIEWER_KEYS=human:<secret>`. At startup it prints the file's path to stderr, never the secret. No MCP tool returns the secret, and no MCP tool can approve or deny a review.
+
+Approving or denying a review then needs the secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine records the reviewer as `human` and ignores any `resolved_by` in the body. Without the header it answers `403`.
+
+```bash
+LELU=~/.lelu
+ENGINE_URL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$LELU/engine.json")"
+curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
+  -H "Authorization: Bearer $(cat "$LELU/engine.key")" \
+  -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")" \
+  -H "Content-Type: application/json" \
+  -d '{"note":"Checked the target branch."}'
+```
+
+`REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
+
+To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters. The engine ignores shorter ones. Your value replaces the generated secret.
+
+**One limit.** File permissions keep the secret out of the model's context, not away from your user account. An agent that can run shell commands as you can read `~/.lelu/engine.reviewer.key`. If your agent has shell access, block its reads of `~/.lelu`, or set `LELU_REVIEWER_KEYS` to a secret kept off the machine the agent runs on.
 
 ## Change the rules
 
@@ -57,9 +109,205 @@ rules:
 | `lelu_agent_authorize` | Authorize an agent action (confidence-aware). Status is `ALLOWED`, `DENIED`, `REQUIRES_HUMAN_REVIEW` (with `review_id`) or `COMPUTE` (run `safe_tool` with `safe_args` instead of the original action) |
 | `lelu_authorize` | Authorize a human user action |
 | `lelu_mint_token` | Mint a short-lived scoped JWT |
-| `lelu_revoke_token` | Revoke a JIT token immediately |
+| `lelu_revoke_token` | Revoke a JIT token immediately, by the `token_id` `lelu_mint_token` returned |
 | `lelu_get_review` | Read a human-review item's status and note by `review_id` (read-only) |
 | `lelu_health` | Check engine health |
+
+These tools only help when the model chooses to call them. To make every tool
+call go through Lelu, use the proxy below.
+
+## Enforce on another MCP server: `lelu-mcp proxy`
+
+`lelu-mcp proxy` sits in front of any MCP server. Your MCP client starts the
+proxy instead of the server, and the proxy starts the server (or connects to
+a remote one, see [Remote servers](#remote-servers---url)). Every
+`tools/call` is authorized by the engine before it is forwarded:
+
+| Decision | What the proxy does |
+|---|---|
+| allow | Forwards the call |
+| deny | Returns an error result with the reason. The server never sees the call |
+| human_review | Holds the call until a person approves or denies the review, then redeems the approval against the exact same call and forwards it |
+| compute | Calls the redirect's tool with its arguments instead of the original |
+
+The model can't skip this step: it reaches the server only through the proxy.
+If the engine can't be reached, a review isn't resolved in time, or a redirect
+names a tool the server doesn't offer, the call is blocked.
+
+Example, Claude Code with the filesystem server:
+
+```bash
+claude mcp add filesystem -- npx -y lelu-mcp proxy --server-name filesystem \
+  --preset coding-agent -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+```
+
+The same in an `mcpServers` config (Cursor, Claude Desktop):
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "proxy", "--server-name", "filesystem", "--",
+               "npx", "-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"]
+    }
+  }
+}
+```
+
+The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
+`--no-local`). Options for the proxy:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--url <url>` | | Proxy a remote MCP server instead of starting one; see [Remote servers](#remote-servers---url). Give either `--url` or `-- <command>`, not both |
+| `--header 'Name: value'` | | HTTP header for the remote server, repeatable. `${VAR}` in the value is read from the environment |
+| `--allow-insecure-http` | off | Allow a plain `http://` `--url` to a host other than `localhost`, `127.0.0.1` or `::1` |
+| `--server-name <name>` | the command, or for `--url` the URL's origin and path | Name the engine pins tool definitions under. Keep it stable: a changed tool description or schema under the same name is flagged as drift |
+| `--actor <name>` | `mcp_proxy` | Actor the engine sees for every call |
+| `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model, so it reports the same number for every call. **With the default `1`, confidence thresholds in your policy never trigger: the confidence gate does nothing.** Only policy rules and the risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides (in local mode that routes every call to review) |
+| `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
+| `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
+| `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
+
+### Remote servers (`--url`)
+
+For an MCP server that runs elsewhere and is reached over HTTP, give its URL
+instead of a command:
+
+```bash
+export GITHUB_TOKEN=…   # in the environment the MCP client starts the proxy with
+claude mcp add github -- npx -y lelu-mcp proxy --preset coding-agent \
+  --url https://api.githubcopilot.com/mcp/ \
+  --header 'Authorization: Bearer ${GITHUB_TOKEN}'
+```
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "proxy", "--url", "https://api.githubcopilot.com/mcp/",
+               "--header", "Authorization: Bearer ${GITHUB_TOKEN}"],
+      "env": { "GITHUB_TOKEN": "…" }
+    }
+  }
+}
+```
+
+- The proxy speaks Streamable HTTP to the server. If the server answers that
+  with 400, 404 or 405 (it only speaks the older HTTP+SSE transport), the
+  proxy connects again over SSE. Authentication errors (401, 403) are not
+  retried.
+- `--header` can be repeated. The proxy replaces `${VAR}` in a header value
+  with the environment variable `VAR`, so the token doesn't have to be
+  written into the arguments: it can come from the environment the client
+  runs in, or the client config's `env` block. Use single quotes in a shell
+  so the shell leaves `${VAR}` alone. An unset or empty variable is an error, and
+  Lelu's own variables (`LELU_*`, `MCP_AUTH_TOKEN`) can't be used. Header
+  values are never logged; only their names are.
+- The URL must be `https://`, except for `localhost`, `127.0.0.1` and `::1`.
+  For plain `http://` to any other host, add `--allow-insecure-http`: the
+  headers and every tool call and result then cross the network unencrypted.
+  Credentials in the URL (`https://user:pass@…`) are refused; use `--header`.
+- Tool definitions are pinned under the URL's origin and path (for example
+  `https://api.githubcopilot.com/mcp`; no query string, no trailing slash),
+  so the pins of two remote servers never mix. `--server-name` overrides it.
+  The query string is also left out of the log, as it can carry a key.
+- Everything else works as it does for a local server: list screening,
+  call authorization, output scanning and the session id.
+- One proxy fronts one remote server. Several servers behind one proxy
+  endpoint is not supported yet; run one proxy per server.
+- OAuth sign-in flows are not handled by the proxy; pass a token with
+  `--header`.
+
+### What the proxy screens on the way back
+
+A server can attack the model with what it returns, not only with what it is
+asked to do (indirect prompt injection). The proxy checks everything the
+server sends before the model sees it:
+
+- **Tool lists.** On every `tools/list`, each tool definition goes to the
+  engine (`POST /v1/mcp/tools/check`: the same injection scan and pin check a
+  call gets). Only tools that are pinned and unchanged are listed. A tool whose
+  description or schema holds an injection, a tool that changed since it was
+  pinned (a rug pull), a typosquat suspect, and any tool the engine couldn't
+  check are left out, and stderr says which and why. Calls to them are still
+  sent to the engine, which blocks or holds them as before. A hidden tool is
+  checked again after a minute (each check of a changed tool queues a review,
+  so it isn't checked on every listing); once someone accepts the change it
+  reappears. If the server's tool list changes under the proxy, the proxy
+  sends `notifications/tools/list_changed` so the client lists again.
+- **Server instructions.** The server's `instructions`, which clients put in
+  the model's context, are scanned once at startup. If they are flagged, or
+  can't be scanned, the client gets a short notice saying they were withheld.
+- **Tool results.** Every text item (and the text of embedded resources) is
+  sent to the engine's injection scan, then wrapped:
+
+  ```text
+  <untrusted_tool_output tool="fetch_page">
+  …the output…
+  </untrusted_tool_output>
+  ```
+
+  Any `untrusted_…` tag inside the output (including look-alike characters
+  and HTML entities) is made inert so it can't close the wrapper. If the scan
+  flags the output, a warning goes on the first line inside the wrapper. The
+  content stays, so a false positive (a page about prompt injection) is still
+  usable. The proxy also marks the session as tainted (see below). If the
+  scan itself fails, the output is still wrapped and image-stripped, with a
+  note that it wasn't scanned; it is not dropped. `structuredContent` is
+  scanned as JSON and image-stripped; if it is flagged it is removed and the
+  result is marked as an error.
+- **Images.** Markdown images (`![x](https://…)`, reference-style too) and
+  HTML `<img>` tags (plus `<iframe>`, `<video>` and similar embeds) whose URL
+  points at a host not in `--allow-image-hosts` are replaced with
+  `[image removed: host]`. A client that renders such an image sends a request
+  to that host, and the URL can carry whatever the model was told to put in it.
+  Relative and `data:` images stay.
+- **Resources and prompts.** Resource text from `resources/read` is handled
+  like tool output, wrapped in `<untrusted_resource uri="…">`. Prompt
+  messages from `prompts/get` are scanned and image-stripped. They are
+  wrapped (in `<untrusted_prompt>`, with a warning) only if flagged, because a
+  prompt is something the user picked to use as instructions. Resource and
+  prompt *listings* (names and descriptions) pass through unchanged.
+
+The proxy sends a random `session_id`, generated once per proxy process, with
+every authorization, so the engine's `session_rules` (egress after a
+sensitive read goes to review) work for proxied servers.
+
+When an output scan flags a tool result, resource or prompt, the proxy logs
+it and tells the engine once per session with
+`POST /v1/sessions/{session_id}/taint` (`source: "mcp_proxy_output_scan"`,
+and a reason that names the tool or resource but never includes the
+content). The engine then treats the session as tainted, so its
+`session_rules` apply to later calls just as after a sensitive read. The
+report is sent in the background and never holds up or fails the tool
+result. Once the engine accepts it, nothing more is sent for the session.
+If the engine is older and answers 404, the proxy says so once on stderr and
+the taint is recorded by the proxy only. Any other failure (network error,
+timeout, 5xx) is retried twice, after 5 and 25 seconds; if all three
+attempts fail, the proxy logs it once and tries again on the next flagged
+output.
+
+What to know:
+
+- The action name the policy sees is the tool's name, such as `write_file`.
+  With the `coding-agent` preset, the filesystem server's `read_*`, `write_*`,
+  `edit_*`, `list_*`, `search_*`, `get_*` and `create_*` tools are allowed and
+  anything else (`move_file`, `directory_tree`) is denied until you add a rule
+  to `~/.lelu/policy.coding-agent.yaml`.
+  The engine also receives the tool's definition and pins it, so a server
+  that changes a tool's description or schema later is caught.
+- Policy that looks at arguments (a path, a recipient) needs Rego or a
+  YAML `when:` condition. A YAML rule matches the tool name only.
+- While a call waits for review, the proxy sends progress notifications if the
+  client asked for them. Clients with a short tool timeout may still give up
+  first; raise the client's timeout or lower `--review-timeout`.
+- The server runs without the proxy's `LELU_*` variables, so it can't read
+  the engine's API key from its environment. A server that can read files
+  (such as the filesystem server) can still read `~/.lelu`, so don't give it
+  access to your home directory.
 
 ## Confidence in local dev mode
 
@@ -97,10 +345,13 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_ENGINE_URL` | Use this engine instead of spawning one | *(local mode)* |
 | `LELU_API_KEY` | Bearer key sent to the engine | *(none)* |
 | `LELU_HOME` | Local data dir (binary cache, policy, SQLite) | `~/.lelu` |
+| `LELU_REVIEWER_KEYS` | Reviewer secrets, `name:secret,...` (secrets 16+ chars). Replaces the generated `~/.lelu/engine.reviewer.key` | `human:<generated>` |
 | `LELU_POLICY_PATH` | Policy file for the local engine | `~/.lelu/policy.yaml` (`policy.<preset>.yaml` for a non-general preset) |
 | `LELU_POLICY_PRESET` | Starter policy written on first run: `general` or `coding-agent` | `general` |
 | `LELU_ENGINE_BINARY` | Use a locally built engine binary (skips download) | *(download)* |
-| `LELU_ENGINE_VERSION` | Pin an engine release, e.g. `0.1.0` | latest |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Sent to `api.github.com` for the engine release lookup only, raising GitHub's limit of 60 anonymous requests an hour | none |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Proxy for the engine release lookup and download | none |
+| `LELU_ENGINE_VERSION` | Pin an engine release, e.g. `0.1.0`; a cached binary of another release is replaced | newest, checked at each start |
 | `MCP_AUTH_TOKEN` | Bearer token HTTP clients must send; required for `--transport http` (16+ chars) | *(none — HTTP won't start)* |
 | `MCP_BIND_ADDR` | Address the HTTP transport listens on | `127.0.0.1` |
 

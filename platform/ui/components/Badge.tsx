@@ -1,21 +1,47 @@
-type Decision = "allowed" | "denied" | "human_review" | string;
+import { DECISION_COLOR } from "@/lib/ui";
 
-export function Badge({ decision }: { decision: Decision }) {
-  const cls =
-    decision === "allowed"
-      ? "bg-green-100 dark:bg-green-500/10 text-green-700 dark:text-green-400 border-green-200 dark:border-green-500/20"
-      : decision === "denied"
-        ? "bg-red-100 dark:bg-red-500/10 text-red-700 dark:text-red-400 border-red-200 dark:border-red-500/20"
-        : "bg-yellow-100 dark:bg-yellow-500/10 text-yellow-700 dark:text-yellow-400 border-yellow-200 dark:border-yellow-500/20";
+/* Decision pill for the product pages. The app stores decisions as
+   "allowed" / "denied" / "human_review" / "compute"; the design system
+   names them allow / deny / human_review / compute. Same look as the
+   homepage DecisionPill, but safe to render from server components. */
 
-  const label =
-    decision === "human_review" ? "Review" : decision.charAt(0).toUpperCase() + decision.slice(1);
+type DecisionKey = keyof typeof DECISION_COLOR;
 
+const ALIASES: Record<string, DecisionKey> = {
+  allow: "allow",
+  allowed: "allow",
+  deny: "deny",
+  denied: "deny",
+  human_review: "human_review",
+  review: "human_review",
+  compute: "compute",
+};
+
+export function toDecision(decision: string): DecisionKey | null {
+  return ALIASES[decision] ?? null;
+}
+
+export function Badge({ decision, size = "sm" }: { decision: string; size?: "sm" | "md" }) {
+  const key = toDecision(decision);
+  const pad = size === "sm" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-[12px]";
+  if (!key) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full border border-zinc-200 font-mono font-medium text-zinc-600 dark:border-white/[0.1] dark:text-zinc-400 ${pad}`}
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500" />
+        {decision}
+      </span>
+    );
+  }
+  const color = DECISION_COLOR[key];
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${cls}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-mono font-medium ${pad}`}
+      style={{ color, background: `${color}1A`, boxShadow: `inset 0 0 0 1px ${color}33` }}
     >
-      {label}
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
+      {key}
     </span>
   );
 }

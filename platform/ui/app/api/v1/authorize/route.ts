@@ -6,8 +6,9 @@ import { validateApiKey } from "@/lib/apikeys";
 // for now. Left in place as the natural hook for per-tenant policy sync
 // (engine/internal/sync polls a control-plane URL per tenant) once that's built.
 import { logAuditEvent } from "@/lib/audit";
+import { cleanConfidenceSignal, ENGINE_TIMEOUT_MS, namespacedSessionId } from "@/lib/engine-proxy";
 import { detectInjection } from "@/lib/injection";
-import { checkQuota } from "@/lib/quota";
+import { reserveQuota } from "@/lib/quota";
 
 // Matches the ui service's actual env vars in docker-compose.production.yml —
 // NOT the same names the (separately, pre-existingly, incorrectly) named
@@ -147,7 +148,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const { tool, context, args, confidence } = (body as Record<string, unknown>) ?? {};
+  const { tool, context, args } = (body as Record<string, unknown>) ?? {};
 
   if (typeof tool !== "string" || !tool.trim()) {
     return NextResponse.json({ error: "'tool' is required and must be a non-empty string." }, { status: 400 });
@@ -155,8 +156,40 @@ export async function POST(req: NextRequest) {
   if (tool.length > 128) {
     return NextResponse.json({ error: "'tool' must be 128 characters or less." }, { status: 400 });
   }
-  if (confidence !== undefined && (typeof confidence !== "number" || confidence < 0 || confidence > 1)) {
+
+  // confidence and confidence_signal are read from the top level, or from a
+  // `context` object (the SDK's shape: context: { confidence: 0.85 }). Before,
+  // a context object was silently ignored, so an out-of-range value there got
+  // a 200 instead of the 400 the docs promise.
+  const raw = (body as Record<string, unknown>) ?? {};
+  const ctxObj =
+    context && typeof context === "object" && !Array.isArray(context) ? (context as Record<string, unknown>) : undefined;
+  const confidence = raw.confidence ?? ctxObj?.confidence;
+  if (
+    confidence !== undefined &&
+    confidence !== null &&
+    (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)
+  ) {
     return NextResponse.json({ error: "'confidence' must be a number between 0 and 1." }, { status: 400 });
+  }
+  // A verified signal from the model provider. The engine extracts the
+  // confidence from it; a bare `confidence` number is ignored by an engine
+  // that does not accept unverified confidence.
+  // `signal` is the TypeScript SDK's name for the same object.
+  const signalInput = raw.confidence_signal ?? raw.signal ?? ctxObj?.confidence_signal ?? ctxObj?.signal;
+  // Optional agent name, shown in the audit log only (a label; the engine
+  // evaluates every cloud call as cloud_customer, and the key is in key_id).
+  const actorInput = raw.actor ?? ctxObj?.actor;
+  const actorLabel = typeof actorInput === "string" ? actorInput.trim().slice(0, 128) : "";
+  // Session id for the engine's session taint tracking: top-level session_id
+  // (the engine's name) or context.sessionId (the SDK's). Namespaced by tenant
+  // below, once the key's owner is known.
+  const sessionInput = raw.session_id ?? ctxObj?.sessionId ?? ctxObj?.session_id;
+  let confidenceSignal: Record<string, unknown> | undefined;
+  if (signalInput !== undefined && signalInput !== null) {
+    const cleaned = cleanConfidenceSignal(signalInput);
+    if (!cleaned.ok) return NextResponse.json({ error: cleaned.error }, { status: 400 });
+    confidenceSignal = cleaned.signal;
   }
 
   // --- Evaluate ---
@@ -187,12 +220,19 @@ export async function POST(req: NextRequest) {
       result.decision === "human_review" ? 0.7 : 0.3;
   } else {
     // Real cloud API key — check quota, then run the actual engine pipeline.
-    const quota = await checkQuota(userId!);
+    // Only Free stops at its limit; paid plans continue and are billed overage.
+    const owner = userId as string; // set by the key check above for non-sandbox keys
+    const session = namespacedSessionId(sessionInput, owner);
+    if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
+
+    // Reserves the call atomically on Free, so parallel bursts can't pass the
+    // limit; released below if the engine doesn't answer.
+    const quota = await reserveQuota(owner);
     quotaInfo = { plan: quota.plan, used: quota.used, limit: quota.limit };
     if (!quota.allowed) {
       return NextResponse.json(
         {
-          error: `Monthly quota exceeded (${quota.used}/${quota.limit} on the ${quota.plan} plan). Self-host for no limit, or open a discussion at https://github.com/lelu-ai/lelu/discussions to have it raised.`,
+          error: `Monthly quota exceeded (${quota.used}/${quota.limit} on the ${quota.plan} plan). Starter ($20/month) includes 100,000 calls and never stops at its limit: see https://lelu-ai.com/pricing. Or self-host the engine for no limit.`,
           plan: quota.plan,
           used: quota.used,
           limit: quota.limit,
@@ -223,12 +263,15 @@ export async function POST(req: NextRequest) {
           // the MCP zero-config path). Real deployments should eventually
           // accept a confidence_signal derived from provider logprobs instead.
           ...(typeof confidence === "number" ? { confidence } : {}),
+          ...(confidenceSignal ? { confidence_signal: confidenceSignal } : {}),
           ...(typeof context === "string" && context ? { resource: { context } } : {}),
           ...(args && typeof args === "object" ? { args } : {}),
+          ...(session.sessionId ? { session_id: session.sessionId } : {}),
         }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
       });
     } catch (err) {
+      await quota.release();
       console.error("[v1/authorize] engine unreachable:", err);
       return NextResponse.json(
         { error: "The authorization engine is temporarily unavailable. Please retry." },
@@ -240,6 +283,9 @@ export async function POST(req: NextRequest) {
       allowed?: boolean;
       reason?: string;
       requires_human_review?: boolean;
+      // Current engines send redirect with allowed=false; older engines send
+      // compute/safe_tool/safe_args with allowed=true.
+      redirect?: { tool?: string; args?: Record<string, unknown> };
       compute?: boolean;
       safe_tool?: string;
       safe_args?: Record<string, unknown>;
@@ -249,13 +295,15 @@ export async function POST(req: NextRequest) {
     } | null;
 
     if (!engineRes.ok || !engineData) {
+      await quota.release();
       return NextResponse.json(
         { error: "The authorization engine returned an unexpected response." },
         { status: 502 }
       );
     }
 
-    const decision: Decision = engineData.compute
+    const isRedirect = !!engineData.redirect || !!engineData.compute;
+    const decision: Decision = isRedirect
       ? "compute"
       : engineData.requires_human_review
       ? "human_review"
@@ -267,8 +315,8 @@ export async function POST(req: NextRequest) {
       decision,
       reason: engineData.reason ?? "",
       rule: "engine",
-      safeTool: engineData.safe_tool,
-      safeArgs: engineData.safe_args,
+      safeTool: engineData.redirect ? engineData.redirect.tool : engineData.safe_tool,
+      safeArgs: engineData.redirect ? engineData.redirect.args : engineData.safe_args,
     };
     confidenceUsed = engineData.confidence_used ?? 0;
     providerSignalPresent = engineData.provider_signal_present;
@@ -287,12 +335,13 @@ export async function POST(req: NextRequest) {
 
   const outputHash = sha256({ requestId, decision: decisionMapped, reason: result.reason });
 
-  // Log async — don't await so response isn't delayed
+  // Log async — don't await so response isn't delayed. The Free quota is
+  // enforced by the counter reserved above, not by these rows.
   void logAuditEvent({
     traceId: requestId,
     userId,
     keyId,
-    actor: isSandbox ? "sandbox" : (keyId ?? "unknown"),
+    actor: isSandbox ? "sandbox" : actorLabel || (keyId ?? "unknown"),
     action: tool.trim(),
     decision: decisionMapped,
     reason: result.reason,

@@ -126,7 +126,10 @@ export default function DocsBehavioralAnalytics() {
               <pre>
                 <code>{`import { createClient } from 'lelu-agent-auth';
 
-const lelu = createClient({ apiKey: process.env.LELU_API_KEY });
+const lelu = createClient({
+  baseUrl: process.env.LELU_BASE_URL, // your engine; an API key alone does not select one
+  apiKey: process.env.LELU_API_KEY,
+});
 
 // Get agent reputation
 const reputation = await lelu.getAgentReputation('support-agent');
@@ -327,14 +330,11 @@ await lelu.resolveAlert('alert_123');`}</code>
           <div className="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-xl p-5">
             <h3 className="font-medium text-zinc-900 dark:text-white mb-3">Alert Channels</h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-3">
-              Configure alert notifications through multiple channels:
+              Alerts are available from the API above. To have the engine push events, set{" "}
+              <code className="font-mono">INCIDENT_WEBHOOK_URL</code>: each security event is posted there as JSON, and
+              you can route it on to Slack, email or PagerDuty. The engine has no built-in Slack, email or PagerDuty
+              channel setting.
             </p>
-            <ul className="text-sm text-zinc-600 dark:text-zinc-400 space-y-1">
-              <li>• Slack notifications</li>
-              <li>• Email alerts</li>
-              <li>• Webhook integrations</li>
-              <li>• PagerDuty incidents</li>
-            </ul>
           </div>
         </section>
 

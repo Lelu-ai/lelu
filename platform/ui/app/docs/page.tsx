@@ -37,9 +37,9 @@ function CodeBlock({
   };
 
   return (
-    <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] mb-8 text-sm">
+    <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] mb-8 text-sm">
       {/* Tab strip */}
-      <div className="flex items-center gap-1 px-3 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
+      <div className="flex items-center gap-1 px-3 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
         {tabs.map((tab) => (
           <button
             key={tab}
@@ -47,8 +47,8 @@ function CodeBlock({
             className={[
               "px-2.5 py-1 text-[12px] font-medium rounded transition-colors",
               active === tab
-                ? "bg-white dark:bg-[#0A0B10] text-[#0A0A0A] dark:text-white border border-[#E7E5E4] dark:border-[#20222B]"
-                : "text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white",
+                ? "bg-white dark:bg-[#0A0B10] text-zinc-950 dark:text-white border border-zinc-200 dark:border-white/[0.08]"
+                : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white",
             ].join(" ")}
           >
             {tab}
@@ -56,13 +56,13 @@ function CodeBlock({
         ))}
       </div>
       {/* Code area */}
-      <div className="relative bg-[#F5F5F4] dark:bg-[#0A0B10] p-4">
-        <pre className="font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+      <div className="relative bg-zinc-100 dark:bg-[#0A0B10] p-4">
+        <pre className="font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
           {code[active]}
         </pre>
         <button
           onClick={copy}
-          className="absolute top-3 right-3 p-1.5 text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white transition-colors"
+          className="absolute top-3 right-3 p-1.5 text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition-colors"
           aria-label="Copy code"
         >
           {copied ? (
@@ -164,7 +164,7 @@ function Callout({
   return (
     <div className={`flex gap-3 p-4 rounded-md ${s.bg} ${s.border} mb-6`}>
       {s.icon}
-      <div className="text-[14px] text-[#0A0A0A] dark:text-[#FAFAFA] leading-relaxed">{children}</div>
+      <div className="text-[14px] text-zinc-950 dark:text-white leading-relaxed">{children}</div>
     </div>
   );
 }
@@ -180,14 +180,14 @@ function Step({
 }) {
   return (
     <div className="flex gap-5 mb-10">
-      <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+      <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
         {n}
       </div>
       <div className="flex-1 min-w-0">
-        <h3 className="text-[18px] font-semibold text-[#0A0A0A] dark:text-white mb-2 tracking-tight">
+        <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white mb-2 tracking-tight">
           {title}
         </h3>
-        <div className="text-[15px] text-[#737373] leading-[1.65]">{children}</div>
+        <div className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65]">{children}</div>
       </div>
     </div>
   );
@@ -197,22 +197,36 @@ const CLI_TABS = ["Cursor", "Claude Code", "Open Code", "Manual"] as const;
 type CliTab = (typeof CLI_TABS)[number];
 
 const CLI_COMMANDS: Record<CliTab, string> = {
-  Cursor: "npx lelu-mcp add --cursor",
-  "Claude Code": "npx lelu-mcp add --claude",
-  "Open Code": "npx lelu-mcp add --open-code",
+  // `add` prints a stdio config running the same command as the Claude Code
+  // tab; --write adds it to the project's config file, keeping other servers.
+  Cursor: `# Adds lelu to .cursor/mcp.json in this project (drop --write to only print it)
+npx lelu-mcp add --cursor --write`,
+  "Claude Code": "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent",
+  "Open Code": `# Adds lelu to ./opencode.json (drop --write to only print it)
+npx lelu-mcp add --open-code --write`,
   Manual: "npx lelu-mcp start --transport stdio",
 };
 
-const MANUAL_TABS = ["Claude Code", "Open Code", "JSON"] as const;
+const MANUAL_TABS = ["Claude Code", "JSON (stdio)", "JSON (HTTP)"] as const;
 type ManualTab = (typeof MANUAL_TABS)[number];
 
 const MANUAL_COMMANDS: Record<ManualTab, string> = {
-  "Claude Code": "claude mcp add --transport http lelu http://localhost:3001/sse",
-  "Open Code": "open-code mcp add --transport http lelu http://localhost:3001/sse",
-  JSON: `{
+  "Claude Code": "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent",
+  "JSON (stdio)": `{
   "mcpServers": {
     "lelu": {
-      "url": "http://localhost:3001/sse"
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--preset", "coding-agent"]
+    }
+  }
+}`,
+  // The HTTP transport serves SSE and refuses requests without the token the
+  // server was started with (MCP_AUTH_TOKEN). Docker Compose publishes it on 3003.
+  "JSON (HTTP)": `{
+  "mcpServers": {
+    "lelu": {
+      "url": "http://localhost:3003/sse",
+      "headers": { "Authorization": "Bearer <MCP_AUTH_TOKEN>" }
     }
   }
 }`,
@@ -231,24 +245,24 @@ export default function DocsPage() {
     <div className="w-full">
       {/* ── Title block ── */}
       <div className="mb-8">
-        <span className="inline-block mb-2 text-[12px] font-medium uppercase tracking-[0.08em] text-[#737373] dark:text-[#8B8D98] font-mono">
+        <span className="inline-block mb-2 text-[12px] font-medium uppercase tracking-[0.08em] text-zinc-600 dark:text-zinc-400 font-mono">
           Documentation
         </span>
         <div className="flex flex-col items-start gap-2 mb-3 sm:flex-row sm:justify-between sm:gap-4">
           <h1
             id="introduction"
-            className="text-[28px] sm:text-[34px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white leading-tight"
+            className="text-[28px] sm:text-[34px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white leading-tight"
           >
             Introduction
           </h1>
           <div className="flex items-center gap-4 shrink-0 sm:pt-2">
             <button
               onClick={copyMarkdown}
-              className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] uppercase text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white transition-colors"
+              className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] uppercase text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition-colors"
             >
               {copyMdDone ? "✓" : "📋"} COPY MD
             </button>
-            <button className="flex items-center gap-1 text-[11px] font-semibold tracking-[0.06em] uppercase text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white transition-colors">
+            <button className="flex items-center gap-1 text-[11px] font-semibold tracking-[0.06em] uppercase text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white transition-colors">
               OPEN IN
               <svg
                 width="9"
@@ -265,41 +279,41 @@ export default function DocsPage() {
             </button>
           </div>
         </div>
-        <p className="text-[15px] text-[#737373] leading-relaxed">
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Learn how to configure Lelu in your project.
         </p>
       </div>
 
-      <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
+      <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
 
       {/* ── What is Lelu ── */}
-      <p className="text-[15px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-[1.7] mb-6">
-        Lelu is a policy engine for AI-driven systems. It combines Rego-based authorization,
-        confidence-aware decisioning, human approval queues, and auditable enforcement so teams can
-        ship AI agents without giving up control.
+      <p className="text-[15px] text-zinc-950 dark:text-zinc-200 leading-[1.7] mb-6">
+        Lelu is an authorization engine for AI agents. It combines policy (YAML rules or Rego),
+        confidence-aware decisions, human approval bound to the exact call, and a signed audit log so
+        teams can ship AI agents without giving up control.
       </p>
 
       <Callout type="tip">
         Free to start — no account needed. Run{" "}
-        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
           npx -y lelu-mcp start
         </code>{" "}
         to get a policy-gated engine on your machine in one command — no account, no
-        signup, everything free while Lelu is in beta.{" "}
+        signup. Self-hosting is free and MIT licensed; the{" "}
         <a href="/pricing" className="underline hover:text-[#3B82F6] transition-colors">
-          Hosted cloud
+          hosted cloud
         </a>{" "}
-        is available as early access.
+        has a free plan and paid plans.
       </Callout>
 
       {/* ── Features ── */}
       <h2
         id="features"
-        className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4 mt-14"
+        className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-4 mt-14"
       >
         Features
       </h2>
-      <p className="text-[15px] text-[#737373] leading-relaxed mb-6">
+      <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed mb-6">
         Lelu includes the core building blocks needed to govern AI actions in production, with simple
         defaults for development and stronger controls for enterprise workloads.
       </p>
@@ -312,15 +326,15 @@ export default function DocsPage() {
           },
           {
             title: "Confidence-Aware Policies",
-            desc: "Author policies that branch on the model's self-reported confidence score, not just binary allow/deny. Low-confidence actions route to human review automatically.",
+            desc: "Policies can branch on a confidence signal, not just allow/deny. Low-confidence actions go to human review or are denied. Confidence only tightens a decision, never loosens it.",
           },
           {
             title: "Human-in-the-Loop",
-            desc: "Automatically queue risky or uncertain operations for human review. The agent pauses and waits for an approval or denial before continuing.",
+            desc: "Queue risky or uncertain operations for human review. The agent pauses until a reviewer approves or denies, and the approval is bound to the exact call that was reviewed.",
           },
           {
-            title: "Prompt Injection Defense",
-            desc: "Detect and block adversarial instructions embedded in user input or tool responses before they can manipulate agent behavior.",
+            title: "Prompt-Injection Screen",
+            desc: "An advisory screen for injected instructions in inputs and tool definitions. It matches a short list of English phrases, so treat it as a speed bump, not a defence.",
           },
           {
             title: "Observability & Tracing",
@@ -332,12 +346,12 @@ export default function DocsPage() {
           },
         ].map((f) => (
           <div key={f.title} className="flex gap-3">
-            <div className="w-1.5 h-1.5 rounded-full bg-[#0A0A0A] dark:bg-white mt-[9px] shrink-0" />
+            <div className="w-1.5 h-1.5 rounded-full bg-zinc-950 dark:bg-white mt-[9px] shrink-0" />
             <div>
-              <dt className="font-semibold text-[15px] text-[#0A0A0A] dark:text-white mb-1">
+              <dt className="font-semibold text-[15px] text-zinc-950 dark:text-white mb-1">
                 {f.title}
               </dt>
-              <dd className="text-[15px] text-[#737373] leading-relaxed">{f.desc}</dd>
+              <dd className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed">{f.desc}</dd>
             </div>
           </div>
         ))}
@@ -346,18 +360,18 @@ export default function DocsPage() {
       {/* ── Why Lelu ── */}
       <h2
         id="why-lelu"
-        className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4 mt-14"
+        className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-4 mt-14"
       >
         Why Lelu?
       </h2>
-      <p className="text-[15px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-[1.7] mb-4">
+      <p className="text-[15px] text-zinc-950 dark:text-zinc-200 leading-[1.7] mb-4">
         Traditional authorization systems — RBAC, ABAC — are binary: a user either has permission or
         they don't. But AI agents operate on probabilities. When an agent tries to execute a
         financial trade, delete a database record, or send an email on someone's behalf, you don't
         just want to know <em>if</em> it has permission — you want to know{" "}
         <em>how confident</em> it is.
       </p>
-      <p className="text-[15px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-[1.7] mb-10">
+      <p className="text-[15px] text-zinc-950 dark:text-zinc-200 leading-[1.7] mb-10">
         Lelu is the authorization layer purpose-built for this. It sits between your AI agent and
         the world, evaluating every proposed action against your policies and the agent's own
         certainty before letting it proceed.
@@ -366,116 +380,127 @@ export default function DocsPage() {
       {/* ── How Lelu Works ── */}
       <h2
         id="how-it-works"
-        className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-8 mt-14"
+        className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-8 mt-14"
       >
         How Lelu Works
       </h2>
 
       <Step n={1} title="Confidence-Aware Policies">
         <p>
-          Write authorization rules in Rego that branch on the AI's self-reported certainty. A high-confidence
-          action is allowed; a borderline one routes to a human. No binary allow/deny.
+          Write rules that branch on how sure the model was, in YAML or in Rego. A high-confidence action is
+          allowed; a borderline one routes to a human. Confidence can only make a decision stricter, because
+          the engine can&apos;t verify where the score came from.
         </p>
-        <div className="mt-4 rounded-md bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] p-4 font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7]">
+        <div className="mt-4 rounded-md bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] p-4 font-mono text-[13px] text-zinc-950 dark:text-zinc-200">
+          <div className="mb-3 text-zinc-600 dark:text-zinc-400">package lelu.authz</div>
           <div className="mb-1">
-            <span className="text-rose-600 dark:text-rose-400">allow</span>{" "}
-            <span className="text-[#737373">{"{"}</span>
+            <span className="text-rose-600 dark:text-rose-400">allowed</span>{" "}
+            <span className="text-zinc-600 dark:text-zinc-400">{"if {"}</span>
           </div>
           <div className="pl-4 mb-1">
             input.action == <span className="text-emerald-600 dark:text-emerald-400">"trade"</span>
           </div>
           <div className="pl-4 mb-1">
             input.confidence{" "}
-            <span className="text-[#737373]">{">="}</span>{" "}
+            <span className="text-zinc-600 dark:text-zinc-400">{">="}</span>{" "}
             <span className="text-amber-600 dark:text-amber-400">0.90</span>
           </div>
-          <div className="text-[#737373]">{"}"}</div>
+          <div className="text-zinc-600 dark:text-zinc-400">{"}"}</div>
           <div className="mt-3 mb-1">
-            <span className="text-rose-600 dark:text-rose-400">require_approval</span>{" "}
-            <span className="text-[#737373]">{"{"}</span>
+            <span className="text-rose-600 dark:text-rose-400">requires_human_review</span>{" "}
+            <span className="text-zinc-600 dark:text-zinc-400">{"if {"}</span>
           </div>
           <div className="pl-4 mb-1">
             input.action == <span className="text-emerald-600 dark:text-emerald-400">"trade"</span>
           </div>
           <div className="pl-4 mb-1">
             input.confidence{" "}
-            <span className="text-[#737373]">{"<"}</span>{" "}
+            <span className="text-zinc-600 dark:text-zinc-400">{"<"}</span>{" "}
             <span className="text-amber-600 dark:text-amber-400">0.90</span>
           </div>
-          <div className="text-[#737373]">{"}"}</div>
+          <div className="text-zinc-600 dark:text-zinc-400">{"}"}</div>
         </div>
       </Step>
 
       <Step n={2} title="Human-in-the-Loop">
         <p>
-          When an action fails the confidence threshold, Lelu enqueues it for human review. The
-          agent pauses and polls until an operator approves or denies. This gives teams fine-grained
-          control without blocking the happy path.
+          When a policy or the confidence threshold calls for it, Lelu enqueues the action for human
+          review. The agent waits until a reviewer approves or denies, then redeems the approval
+          against the same call. Set <code>LELU_REVIEWER_KEYS</code> so only a reviewer, not the agent,
+          can approve.
         </p>
       </Step>
 
-      <Step n={3} title="Immutable Audit Trail">
+      <Step n={3} title="Signed Audit Trail">
         <p>
           Every authorization decision — the action requested, the policy matched, the confidence
-          score, the human reviewer if any — is recorded as an immutable event. Export to your SIEM
-          or query via the Audit API.
+          score, the human reviewer if any — is written as a signed, hash-chained event that you can
+          verify with <code>lelu-cli audit verify</code> and stream to your SIEM.
         </p>
       </Step>
 
       {/* ── Architecture ── */}
       <h2
         id="architecture"
-        className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4 mt-14"
+        className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-4 mt-14"
       >
         Architecture
       </h2>
-      <p className="text-[15px] text-[#737373] leading-relaxed mb-6">
+      <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed mb-6">
         Lelu runs as a sidecar or standalone service. Your agents make a single{" "}
-        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
           POST /v1/agent/authorize
         </code>{" "}
-        call before every tool invocation. The engine evaluates your Rego policies — sub-50ms — and
+        call before every tool invocation. The engine evaluates your policy (YAML rules or Rego) and
         returns{" "}
-        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
           allow
         </code>
         ,{" "}
-        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
           deny
         </code>
-        , or{" "}
-        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">
-          require_approval
+        ,{" "}
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
+          human_review
         </code>
+        , or{" "}
+        <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">
+          compute
+        </code>{" "}
+        (run a safer alternative instead). It runs as a single process; see{" "}
+        <a href="/docs/security/limits" className="underline hover:text-[#3B82F6] transition-colors">
+          What Lelu does not do
+        </a>
         .
       </p>
 
-      <div className="rounded-lg border border-[#E7E5E4] dark:border-[#20222B] overflow-hidden mb-14">
-        <div className="bg-[#F5F5F4] dark:bg-[#0D0E13] p-5 space-y-2 text-[13px] font-mono text-[#0A0A0A] dark:text-[#E4E4E7]">
+      <div className="rounded-lg border border-zinc-200 dark:border-white/[0.08] overflow-hidden mb-14">
+        <div className="bg-zinc-100 dark:bg-[#0D0E13] p-5 space-y-2 text-[13px] font-mono text-zinc-950 dark:text-zinc-200">
           <div className="flex items-center gap-2">
-            <span className="text-[#737373]">AI Agent</span>
-            <span className="flex-1 border-t border-dashed border-[#E7E5E4] dark:border-[#20222B]" />
-            <span className="text-[#737373]">→</span>
+            <span className="text-zinc-600 dark:text-zinc-400">AI Agent</span>
+            <span className="flex-1 border-t border-dashed border-zinc-200 dark:border-white/[0.08]" />
+            <span className="text-zinc-600 dark:text-zinc-400">→</span>
             <span>POST /v1/agent/authorize</span>
-            <span className="text-[#737373]">→</span>
+            <span className="text-zinc-600 dark:text-zinc-400">→</span>
             <span>Lelu Engine</span>
           </div>
           <div className="grid grid-cols-3 gap-3 pt-2">
             <div className="flex items-center gap-2 px-3 py-2 rounded border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
               <span className="text-emerald-700 dark:text-emerald-400 text-[12px]">
-                allow — conf ≥ 90%
+                allow
               </span>
             </div>
             <div className="flex items-center gap-2 px-3 py-2 rounded border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-900/10">
               <div className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
               <span className="text-amber-700 dark:text-amber-400 text-[12px]">
-                review — conf &lt; 90%
+                human_review
               </span>
             </div>
             <div className="flex items-center gap-2 px-3 py-2 rounded border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10">
               <div className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
-              <span className="text-red-700 dark:text-red-400 text-[12px]">deny — blocked</span>
+              <span className="text-red-700 dark:text-red-400 text-[12px]">deny</span>
             </div>
           </div>
         </div>
@@ -484,33 +509,32 @@ export default function DocsPage() {
       {/* ── MCP ── */}
       <h2
         id="mcp"
-        className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4 mt-14"
+        className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-4 mt-14"
       >
         Model Context Protocol
       </h2>
-      <p className="text-[15px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-[1.7] mb-4">
+      <p className="text-[15px] text-zinc-950 dark:text-zinc-200 leading-[1.7] mb-4">
         Lelu ships a first-party MCP server so you can use it with any AI client that supports the
         Model Context Protocol. Use the CLI to add it in one command, or configure manually.
       </p>
 
       <Callout type="info">
-        The Lelu MCP is powered by{" "}
-        <a
-          href="https://github.com/modelcontextprotocol/servers"
-          className="underline hover:text-[#3B82F6] transition-colors"
-        >
-          fastmcp
-        </a>
-        . The official MCP package is <code className="font-mono text-[12px] bg-[#F5F5F4] dark:bg-[#12141A] px-1.5 py-0.5 rounded">lelu-mcp</code> on npm.
+        The MCP package is <code className="font-mono text-[12px] bg-zinc-100 dark:bg-[#12141A] px-1.5 py-0.5 rounded">lelu-mcp</code> on npm,
+        built on the official MCP TypeScript SDK. Its tools only help when the model chooses to call
+        them. To enforce on another MCP server, put{" "}
+        <a href="/docs/integrations/mcp#proxy" className="underline hover:text-[#3B82F6] transition-colors">
+          lelu-mcp proxy
+        </a>{" "}
+        in front of it: every tool call is then authorized before it reaches the server.
       </Callout>
 
       <h3
         id="cli-options"
-        className="text-[17px] font-semibold tracking-[-0.01em] text-[#0A0A0A] dark:text-white mb-3 mt-8"
+        className="text-[17px] font-semibold tracking-[-0.01em] text-zinc-950 dark:text-white mb-3 mt-8"
       >
         CLI options
       </h3>
-      <p className="text-[15px] text-[#737373] mb-4">
+      <p className="text-[15px] text-zinc-600 dark:text-zinc-400 mb-4">
         Use the Lelu CLI to add the MCP server to your preferred client:
       </p>
 
@@ -521,11 +545,11 @@ export default function DocsPage() {
 
       <h3
         id="manual-configuration"
-        className="text-[17px] font-semibold tracking-[-0.01em] text-[#0A0A0A] dark:text-white mb-3 mt-8"
+        className="text-[17px] font-semibold tracking-[-0.01em] text-zinc-950 dark:text-white mb-3 mt-8"
       >
         Manual configuration
       </h3>
-      <p className="text-[15px] text-[#737373] mb-4">
+      <p className="text-[15px] text-zinc-600 dark:text-zinc-400 mb-4">
         Alternatively, point any MCP-compatible client at the Lelu SSE endpoint directly:
       </p>
 
@@ -537,7 +561,7 @@ export default function DocsPage() {
       {/* ── Next steps ── */}
       <h2
         id="next-steps"
-        className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white mb-4 mt-14"
+        className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-4 mt-14"
       >
         Next steps
       </h2>
@@ -555,21 +579,21 @@ export default function DocsPage() {
               href={link.href}
               className="flex items-baseline gap-2 group"
             >
-              <span className="text-[#0A0A0A] dark:text-white font-medium group-hover:underline underline-offset-2">
+              <span className="text-zinc-950 dark:text-white font-medium group-hover:underline underline-offset-2">
                 {link.label}
               </span>
-              <span className="text-[#737373]">—</span>
-              <span className="text-[#737373]">{link.desc}</span>
+              <span className="text-zinc-600 dark:text-zinc-400">—</span>
+              <span className="text-zinc-600 dark:text-zinc-400">{link.desc}</span>
             </a>
           </li>
         ))}
       </ul>
 
       {/* ── Prev / Next navigation ── */}
-      <div className="flex justify-end items-center pt-8 border-t border-[#E7E5E4] dark:border-[#20222B]">
+      <div className="flex justify-end items-center pt-8 border-t border-zinc-200 dark:border-white/[0.08]">
         <a
           href="/docs/installation"
-          className="flex items-center gap-2 text-[14px] font-medium text-[#0A0A0A] dark:text-white hover:opacity-70 transition-opacity"
+          className="flex items-center gap-2 text-[14px] font-medium text-zinc-950 dark:text-white hover:opacity-70 transition-opacity"
         >
           Installation
           <svg

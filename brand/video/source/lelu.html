@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "Inter"; src: url("fonts/fontsource-variable-inter-5.3.0/files/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Mono"; src: url("fonts/fontsource-variable-jetbrains-mono-5.3.0/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; }
+:root {
+  --bg: #09090b; --fg: #f4f4f5; --muted: #a1a1aa; --dim: #52525b; --line: #27272a; --card: #111114;
+  --allow: #10b981; --deny: #ef4444; --review: #f59e0b; --compute: #8b5cf6;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+body { font-family: "Inter", sans-serif; color: var(--fg); -webkit-font-smoothing: antialiased; }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden;
+  background:
+    radial-gradient(1200px 700px at 50% 40%, rgba(255,255,255,0.045), transparent 70%),
+    var(--bg); }
+#grid { position: absolute; inset: 0;
+  background-image: linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
+  background-size: 64px 64px; mask-image: radial-gradient(ellipse at center, black 30%, transparent 80%); }
+#redglow { position: absolute; inset: 0; background: radial-gradient(900px 600px at 50% 55%, rgba(239,68,68,0.16), transparent 70%); opacity: 0; }
+.scene { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; }
+.h1 { font-size: 96px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.05; text-align: center; }
+.h2 { font-size: 64px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; text-align: center; }
+.sub { font-size: 36px; color: var(--muted); font-weight: 450; letter-spacing: -0.01em; text-align: center; }
+.mono { font-family: "Mono", monospace; }
+.chip { font-family: "Mono", monospace; font-size: 30px; padding: 18px 28px; border: 1px solid var(--line); background: var(--card); border-radius: 14px; color: var(--fg); white-space: nowrap; }
+.chip b { color: var(--muted); font-weight: 400; }
+.eyebrow { font-size: 24px; text-transform: uppercase; letter-spacing: 0.2em; color: var(--muted); font-weight: 600; }
+.dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 14px; vertical-align: middle; }
+.mark rect { fill: var(--fg); }
+
+/* S1 */
+#s1 .chips { position: relative; width: 1500px; height: 330px; margin-top: 70px; }
+#s1 .chip { position: absolute; }
+
+/* S2 */
+.term { width: 1180px; background: #0c0c0f; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: 0 40px 120px rgba(0,0,0,0.6); }
+.term .bar { height: 52px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 22px; }
+.term .bar i { width: 14px; height: 14px; border-radius: 50%; background: #3f3f46; display: block; }
+.term .bar span { margin-left: 16px; color: var(--dim); font-size: 20px; font-family: "Mono", monospace; }
+.term .body { padding: 34px 40px; font-family: "Mono", monospace; font-size: 30px; line-height: 1.75; min-height: 300px; }
+.term .ln { white-space: pre; opacity: 0; }
+
+/* S3 */
+#s3 .logo { display: flex; align-items: center; gap: 44px; }
+#s3 .logo svg { width: 150px; height: 164px; }
+#s3 .word { font-size: 190px; font-weight: 700; letter-spacing: -0.05em; }
+#s3 .tag { font-size: 52px; font-weight: 600; letter-spacing: -0.02em; margin-top: 30px; }
+#s3 .pillars { display: flex; gap: 26px; margin-top: 70px; }
+#s3 .pillar { font-size: 30px; padding: 18px 30px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--fg); }
+
+/* S4 */
+#s4 .cap { position: absolute; top: 96px; width: 100%; }
+.node { position: absolute; border: 1px solid var(--line); background: var(--card); border-radius: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.node .t { font-size: 34px; font-weight: 650; }
+.node .s { font-size: 22px; color: var(--muted); margin-top: 6px; }
+#agent { left: 130px; top: 420px; width: 300px; height: 200px; }
+#engine { left: 700px; top: 395px; width: 340px; height: 250px; border-color: #3f3f46; box-shadow: 0 0 80px rgba(255,255,255,0.06); }
+#engine svg { width: 52px; height: 57px; margin-bottom: 14px; }
+.wire { position: absolute; height: 2px; background: #3f3f46; }
+#packet { position: absolute; top: 352px; left: 310px; font-family: "Mono", monospace; font-size: 22px; color: var(--fg); background: #18181b; border: 1px solid #3f3f46; padding: 10px 16px; border-radius: 10px; white-space: nowrap; }
+.dec { position: absolute; left: 1210px; width: 600px; height: 150px; border: 1px solid var(--line); background: var(--card); border-radius: 18px; padding: 24px 30px; }
+.dec .k { font-family: "Mono", monospace; font-size: 32px; font-weight: 700; }
+.dec .d { font-size: 22px; color: var(--muted); margin-top: 10px; }
+.dec .ex { font-family: "Mono", monospace; font-size: 20px; color: var(--dim); margin-top: 6px; }
+.dec .glow { position: absolute; inset: -1px; border-radius: 18px; border: 2px solid currentColor; opacity: 0; }
+#d-allow { top: 225px; color: var(--allow); } #d-deny { top: 395px; color: var(--deny); }
+#d-review { top: 565px; color: var(--review); } #d-compute { top: 735px; color: var(--compute); }
+.dec .d, .dec .ex { color: var(--muted); } .dec .ex { color: #71717a; }
+#approve { position: absolute; left: 700px; top: 720px; width: 400px; padding: 22px 26px; background: #18181b; border: 1px solid #3f3f46; border-radius: 16px; }
+#approve .t { font-size: 22px; color: var(--muted); }
+#approve .m { font-family: "Mono", monospace; font-size: 22px; margin: 10px 0 16px; }
+#approve .btns { display: flex; gap: 12px; }
+#approve .btn { font-size: 20px; font-weight: 600; padding: 10px 22px; border-radius: 10px; border: 1px solid #3f3f46; }
+#approve .ok { background: var(--allow); color: #04120c; border-color: var(--allow); }
+
+/* S5 */
+#s5 .row { display: flex; gap: 22px; margin-top: 90px; position: relative; }
+.stage { width: 260px; height: 230px; border: 1px solid var(--line); background: var(--card); border-radius: 18px; padding: 26px 22px; display: flex; flex-direction: column; justify-content: space-between; }
+.stage .n { font-family: "Mono", monospace; font-size: 20px; color: var(--dim); }
+.stage .t { font-size: 29px; font-weight: 650; line-height: 1.2; }
+.stage .s { font-size: 19px; color: var(--muted); line-height: 1.35; }
+#s5 .verdict { margin-top: 80px; font-size: 36px; font-weight: 500; color: var(--muted); }
+
+/* S6 */
+#s6 .log { margin-top: 64px; width: 1400px; }
+.lrow { display: grid; grid-template-columns: 160px 400px 340px 1fr; align-items: center; font-family: "Mono", monospace; font-size: 25px; padding: 20px 30px; border: 1px solid var(--line); background: var(--card); border-radius: 14px; margin-bottom: 18px; position: relative; }
+.lrow .h { color: var(--dim); }
+.lrow .link { position: absolute; left: 60px; top: -19px; width: 2px; height: 18px; background: #3f3f46; }
+#s6 .uses { display: flex; gap: 20px; margin-top: 50px; }
+
+/* S7 */
+#s7 .cloud { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px; width: 1500px; margin-top: 70px; }
+#s7 .chip { font-family: "Inter", sans-serif; font-size: 34px; font-weight: 550; padding: 22px 36px; }
+#s7 .sdks { margin-top: 60px; }
+
+/* S8 */
+#s8 .term { width: 1100px; margin-top: 60px; }
+#s8 .term .body { min-height: 0; font-size: 36px; }
+#s8 .facts { display: flex; gap: 22px; margin-top: 60px; }
+#s8 .foot { position: absolute; bottom: 90px; display: flex; align-items: center; gap: 26px; font-size: 32px; color: var(--muted); }
+#s8 .foot svg { width: 40px; height: 44px; }
+.caret { display: inline-block; width: 18px; height: 38px; background: var(--fg); vertical-align: -6px; margin-left: 4px; }
+#progress { position: absolute; left: 0; bottom: 0; height: 4px; background: rgba(255,255,255,0.25); width: 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+  <div id="redglow"></div>
+
+  <!-- S1: hook -->
+  <section class="scene" id="s1">
+    <div class="h1" id="s1a">AI agents don't just answer anymore.</div>
+    <div class="h1" id="s1b" style="margin-top:18px;color:var(--muted)">They <span style="color:var(--fg)">act.</span></div>
+    <div class="chips">
+      <div class="chip" style="left:40px;top:10px">issue_refund<b>(amount=4200)</b></div>
+      <div class="chip" style="left:860px;top:0px">send_email<b>(to="all_customers")</b></div>
+      <div class="chip" style="left:230px;top:125px">git push <b>--force origin main</b></div>
+      <div class="chip" style="left:900px;top:130px">read_secret<b>(".env")</b></div>
+      <div class="chip" style="left:520px;top:245px">delete_record<b>(id="user_42")</b></div>
+    </div>
+  </section>
+
+  <!-- S2: the problem -->
+  <section class="scene" id="s2">
+    <div class="term" id="s2term">
+      <div class="bar"><i></i><i></i><i></i><span>support-agent — production</span></div>
+      <div class="body">
+        <div class="ln" style="color:var(--muted)">user  ▸ "Please clean up my old test data."</div>
+        <div class="ln" style="color:var(--muted)">agent ▸ planning…</div>
+        <div class="ln">agent ▸ calling <span style="color:var(--deny)">delete_all_records</span>(table="customers")</div>
+        <div class="ln" style="color:var(--deny)">        ✓ 48,213 rows deleted</div>
+      </div>
+    </div>
+    <div class="h2" id="s2q" style="margin-top:70px">Who approved that?</div>
+    <div class="sub" id="s2s" style="margin-top:22px">A prompt injection. A hallucination. A confident wrong guess.</div>
+  </section>
+
+  <!-- S3: introducing Lelu -->
+  <section class="scene" id="s3">
+    <div class="logo">
+      <svg class="mark" viewBox="0 0 32 35"><rect id="b1" x="0" y="0" width="26" height="9" rx="4.5"/><rect id="b2" x="3" y="13" width="26" height="9" rx="4.5"/><rect id="b3" x="6" y="26" width="26" height="9" rx="4.5"/></svg>
+      <div class="word" id="s3w">Lelu</div>
+    </div>
+    <div class="tag" id="s3t">The open-source authorization engine for AI agents.</div>
+    <div class="pillars">
+      <div class="pillar">Every action checked.</div>
+      <div class="pillar">Every decision logged.</div>
+      <div class="pillar">Humans in the loop when it matters.</div>
+    </div>
+  </section>
+
+  <!-- S4: four decisions -->
+  <section class="scene" id="s4">
+    <div class="cap"><div class="h2" style="font-size:56px">Before the agent acts, it asks Lelu.</div></div>
+    <div class="wire" id="w1" style="left:430px;top:520px;width:270px"></div>
+    <div class="wire" id="w2" style="left:1040px;top:520px;width:170px"></div>
+    <div class="node" id="agent"><div class="t">AI agent</div><div class="s">any framework</div></div>
+    <div class="node" id="engine">
+      <svg class="mark" viewBox="0 0 32 35"><rect x="0" y="0" width="26" height="9" rx="4.5"/><rect x="3" y="13" width="26" height="9" rx="4.5"/><rect x="6" y="26" width="26" height="9" rx="4.5"/></svg>
+      <div class="t">Lelu</div><div class="s">one HTTP call</div>
+    </div>
+    <div id="packet">authorize(<span id="ptool">send_email</span>)</div>
+    <div class="dec" id="d-allow"><div class="glow"></div><div class="k">allow</div><div class="d">The action runs.</div><div class="ex">send_email(to="user_42")</div></div>
+    <div class="dec" id="d-deny"><div class="glow"></div><div class="k">deny</div><div class="d">Blocked, with a reason.</div><div class="ex">delete_all_records(table="customers")</div></div>
+    <div class="dec" id="d-review"><div class="glow"></div><div class="k">human_review</div><div class="d">Paused until a person approves.</div><div class="ex">issue_refund(amount=4200)</div></div>
+    <div class="dec" id="d-compute"><div class="glow"></div><div class="k">compute</div><div class="d">Redirected to a safer alternative.</div><div class="ex">run_sql(prod) → run_sql(sandbox)</div></div>
+    <div id="approve"><div class="t">Lelu · review requested</div><div class="m">issue_refund(amount=4200)</div><div class="btns"><div class="btn ok" id="okbtn">Approve</div><div class="btn">Deny</div></div></div>
+  </section>
+
+  <!-- S5: pipeline -->
+  <section class="scene" id="s5">
+    <div class="h2">Layered checks. The strictest outcome wins.</div>
+    <div class="row">
+      <div class="stage"><div class="n">01</div><div class="t">Injection screen</div><div class="s">screens for prompt injection</div></div>
+      <div class="stage"><div class="n">02</div><div class="t">Confidence gate</div><div class="s">can only tighten a decision</div></div>
+      <div class="stage"><div class="n">03</div><div class="t">Policy</div><div class="s">YAML roles · OPA/Rego · CEL conditions</div></div>
+      <div class="stage"><div class="n">04</div><div class="t">Risk score</div><div class="s">criticality × uncertainty × anomaly</div></div>
+      <div class="stage"><div class="n">05</div><div class="t">Session taint</div><div class="s">sensitive read → egress goes to review</div></div>
+      <div class="stage"><div class="n">06</div><div class="t">Human review</div><div class="s">approval bound to the exact call</div></div>
+    </div>
+    <div class="verdict" id="s5v">Sits next to OPA, Cedar and your identity provider, not in place of them.</div>
+  </section>
+
+  <!-- S6: audit -->
+  <section class="scene" id="s6">
+    <div class="h2">Every decision lands in the audit log.</div>
+    <div class="sub" style="margin-top:20px">Signed and hash-chained, so tampering shows.</div>
+    <div class="log">
+      <div class="lrow"><span style="color:var(--allow)">allow</span><span>send_email</span><span>agent:support</span><span class="h">#a91f…3c07</span></div>
+      <div class="lrow"><div class="link"></div><span style="color:var(--deny)">deny</span><span>delete_all_records</span><span>agent:support</span><span class="h">#3c07…e5b2</span></div>
+      <div class="lrow"><div class="link"></div><span style="color:var(--review)">review</span><span>issue_refund</span><span>approved by: maya</span><span class="h">#e5b2…71da</span></div>
+      <div class="lrow"><div class="link"></div><span style="color:var(--compute)">compute</span><span>run_sql → sandbox</span><span>agent:analyst</span><span class="h">#71da…09fe</span></div>
+    </div>
+    <div class="uses">
+      <div class="chip" style="font-family:Inter">Verify</div>
+      <div class="chip" style="font-family:Inter">Replay against a new policy</div>
+      <div class="chip" style="font-family:Inter">Export as evidence</div>
+      <div class="chip" style="font-family:Inter">Stream to your SIEM</div>
+    </div>
+  </section>
+
+  <!-- S7: integrations -->
+  <section class="scene" id="s7">
+    <div class="h2">One HTTP call. Any language, any framework.</div>
+    <div class="cloud">
+      <div class="chip">OpenAI</div><div class="chip">Anthropic</div><div class="chip">LangChain</div><div class="chip">LangGraph</div>
+      <div class="chip">CrewAI</div><div class="chip">Strands Agents</div><div class="chip">Vercel AI SDK</div><div class="chip">MCP</div>
+      <div class="chip">Claude Code</div><div class="chip">Cursor</div>
+    </div>
+    <div class="sub sdks">SDKs for TypeScript · Python · Go</div>
+  </section>
+
+  <!-- S8: CTA -->
+  <section class="scene" id="s8">
+    <div class="h1" style="font-size:84px">Try it in one command.</div>
+    <div class="term">
+      <div class="bar"><i></i><i></i><i></i><span>terminal</span></div>
+      <div class="body">
+        <div><span style="color:var(--dim)">$ </span><span id="cmd"></span><span class="caret" id="caret"></span></div>
+        <div class="ln" id="ok1" style="color:var(--allow);font-size:28px">✓ Lelu engine running on your machine</div>
+      </div>
+    </div>
+    <div class="facts">
+      <div class="pillar chip" style="font-family:Inter">Open source · MIT</div>
+      <div class="pillar chip" style="font-family:Inter">Self-hosted</div>
+      <div class="pillar chip" style="font-family:Inter">No account, no Docker</div>
+    </div>
+    <div class="foot">
+      <svg class="mark" viewBox="0 0 32 35"><rect x="0" y="0" width="26" height="9" rx="4.5"/><rect x="3" y="13" width="26" height="9" rx="4.5"/><rect x="6" y="26" width="26" height="9" rx="4.5"/></svg>
+      <span style="color:var(--fg);font-weight:600">github.com/lelu-ai/lelu</span><span>·</span><span>lelu-ai.com</span>
+    </div>
+  </section>
+  <div id="progress"></div>
+</div>
+
+<script>
+const DURATION = 90;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const E_OUT = "cubic-bezier(.16,1,.3,1)";
+// First animation on a property: fill both. Later ones: fill forwards (so they don't backfill).
+function a(el, kf, start, dur, fill = "both", easing = E_OUT) {
+  el.animate(kf, { delay: start * 1000, duration: dur * 1000, fill, easing });
+}
+const rise = (el, t, d = 0.9, y = 30) => a(el, [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: "none" }], t, d);
+const pop = (el, t, d = 0.6) => a(el, [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }], t, d);
+const fadeOut = (el, t, d = 0.6) => a(el, [{ opacity: 1 }, { opacity: 0 }], t, d, "forwards", "ease-in");
+function scene(id, t0, t1) {
+  const el = $("#" + id);
+  a(el, [{ opacity: 0 }, { opacity: 1 }], t0, 0.6);
+  a(el, [{ opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(6px)" }], t1 - 0.6, 0.6, "forwards", "ease-in");
+  return el;
+}
+const frameHooks = [];
+
+// S1 0–9
+scene("s1", 0, 9);
+rise($("#s1a"), 0.3, 1.0);
+rise($("#s1b"), 2.2, 0.9);
+$$("#s1 .chip").forEach((c, i) => pop(c, 3.6 + i * 0.55));
+$$("#s1 .chip").forEach((c, i) => a(c, [{ translate: "0 0" }, { translate: `0 ${i % 2 ? -10 : 10}px` }], 3.6, 5.4, "both", "ease-in-out"));
+
+// S2 9–20
+scene("s2", 9, 20);
+rise($("#s2term"), 9.2, 0.9);
+$$("#s2 .ln").forEach((l, i) => a(l, [{ opacity: 0 }, { opacity: 1 }], 10.0 + [0, 1.1, 2.2, 3.7][i], 0.25));
+a($("#redglow"), [{ opacity: 0 }, { opacity: 1 }], 13.7, 0.8);
+a($("#redglow"), [{ opacity: 1 }, { opacity: 0 }], 19.2, 0.8, "forwards");
+a($("#s2term"), [{ translate: "0 0" }, { translate: "-8px 0" }, { translate: "8px 0" }, { translate: "-4px 0" }, { translate: "0 0" }], 13.7, 0.35, "both", "linear");
+rise($("#s2q"), 14.8, 0.9);
+rise($("#s2s"), 16.2, 0.9);
+
+// S3 20–30
+scene("s3", 20, 30);
+["#b1", "#b2", "#b3"].forEach((b, i) => a($(b), [{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "none" }], 20.3 + i * 0.25, 0.8));
+rise($("#s3w"), 21.0, 1.0, 20);
+rise($("#s3t"), 22.4, 0.9);
+$$("#s3 .pillar").forEach((p, i) => rise(p, 24.2 + i * 1.1, 0.8));
+
+// S4 30–52
+const S4 = 30;
+scene("s4", S4, 52);
+rise($("#s4 .cap"), S4 + 0.2, 0.8);
+pop($("#agent"), S4 + 0.6); pop($("#engine"), S4 + 1.0);
+a($("#w1"), [{ transform: "scaleX(0)", transformOrigin: "left" }, { transform: "scaleX(1)", transformOrigin: "left" }], S4 + 1.0, 0.6);
+a($("#w2"), [{ transform: "scaleX(0)", transformOrigin: "left" }, { transform: "scaleX(1)", transformOrigin: "left" }], S4 + 1.4, 0.6);
+$$("#s4 .dec").forEach((d, i) => { rise(d, S4 + 1.6 + i * 0.2, 0.7, 20); a(d, [{ filter: "none" }, { filter: "saturate(.15) brightness(.55)" }], S4 + 2.6, 0.4); });
+const decs = [["#d-allow", "send_email", 3.0], ["#d-deny", "delete_all_records", 7.4], ["#d-review", "issue_refund", 11.8], ["#d-compute", "run_sql", 16.6]];
+decs.forEach(([id, tool, t], i) => {
+  const d = $(id), start = S4 + t, end = i < 3 ? S4 + decs[i + 1][2] : 52;
+  a(d, [{ filter: "saturate(.15) brightness(.55)" }, { filter: "none" }], start + 1.3, 0.3, "forwards");
+  a($(".glow", d), [{ opacity: 0 }, { opacity: 1 }], start + 1.3, 0.3);
+  a($(".glow", d), [{ opacity: 1 }, { opacity: 0 }], end - 0.1, 0.3, "forwards");
+  if (i < 3) a(d, [{ filter: "none" }, { filter: "saturate(.15) brightness(.55)" }], end, 0.3, "forwards");
+});
+// packet travel: agent -> engine -> out to decision
+const pk = $("#packet");
+frameHooks.push(t => {
+  let cur = null;
+  for (let i = 0; i < decs.length; i++) if (t >= S4 + decs[i][2] && t < S4 + decs[i][2] + 1.6) cur = [i, t - (S4 + decs[i][2])];
+  if (!cur) { pk.style.opacity = 0; return; }
+  const [i, k] = cur; $("#ptool").textContent = decs[i][1];
+  const e = x => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 3);
+  const x = 310 + 420 * e(k / 0.9);
+  pk.style.left = x + "px";
+  pk.style.opacity = k < 0.15 ? k / 0.15 : k > 1.2 ? Math.max(0, 1 - (k - 1.2) / 0.3) : 1;
+  const col = ["--allow", "--deny", "--review", "--compute"][i];
+  pk.style.borderColor = k > 0.9 ? `var(${col})` : "#3f3f46";
+});
+// approval card for human_review
+const ap = $("#approve");
+rise(ap, S4 + 13.3, 0.6, 20);
+a($("#okbtn"), [{ transform: "scale(1)" }, { transform: "scale(.92)" }, { transform: "scale(1)" }], S4 + 15.0, 0.3, "both", "ease");
+a($("#okbtn"), [{ boxShadow: "0 0 0 0 rgba(16,185,129,.0)" }, { boxShadow: "0 0 0 10px rgba(16,185,129,.35)" }], S4 + 15.0, 0.4);
+fadeOut(ap, S4 + 16.2, 0.4);
+
+// S5 52–64
+const S5 = 52;
+scene("s5", S5, 64);
+rise($("#s5 .h2"), S5 + 0.2);
+$$("#s5 .stage").forEach((s, i) => {
+  rise(s, S5 + 0.8 + i * 0.15, 0.7, 20);
+  a(s, [{ borderColor: "#27272a", boxShadow: "none" }, { borderColor: "#a1a1aa", boxShadow: "0 0 40px rgba(255,255,255,.12)" }], S5 + 2.6 + i * 0.9, 0.3);
+  a(s, [{ borderColor: "#a1a1aa", boxShadow: "0 0 40px rgba(255,255,255,.12)" }, { borderColor: "#3f3f46", boxShadow: "none" }], S5 + 3.3 + i * 0.9, 0.5, "forwards");
+});
+rise($("#s5v"), S5 + 8.4, 0.9);
+
+// S6 64–74
+const S6 = 64;
+scene("s6", S6, 74);
+rise($("#s6 .h2"), S6 + 0.2); rise($("#s6 .sub"), S6 + 0.9);
+$$("#s6 .lrow").forEach((r, i) => rise(r, S6 + 1.8 + i * 0.7, 0.6, 16));
+$$("#s6 .uses .chip").forEach((c, i) => pop(c, S6 + 5.4 + i * 0.5));
+
+// S7 74–82
+const S7 = 74;
+scene("s7", S7, 82);
+rise($("#s7 .h2"), S7 + 0.2);
+$$("#s7 .chip").forEach((c, i) => pop(c, S7 + 1.0 + i * 0.22, 0.5));
+rise($("#s7 .sdks"), S7 + 4.0);
+
+// S8 82–90 (no fade out; hold the end card)
+const S8 = 82;
+a($("#s8"), [{ opacity: 0 }, { opacity: 1 }], S8, 0.6);
+rise($("#s8 .h1"), S8 + 0.2);
+rise($("#s8 .term"), S8 + 0.7);
+const CMD = "npx -y lelu-mcp start";
+frameHooks.push(t => {
+  const k = t - (S8 + 1.5);
+  $("#cmd").textContent = CMD.slice(0, Math.max(0, Math.min(CMD.length, Math.floor(k / 0.06))));
+  $("#caret").style.opacity = (k > CMD.length * 0.06 + 0.3) ? (Math.floor(t * 2) % 2 ? 0 : 1) : 1;
+});
+a($("#ok1"), [{ opacity: 0 }, { opacity: 1 }], S8 + 3.4, 0.3);
+$$("#s8 .facts .chip").forEach((c, i) => pop(c, S8 + 4.0 + i * 0.35));
+rise($("#s8 .foot"), S8 + 5.0);
+
+// progress bar
+a($("#progress"), [{ width: "0px" }, { width: "1920px" }], 0, DURATION, "both", "linear");
+
+window.seek = t => {
+  document.getAnimations().forEach(an => { an.pause(); an.currentTime = t * 1000; });
+  frameHooks.forEach(h => h(t));
+};
+window.DURATION = DURATION;
+window.ready = document.fonts.ready.then(() => { seek(0); return true; });
+// Live preview when opened directly in a browser
+if (!location.search.includes("capture")) {
+  const t0 = performance.now();
+  const tick = () => { const t = ((performance.now() - t0) / 1000) % DURATION; seek(t); requestAnimationFrame(tick); };
+  document.fonts.ready.then(tick);
+}
+</script>
+</body>
+</html>

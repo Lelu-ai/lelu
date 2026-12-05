@@ -5,21 +5,31 @@ Lelu is an authorization engine for AI agents with confidence-aware policy enfor
 ## Canonical URLs
 - Docs: /docs
 - Introduction: /docs
+- What Lelu does not do (read first): /docs/security/limits
 - Installation: /docs/installation
 - Architecture: /docs/concepts/architecture
-- API Reference: /docs/api/authorize
+- Policies (YAML, when: conditions, session taint): /docs/concepts/policies
+- Rego policies: /docs/policies/rego
+- API Reference: /docs/concepts/api
+- Hosted authorize API: /docs/api/authorize
 - CLI & MCP: /docs/concepts/cli
+- MCP enforcing proxy: /docs/integrations/mcp#proxy
+- Approvals: /docs/approvals
+- Audit trail (verify, replay, evidence): /docs/audit-trail
 - Skills: /docs/concepts/skills
 
 ## Product Summary
-- Rego-based authorization for human and AI actors.
-- Confidence-aware decisioning and human-in-the-loop approvals.
-- MCP tools for AI clients (Cursor, Claude Code, Open Code).
-- Audit trail and token lifecycle controls.
+- Policy (YAML rules or Rego) for human and AI actors; decisions are allow, deny, human_review or compute.
+- Confidence-aware decisioning; confidence can only make a decision stricter.
+- Human-in-the-loop approvals bound to the exact call, with reviewer keys, standing grants and quorum.
+- MCP tools for AI clients (Cursor, Claude Code, Open Code), and lelu-mcp proxy to enforce on any MCP server.
+- Signed, hash-chained audit trail and token lifecycle controls.
+- Self-hosted engine runs as a single process; do not run more than one replica.
 
 ## MCP Tools
 - lelu_agent_authorize
 - lelu_authorize
 - lelu_mint_token
 - lelu_revoke_token
+- lelu_get_review
 - lelu_health

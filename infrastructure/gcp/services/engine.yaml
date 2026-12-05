@@ -22,9 +22,12 @@ spec:
         # Cloud SQL connection (proxy socket)
         run.googleapis.com/cloudsql-instances: __PROJECT__:__REGION__:lelu-postgres
         # VPC connector removed — Redis uses in-memory fallback until connector is available
-        # Scaling — keep at least 1 instance warm (auth is latency-sensitive)
+        # Scaling — keep exactly 1 instance. Without REDIS_ADDR the engine keeps
+        # its state (rate limits, tokens, the human review queue) in process memory,
+        # so a second instance would see a different, inconsistent state.
+        # Raise maxScale only after REDIS_ADDR points at a shared Redis.
         autoscaling.knative.dev/minScale: "1"
-        autoscaling.knative.dev/maxScale: "20"
+        autoscaling.knative.dev/maxScale: "1"
     spec:
       serviceAccountName: lelu-engine@__PROJECT__.iam.gserviceaccount.com
       containerConcurrency: 80

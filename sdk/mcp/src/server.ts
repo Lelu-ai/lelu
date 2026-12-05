@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import * as http from "http";
 import * as crypto from "crypto";
+import type { Readable, Writable } from "stream";
 import { z } from "zod";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -61,6 +62,9 @@ export interface EngineAgentDecision {
   provider_signal_present?: boolean;
   downgraded_scope?: string;
   review_id?: string;
+  /** Current engines: the safe alternative, sent with allowed=false. */
+  redirect?: { tool?: string; args?: Record<string, unknown> };
+  /** Older engines: compute=true plus safe_tool/safe_args, sent with allowed=true. */
   compute?: boolean;
   safe_tool?: string;
   safe_args?: Record<string, unknown>;
@@ -73,7 +77,7 @@ export function agentDecisionStatus(d: EngineAgentDecision): AgentDecisionStatus
   // Checked before `allowed`: the engine reports a compute redirect as
   // allowed=true, and an agent that only reads the status must not run the
   // original action when policy asked for the safe alternative.
-  if (d.compute) return "COMPUTE";
+  if (d.redirect || d.compute) return "COMPUTE";
   return d.allowed ? "ALLOWED" : "DENIED";
 }
 
@@ -86,8 +90,12 @@ export function formatAgentDecision(d: EngineAgentDecision): Record<string, unkn
     reason:                d.reason,
     // Handle for lelu_get_review. trace_id identifies the audit record only.
     ...(d.review_id ? { review_id: d.review_id } : {}),
-    ...(d.compute
-      ? { compute: true, safe_tool: d.safe_tool, safe_args: d.safe_args ?? {} }
+    ...(d.redirect || d.compute
+      ? {
+          compute:   true,
+          safe_tool: d.redirect ? d.redirect.tool : d.safe_tool,
+          safe_args: (d.redirect ? d.redirect.args : d.safe_args) ?? {},
+        }
       : {}),
     trace_id:              d.trace_id,
     confidence_used:       d.confidence_used,
@@ -99,6 +107,19 @@ export function formatAgentDecision(d: EngineAgentDecision): Record<string, unkn
     provider_signal_present: d.provider_signal_present ?? false,
     ...(d.downgraded_scope ? { downgraded_scope: d.downgraded_scope } : {}),
   };
+}
+
+/**
+ * Picks the token ID from lelu_revoke_token's arguments. `token_id` is the
+ * name lelu_mint_token returns; `tokenId` is the older name, still accepted.
+ */
+export function resolveTokenIdArg(args: { token_id?: string; tokenId?: string }): string {
+  if (args.token_id && args.tokenId && args.token_id !== args.tokenId) {
+    throw new Error("token_id and tokenId were both given with different values; pass only token_id.");
+  }
+  const id = args.token_id ?? args.tokenId;
+  if (!id) throw new Error("token_id is required: pass the token_id returned by lelu_mint_token.");
+  return id;
 }
 
 // ─── Server factory ───────────────────────────────────────────────────────────
@@ -171,18 +192,25 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
   server.tool(
     "lelu_get_review",
     "Look up a human-review item by the review_id returned from lelu_agent_authorize. " +
-    "Returns its status (pending | approved | denied | expired) and, once resolved, who resolved it and their note. " +
+    "Returns its status (pending | approved | denied | expired), the args and scope the reviewer is shown and the approval binds, " +
+    "and, once resolved, who resolved it and their note. " +
     "Read-only: reviews are resolved by a human, not by the agent.",
     {
-      reviewId: z.string().describe("The review_id returned by lelu_agent_authorize"),
+      // snake_case on purpose: it is the same name lelu_agent_authorize returns
+      // and this description uses, so a model can pass the value straight back.
+      review_id: z.string().describe("The review_id returned by lelu_agent_authorize"),
     },
-    async ({ reviewId }) => {
+    async ({ review_id: reviewId }) => {
       const item = await get<{
         id: string;
         actor: string;
         action: string;
         status: string;
         reason?: string;
+        args?: Record<string, unknown>;
+        scope?: string;
+        args_truncated?: boolean;
+        args_redacted?: boolean;
         enqueued_at?: string;
         resolved_at?: string;
         resolved_by?: string;
@@ -200,6 +228,11 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
                 actor:           item.actor,
                 action:          item.action,
                 reason:          item.reason,
+                // What the approval binds: redeem must repeat exactly these.
+                ...(item.args !== undefined ? { args: item.args } : {}),
+                ...(item.scope ? { scope: item.scope } : {}),
+                ...(item.args_truncated ? { args_truncated: true } : {}),
+                ...(item.args_redacted ? { args_redacted: true } : {}),
                 enqueued_at:     item.enqueued_at,
                 ...(item.resolved_at     ? { resolved_at: item.resolved_at } : {}),
                 ...(item.resolved_by     ? { resolved_by: item.resolved_by } : {}),
@@ -297,11 +330,17 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
   // ── Tool: revoke_token ─────────────────────────────────────────────────────
   server.tool(
     "lelu_revoke_token",
-    "Immediately revoke a JIT token by its ID. Use this when a task is complete or when suspicious activity is detected.",
+    "Immediately revoke a JIT token by the token_id lelu_mint_token returned. " +
+    "Use this when a task is complete or when suspicious activity is detected.",
     {
-      tokenId: z.string().describe("The token ID returned by lelu_mint_token"),
+      // snake_case on purpose: lelu_mint_token returns "token_id", so a model
+      // passing the value straight back must not fail input validation.
+      // "tokenId" was the original name and stays accepted for existing callers.
+      token_id: z.string().min(1).optional().describe("The token_id returned by lelu_mint_token"),
+      tokenId:  z.string().min(1).optional().describe("Deprecated alias for token_id"),
     },
-    async ({ tokenId }) => {
+    async (args) => {
+      const tokenId = resolveTokenIdArg(args);
       const data = await del<{ success: boolean }>(`/v1/tokens/${encodeURIComponent(tokenId)}`);
 
       return {
@@ -343,10 +382,65 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
 
 // ─── Stdio runner ─────────────────────────────────────────────────────────────
 
-export async function runStdio(cfg?: LeluMcpConfig): Promise<void> {
+export interface StdioStreams {
+  /** Defaults to process.stdin. */
+  stdin?: Readable;
+  /** Defaults to process.stdout. */
+  stdout?: Writable;
+}
+
+/**
+ * Serves MCP over stdio and resolves once the client closes stdin (end of
+ * input), after closing the server.
+ *
+ * The SDK's stdio transport does not react to end of input on its own, so a
+ * client that exited or closed the pipe used to leave this process, and the
+ * local engine it spawned, running until something sent SIGTERM. Callers
+ * should shut down when this resolves; the CLI stops the engine and exits.
+ */
+export async function runStdio(cfg?: LeluMcpConfig, streams: StdioStreams = {}): Promise<void> {
+  const stdin  = streams.stdin  ?? process.stdin;
+  const stdout = streams.stdout ?? process.stdout;
+  const ended = new Promise<void>((resolve) => {
+    if (stdin.readableEnded || stdin.destroyed) return resolve();
+    stdin.once("end", resolve);
+    stdin.once("close", resolve);
+  });
+
   const server    = createLeluMcpServer(cfg);
-  const transport = new StdioServerTransport();
+  const transport = new StdioServerTransport(stdin, stdout);
   await server.connect(transport);
+
+  // Count requests still being answered, so that a client which writes its
+  // last request and then closes stdin (e.g. `echo ... | lelu-mcp`) still
+  // gets the response before shutdown.
+  let pending = 0;
+  let onIdle: (() => void) | undefined;
+  const isRequest = (m: object) => "method" in m && "id" in m;
+  const isResponse = (m: object) => "id" in m && ("result" in m || "error" in m);
+  const onmessage = transport.onmessage;
+  transport.onmessage = (message, ...rest) => {
+    if (isRequest(message)) pending++;
+    onmessage?.(message, ...rest);
+  };
+  const send = transport.send.bind(transport);
+  transport.send = async (message, ...rest) => {
+    try {
+      return await send(message, ...rest);
+    } finally {
+      if (isResponse(message) && pending > 0 && --pending === 0) onIdle?.();
+    }
+  };
+
+  await ended;
+  if (pending > 0) {
+    const graceMs = (cfg?.timeoutMs ?? 10_000) + 2_000;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, graceMs);
+      onIdle = () => { clearTimeout(timer); resolve(); };
+    });
+  }
+  await server.close();
 }
 
 // ─── HTTP/SSE runner ──────────────────────────────────────────────────────────

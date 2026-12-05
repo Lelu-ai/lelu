@@ -11,18 +11,23 @@ export default function DocsConceptCli() {
   );
 
   const quickAddCommands: Record<typeof quickTab, string> = {
-    Cursor: "npx lelu-mcp add --cursor",
-    "Claude Code": "npx lelu-mcp add --claude",
-    "Open Code": "npx lelu-mcp add --open-code",
+    // `add` prints a stdio config running the same command as the Claude Code
+    // tab; --write adds it to the project's config file, keeping other servers.
+    Cursor: `# Adds lelu to .cursor/mcp.json in this project (drop --write to only print it)
+npx lelu-mcp add --cursor --write`,
+    "Claude Code": "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent",
+    "Open Code": `# Adds lelu to ./opencode.json (drop --write to only print it)
+npx lelu-mcp add --open-code --write`,
     Manual:
-      "npx lelu-mcp start --transport stdio --engine-url https://lelu-ai.com --api-key YOUR_API_KEY",
+      "npx lelu-mcp start --transport stdio --engine-url http://localhost:8083 --api-key YOUR_API_KEY",
   };
 
   const configSnippets: Record<typeof configTab, string> = {
     "SSE (Docker)": `{
   "mcpServers": {
     "lelu": {
-      "url": "http://localhost:3003/sse"
+      "url": "http://localhost:3003/sse",
+      "headers": { "Authorization": "Bearer <MCP_AUTH_TOKEN>" }
     }
   }
 }`,
@@ -30,15 +35,14 @@ export default function DocsConceptCli() {
   "mcpServers": {
     "lelu": {
       "command": "npx",
-      "args": ["lelu-mcp", "start", "--transport", "stdio"],
+      "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--preset", "coding-agent"],
       "env": {
-        "LELU_API_KEY": "your_key_here",
-        "LELU_API_KEY": "YOUR_API_KEY"
+        "LELU_API_KEY": "your_key_here"
       }
     }
   }
 }`,
-    "Claude Code": "claude mcp add --transport http lelu http://localhost:3003/sse",
+    "Claude Code": "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent",
   };
 
   return (
@@ -201,7 +205,7 @@ lelu policies list
 lelu policies get auth
 
 # Create or update a policy from file
-lelu policies set auth ./auth.rego
+lelu policies set auth ./auth.yaml
 
 # Delete a policy
 lelu policies delete old-policy
@@ -427,7 +431,7 @@ curl http://localhost:3003/healthz
                   ["lelu_agent_authorize", "Confidence-aware authorization for an AI agent action"],
                   ["lelu_authorize", "Authorize a human user action against the active policy"],
                   ["lelu_mint_token", "Issue a short-lived JIT token for a specific action"],
-                  ["lelu_revoke_token", "Revoke a previously issued token"],
+                  ["lelu_revoke_token", "Revoke a previously issued token by the token_id lelu_mint_token returned"],
                   ["lelu_health", "Check that the Lelu engine is reachable"],
                 ].map(([tool, desc]) => (
                   <tr key={tool}>
@@ -439,6 +443,58 @@ curl http://localhost:3003/healthz
                 ))}
               </tbody>
             </table>
+          </div>
+        </section>
+
+        <section id="lelu-cli">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">
+            Audit and policy tools: lelu-cli
+          </h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-cli</code> is the engine&apos;s Go command-line tool. Build it from the
+            repository with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">go build ./cmd/cli</code> in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">engine/</code>. It works on
+            files, so it needs no running engine.
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">terminal</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
+              {`# Check that an audit log is complete and unmodified
+lelu-cli audit verify audit.jsonl --jwks https://engine.example.com/.well-known/jwks.json
+
+# Build an evidence bundle for an auditor
+lelu-cli audit evidence --audit audit.jsonl --jwks jwks.json --out evidence.zip
+
+# See what a policy change would have done to past decisions
+lelu-cli policy replay --audit audit.jsonl --policy proposed.yaml --current policy.yaml
+
+# Evaluate one request against a policy file
+lelu-cli -policy policy.yaml -input request.json -type agent`}
+            </pre>
+          </div>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            Details: <a href="/docs/audit-trail" className="text-blue-600 dark:text-blue-400 hover:underline">Audit</a>.
+          </p>
+        </section>
+
+        <section id="proxy">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">
+            Enforcing on an MCP server: lelu-mcp proxy
+          </h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp proxy</code> starts a real MCP server behind it and authorizes every tool call
+            before forwarding it. Denied calls never reach the server. See 
+            <a href="/docs/integrations/mcp#proxy" className="text-blue-600 dark:text-blue-400 hover:underline">MCP</a>.
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">terminal</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
+              {`npx -y lelu-mcp proxy --server-name filesystem --preset coding-agent -- \\
+  npx -y @modelcontextprotocol/server-filesystem /path/to/project`}
+            </pre>
           </div>
         </section>
 

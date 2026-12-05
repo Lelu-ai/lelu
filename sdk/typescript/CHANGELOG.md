@@ -2,27 +2,114 @@
 
 ## Unreleased
 
-**Requires the next engine release (after 0.2.1).** The agent registry methods map the engine's snake_case fields (#77); against engine 0.2.1, `registerAgent()` returns an object with every field `undefined`.
-
 ### Breaking
 
-* **`auth.handler` requires an `authenticate` option.** It served authorize, the review queue, approve and deny to any caller, with this instance's engine credentials, and took the resolver from the request body's `resolvedBy`. Now every route except `GET /ok` answers 403 until you pass `authenticate(request)`, which returns the caller (or `null` for 401). Listing, approving and denying need `caller.reviewer`, which is recorded as the resolver; `resolvedBy` in the body is ignored. A new `reviewerKey` option sends one of the engine's `LELU_REVIEWER_KEYS` secrets when resolving. Reported in the Nauro pilot (L-2).
+* **`allowed` is `false` on a compute decision.** The engine sends `allowed: true` with `compute: true`, and the SDK passed it through, so code that checked `allowed` first ran the original tool when the engine had redirected it to a safe one. `allowed` is now `true` only when `decision === "allow"`, as in the Python SDK; a compute decision still has `computed: true`, `decision: "compute"`, `safeTool` and `safeArgs`. `safeTool` and `safeArgs` are set only on a compute decision.
+* **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision: "deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing.
 
 ### Fixes
 
 * **LangChain imports no longer require `openai`** (#105). `SemanticPolicyGenerator` loads the optional peer on its first generation call and explains how to install it when unavailable.
+* **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
+* The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 
-* **Agent registry responses are mapped to the camelCase types** (#77): `registerAgent()`, `getAgent()` and `listAgents()` returned `undefined` for `id`, `tenantId` and the other fields.
-* **`LELU_API_KEY` is read from the environment**, as the Python SDK does. With `LELU_BASE_URL` set and the key only in `LELU_API_KEY`, no key was sent. A discovered local engine still uses its own recorded key. Reported in the Nauro pilot (L-10).
-* `approveQueueItem()` and `denyQueueItem()` take an optional `{ reviewerKey }`.
-* `waitForApproval()`'s parameter is named `reviewId`, and the examples pass `decision.reviewId` — passing `requestId` (the trace id) gets a 404.
+## [0.3.1](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.0...typescript-sdk-v0.3.1) (2026-12-05)
 
-## [0.1.0](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.0.36...typescript-sdk-v0.1.0) (2026-11-12)
+
+### Features
+
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
+
+
+### Bug Fixes
+
+* **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
+
+## [0.3.0](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.2.1...typescript-sdk-v0.3.0) (2026-12-01)
 
 
 ### ⚠ BREAKING CHANGES
 
-* **sdk-typescript:** auth.handler refuses every route except GET /ok until an `authenticate` option is passed, and ignores `resolvedBy` in the request body.
+* **engine:** allowed is false for compute redirects and for read_only downgrades of non-read actions. Set LELU_LEGACY_COMPUTE=true on the engine for the old compute behaviour.
+
+### Bug Fixes
+
+* **engine:** return allowed:false for read-only writes and compute redirects ([6ca2aa1](https://github.com/Lelu-ai/lelu/commit/6ca2aa149bec958d7efc037c552a245ffdc43409)), closes [#114](https://github.com/Lelu-ai/lelu/issues/114) [#115](https://github.com/Lelu-ai/lelu/issues/115)
+
+## [0.2.1](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.2.0...typescript-sdk-v0.2.1) (2026-11-28)
+
+
+### Miscellaneous
+
+* **npm:** repository URLs that match npm provenance ([3334d88](https://github.com/Lelu-ai/lelu/commit/3334d88f09faf6b437b37495bdbfac61d3d19c75))
+* **npm:** repository URLs that match npm provenance ([0fd12e1](https://github.com/Lelu-ai/lelu/commit/0fd12e17127a36b1bfa537439d9089430d7d4d67))
+
+## [0.2.0](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.1.2...typescript-sdk-v0.2.0) (2026-11-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk-typescript:** AuthDecision.allowed is false for a compute decision (it was true, copied from the engine), and a compute decision without a safe tool is returned as a deny. Branch on `decision` (or `computed`) to run safeTool with safeArgs.
+
+### Bug Fixes
+
+* install.sh finds the engine release and verifies it; changelog cleanup ([b6bf7c6](https://github.com/Lelu-ai/lelu/commit/b6bf7c6a63eb8ddea8babc13d70223f64747ccf2))
+* **sdk-typescript:** report allowed: false on a compute decision ([ed8954f](https://github.com/Lelu-ai/lelu/commit/ed8954f3768e0a1a52e64c289d9c29c421593d2c))
+* **sdk-typescript:** return pending instead of throwing when a review wait times out ([70bbb26](https://github.com/Lelu-ai/lelu/commit/70bbb265abeb4b879636a6fc04e06b95c9ca40dd))
+* **sdk:** compute is not allowed; timed-out waits return pending; docs examples branch on the decision ([1908045](https://github.com/Lelu-ai/lelu/commit/19080452e316b40717a8b98942f4c47311926f16))
+
+
+### Documentation
+
+* **changelog:** file shipped notes under their releases and drop doubled entries ([89ce782](https://github.com/Lelu-ai/lelu/commit/89ce782c00fce3661c11c8b5a999a3764868fb2c))
+
+
+### Miscellaneous
+
+* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
+* release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
+
+## [0.1.2](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.1.1...typescript-sdk-v0.1.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* **sdk-typescript:** report real latencyMs and rule in authorize() ([492f235](https://github.com/Lelu-ai/lelu/commit/492f235b8a0b6c5dc94ace67bd2c48316de54e24))
+
+## [0.1.1](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.1.0...typescript-sdk-v0.1.1) (2026-11-21)
+
+
+### Bug Fixes
+
+* **sdk-typescript:** redeemReview returns refusal result on 403 ([8f00af5](https://github.com/Lelu-ai/lelu/commit/8f00af5ce045b250861334767eaefb57736784ac))
+* **`redeemReview()` maps the engine's `review_id` and `trace_id`** to `reviewId` and `traceId` (#106), on the allowed and the refusal path. They were returned as snake_case, so `result.reviewId` was `undefined`. ([376f081](https://github.com/Lelu-ai/lelu/commit/376f081a9b27a67bc7fe3f2307178f9a93bcf634))
+
+
+### Documentation
+
+* fix the pages Nauro round 2 found still out of date ([3769938](https://github.com/Lelu-ai/lelu/commit/376993891651fcacf2e7a819461de387599113b5))
+
+## [0.1.0](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.0.36...typescript-sdk-v0.1.0) (2026-11-12)
+
+
+**Requires engine 0.3.0 or later.** The agent registry methods map the engine's snake_case fields (#77); against engine 0.2.1, `registerAgent()` returns an object with every field `undefined`.
+
+
+### ⚠ BREAKING CHANGES
+
+* **`auth.handler` requires an `authenticate` option.** It served authorize, the review queue, approve and deny to any caller, with this instance's engine credentials, and took the resolver from the request body's `resolvedBy`. Now every route except `GET /ok` answers 403 until you pass `authenticate(request)`, which returns the caller (or `null` for 401). Listing, approving and denying need `caller.reviewer`, which is recorded as the resolver; `resolvedBy` in the body is ignored. A new `reviewerKey` option sends one of the engine's `LELU_REVIEWER_KEYS` secrets when resolving.
+
+
+### Fixes
+
+* **Agent registry responses are mapped to the camelCase types** (#77): `registerAgent()`, `getAgent()` and `listAgents()` returned `undefined` for `id`, `tenantId` and the other fields.
+* **`LELU_API_KEY` is read from the environment**, as the Python SDK does. With `LELU_BASE_URL` set and the key only in `LELU_API_KEY`, no key was sent. A discovered local engine still uses its own recorded key.
+* `approveQueueItem()` and `denyQueueItem()` take an optional `{ reviewerKey }`.
+* `waitForApproval()`'s parameter is named `reviewId`, and the examples pass `decision.reviewId` — passing `requestId` (the trace id) gets a 404.
+
 
 ### Features
 
@@ -49,7 +136,6 @@
 
 * close 4 post-review gaps in HITL, confidence defaults, and engine errors ([e3fbaba](https://github.com/Lelu-ai/lelu/commit/e3fbaba6b0e0c351f54c14569dc5387d6aea45e0))
 * include README.md and LICENSE in npm package (v0.0.13) ([7fec473](https://github.com/Lelu-ai/lelu/commit/7fec473be50a9c6df9bb9ec0791f62ec63329354))
-* make agent registry responses match the SDKs ([a75d52e](https://github.com/Lelu-ai/lelu/commit/a75d52ec51277319b4fb206412c4c774e2718757))
 * make agent registry responses match the SDKs ([6431bec](https://github.com/Lelu-ai/lelu/commit/6431becd8b6c8036626a130a44ef258a6e60e00c))
 * **platform:** align all layers with engine compute/hash/digest features ([77b548b](https://github.com/Lelu-ai/lelu/commit/77b548b020335165f451d8675d05b44f34b56265))
 * **sdk-ts:** bin paths were silently dropped from every npm publish ([b8506e1](https://github.com/Lelu-ai/lelu/commit/b8506e13442c11c77f1a5112fddc4f93de25db50))

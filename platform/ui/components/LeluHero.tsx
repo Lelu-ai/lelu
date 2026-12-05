@@ -37,7 +37,7 @@ const LeluHero = () => {
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5 }}
-          className="inline-flex items-center gap-2 rounded-full border border-[#E7E5E4] dark:border-[#20222B] bg-white dark:bg-[#0D0E13] px-4 py-1.5 text-[13px] text-zinc-600 dark:text-zinc-400 mb-10"
+          className="inline-flex items-center gap-2 rounded-full border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0D0E13] px-4 py-1.5 text-[13px] text-zinc-600 dark:text-zinc-400 mb-10"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-lelu-amber animate-pulse" />
           Lelu Engine v1.0 is live
@@ -58,7 +58,7 @@ const LeluHero = () => {
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.7, delay: 0.15 }}
-            className="text-[2.6rem] sm:text-6xl lg:text-7xl font-semibold tracking-tight text-[#0A0A0A] dark:text-white leading-[1.06] lowercase"
+            className="text-[2.6rem] sm:text-6xl lg:text-7xl font-semibold tracking-tight text-zinc-950 dark:text-white leading-[1.06] lowercase"
           >
             authorization &amp; security for ai agents.
           </motion.h1>
@@ -92,13 +92,13 @@ const LeluHero = () => {
         >
           <Link
             href="/docs/quickstart"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] px-6 py-2.5 text-sm font-medium hover:opacity-90 transition-opacity"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 px-6 py-2.5 text-sm font-medium hover:opacity-90 transition-opacity"
           >
             Get Started →
           </Link>
           <Link
             href="/api-key"
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#E7E5E4] dark:border-[#20222B] bg-transparent text-[#0A0A0A] dark:text-white px-6 py-2.5 text-sm font-medium hover:bg-[#F5F5F4] dark:hover:bg-[#0D0E13] transition-colors"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-transparent text-zinc-950 dark:text-white px-6 py-2.5 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-[#0D0E13] transition-colors"
           >
             Get API Key
           </Link>
@@ -117,7 +117,7 @@ const LeluHero = () => {
             rel="noreferrer"
             className="flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-white transition-colors"
           >
-            <span className="font-semibold text-[#0A0A0A] dark:text-white">
+            <span className="font-semibold text-zinc-950 dark:text-white">
               {stars !== null ? `${stars.toLocaleString()}` : "—"}
             </span>
             <span>GitHub Stars</span>

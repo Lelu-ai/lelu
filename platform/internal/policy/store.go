@@ -13,6 +13,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// ErrNotFound is returned (wrapped) when no policy matches.
+var ErrNotFound = errors.New("policy: not found")
+
 // Policy is a stored YAML policy document.
 type Policy struct {
 	ID         string    `json:"id"`
@@ -71,7 +74,7 @@ func (s *Store) Get(tenantID, name string) (*Policy, error) {
 		&p.ID, &p.TenantID, &p.Name, &p.Content, &p.Version, &p.HMACSha256, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("policy: %q not found for tenant %q", name, tenantID)
+		return nil, fmt.Errorf("%w: %q for tenant %q", ErrNotFound, name, tenantID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("policy: get: %w", err)
@@ -92,7 +95,7 @@ func (s *Store) GetByID(tenantID, id string) (*Policy, error) {
 		&p.ID, &p.TenantID, &p.Name, &p.Content, &p.Version, &p.HMACSha256, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("policy: id %q not found for tenant %q", id, tenantID)
+		return nil, fmt.Errorf("%w: id %q for tenant %q", ErrNotFound, id, tenantID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("policy: get by id: %w", err)
@@ -132,7 +135,7 @@ func (s *Store) Delete(tenantID, name string) error {
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return fmt.Errorf("policy: %q not found", name)
+		return fmt.Errorf("%w: %q", ErrNotFound, name)
 	}
 	return nil
 }

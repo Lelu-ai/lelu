@@ -7,46 +7,13 @@ import (
 )
 
 type destructiveRule struct {
-	Name            string   `json:"name"`
-	Command         string   `json:"command"`
-	Subcommand      string   `json:"subcommand,omitempty"`
-	RequireFlags    []string `json:"require_flags,omitempty"`
-	RequireAnyFlag  []string `json:"require_any_flag,omitempty"`
-	LongFlags       []string `json:"long_flags,omitempty"`
-	Severity        string   `json:"severity"` // "deny_if_protected" | "ask"
-}
-
-type protectedPathRule struct {
-	Exact    string `json:"exact,omitempty"`
-	Contains string `json:"contains,omitempty"`
-	// Suffix matches the end of the path, e.g. "/.git" for the directory
-	// itself, which "contains: .git/" does not cover.
-	Suffix string `json:"suffix,omitempty"`
-	// Except lists substrings that exempt an otherwise-matching path, e.g.
-	// ".env.example" — a template that is usually committed on purpose.
-	Except []string `json:"except,omitempty"`
-}
-
-// matches reports whether path p hits this rule. home resolves "$HOME".
-func (r protectedPathRule) matches(p, home string) bool {
-	for _, ex := range r.Except {
-		if ex != "" && strings.Contains(p, ex) {
-			return false
-		}
-	}
-	if r.Exact != "" {
-		want := r.Exact
-		if want == "$HOME" {
-			want = home
-		}
-		if want != "" && p == want {
-			return true
-		}
-	}
-	if r.Contains != "" && strings.Contains(p, r.Contains) {
-		return true
-	}
-	return r.Suffix != "" && strings.HasSuffix(p, r.Suffix)
+	Name           string   `json:"name"`
+	Command        string   `json:"command"`
+	Subcommand     string   `json:"subcommand,omitempty"`
+	RequireFlags   []string `json:"require_flags,omitempty"`
+	RequireAnyFlag []string `json:"require_any_flag,omitempty"`
+	LongFlags      []string `json:"long_flags,omitempty"`
+	Severity       string   `json:"severity"` // "deny_if_protected" | "ask"
 }
 
 // remoteScriptRule flags a download piped straight into an interpreter
@@ -67,10 +34,21 @@ type PolicySet struct {
 	// SensitivePaths are credential, key and env-file locations. Any Bash
 	// command naming one as an argument or redirect target — reading,
 	// copying, appending — is routed to human review.
-	SensitivePaths   []protectedPathRule `json:"sensitive_paths,omitempty"`
+	SensitivePaths []protectedPathRule `json:"sensitive_paths,omitempty"`
+	// GuardedPaths are Lelu's own files and Claude Code's plugin and
+	// settings files. Changing one can switch Lelu off or loosen it, so a
+	// change through a file tool or a shell command is routed to human
+	// review. Reading them is not.
+	GuardedPaths     []protectedPathRule `json:"guarded_paths,omitempty"`
 	RemoteScriptPipe remoteScriptRule    `json:"remote_script_pipe"`
-	LoopDetection      LoopConfig          `json:"loop_detection"`
-	SessionBudget       SessionBudgetConfig `json:"session_budget"`
+	// Tools covers every tool other than Bash, the file-editing tools and
+	// MCP tools: which need no check of their own, and where WebFetch may go.
+	Tools         ToolPolicy          `json:"tools"`
+	LoopDetection LoopConfig          `json:"loop_detection"`
+	SessionBudget SessionBudgetConfig `json:"session_budget"`
+	// SessionTaint routes egress to review after a sensitive read in the
+	// same session. See taint.go.
+	SessionTaint TaintConfig `json:"session_taint"`
 }
 
 // LoadPolicySet reads and parses a policy file (JSON).
@@ -84,6 +62,93 @@ func LoadPolicySet(path string) (*PolicySet, error) {
 		return nil, err
 	}
 	return &ps, nil
+}
+
+// GuardPath adds dir to the guarded paths. The daemon calls it with its data
+// directory, so a LELU_DATA_DIR outside ~/.lelu is guarded too.
+func (ps *PolicySet) GuardPath(dir string) {
+	if dir == "" {
+		return
+	}
+	ps.GuardedPaths = append(ps.GuardedPaths, protectedPathRule{Under: dir})
+}
+
+// PathIsGuarded reports whether path matches a guarded-path rule.
+func (ps *PolicySet) PathIsGuarded(path, home string) bool {
+	for _, rule := range ps.GuardedPaths {
+		if rule.matches(path, home) {
+			return true
+		}
+	}
+	return false
+}
+
+// readOnlyCommands only read the paths they are given. Naming a guarded
+// path in one of them is not a change, so /lelu:status and a plain
+// `cat` of the ledger stay quiet. Anything not listed (rm, mv, cp, sed,
+// tee, chmod, find, an editor, a script) counts as a possible change.
+var readOnlyCommands = map[string]bool{
+	"cat": true, "head": true, "tail": true, "less": true, "more": true,
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "ls": true,
+	"wc": true, "jq": true, "stat": true, "file": true, "diff": true,
+	"cmp": true, "sha256sum": true, "shasum": true, "md5sum": true,
+	"realpath": true, "readlink": true, "du": true, "tree": true,
+}
+
+// guardedPathIn reports a guarded path this call may change: any redirect
+// to one, or one named as an argument of a command that is not read-only.
+func (ps *PolicySet) guardedPathIn(call CommandCall, home string) (string, bool) {
+	for _, p := range call.RedirectPaths {
+		if ps.PathIsGuarded(p, home) {
+			return p, true
+		}
+	}
+	name, _ := effectiveCommand(call)
+	if readOnlyCommands[baseName(name)] {
+		return "", false
+	}
+	for _, p := range call.ResolvedPaths {
+		if ps.PathIsGuarded(p, home) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// ToolPolicy says how tools without a rule of their own are handled. Any
+// tool that is neither handled by a specific rule nor listed in Allow is
+// routed to human review, so a tool Claude Code adds later is not waved
+// through unchecked.
+type ToolPolicy struct {
+	// Allow lists tools that need no check: tools that only read or plan,
+	// and Task/Agent, whose sub-agents' own tool calls come through this hook
+	// too.
+	Allow []string `json:"allow"`
+	// WebFetchAllowedHosts lists hosts WebFetch may fetch from without
+	// review. A host also allows its subdomains.
+	WebFetchAllowedHosts []string `json:"web_fetch_allowed_hosts"`
+}
+
+// LocalPolicyFile holds the user's own rules (the ones /lelu adds). It lives
+// in the data directory, not the plugin folder: Claude Code replaces the
+// plugin folder on every update, which would erase rules kept there.
+const LocalPolicyFile = "policy.local.json"
+
+// Merge appends other's lists to ps: rules, plus tools and web-fetch hosts
+// the user trusts. Loop detection, the session budget and the remote-script
+// check keep the values from ps, and no default rule can be removed, so a
+// local file cannot switch the defaults off.
+func (ps *PolicySet) Merge(other *PolicySet) {
+	ps.DestructiveCommands = append(ps.DestructiveCommands, other.DestructiveCommands...)
+	ps.ProtectedPaths = append(ps.ProtectedPaths, other.ProtectedPaths...)
+	ps.SensitivePaths = append(ps.SensitivePaths, other.SensitivePaths...)
+	ps.GuardedPaths = append(ps.GuardedPaths, other.GuardedPaths...)
+	ps.Tools.Allow = append(ps.Tools.Allow, other.Tools.Allow...)
+	ps.Tools.WebFetchAllowedHosts = append(ps.Tools.WebFetchAllowedHosts, other.Tools.WebFetchAllowedHosts...)
+	// A local file can add egress, never remove it or switch taint off.
+	ps.SessionTaint.EgressCommands = append(ps.SessionTaint.EgressCommands, other.SessionTaint.EgressCommands...)
+	ps.SessionTaint.EgressGitSubcommands = append(ps.SessionTaint.EgressGitSubcommands, other.SessionTaint.EgressGitSubcommands...)
+	ps.SessionTaint.EgressTools = append(ps.SessionTaint.EgressTools, other.SessionTaint.EgressTools...)
 }
 
 // Outcome is one of Lelu's decision outcomes for this call.
@@ -100,6 +165,10 @@ type Decision struct {
 	Outcome Outcome `json:"outcome"`
 	Reason  string  `json:"reason,omitempty"`
 	Rule    string  `json:"rule,omitempty"`
+	// SelfProtect is set when the command may change Lelu's own files,
+	// even if a stricter rule decided the outcome. Shadow mode still asks
+	// for these.
+	SelfProtect bool `json:"-"`
 }
 
 // Evaluate applies the policy set to an already-expanded command Analysis.
@@ -126,9 +195,15 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 		}
 	}
 
+	selfProtect := false
 	for _, call := range a.Calls {
 		if d, matched := ps.evaluateCall(call, home); matched {
 			consider(d)
+		}
+		if p, ok := ps.guardedPathIn(call, home); ok {
+			selfProtect = true
+			consider(Decision{Outcome: OutcomeAsk, Rule: "self-protection",
+				Reason: "this command may change Lelu's own files or the agent's plugin, hook or settings files (" + p + "), which could switch Lelu off — routed to human review"})
 		}
 		if p, ok := ps.sensitivePathIn(call, home); ok {
 			consider(Decision{Outcome: OutcomeAsk, Rule: "sensitive-path",
@@ -140,6 +215,7 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 			Reason: "this command pipes a download straight into an interpreter, so the code that runs is whatever the server sends — routed to human review"})
 	}
 
+	best.SelfProtect = selfProtect
 	return best
 }
 

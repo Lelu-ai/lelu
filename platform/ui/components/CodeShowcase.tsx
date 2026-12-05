@@ -24,7 +24,7 @@ const CodeShowcase = () => {
   };
 
   return (
-    <section className="w-full py-24 md:py-32 border-t border-[#E7E5E4] dark:border-[#20222B]">
+    <section className="w-full py-24 md:py-32 border-t border-zinc-200 dark:border-white/[0.08]">
       <div className="max-w-6xl mx-auto px-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
           {/* Left — marketing copy */}
@@ -37,7 +37,7 @@ const CodeShowcase = () => {
             <p className="text-xs uppercase tracking-[0.2em] text-zinc-400 dark:text-zinc-500 mb-3">
               Code first
             </p>
-            <h2 className="text-3xl md:text-4xl font-semibold tracking-tight text-[#0A0A0A] dark:text-white mb-4">
+            <h2 className="text-3xl md:text-4xl font-semibold tracking-tight text-zinc-950 dark:text-white mb-4">
               Authorize every agent action in code.
             </h2>
             <p className="text-[15px] text-zinc-500 dark:text-zinc-400 leading-relaxed mb-6">
@@ -69,14 +69,14 @@ const CodeShowcase = () => {
             whileInView={{ opacity: 1, x: 0 }}
             viewport={{ once: true }}
             transition={{ duration: 0.6, delay: 0.1 }}
-            className="rounded-xl border border-[#E7E5E4] dark:border-[#20222B] overflow-hidden"
+            className="rounded-xl border border-zinc-200 dark:border-white/[0.08] overflow-hidden"
           >
             {/* Window chrome */}
-            <div className="flex items-center justify-between px-4 py-2.5 bg-white dark:bg-[#12141A] border-b border-[#E7E5E4] dark:border-[#20222B]">
+            <div className="flex items-center justify-between px-4 py-2.5 bg-white dark:bg-[#12141A] border-b border-zinc-200 dark:border-white/[0.08]">
               <div className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#E7E5E4] dark:bg-[#333335]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#E7E5E4] dark:bg-[#333335]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#E7E5E4] dark:bg-[#333335]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-zinc-200 dark:bg-[#333335]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-zinc-200 dark:bg-[#333335]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-zinc-200 dark:bg-[#333335]" />
               </div>
               <span className="text-xs font-mono text-zinc-400">agent.ts</span>
               <button
@@ -93,14 +93,14 @@ const CodeShowcase = () => {
             </div>
 
             {/* Language tabs */}
-            <div className="flex border-b border-[#E7E5E4] dark:border-[#20222B] overflow-x-auto scrollbar-hide bg-[#F5F5F4] dark:bg-[#0D0E13]">
+            <div className="flex border-b border-zinc-200 dark:border-white/[0.08] overflow-x-auto scrollbar-hide bg-zinc-100 dark:bg-[#0D0E13]">
               {langs.map((l) => (
                 <button
                   key={l.id}
                   onClick={() => setActiveLang(l.id)}
                   className={`flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium whitespace-nowrap transition-colors border-b-2 ${
                     activeLang === l.id
-                      ? "text-[#0A0A0A] dark:text-white border-lelu-amber"
+                      ? "text-zinc-950 dark:text-white border-lelu-amber"
                       : "text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 border-transparent"
                   }`}
                 >
@@ -111,7 +111,7 @@ const CodeShowcase = () => {
             </div>
 
             {/* Code content */}
-            <pre className="p-5 text-[12.5px] leading-relaxed font-mono text-zinc-700 dark:text-zinc-300 overflow-x-auto scrollbar-hide max-h-[340px] bg-[#F5F5F4] dark:bg-[#0A0B10]">
+            <pre className="p-5 text-[12.5px] leading-relaxed font-mono text-zinc-700 dark:text-zinc-300 overflow-x-auto scrollbar-hide max-h-[340px] bg-zinc-100 dark:bg-[#0A0B10]">
               <code>{codeSnippets[activeLang]}</code>
             </pre>
           </motion.div>

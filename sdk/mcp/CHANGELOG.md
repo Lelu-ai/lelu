@@ -1,0 +1,83 @@
+# Changelog
+
+## [0.1.1](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.0...lelu-mcp-v0.1.1) (2026-12-05)
+
+
+### Features
+
+* **mcp:** add `lelu-mcp proxy`, an enforcing proxy in front of any MCP server ([b79b507](https://github.com/Lelu-ai/lelu/commit/b79b50708cf066fb0009e434f72e171518e13a1d))
+* **mcp:** add `lelu-mcp proxy`, an enforcing proxy in front of any MCP server ([2e06993](https://github.com/Lelu-ai/lelu/commit/2e06993c3aa76c6acfcf41eb192a425c98a96073))
+* **mcp:** gzipped engine downloads, proxy support, Node 20 minimum ([bd9f1f4](https://github.com/Lelu-ai/lelu/commit/bd9f1f47bfcb2dfe2f6ad1dac548a62ec3e47cd2))
+* **mcp:** proxy remote MCP servers over HTTP (--url) ([5f9a992](https://github.com/Lelu-ai/lelu/commit/5f9a9925b0adfd9ea22a55a44103862932cf52f8))
+* **mcp:** report output-scan taint to the engine ([bcdb8dd](https://github.com/Lelu-ai/lelu/commit/bcdb8dd66c9aff2880d8ac35249f1515008f5833)), closes [#216](https://github.com/Lelu-ai/lelu/issues/216)
+* **mcp:** retry failed taint reports to the engine ([0b396cf](https://github.com/Lelu-ai/lelu/commit/0b396cf46c3379f1e971146c12d8da24cca11969)), closes [#216](https://github.com/Lelu-ai/lelu/issues/216)
+
+
+### Bug Fixes
+
+* **deps:** update cross-spawn to 7.1.2 (CVE-2026-137199) ([91982b3](https://github.com/Lelu-ai/lelu/commit/91982b30dbde153be8a5581eb701f30668098f2c))
+* **deps:** update cross-spawn to 7.1.2 (CVE-2026-137199) ([cfbbf60](https://github.com/Lelu-ai/lelu/commit/cfbbf6041f39b353c306c3007dccdf34201c9397))
+* **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
+* **infra:** correct GCP, AWS and Helm deploy configs and docs ([38fd97e](https://github.com/Lelu-ai/lelu/commit/38fd97e9ae453674b5d126019020bdb5b6c6e7b6))
+* **mcp:** explain GitHub rate limits and accept GITHUB_TOKEN ([ecaf368](https://github.com/Lelu-ai/lelu/commit/ecaf3682d06efbb132a573eb9784595fdc6ae5c9))
+* **mcp:** generate a reviewer key in `lelu-mcp start` and document it ([b1a6267](https://github.com/Lelu-ai/lelu/commit/b1a6267e5d9838659864aa64c76c0e818c7a35a6))
+* **mcp:** relay each local engine line whole in lelu-mcp start ([d28b2c5](https://github.com/Lelu-ai/lelu/commit/d28b2c5622cd1e88b941f712d5f4c740dc776ac6))
+* **mcp:** relay each local engine line whole in lelu-mcp start ([7b41323](https://github.com/Lelu-ai/lelu/commit/7b4132315969c0e8e7d2519e5d1d506b4122f6a9)), closes [#196](https://github.com/Lelu-ai/lelu/issues/196)
+* **mcp:** screen tool lists, tool outputs and server instructions in the proxy ([a2be437](https://github.com/Lelu-ai/lelu/commit/a2be4375b264246483fd099cc0c8776bca56e24d))
+
+## [0.1.0](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.0.38...lelu-mcp-v0.1.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **engine:** allowed is false for compute redirects and for read_only downgrades of non-read actions. Set LELU_LEGACY_COMPUTE=true on the engine for the old compute behaviour.
+
+### Bug Fixes
+
+* **engine:** return allowed:false for read-only writes and compute redirects ([6ca2aa1](https://github.com/Lelu-ai/lelu/commit/6ca2aa149bec958d7efc037c552a245ffdc43409)), closes [#114](https://github.com/Lelu-ai/lelu/issues/114) [#115](https://github.com/Lelu-ai/lelu/issues/115)
+
+## [0.0.38](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.0.37...lelu-mcp-v0.0.38) (2026-11-28)
+
+
+### Miscellaneous
+
+* **npm:** repository URLs that match npm provenance ([3334d88](https://github.com/Lelu-ai/lelu/commit/3334d88f09faf6b437b37495bdbfac61d3d19c75))
+* **npm:** repository URLs that match npm provenance ([0fd12e1](https://github.com/Lelu-ai/lelu/commit/0fd12e17127a36b1bfa537439d9089430d7d4d67))
+
+## [0.0.37](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.0.36...lelu-mcp-v0.0.37) (2026-11-28)
+
+
+### Bug Fixes
+
+* install.sh finds the engine release and verifies it; changelog cleanup ([b6bf7c6](https://github.com/Lelu-ai/lelu/commit/b6bf7c6a63eb8ddea8babc13d70223f64747ccf2))
+* **mcp:** accept token_id in lelu_revoke_token ([1fadd05](https://github.com/Lelu-ai/lelu/commit/1fadd0569974c5a2e075ac8800b24ecd14352e79))
+* **mcp:** exit instead of falling back to localhost:8082 ([43c1e60](https://github.com/Lelu-ai/lelu/commit/43c1e609dd8178117ae245338ec3fa91717add62))
+* **mcp:** give the local engine its own signing and vault keys ([e690a6c](https://github.com/Lelu-ai/lelu/commit/e690a6ce0c01018e4cb2a577ac6f29d4ce772bdb))
+* **mcp:** make add --cursor / --open-code print a working stdio config ([41f9a75](https://github.com/Lelu-ai/lelu/commit/41f9a759c9c67ec7e5a7e2445a42c4d3fdfb337e))
+* **mcp:** shut down when the stdio client closes stdin ([febc4c7](https://github.com/Lelu-ai/lelu/commit/febc4c77194c9f790bc717578f2f80cdbc9efdd0))
+* **mcp:** upgrade the cached engine and report which version runs ([34e79cc](https://github.com/Lelu-ai/lelu/commit/34e79cca7eeba1125a96a3ad59bb1b1df43c4809))
+* **mcp:** upgrade the cached engine, own signing key, clean shutdown, working add config ([2da8cd4](https://github.com/Lelu-ai/lelu/commit/2da8cd434282efc8da453dccd8a828ef780b4740))
+
+
+### Documentation
+
+* **changelog:** add changelogs for lelu-mcp and the Claude Code plugin ([7cb92c8](https://github.com/Lelu-ai/lelu/commit/7cb92c805343a77af96cc59d7e357570b67d15e7))
+
+
+### Miscellaneous
+
+* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
+* release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
+
+## [0.0.36](https://github.com/Lelu-ai/lelu/releases/tag/lelu-mcp-v0.0.36) (2026-11-22)
+
+
+### Bug Fixes
+
+* **Install works again and keeps working.** `npx lelu-mcp start` downloads the newest engine release that actually has a binary for your platform and a `SHA256SUMS.txt`, instead of failing on a release whose files are missing (engine-v0.3.0 was published empty). ([cf3faf7](https://github.com/Lelu-ai/lelu/commit/cf3faf7fb5d4fd92dcfb7181f36a3bb60b6e1134))
+* **Resumable, patient download.** A dropped or stalled connection resumes where it stopped (HTTP Range), with progress shown in 10% steps and retries that ride out about 1.5 minutes of outage. The binary is still checksum-verified before it is written. ([cf3faf7](https://github.com/Lelu-ai/lelu/commit/cf3faf7fb5d4fd92dcfb7181f36a3bb60b6e1134), [af1e26b](https://github.com/Lelu-ai/lelu/commit/af1e26b59a6c0700a9007135c73a399fb441aae2))
+* **No more silent failure.** If no engine can be started and none is running on `localhost:8082`, lelu-mcp exits with the reason instead of serving tools with nothing behind them. ([cf3faf7](https://github.com/Lelu-ai/lelu/commit/cf3faf7fb5d4fd92dcfb7181f36a3bb60b6e1134))
+* **`lelu_get_review` takes `review_id`**, the same name `lelu_agent_authorize` returns and its own description uses. It previously required `reviewId`, so passing the value straight back failed. ([af1e26b](https://github.com/Lelu-ai/lelu/commit/af1e26b59a6c0700a9007135c73a399fb441aae2))
+* **Dependencies:** zod 4.6.7 and @modelcontextprotocol/sdk 1.32.2. `npm audit --omit=dev` is clean. ([af1e26b](https://github.com/Lelu-ai/lelu/commit/af1e26b59a6c0700a9007135c73a399fb441aae2))
+
+From this release on, lelu-mcp is released and published automatically with release-please.

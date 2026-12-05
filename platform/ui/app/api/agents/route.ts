@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // Agents are unlimited on every plan: pricing is per authorize call.
     const agent = await createAgent({
       userId: session.userId,
       name: name.trim(),

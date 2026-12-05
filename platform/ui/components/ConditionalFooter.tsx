@@ -1,17 +1,13 @@
 "use client";
 import { usePathname } from "next/navigation";
-import LeluFooter from "./LeluFooter";
+import { SiteFooter } from "@/components/site/SiteFooter";
+import { isAppRoute } from "@/components/SiteNav";
 
-const HIDE_ON = ["/", "/demo", "/login", "/register"];
+const HIDE_ON = ["/demo", "/login", "/register", "/forgot-password", "/reset-password"];
 
 export function ConditionalFooter() {
   const pathname = usePathname();
-  if (HIDE_ON.includes(pathname)) return null;
-  return (
-    <div className="flex flex-col items-center w-full px-5 sm:px-10">
-      <div className="max-w-7xl w-full">
-        <LeluFooter />
-      </div>
-    </div>
-  );
+  // Product pages are an app, not a marketing page: no site footer there.
+  if (HIDE_ON.includes(pathname) || isAppRoute(pathname)) return null;
+  return <SiteFooter />;
 }

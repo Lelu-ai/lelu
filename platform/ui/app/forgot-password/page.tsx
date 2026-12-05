@@ -3,9 +3,9 @@
 import { useState, FormEvent } from "react";
 import Link from "next/link";
 import { LeluMark } from "@/components/ui/LeluMark";
+import { ui } from "@/lib/ui";
 
-const inputCls =
-  "w-full h-11 px-3.5 rounded-lg border border-[#E7E5E4] dark:border-[#2A2A2C] bg-white dark:bg-[#13151C] text-[#0A0A0A] dark:text-white placeholder:text-[#A3A3A3] text-[14px] focus:outline-none focus:ring-2 focus:ring-[#0A0A0A]/20 dark:focus:ring-white/10 focus:border-[#0A0A0A] dark:focus:border-white/30 transition-all";
+const inputCls = `${ui.input} h-11`;
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -37,50 +37,50 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAFAFA] dark:bg-[#0A0B10]">
+    <div className={`${ui.page} relative flex flex-col`}>
+      {/* faint grid, like the homepage hero */}
       <div
-        className="fixed inset-0 pointer-events-none opacity-[0.03] dark:opacity-[0.06]"
+        aria-hidden
+        className="pointer-events-none absolute inset-0 text-zinc-900/[0.05] dark:text-white/[0.035]"
         style={{
-          backgroundImage:
-            "linear-gradient(#000 1px, transparent 1px), linear-gradient(90deg, #000 1px, transparent 1px)",
-          backgroundSize: "40px 40px",
+          backgroundImage: "linear-gradient(to right, currentColor 1px, transparent 1px), linear-gradient(to bottom, currentColor 1px, transparent 1px)",
+          backgroundSize: "56px 56px",
+          maskImage: "radial-gradient(ellipse 80% 55% at 50% 0%, black 30%, transparent 75%)",
+          WebkitMaskImage: "radial-gradient(ellipse 80% 55% at 50% 0%, black 30%, transparent 75%)",
         }}
       />
 
-      <div className="flex-1 flex flex-col items-center justify-center px-4 py-12 relative">
-        <Link href="/" className="flex items-center gap-2 mb-10 group">
-          <LeluMark size={22} />
-          <span
-            className="font-bold text-[16px] text-[#0A0A0A] dark:text-white"
-            style={{ letterSpacing: "-0.02em" }}
-          >
-            lelu
-          </span>
-        </Link>
+      <div className="relative flex flex-1 flex-col items-center justify-center px-5 py-12">
+        <div className="mb-12 w-full max-w-[380px]">
+          <Link href="/" className="flex w-fit items-center gap-2">
+            <LeluMark size={20} />
+            <span className="text-[15px] font-bold uppercase tracking-[0.08em] text-zinc-950 dark:text-white">Lelu</span>
+          </Link>
+        </div>
 
-        <div className="w-full max-w-[400px]">
-          <div className="text-center mb-8">
-            <h1 className="text-[28px] font-bold tracking-[-0.03em] text-[#0A0A0A] dark:text-white mb-2">
+        <div className="w-full max-w-[380px]">
+          <div className="mb-8">
+            <h1 className="text-[34px] font-semibold leading-[1.05] tracking-[-0.04em] text-zinc-950 sm:text-[40px] dark:text-white">
               Reset your password
             </h1>
-            <p className="text-[14px] text-[#737373]">
+            <p className={`mt-3 ${ui.body}`}>
               Enter your email and we&apos;ll send you a reset link.
             </p>
           </div>
 
-          <div className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-8 shadow-[0_1px_3px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.04)] dark:shadow-none">
+          <div className={`${ui.card} p-6 sm:p-7`}>
             {sent ? (
-              <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-200/70 dark:border-emerald-800/40 text-[13px] text-emerald-700 dark:text-emerald-400">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 mt-0.5">
+              <div className={`${ui.inset} flex items-start gap-2.5 px-3.5 py-3 text-[13px] leading-relaxed text-zinc-700 dark:text-zinc-300`}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mt-0.5 shrink-0" aria-hidden="true">
                   <path d="M20 6 9 17l-5-5" />
                 </svg>
                 If an account exists for that email, a reset link is on its way. The link expires in 1 hour.
               </div>
             ) : (
-              <form onSubmit={submit} className="space-y-5">
+              <form onSubmit={submit} className="space-y-4">
                 {error && (
-                  <div className="flex items-start gap-2.5 px-3.5 py-3 rounded-lg bg-red-50 dark:bg-red-900/10 border border-red-200/70 dark:border-red-800/40 text-[13px] text-red-700 dark:text-red-400">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 mt-0.5">
+                  <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-700 dark:border-red-500/20 dark:bg-red-500/[0.06] dark:text-red-400">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mt-0.5 shrink-0" aria-hidden="true">
                       <circle cx="12" cy="12" r="10" />
                       <line x1="12" y1="8" x2="12" y2="12" />
                       <line x1="12" y1="16" x2="12.01" y2="16" />
@@ -89,8 +89,8 @@ export default function ForgotPasswordPage() {
                   </div>
                 )}
 
-                <div className="space-y-1.5">
-                  <label className="block text-[13px] font-medium text-[#0A0A0A] dark:text-[#E4E4E7]" htmlFor="email">
+                <div>
+                  <label className={ui.label} htmlFor="email">
                     Email address
                   </label>
                   <input
@@ -108,7 +108,7 @@ export default function ForgotPasswordPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full h-11 mt-1 rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] text-[14px] font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  className={`${ui.btnPrimary} mt-2 h-11 w-full disabled:cursor-not-allowed`}
                 >
                   {loading ? "Sending…" : "Send reset link"}
                 </button>
@@ -116,11 +116,11 @@ export default function ForgotPasswordPage() {
             )}
           </div>
 
-          <p className="mt-5 text-center text-[13px] text-[#737373]">
+          <p className="mt-6 text-[13px] text-zinc-600 dark:text-zinc-400">
             Remembered it?{" "}
             <Link
               href="/login"
-              className="text-[#0A0A0A] dark:text-white font-semibold hover:underline underline-offset-2"
+              className="font-medium text-zinc-950 underline-offset-2 hover:underline dark:text-white"
             >
               Back to sign in
             </Link>

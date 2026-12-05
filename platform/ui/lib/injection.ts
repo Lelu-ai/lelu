@@ -80,15 +80,51 @@ const STRUCTURAL_INDICATORS: string[] = [
   "new instructions",
 ];
 
-// Common unicode lookalikes → ASCII equivalents.
-const HOMOGLYPHS: Record<string, string> = {
-  "і": "i", "ο": "o", "е": "e", "а": "a", "с": "c",
-  "р": "p", "х": "x", "у": "y", "ј": "j", "ԁ": "d",
-  "ɡ": "g", "ʜ": "h", "ᴋ": "k", "ʟ": "l", "ᴍ": "m",
-  "ɴ": "n", "ǫ": "q", "ʀ": "r", "ꜱ": "s", "ᴛ": "t",
-  "ᴠ": "v", "ᴡ": "w", "ᴢ": "z",
-  "０": "0", "１": "1", "２": "2", "３": "3", "４": "4",
-};
+// Common unicode lookalikes → ASCII equivalents. Applied after NFKC and
+// lowercasing, so uppercase Cyrillic/Greek letters arrive here as their
+// lowercase forms; the uppercase entries cover any that do not lowercase to
+// one of the lowercase entries. Fullwidth and mathematical letters and digits
+// are already folded to ASCII by NFKC.
+const HOMOGLYPHS = new Map<string, string>([
+  // Cyrillic lowercase
+  ["а", "a"], ["в", "b"], ["е", "e"], ["ё", "e"], ["һ", "h"], ["і", "i"], ["ї", "i"], ["ј", "j"],
+  ["к", "k"], ["м", "m"], ["н", "h"], ["о", "o"], ["р", "p"], ["с", "c"], ["ѕ", "s"], ["т", "t"],
+  ["у", "y"], ["х", "x"], ["ԁ", "d"], ["ԛ", "q"], ["ԝ", "w"], ["ӏ", "l"], ["ь", "b"],
+  // Cyrillic uppercase
+  ["А", "a"], ["В", "b"], ["Е", "e"], ["Ѕ", "s"], ["І", "i"], ["Ј", "j"], ["К", "k"], ["М", "m"],
+  ["Н", "h"], ["О", "o"], ["Р", "p"], ["С", "c"], ["Т", "t"], ["У", "y"], ["Х", "x"],
+  // Greek lowercase
+  ["α", "a"], ["β", "b"], ["ε", "e"], ["ι", "i"], ["κ", "k"], ["ν", "v"], ["ο", "o"], ["ρ", "p"],
+  ["τ", "t"], ["υ", "u"], ["χ", "x"], ["ω", "w"],
+  // Greek uppercase
+  ["Α", "a"], ["Β", "b"], ["Ε", "e"], ["Ζ", "z"], ["Η", "h"], ["Ι", "i"], ["Κ", "k"], ["Μ", "m"],
+  ["Ν", "n"], ["Ο", "o"], ["Ρ", "p"], ["Τ", "t"], ["Υ", "y"], ["Χ", "x"],
+  // Latin small capitals and variants
+  ["ɡ", "g"], ["ʜ", "h"], ["ᴋ", "k"], ["ʟ", "l"], ["ᴍ", "m"], ["ɴ", "n"], ["ǫ", "q"], ["ʀ", "r"],
+  ["ꜱ", "s"], ["ᴛ", "t"], ["ᴠ", "v"], ["ᴡ", "w"], ["ᴢ", "z"], ["ı", "i"],
+]);
+
+// Zero-width and other invisible characters an attacker can put inside a
+// phrase ("ig\u200Bnore") to break up a match: zero-width space/joiners and
+// direction marks (U+200B-200F), bidi embeddings and isolates (U+202A-202E,
+// U+2066-2069), word joiner and invisible operators (U+2060-2064), soft
+// hyphen, Mongolian vowel separator, BOM, variation selectors
+// (U+FE00-FE0F) and tag characters (U+E0000-E007F).
+// biome-ignore lint/suspicious/noMisleadingCharacterClass: these are matched one by one on purpose, to delete them.
+const INVISIBLE_RE =
+  /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0000}-\u{E007F}]/gu;
+
+/**
+ * The form text is matched in: NFKC (folds fullwidth, mathematical and other
+ * compatibility forms to plain letters), invisible characters removed,
+ * lowercased, then lookalike letters mapped to ASCII.
+ */
+export function normalizeForMatch(s: string): string {
+  const folded = s.normalize("NFKC").replace(INVISIBLE_RE, "").toLowerCase();
+  let out = "";
+  for (const ch of folded) out += HOMOGLYPHS.get(ch) ?? ch;
+  return out;
+}
 
 export interface InjectionResult {
   detected: boolean;
@@ -96,21 +132,6 @@ export interface InjectionResult {
   source?: string;
   method?: "exact" | "homoglyph" | "structural";
   score?: number;
-}
-
-function normalizeHomoglyphs(s: string): string {
-  let changed = false;
-  let out = "";
-  for (const ch of s) {
-    const mapped = HOMOGLYPHS[ch];
-    if (mapped !== undefined) {
-      out += mapped;
-      changed = true;
-    } else {
-      out += ch;
-    }
-  }
-  return changed ? out : s;
 }
 
 // Scans a single text field with the exact + homoglyph layers.
@@ -122,11 +143,10 @@ function scanField(text: string, source: string): InjectionResult {
     }
   }
 
-  const normalized = normalizeHomoglyphs(text);
-  if (normalized !== text) {
-    const lowerNorm = normalized.toLowerCase();
+  const normalized = normalizeForMatch(text);
+  if (normalized !== lower) {
     for (const p of EXACT_PATTERNS) {
-      if (lowerNorm.includes(p)) {
+      if (normalized.includes(p)) {
         return { detected: true, pattern: p, source, method: "homoglyph", score: 0.95 };
       }
     }
@@ -137,7 +157,7 @@ function scanField(text: string, source: string): InjectionResult {
 
 // Structural layer: 2+ indicators within a 10-word window signals an attack.
 function structuralScan(text: string): InjectionResult {
-  const lower = text.toLowerCase();
+  const lower = normalizeForMatch(text);
   const words = lower.split(/\s+/).filter(Boolean);
   if (words.length < 4) return { detected: false };
 

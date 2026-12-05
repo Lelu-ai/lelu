@@ -113,15 +113,15 @@ export default function DemoPage() {
   const sceneElapsed = Math.min(elapsed - SCENES.slice(0, idx).reduce((a, s) => a + s.dur, 0), scene.dur);
 
   return (
-    <div className="dark fixed inset-0 z-[100] flex flex-col bg-[#0A0B10] text-[#EDEEF0] antialiased overflow-hidden">
-      <style>{`@keyframes demo-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }`}</style>
+    <div className="dark fixed inset-0 z-[100] flex flex-col bg-[#0A0B10] text-zinc-100 antialiased overflow-hidden">
+      <style>{`@keyframes demo-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } } @media (prefers-reduced-motion: reduce) { .demo-anim { animation: none !important; } }`}</style>
 
       {/* Progress bar */}
       <div className="flex gap-1.5 px-6 pt-5" aria-hidden>
         {SCENES.map((s, i) => (
           <div key={s.key} className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/[0.08]">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#8B5CF6] to-[#3B82F6]"
+              className="h-full rounded-full bg-white"
               style={{
                 width: i < idx ? "100%" : i === idx ? `${(sceneElapsed / s.dur) * 100}%` : "0%",
                 transition: "width 120ms linear",
@@ -133,17 +133,17 @@ export default function DemoPage() {
 
       {/* Stage */}
       <div className="flex flex-1 min-h-0 items-center justify-center px-6">
-        <div key={scene.key} className="w-full max-w-[1020px]" style={{ animation: "demo-in 0.6s ease-out" }}>
+        <div key={scene.key} className="demo-anim w-full max-w-[1020px]" style={{ animation: "demo-in 0.6s ease-out" }}>
           {scene.key === "intro" && (
             <div className="text-center">
               <div className="flex items-center justify-center gap-4">
                 <LeluMark size={56} className="text-white" />
-                <span className="text-[64px] font-bold tracking-tight text-white">Lelu</span>
+                <span className="text-[64px] font-semibold tracking-[-0.04em] text-white">Lelu</span>
               </div>
-              <h1 className="mx-auto mt-8 max-w-2xl text-[34px] font-semibold tracking-tight text-white leading-[1.15]">
+              <h1 className="mx-auto mt-8 max-w-2xl text-balance text-[40px] font-semibold leading-[1.08] tracking-[-0.04em] text-white">
                 The authorization engine for AI agents.
               </h1>
-              <p className="mx-auto mt-4 max-w-xl text-[16px] leading-relaxed text-[#8B8D98]">
+              <p className="mx-auto mt-5 max-w-xl text-[18px] leading-relaxed text-zinc-400">
                 Every action checked. Every decision logged. Humans in the loop when it matters.
               </p>
             </div>
@@ -171,21 +171,22 @@ export default function DemoPage() {
             <div className="text-center">
               <div className="flex items-center justify-center gap-3">
                 <LeluMark size={34} className="text-white" />
-                <span className="text-[38px] font-bold tracking-tight text-white">Lelu</span>
+                <span className="text-[38px] font-semibold tracking-[-0.04em] text-white">Lelu</span>
               </div>
-              <h2 className="mt-7 text-[30px] font-semibold tracking-tight text-white">
+              <h2 className="mt-7 text-[36px] font-semibold leading-[1.1] tracking-[-0.03em] text-white">
                 Give your agents guardrails.
               </h2>
-              <div className="mt-7 inline-flex items-center gap-3 rounded-lg border border-white/[0.08] bg-[#0D0E13] px-5 py-3 font-mono text-[15px] text-[#C9C9D2]">
-                <span className="text-[#30A46C]">$</span> npx -y lelu-mcp start
+              <div className="mt-7 inline-flex items-center gap-3 rounded-xl border border-white/[0.08] bg-black/30 px-5 py-3 font-mono text-[15px] text-zinc-300">
+                <span className="text-zinc-500">$</span> npx -y lelu-mcp start
               </div>
-              <p className="mt-6 font-mono text-[13px] text-[#5A5C66]">
+              <p className="mt-6 font-mono text-[13px] text-zinc-500">
                 github.com/lelu-ai/lelu &nbsp;·&nbsp; lelu-ai.com/sandbox
               </p>
               {done && (
                 <button
                   onClick={replay}
-                  className="mt-8 rounded-md border border-white/[0.12] px-4 py-2 text-[13px] text-white hover:bg-white/[0.05] transition-colors"
+                  type="button"
+                  className="mt-8 inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-white/[0.14] px-4 text-[14px] font-medium text-white transition hover:bg-white/[0.06]"
                 >
                   ↺ Replay demo
                 </button>
@@ -197,9 +198,9 @@ export default function DemoPage() {
 
       {/* Caption bar */}
       <div className="px-6 pb-7 pt-2">
-        <div key={`cap-${scene.key}`} className="mx-auto max-w-3xl text-center" style={{ animation: "demo-in 0.5s ease-out" }}>
-          <p className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-[#60A5FA]">{scene.kicker}</p>
-          <p className="mt-1.5 text-[14.5px] leading-relaxed text-[#8B8D98]">{scene.caption}</p>
+        <div key={`cap-${scene.key}`} className="demo-anim mx-auto max-w-3xl text-center" style={{ animation: "demo-in 0.5s ease-out" }}>
+          <p className="font-mono text-[12px] font-medium uppercase tracking-[0.14em] text-zinc-500">{scene.kicker}</p>
+          <p className="mx-auto mt-2 max-w-[65ch] text-[17px] leading-relaxed text-zinc-300">{scene.caption}</p>
         </div>
       </div>
     </div>

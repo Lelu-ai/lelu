@@ -42,7 +42,7 @@ lelu/
 │   ├── auth.yaml                   Example YAML policy
 │   ├── auth.rego                   Example OPA/Rego policy
 │   └── skills/                     Skill-specific Rego policies
-├── helm/prism/                     Kubernetes Helm chart
+├── helm/lelu/                      Kubernetes Helm chart
 └── docs/                           This directory
 ```
 
@@ -77,6 +77,7 @@ Every `POST /v1/agent/authorize` request flows through these layers in order:
 | POST | `/v1/authorize` | Human authorization check |
 | POST | `/v1/agent/authorize` | Agent authorization (full pipeline) |
 | POST | `/v1/agent/delegate` | Agent-to-agent delegation + JIT token |
+| POST | `/v1/sessions/{session_id}/taint` | Taint a session from outside (e.g. the MCP proxy's output scan); see [SESSION_TAINT.md](SESSION_TAINT.md) |
 | POST | `/v1/simulator/replay` | Replay traces against a proposed policy |
 | GET | `/v1/shadow/summary` | Shadow mode outcome buckets |
 | POST | `/v1/tokens/mint` | Mint a JIT scoped token |
@@ -159,7 +160,6 @@ Every `POST /v1/agent/authorize` request flows through these layers in order:
 | Behavioral analytics — alerting | `observability/alerting.go` |
 | Enforcement shadow mode | `server/server.go` (`EnforcementModeShadow`) |
 | Policy simulator / replay | `server/server.go` (`handleSimulatorReplay`) |
-| S3 audit sink | `audit/s3sink/` |
 
 ---
 

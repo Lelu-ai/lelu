@@ -25,12 +25,12 @@ const LeluFeatures = () => {
           <p className="text-xs uppercase tracking-[0.2em] text-zinc-400 dark:text-zinc-500 mb-3">
             Features
           </p>
-          <h2 className="text-3xl md:text-4xl font-semibold tracking-tight text-[#0A0A0A] dark:text-white">
+          <h2 className="text-3xl md:text-4xl font-semibold tracking-tight text-zinc-950 dark:text-white">
             Every agent action, accounted for.
           </h2>
         </motion.div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-px bg-[#E7E5E4] dark:bg-[#20222B] rounded-xl overflow-hidden border border-[#E7E5E4] dark:border-[#20222B]">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-px bg-zinc-200 dark:bg-[#20222B] rounded-xl overflow-hidden border border-zinc-200 dark:border-white/[0.08]">
           {numberedFeatures.map((feat, i) => (
             <motion.div
               key={feat.num}
@@ -38,13 +38,13 @@ const LeluFeatures = () => {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: i * 0.07 }}
-              className="group relative bg-[#FAFAFA] dark:bg-[#0A0B10] p-6 flex flex-col gap-4 hover:bg-[#F5F5F4] dark:hover:bg-[#0D0E13] transition-colors duration-200"
+              className="group relative bg-[#FAFAFA] dark:bg-[#0A0B10] p-6 flex flex-col gap-4 hover:bg-zinc-100 dark:hover:bg-[#0D0E13] transition-colors duration-200"
             >
               <span className="text-xs font-mono text-zinc-300 dark:text-zinc-600 tracking-widest">
                 {feat.num}
               </span>
               <div className="flex items-start justify-between gap-3">
-                <h3 className="text-[15px] font-semibold text-[#0A0A0A] dark:text-white leading-snug">
+                <h3 className="text-[15px] font-semibold text-zinc-950 dark:text-white leading-snug">
                   {feat.title}
                 </h3>
                 <span

@@ -23,8 +23,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   build:
@@ -92,15 +91,35 @@ jobs:
     name: publish release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Build provenance: signs an attestation with this run's OIDC identity.
+      # Verify with: gh attestation verify <binary> -R Lelu-ai/lelu
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: binaries
           merge-multiple: true
 
+      # A gzipped copy of each binary, beside the uncompressed one. lelu-mcp
+      # downloads the .gz when SHA256SUMS.txt lists it (much less to fetch on a
+      # slow link); install.sh and older lelu-mcp versions keep using the
+      # uncompressed files. -n leaves the name and timestamp out of the
+      # header, so the same binary always gzips to the same bytes.
+      - name: Compress
+        working-directory: binaries
+        run: for f in lelu-engine-*; do gzip -9 -k -n "$f"; done
+
       - name: Checksums
         working-directory: binaries
         run: sha256sum lelu-engine-* > SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: binaries/lelu-engine-*
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -115,6 +134,9 @@ jobs:
     # tag the image with.
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # push to GHCR
     steps:
       - uses: actions/checkout@v4
 

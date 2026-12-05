@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import os
 import time
+import warnings
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 
@@ -16,6 +18,7 @@ from .models import (
     AuthDecision,
     AuthEngineError,
     AuthorizeRequest,
+    ConfidenceSignal,
     DelegateScopeRequest,
     DelegateScopeResult,
     MintTokenRequest,
@@ -52,6 +55,8 @@ from .models import (
     RegisterOAuthClientRequest,
     OAuthClient,
     ReviewItem,
+    StandingGrant,
+    ExecutionReport,
     ListReviewsResult,
     RedeemResult,
     ScanOutputResult,
@@ -72,19 +77,254 @@ from .observability import (
 LELU_CLOUD_URL = "https://lelu-ai.com"
 
 
-class ConfidenceFrom:
-    """Derives a verified confidence score from an LLM provider response.
+def _reviewer_headers(reviewer_key: str | None) -> dict[str, str] | None:
+    """The engine's reviewer credential header (see ``LELU_REVIEWER_KEYS``)."""
+    return {"X-Lelu-Reviewer-Key": reviewer_key} if reviewer_key else None
 
-    Use the result as ``context.confidence`` in authorize calls — never let
-    the agent supply its own confidence value. Mirrors the TypeScript SDK's
-    ``LeluClient.confidenceFrom``.
+
+_CONFIDENCE_FROM_DEPRECATION = (
+    "LeluClient.confidence_from is deprecated; use LeluClient.signal_from "
+    "with AgentContext(confidence_signal=...) so the engine extracts the "
+    "score directly."
+)
+
+
+def _is_finite_number(value: Any) -> TypeGuard[int | float]:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _extract_openai_logprobs(response: Any) -> list[float] | None:
+    if response is None:
+        return None
+    choices = (
+        response.get("choices")
+        if isinstance(response, Mapping)
+        else getattr(response, "choices", None)
+    )
+    if not choices or not isinstance(choices, Sequence):
+        return None
+    first = choices[0]
+    if first is None:
+        return None
+    logprobs_obj = (
+        first.get("logprobs")
+        if isinstance(first, Mapping)
+        else getattr(first, "logprobs", None)
+    )
+    if logprobs_obj is None:
+        return None
+    content = (
+        logprobs_obj.get("content")
+        if isinstance(logprobs_obj, Mapping)
+        else getattr(logprobs_obj, "content", None)
+    )
+    if not content or not isinstance(content, Sequence):
+        return None
+
+    extracted: list[float] = []
+    for tok in content:
+        lp = tok.get("logprob") if isinstance(tok, Mapping) else getattr(tok, "logprob", None)
+        if not _is_finite_number(lp):
+            return None
+        extracted.append(float(lp))
+    return extracted or None
+
+
+def _extract_bedrock_logprobs(response: Any) -> list[float] | None:
+    if response is None:
+        return None
+    raw_logprobs = (
+        response.get("logprobs")
+        if isinstance(response, Mapping)
+        else getattr(response, "logprobs", None)
+    )
+    if (
+        raw_logprobs
+        and isinstance(raw_logprobs, Sequence)
+        and not isinstance(raw_logprobs, (str, bytes))
+    ):
+        vals: list[float] = []
+        for lp in raw_logprobs:
+            if not _is_finite_number(lp):
+                return None
+            vals.append(float(lp))
+        if vals:
+            return vals
+
+    generations = (
+        response.get("generations")
+        if isinstance(response, Mapping)
+        else getattr(response, "generations", None)
+    )
+    if not generations or not isinstance(generations, Sequence):
+        return None
+    first = generations[0]
+    if first is None:
+        return None
+    likelihoods = (
+        first.get("token_likelihoods")
+        if isinstance(first, Mapping)
+        else getattr(first, "token_likelihoods", None)
+    )
+    if not likelihoods or not isinstance(likelihoods, Sequence):
+        return None
+
+    extracted: list[float] = []
+    for tok in likelihoods:
+        val = (
+            tok.get("likelihood")
+            if isinstance(tok, Mapping)
+            else getattr(tok, "likelihood", None)
+        )
+        if not _is_finite_number(val):
+            return None
+        extracted.append(float(val))
+    return extracted or None
+
+
+def _extract_bedrock_probabilities(response: Any) -> list[float] | None:
+    if response is None:
+        return None
+    raw_probs: Any = None
+    if isinstance(response, Mapping):
+        raw_probs = response.get("token_probabilities")
+        if raw_probs is None:
+            raw_probs = response.get("tokenProbabilities")
+    else:
+        raw_probs = getattr(response, "token_probabilities", None)
+        if raw_probs is None:
+            raw_probs = getattr(response, "tokenProbabilities", None)
+    if not raw_probs or not isinstance(raw_probs, Sequence) or isinstance(raw_probs, (str, bytes)):
+        return None
+
+    vals: list[float] = []
+    for p in raw_probs:
+        if not _is_finite_number(p) or not 0.0 <= float(p) <= 1.0:
+            return None
+        vals.append(float(p))
+    return vals or None
+
+
+class SignalFrom:
+    """Builds a ``ConfidenceSignal`` from an LLM provider response.
+
+    Pass the result as ``AgentContext(confidence_signal=signal)`` in authorize
+    calls — the engine extracts the score from the raw token/entropy data
+    itself, so it works against strict engines where self-reported
+    ``confidence`` is disabled. Mirrors ``LeluClient.signalFrom`` in the
+    TypeScript SDK.
+    """
+
+    @staticmethod
+    def openai(response: Any) -> ConfidenceSignal | None:
+        """OpenAI chat completions with ``logprobs=True``. Returns ``None`` without logprobs."""
+        logprobs = _extract_openai_logprobs(response)
+        if not logprobs:
+            return None
+        return ConfidenceSignal(provider="openai", token_logprobs=logprobs)
+
+    @staticmethod
+    def anthropic(_response: Any) -> None:
+        """Anthropic does not expose token-level log-probs — always returns ``None``.
+
+        Omit ``confidence_signal`` and let the engine's ``MissingSignalMode`` decide.
+        """
+        return None
+
+    @staticmethod
+    def bedrock(response: Any) -> ConfidenceSignal | None:
+        """Amazon Bedrock model families that expose token-level data (e.g. Cohere
+        ``token_likelihoods``, a raw ``logprobs`` list, or ``token_probabilities``).
+
+        Returns ``None`` when the model exposes none (notably Anthropic Claude on Bedrock).
+        """
+        logprobs = _extract_bedrock_logprobs(response)
+        if logprobs:
+            return ConfidenceSignal(provider="bedrock", token_logprobs=logprobs)
+        probs = _extract_bedrock_probabilities(response)
+        if probs:
+            return ConfidenceSignal(provider="bedrock", token_probabilities=probs)
+        return None
+
+    @staticmethod
+    def local(
+        data: Mapping[str, Any] | None = None,
+        *,
+        token_probabilities: Sequence[float] | None = None,
+        entropy: float | None = None,
+        entropy_max: float | None = None,
+    ) -> ConfidenceSignal | None:
+        """Local models: pass ``token_probabilities`` in ``[0, 1]``, or ``entropy`` (+ ``entropy_max``).
+
+        Accepts either keyword arguments or a dict matching the TypeScript SDK
+        (``{"tokenProbabilities": [...]}`` / ``{"entropy": ..., "entropyMax": ...}``).
+        """
+        probs_in: Any = token_probabilities
+        ent_in: Any = entropy
+        ent_max_in: Any = entropy_max
+
+        if data is not None:
+            if not isinstance(data, Mapping):
+                return None
+            if probs_in is None:
+                probs_in = (
+                    data.get("token_probabilities")
+                    if "token_probabilities" in data
+                    else data.get("tokenProbabilities")
+                )
+            if ent_in is None:
+                ent_in = data.get("entropy")
+            if ent_max_in is None:
+                ent_max_in = (
+                    data.get("entropy_max")
+                    if "entropy_max" in data
+                    else data.get("entropyMax")
+                )
+
+        if probs_in is not None:
+            if (
+                not isinstance(probs_in, Sequence)
+                or isinstance(probs_in, (str, bytes))
+                or not probs_in
+            ):
+                return None
+            clean_probs: list[float] = []
+            for p in probs_in:
+                if not _is_finite_number(p) or not 0.0 <= float(p) <= 1.0:
+                    return None
+                clean_probs.append(float(p))
+            return ConfidenceSignal(provider="local", token_probabilities=clean_probs)
+
+        if ent_in is not None:
+            if not _is_finite_number(ent_in) or float(ent_in) < 0.0:
+                return None
+            clean_max: float | None = None
+            if ent_max_in is not None:
+                if not _is_finite_number(ent_max_in) or float(ent_max_in) <= 0.0:
+                    return None
+                clean_max = float(ent_max_in)
+            return ConfidenceSignal(
+                provider="local",
+                entropy=float(ent_in),
+                entropy_max=clean_max,
+            )
+
+        return None
+
+
+class ConfidenceFrom:
+    """Deprecated scalar confidence helper — prefer :class:`SignalFrom` (``LeluClient.signal_from``).
+
+    Self-reported ``context.confidence`` is ignored by engines running with the
+    default ``CONFIDENCE_ALLOW_UNVERIFIED=false``. Build a ``ConfidenceSignal``
+    with ``LeluClient.signal_from`` and pass ``AgentContext(confidence_signal=...)``
+    instead.
     """
 
     @staticmethod
     def openai(response: Any) -> float | None:
-        """Derive confidence from OpenAI chat-completion logprobs (requires
-        ``logprobs=True`` in the API call). Returns ``None`` when logprobs are
-        absent — never returns a fabricated default."""
+        """Deprecated: use ``LeluClient.signal_from.openai(response)`` instead."""
+        warnings.warn(_CONFIDENCE_FROM_DEPRECATION, DeprecationWarning, stacklevel=2)
         try:
             tokens = response.choices[0].logprobs.content
         except (AttributeError, IndexError, TypeError):
@@ -96,18 +336,14 @@ class ConfidenceFrom:
 
     @staticmethod
     def anthropic(_response: Any) -> None:
-        """Anthropic does not expose token-level log-probs.
-        Always returns ``None`` — use a judge-model scorer instead."""
+        """Deprecated: use ``LeluClient.signal_from.anthropic(response)`` instead."""
+        warnings.warn(_CONFIDENCE_FROM_DEPRECATION, DeprecationWarning, stacklevel=2)
         return None
 
     @staticmethod
     def bedrock(response: Any) -> float | None:
-        """Derive confidence from an Amazon Bedrock model response, for model
-        families that expose token-level data — e.g. Cohere
-        ``token_likelihoods``, or a raw ``logprobs`` list. Returns ``None``
-        when no token signal is present (notably Anthropic Claude on Bedrock,
-        which has no log-probs): omit the signal and let the engine's
-        ``MissingSignalMode`` decide rather than fabricating a value."""
+        """Deprecated: use ``LeluClient.signal_from.bedrock(response)`` instead."""
+        warnings.warn(_CONFIDENCE_FROM_DEPRECATION, DeprecationWarning, stacklevel=2)
         logprobs: list[float] | None = None
         if isinstance(response, dict):
             logprobs = response.get("logprobs")
@@ -150,8 +386,11 @@ class LeluClient:
         await lelu.aclose()
     """
 
-    #: Derives a verified confidence score from an LLM provider response —
-    #: e.g. ``LeluClient.confidence_from.openai(response)``.
+    #: Builds a ``ConfidenceSignal`` from an LLM provider response —
+    #: e.g. ``LeluClient.signal_from.openai(response)``.
+    signal_from = SignalFrom
+
+    #: Deprecated: use :attr:`signal_from` instead.
     confidence_from = ConfidenceFrom
 
     def __init__(
@@ -220,12 +459,16 @@ class LeluClient:
             body["actor"] = req.actor
         ctx = req.context
         if ctx is not None:
+            if ctx.confidence_signal is not None:
+                body["confidence_signal"] = ctx.confidence_signal.to_wire_dict()
             if ctx.confidence is not None:
                 body["confidence"] = ctx.confidence
             if ctx.acting_for:
                 body["acting_for"] = ctx.acting_for
             if ctx.scope:
                 body["scope"] = ctx.scope
+            if ctx.session_id:
+                body["session_id"] = ctx.session_id
         if req.args is not None:
             body["args"] = req.args
         if req.resource:
@@ -258,8 +501,26 @@ class LeluClient:
         """
         data = await self._post("/v1/agent/authorize", self._authorize_body(req))
 
-        # Derive the decision from the engine's boolean flags.
-        if data.get("compute"):
+        # Derive the decision from the engine's boolean flags. A compute
+        # decision with no safe tool has no safe alternative to run, so it is
+        # a deny rather than a redirect to nothing.
+        #
+        # Current engines send a compute decision as ``redirect: {tool, args}``
+        # with ``allowed: false``; older ones send ``compute: true``,
+        # ``safe_tool`` and ``safe_args`` with ``allowed: true``. Both mean
+        # "do not run the tool you asked for".
+        redirect = data.get("redirect")
+        if not isinstance(redirect, dict):
+            redirect = None
+        is_redirect = redirect is not None or bool(data.get("compute"))
+        raw_safe_tool = redirect.get("tool") if redirect is not None else data.get("safe_tool")
+        raw_safe_args = redirect.get("args") if redirect is not None else data.get("safe_args")
+        has_safe_tool = isinstance(raw_safe_tool, str) and raw_safe_tool.strip() != ""
+        reason = data.get("reason", "")
+        if is_redirect and not has_safe_tool:
+            decision = "deny"
+            reason = "compute decision without a safe tool" + (f": {reason}" if reason else "")
+        elif is_redirect:
             decision = "compute"
         elif data.get("requires_human_review"):
             decision = "human_review"
@@ -267,20 +528,23 @@ class LeluClient:
             decision = "allow"
         else:
             decision = "deny"
+        # Only a compute decision carries a safe tool to run; the engine can
+        # echo a rule's safe_tool on a deny or a review, which is not a redirect.
+        is_compute = decision == "compute"
 
         return AuthDecision(
             request_id=data.get("trace_id", ""),
             tool=req.tool,
             decision=decision,
-            reason=data.get("reason", ""),
+            reason=reason,
             rule="",
             policy_name=None,
             latency_ms=0.0,
             mode="live",
             key_id=None,
             timestamp=datetime.now(timezone.utc).isoformat(),
-            safe_tool=data.get("safe_tool"),
-            safe_args=data.get("safe_args"),
+            safe_tool=raw_safe_tool if is_compute else None,
+            safe_args=raw_safe_args if is_compute else None,
             input_hash=data.get("input_hash"),
             output_hash=data.get("output_hash"),
             policy_digest=data.get("policy_digest"),
@@ -374,17 +638,97 @@ class LeluClient:
             await self._raise_for_status(resp)
         return ReviewItem(**resp.json())
 
-    async def approve_review(self, review_id: str, resolved_by: str = "", note: str = "") -> bool:
-        """Approve a paused action; the waiting agent resumes."""
+    async def approve_review(
+        self,
+        review_id: str,
+        resolved_by: str = "",
+        note: str = "",
+        *,
+        reviewer_key: str | None = None,
+        scope: str | None = None,
+        ttl_seconds: int | None = None,
+    ) -> bool:
+        """Approve a paused action; the waiting agent resumes.
+
+        When the engine sets ``LELU_REVIEWER_KEYS``, pass one of those secrets as
+        ``reviewer_key``: the engine then records the reviewer that key belongs
+        to and ignores ``resolved_by``. Without it the engine refuses with "a
+        valid reviewer credential is required".
+
+        ``scope`` is ``"once"`` (the default), ``"same_call"`` or ``"action"``.
+        The last two, with ``ttl_seconds``, also create a standing grant: later
+        calls with the same payload (``same_call``) or by the same actor to the
+        same action with any arguments (``action``) are allowed without a new
+        review until it expires. See :meth:`list_grants`.
+
+        For an item that needs several reviewers, this returns True when your
+        approval was recorded; the item stays pending until the last one.
+        """
+        body: dict[str, Any] = {"resolved_by": resolved_by, "note": note}
+        if scope is not None:
+            body["scope"] = scope
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
         data = await self._post(
-            f"/v1/queue/{review_id}/approve", {"resolved_by": resolved_by, "note": note}
+            f"/v1/queue/{review_id}/approve",
+            body,
+            headers=_reviewer_headers(reviewer_key),
         )
         return bool(data.get("success"))
 
-    async def deny_review(self, review_id: str, resolved_by: str = "", note: str = "") -> bool:
-        """Deny a paused action; the waiting agent receives the denial."""
+    async def list_grants(self, *, active_only: bool = False) -> list[StandingGrant]:
+        """List standing grants. ``active_only`` hides expired and revoked ones."""
+        params = {"active": "true"} if active_only else None
+        resp = await self._client.get("/v1/grants", params=params)
+        await self._raise_for_status(resp)
+        return [StandingGrant(**g) for g in (resp.json().get("grants") or [])]
+
+    async def revoke_grant(self, grant_id: str) -> StandingGrant:
+        """Revoke a standing grant now."""
+        resp = await self._client.delete(f"/v1/grants/{grant_id}")
+        await self._raise_for_status(resp)
+        return StandingGrant(**resp.json()["grant"])
+
+    async def report_execution(
+        self,
+        review: str | AuthDecision,
+        status: str,
+        *,
+        output_hash: str | None = None,
+        error: str | None = None,
+    ) -> ExecutionReport:
+        """
+        Report what happened when you ran a call you redeemed, so the review's
+        record reads proposed → approved → redeemed → executed.
+
+        Call it once, after a successful :meth:`redeem_review` or
+        :meth:`wait_and_redeem` and after the action ran. ``status`` is
+        ``"succeeded"`` or ``"failed"``. ``output_hash`` is a hash of the result
+        you want on record, never the result itself.
+        """
+        review_id = self._review_id_of(review)
+        body: dict[str, Any] = {"status": status}
+        if output_hash is not None:
+            body["output_hash"] = output_hash
+        if error is not None:
+            body["error"] = error
+        data = await self._post(f"/v1/queue/{review_id}/executed", body)
+        return ExecutionReport(**data["execution"])
+
+    async def deny_review(
+        self,
+        review_id: str,
+        resolved_by: str = "",
+        note: str = "",
+        *,
+        reviewer_key: str | None = None,
+    ) -> bool:
+        """Deny a paused action; the waiting agent receives the denial.
+        See :meth:`approve_review` for ``reviewer_key``."""
         data = await self._post(
-            f"/v1/queue/{review_id}/deny", {"resolved_by": resolved_by, "note": note}
+            f"/v1/queue/{review_id}/deny",
+            {"resolved_by": resolved_by, "note": note},
+            headers=_reviewer_headers(reviewer_key),
         )
         return bool(data.get("success"))
 
@@ -548,7 +892,7 @@ class LeluClient:
     async def simulator_replay(self, req: SimulatorReplayRequest) -> SimulatorReplayResponse:
         """Replay historical traces against a proposed policy to preview its
         impact before promoting it live."""
-        data = await self._post("/v1/simulator/replay", req.model_dump())
+        data = await self._post("/v1/simulator/replay", req.model_dump(exclude_none=True))
         return SimulatorReplayResponse(**data)
 
     # ── Engine status ──────────────────────────────────────────────────────────
@@ -971,8 +1315,10 @@ class LeluClient:
 
     # ── HTTP helpers ──────────────────────────────────────────────────────────
 
-    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        resp = await self._client.post(path, json=payload)
+    async def _post(
+        self, path: str, payload: dict[str, Any], headers: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        resp = await self._client.post(path, json=payload, headers=headers)
         await self._raise_for_status(resp)
         return resp.json()  # type: ignore[no-any-return]
 

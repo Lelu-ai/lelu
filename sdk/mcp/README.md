@@ -119,7 +119,8 @@ call go through Lelu, use the proxy below.
 ## Enforce on another MCP server: `lelu-mcp proxy`
 
 `lelu-mcp proxy` sits in front of any MCP server. Your MCP client starts the
-proxy instead of the server, and the proxy starts the server. Every
+proxy instead of the server, and the proxy starts the server (or connects to
+a remote one, see [Remote servers](#remote-servers---url)). Every
 `tools/call` is authorized by the engine before it is forwarded:
 
 | Decision | What the proxy does |
@@ -159,12 +160,66 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--server-name <name>` | the command | Name the engine pins tool definitions under. Keep it stable: a changed tool description or schema under the same name is flagged as drift |
+| `--url <url>` | | Proxy a remote MCP server instead of starting one; see [Remote servers](#remote-servers---url). Give either `--url` or `-- <command>`, not both |
+| `--header 'Name: value'` | | HTTP header for the remote server, repeatable. `${VAR}` in the value is read from the environment |
+| `--allow-insecure-http` | off | Allow a plain `http://` `--url` to a host other than `localhost`, `127.0.0.1` or `::1` |
+| `--server-name <name>` | the command, or for `--url` the URL's origin and path | Name the engine pins tool definitions under. Keep it stable: a changed tool description or schema under the same name is flagged as drift |
 | `--actor <name>` | `mcp_proxy` | Actor the engine sees for every call |
 | `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model, so it reports the same number for every call. **With the default `1`, confidence thresholds in your policy never trigger: the confidence gate does nothing.** Only policy rules and the risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides (in local mode that routes every call to review) |
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
+
+### Remote servers (`--url`)
+
+For an MCP server that runs elsewhere and is reached over HTTP, give its URL
+instead of a command:
+
+```bash
+export GITHUB_TOKEN=…   # in the environment the MCP client starts the proxy with
+claude mcp add github -- npx -y lelu-mcp proxy --preset coding-agent \
+  --url https://api.githubcopilot.com/mcp/ \
+  --header 'Authorization: Bearer ${GITHUB_TOKEN}'
+```
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "proxy", "--url", "https://api.githubcopilot.com/mcp/",
+               "--header", "Authorization: Bearer ${GITHUB_TOKEN}"],
+      "env": { "GITHUB_TOKEN": "…" }
+    }
+  }
+}
+```
+
+- The proxy speaks Streamable HTTP to the server. If the server answers that
+  with 400, 404 or 405 (it only speaks the older HTTP+SSE transport), the
+  proxy connects again over SSE. Authentication errors (401, 403) are not
+  retried.
+- `--header` can be repeated. The proxy replaces `${VAR}` in a header value
+  with the environment variable `VAR`, so the token doesn't have to be
+  written into the arguments: it can come from the environment the client
+  runs in, or the client config's `env` block. Use single quotes in a shell
+  so the shell leaves `${VAR}` alone. An unset or empty variable is an error, and
+  Lelu's own variables (`LELU_*`, `MCP_AUTH_TOKEN`) can't be used. Header
+  values are never logged; only their names are.
+- The URL must be `https://`, except for `localhost`, `127.0.0.1` and `::1`.
+  For plain `http://` to any other host, add `--allow-insecure-http`: the
+  headers and every tool call and result then cross the network unencrypted.
+  Credentials in the URL (`https://user:pass@…`) are refused; use `--header`.
+- Tool definitions are pinned under the URL's origin and path (for example
+  `https://api.githubcopilot.com/mcp`; no query string, no trailing slash),
+  so the pins of two remote servers never mix. `--server-name` overrides it.
+  The query string is also left out of the log, as it can carry a key.
+- Everything else works as it does for a local server: list screening,
+  call authorization, output scanning and the session id.
+- One proxy fronts one remote server. Several servers behind one proxy
+  endpoint is not supported yet; run one proxy per server.
+- OAuth sign-in flows are not handled by the proxy; pass a token with
+  `--header`.
 
 ### What the proxy screens on the way back
 

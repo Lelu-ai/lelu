@@ -6,6 +6,7 @@
  *   npx lelu-mcp start [options]
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
+ *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
  * engine binary on first run (cached in ~/.lelu/bin), starts it locally with a
@@ -36,8 +37,9 @@
 
 import { runAdd } from "./add.js";
 import { runStdio, runHttp } from "./server.js";
-import { runProxy } from "./proxy.js";
+import { describeUpstream, runProxy } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
+import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
 import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
@@ -60,6 +62,22 @@ function parseArgs(argv: string[]): Record<string, string> {
   return result;
 }
 
+/** Every value of a repeatable option (--header a --header b). */
+function flagValues(argv: string[], name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== `--${name}`) continue;
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith("--")) {
+      console.error(`--${name} needs a value`);
+      process.exit(1);
+    }
+    out.push(next);
+    i++;
+  }
+  return out;
+}
+
 function printHelp() {
   console.error(`
 lelu-mcp — Model Context Protocol server for Lelu
@@ -68,6 +86,7 @@ Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
+  npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
@@ -105,8 +124,17 @@ Add command options (prints the config; notes on where it goes go to stderr):
 Proxy command (enforcing): wraps another MCP server and authorizes every
 tools/call with the engine before forwarding it. Denied calls never reach the
 server; human_review holds the call until a person resolves it; compute runs
-the redirect's tool instead. The engine options above apply.
-  --server-name <name>    Name tool definitions are pinned under (default: the command)
+the redirect's tool instead. The engine options above apply. Give either
+"-- <command>" (the proxy starts the server) or --url (a remote server).
+  --url <url>             Remote MCP server (Streamable HTTP, or HTTP+SSE if that is
+                          all it speaks). Must be https:// except for localhost,
+                          127.0.0.1 and ::1
+  --header 'Name: value'  HTTP header sent to the remote server; repeatable. \${VAR}
+                          in the value is replaced with that environment variable,
+                          so secrets stay out of the config. Values are never logged
+  --allow-insecure-http   Allow a plain http:// --url to a host that isn't loopback
+  --server-name <name>    Name tool definitions are pinned under (default: the
+                          command, or the URL's origin and path for --url)
   --actor <name>          Actor sent to the engine (default: mcp_proxy)
   --confidence <0-1|none> Confidence reported for every call (default: 1). The
                           proxy has no real confidence signal, so with 1 any
@@ -148,6 +176,10 @@ Examples:
   # Put Lelu in front of another MCP server (every tool call is authorized)
   npx lelu-mcp proxy --server-name filesystem --preset coding-agent -- \
     npx -y @modelcontextprotocol/server-filesystem /path/to/project
+
+  # Put Lelu in front of a remote MCP server; the token comes from the environment
+  npx lelu-mcp proxy --url https://mcp.example.com/mcp \\
+    --header 'Authorization: Bearer \${EXAMPLE_TOKEN}'
 
   # Print client setup snippets
   npx lelu-mcp add --cursor
@@ -194,10 +226,50 @@ async function main() {
   // For proxy, everything after "--" is the upstream server's command line.
   const dashDash = args.indexOf("--");
   const upstreamArgv = command === "proxy" && dashDash >= 0 ? args.slice(dashDash + 1) : [];
-  const flags = parseArgs(command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1));
-  if (command === "proxy" && upstreamArgv.length === 0) {
-    console.error(`Usage: npx lelu-mcp proxy [options] -- <mcp server command> [args...]`);
-    process.exit(1);
+  const optionArgv = command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1);
+  const flags = parseArgs(optionArgv);
+
+  // The proxy's upstream: a command to start, or a remote server's URL.
+  // Checked before an engine is started, so a bad URL fails fast.
+  let upstream: UpstreamSpec | undefined;
+  let upstreamIdentity = "";
+  if (command === "proxy") {
+    const hasUrl = flags["url"] !== undefined;
+    const headerArgs = flagValues(optionArgv, "header");
+    if (hasUrl === (upstreamArgv.length > 0)) {
+      console.error(
+        `Usage: npx lelu-mcp proxy [options] -- <mcp server command> [args...]\n` +
+        `   or: npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]\n` +
+        `Give exactly one of --url and "-- <command>".`,
+      );
+      process.exit(1);
+    }
+    if (hasUrl) {
+      if (flags["url"] === "true") {
+        console.error("--url needs the remote MCP server's URL");
+        process.exit(1);
+      }
+      try {
+        const remote = resolveRemoteUpstream({
+          url: flags["url"]!,
+          headers: headerArgs,
+          allowInsecureHttp: flags["allow-insecure-http"] === "true",
+        });
+        upstream = remote.spec;
+        upstreamIdentity = remote.identity;
+      } catch (err) {
+        console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+        process.exit(1);
+      }
+    } else {
+      if (headerArgs.length || flags["allow-insecure-http"] !== undefined) {
+        console.error("--header and --allow-insecure-http only apply with --url");
+        process.exit(1);
+      }
+      const [upstreamCommand, ...upstreamArgs] = upstreamArgv as [string, ...string[]];
+      upstream = { kind: "stdio", command: upstreamCommand, args: upstreamArgs };
+      upstreamIdentity = upstreamCommand;
+    }
   }
 
   if (command === "add") {
@@ -277,18 +349,25 @@ async function main() {
       process.exit(1);
     }
     const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
-    const [upstreamCommand, ...upstreamArgs] = upstreamArgv as [string, ...string[]];
-    const serverName = flags["server-name"] ?? upstreamCommand;
+    // Pins are kept per server name: the command for stdio (unchanged), the
+    // normalized URL (origin + path) for a remote server.
+    const serverName = flags["server-name"] ?? upstreamIdentity;
+    const spec = upstream!;
     console.error(`[lelu-mcp] Starting enforcing proxy`);
     console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
-    console.error(`[lelu-mcp]   Upstream   : ${upstreamArgv.join(" ")}`);
+    console.error(`[lelu-mcp]   Upstream   : ${describeUpstream(spec)}`);
+    if (spec.kind === "http") {
+      // Header names only: values are usually credentials.
+      const names = Object.keys(spec.headers ?? {});
+      console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
+    }
     console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
     try {
       await runProxy({
         engineUrl,
         apiKey,
         timeoutMs,
-        upstream: { command: upstreamCommand, args: upstreamArgs },
+        upstream: spec,
         gate: {
           actor: flags["actor"] ?? "mcp_proxy",
           serverName,

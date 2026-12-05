@@ -73,6 +73,25 @@ describe("lelu-mcp start", () => {
   }, 60_000);
 });
 
+describe("lelu-mcp proxy --url", () => {
+  const noEngine = () => ({ LELU_HOME: dir, LELU_ENGINE_BINARY: path.join(dir, "missing-engine") });
+
+  it("refuses plain http to a host that isn't loopback, before starting an engine", async () => {
+    const res = await runCli(["proxy", "--url", "http://mcp.example.com/mcp"], noEngine());
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/--url must use https:\/\/.*--allow-insecure-http/);
+    expect(res.stderr).not.toMatch(/Could not start a local engine/);
+  }, 60_000);
+
+  // (vite-node swallows a "--" on its command line, so only the "neither" case
+  // can be run from here.)
+  it("needs exactly one of --url and -- <command>", async () => {
+    const res = await runCli(["proxy", "--server-name", "x"], noEngine());
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/Give exactly one of --url and "-- <command>"/);
+  }, 60_000);
+});
+
 describe("lelu-mcp add", () => {
   it("--cursor prints the stdio config with the coding-agent preset and says where it goes", async () => {
     const res = await runCli(["add", "--cursor"], {}, dir);

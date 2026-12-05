@@ -3,8 +3,9 @@
  *
  * The proxy sits between an MCP host (Claude Code, Cursor, Claude Desktop) and
  * a real MCP server. The host talks to the proxy as if it were the server; the
- * proxy starts the server as a child process and forwards everything to it,
- * except that every tools/call is authorized by the Lelu engine first:
+ * proxy starts the server as a child process, or connects to a remote one over
+ * HTTP (see upstream.ts), and forwards everything to it, except that every
+ * tools/call is authorized by the Lelu engine first:
  *
  *   allow         → forwarded to the server
  *   deny          → not forwarded; the host gets an error result with the reason
@@ -34,8 +35,7 @@
  *                   with a warning only when flagged
  */
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { randomUUID } from "node:crypto";
@@ -55,6 +55,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
+import { connectUpstream, normalizeServerUrl, type UpstreamSpec } from "./upstream.js";
 
 // ─── Engine client ────────────────────────────────────────────────────────────
 
@@ -723,7 +724,8 @@ export interface ProxyConfig {
   engineUrl: string;
   apiKey?: string;
   timeoutMs: number;
-  upstream: { command: string; args: string[] };
+  /** The server to forward to: a command the proxy starts, or a remote URL. */
+  upstream: UpstreamSpec;
   gate: Omit<GateOptions, "log" | "onWaiting" | "session">;
   /** Per-call timeout for the upstream server, in ms. */
   upstreamTimeoutMs?: number;
@@ -780,27 +782,31 @@ export class ToolCache {
   }
 }
 
-export async function runProxy(cfg: ProxyConfig): Promise<void> {
-  const log = (msg: string) => console.error(`[lelu-mcp proxy] ${msg}`);
-  const engine = httpEngine(cfg.engineUrl, cfg.apiKey, cfg.timeoutMs);
-  const upstreamTimeoutMs = cfg.upstreamTimeoutMs ?? 10 * 60_000;
+export interface ProxyServerOptions {
+  engine: ProxyEngine;
+  gate: Omit<GateOptions, "log" | "onWaiting" | "session">;
+  log: (msg: string) => void;
+  /** Default: a new random session. */
+  session?: ProxySession;
+  /** Per-call timeout for the upstream server, in ms. Default 10 minutes. */
+  upstreamTimeoutMs?: number;
+}
 
-  const client = new Client({ name: "lelu-mcp-proxy", version: "1" }, { capabilities: {} });
-  const upstreamTransport = new StdioClientTransport({
-    command: cfg.upstream.command,
-    args: cfg.upstream.args,
-    env: upstreamEnv(),
-    stderr: "inherit",
-  });
-  await client.connect(upstreamTransport);
-
+/**
+ * Builds the MCP server the host talks to, in front of an upstream client
+ * that is already connected. It only uses the MCP Client API, so it works the
+ * same whether the upstream is a child process or a remote HTTP server; the
+ * caller connects the returned server to the host's transport.
+ */
+export async function createProxyServer(client: Client, o: ProxyServerOptions): Promise<{ server: Server; session: ProxySession }> {
+  const { engine, log } = o;
+  const upstreamTimeoutMs = o.upstreamTimeoutMs ?? 10 * 60_000;
   const upstreamCaps: ServerCapabilities = client.getServerCapabilities() ?? {};
   const upstreamInfo = client.getServerVersion();
-  log(`upstream ${upstreamInfo?.name ?? cfg.upstream.command} ${upstreamInfo?.version ?? ""} connected`);
 
-  const session = newProxySession();
+  const session = o.session ?? newProxySession();
   log(`session_id ${session.id}`);
-  const gate: Omit<GateOptions, "log" | "onWaiting"> = { ...cfg.gate, session };
+  const gate: Omit<GateOptions, "log" | "onWaiting"> = { ...o.gate, session };
   const screenOpts: OutputScreenOptions = { ...gate, log };
   if (gate.scanOutputs === false) log("output scanning is off (--no-scan-output); outputs are still wrapped and image-stripped");
 
@@ -837,7 +843,7 @@ export async function runProxy(cfg: ProxyConfig): Promise<void> {
   };
   const instructions = await screenInstructions(client.getInstructions(), engine, screenOpts);
   server = new Server(
-    { name: `lelu-proxy:${cfg.gate.serverName}`, version: upstreamInfo?.version ?? "0.0.0" },
+    { name: `lelu-proxy:${o.gate.serverName}`, version: upstreamInfo?.version ?? "0.0.0" },
     { capabilities, ...(instructions ? { instructions } : {}) },
   );
 
@@ -891,22 +897,53 @@ export async function runProxy(cfg: ProxyConfig): Promise<void> {
     await server?.sendToolListChanged();
   });
 
+  return { server, session };
+}
+
+/** How the upstream is named in logs: the command, or the URL without its query (which can carry a key). Never headers. */
+export function describeUpstream(spec: UpstreamSpec): string {
+  return spec.kind === "stdio" ? [spec.command, ...spec.args].join(" ") : normalizeServerUrl(new URL(spec.url));
+}
+
+export async function runProxy(cfg: ProxyConfig): Promise<void> {
+  const log = (msg: string) => console.error(`[lelu-mcp proxy] ${msg}`);
+  const engine = httpEngine(cfg.engineUrl, cfg.apiKey, cfg.timeoutMs);
+
+  // A child process gets the proxy's environment minus Lelu's settings.
+  const spec: UpstreamSpec = cfg.upstream.kind === "stdio"
+    ? { ...cfg.upstream, env: cfg.upstream.env ?? upstreamEnv() }
+    : cfg.upstream;
+  const upstream = await connectUpstream(spec, log);
+  const { client } = upstream;
+  const upstreamInfo = client.getServerVersion();
+  const label = spec.kind === "stdio" ? spec.command : describeUpstream(spec);
+  log(`upstream ${upstreamInfo?.name ?? label} ${upstreamInfo?.version ?? ""} connected (${upstream.transportName})`);
   const upstreamClosed = new Promise<void>((resolve) => {
-    upstreamTransport.onclose = () => resolve();
+    client.onclose = () => resolve();
   });
+
+  const { server } = await createProxyServer(client, {
+    engine,
+    gate: cfg.gate,
+    log,
+    ...(cfg.upstreamTimeoutMs !== undefined ? { upstreamTimeoutMs: cfg.upstreamTimeoutMs } : {}),
+  });
+
   const stdinEnded = new Promise<void>((resolve) => {
     process.stdin.once("end", resolve);
     process.stdin.once("close", resolve);
   });
 
   await server.connect(new StdioServerTransport());
-  log(`gating tools/call for actor "${gate.actor}" (server "${gate.serverName}")`);
+  log(`gating tools/call for actor "${cfg.gate.actor}" (server "${cfg.gate.serverName}")`);
 
   const which = await Promise.race([
     upstreamClosed.then(() => "upstream" as const),
     stdinEnded.then(() => "host" as const),
   ]);
-  log(which === "upstream" ? "upstream server exited; shutting down" : "host closed stdin; shutting down");
-  await client.close().catch(() => {});
+  log(which === "upstream"
+    ? `upstream server ${spec.kind === "stdio" ? "exited" : "connection closed"}; shutting down`
+    : "host closed stdin; shutting down");
+  await upstream.close().catch(() => {});
   await server.close().catch(() => {});
 }

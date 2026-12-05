@@ -642,6 +642,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/authorize", h.handleAuthorize)
 	mux.HandleFunc("POST /v1/agent/authorize", h.handleAgentAuthorize)
 	mux.HandleFunc("POST /v1/agent/delegate", h.handleAgentDelegate) // multi-agent delegation
+	// External taint signal (#216), e.g. from the MCP proxy's output scan.
+	mux.HandleFunc("POST /v1/sessions/{session_id}/taint", h.handleSessionTaint)
 	mux.HandleFunc("POST /v1/simulator/replay", h.handleSimulatorReplay)
 	mux.HandleFunc("GET /v1/shadow/summary", h.handleShadowSummary)
 	mux.HandleFunc("POST /v1/tokens/mint", h.handleMintToken)
@@ -1485,12 +1487,17 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			mcpEscalated = true
 		}
 	}
-	// Session taint (#151): egress after a sensitive read in the same
-	// session goes to review. Like the MCP layer, it is about the session,
+	// Session taint (#151, #216): egress after a sensitive read or an
+	// external taint, in the same session or by the same principal, goes to
+	// review (session_taint.go). Like the MCP layer, it is about the session,
 	// not the agent's own confidence, so it doesn't count toward reputation.
-	if o, reason, escalated := h.applySessionTaint(req, finalOutcome, finalReason, time.Now()); escalated {
+	// A tainted egress is never covered by a standing grant: the grant was
+	// given for the action, not for sending data out after this read.
+	taintEscalated := false
+	if o, reason, escalated := h.applySessionTaint(ctx, req, actorVerified, finalOutcome, finalReason, time.Now()); escalated {
 		finalOutcome, finalReason = o, reason
 		mcpEscalated = true
+		taintEscalated = true
 	}
 	// A low-confidence prompt-injection hit (see checkPromptInjection) needs
 	// a human. Like the MCP layer it is about the request's content, not the
@@ -1510,7 +1517,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
@@ -3432,7 +3439,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// leave the engine open.
 		if h.apiKey == "" && h.keyVerify == nil {
 			if strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
-				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true}))
+				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}))
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -3448,7 +3455,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 			expected := "Bearer " + h.apiKey
 			// Constant-time comparison to avoid leaking the key via response timing.
 			if subtle.ConstantTimeCompare([]byte(authHeader), []byte(expected)) == 1 {
-				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true}))
+				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: credentialID("static", h.apiKey)}))
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -3458,7 +3465,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		if h.keyVerify != nil {
 			if token, ok := strings.CutPrefix(authHeader, "Bearer "); ok && strings.HasPrefix(token, "lelu_sk_") {
 				if userID, valid := h.keyVerify.verify(r.Context(), token); valid {
-					r = r.WithContext(withPrincipal(r.Context(), Principal{UserID: userID}))
+					r = r.WithContext(withPrincipal(r.Context(), Principal{UserID: userID, CredentialID: credentialID("key", token)}))
 					next.ServeHTTP(w, r)
 					return
 				}

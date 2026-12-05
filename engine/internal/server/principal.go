@@ -24,6 +24,19 @@ type Principal struct {
 	// lelu_sk_ key. That credential is intentionally the engine's one admin
 	// credential in that mode — see handlePolicyPut.
 	IsStaticAdminKey bool
+	// CredentialID names the credential that authenticated the request
+	// without carrying it: a short SHA-256 prefix of the static API key or
+	// of the lelu_sk_ key, or "dev-insecure". Session taint keys on it, so a
+	// caller that omits or rotates session_id is still tracked. On the
+	// hosted cloud every tenant shares one engine key, so it never stands
+	// alone in a key: the tenant is always part of it too.
+	CredentialID string
+}
+
+// credentialID hashes a credential for Principal.CredentialID. The raw key
+// never leaves authMiddleware.
+func credentialID(kind, secret string) string {
+	return kind + ":" + hashKeyForCache(secret)[:16]
 }
 
 type principalContextKey struct{}

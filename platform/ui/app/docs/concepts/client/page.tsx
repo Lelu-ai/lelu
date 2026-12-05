@@ -124,24 +124,30 @@ if (decision.decision === "allow") {
               <span className="text-xs text-zinc-500 font-mono">Usage</span>
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
-              {`from lelu import LeluClient
+              {`import os
+from lelu import AgentContext, AuthorizeRequest, LeluClient
 
-lelu = LeluClient(
+# base_url is explicit: the hosted cloud is never picked from a key alone.
+async with LeluClient(
     base_url="https://lelu-ai.com",
-    api_key="YOUR_API_KEY"
-)
+    api_key=os.environ["LELU_API_KEY"],
+) as lelu:
+    # A verified signal from the model response (None without logprobs);
+    # the hosted cloud denies a call without one.
+    signal = LeluClient.signal_from.openai(completion)
 
-decision = lelu.authorize(
-    action="delete_user",
-    confidence=0.75
-)
+    decision = await lelu.authorize(AuthorizeRequest(
+        tool="delete_user",
+        actor="support-agent",
+        context=AgentContext(confidence_signal=signal),
+    ))
 
-if decision.requires_human_review:
-    # Block until the human clicks Approve/Deny in the UI
-    decision.wait()
-
-if decision.allowed:
-    print("Action approved!")`}
+    if decision.decision == "allow":
+        print("Action allowed")
+    elif decision.decision == "human_review":
+        # Needs an engine that serves the review queue (local or self-hosted);
+        # the hosted cloud does not yet, so don't run the action.
+        pass`}
             </pre>
           </div>
         </section>

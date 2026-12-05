@@ -27,6 +27,18 @@ export interface CreateAgentInput {
   scopes?: string[];
 }
 
+// Scopes were written with JSON.stringify() into a jsonb column, which
+// postgres.js double-encodes (it JSON.stringifies jsonb parameters itself), so
+// older rows hold a JSON string instead of an array. Parse a string once and
+// keep only string entries, so those rows render instead of crashing the page.
+function withScopes(row: AgentRow): AgentRow {
+  let v: unknown = row.scopes;
+  if (typeof v === "string") {
+    try { v = JSON.parse(v); } catch { v = []; }
+  }
+  return { ...row, scopes: Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [] };
+}
+
 export async function listAgents(userId: string): Promise<AgentRow[]> {
   await ensureSchema();
   const sql = db();
@@ -41,7 +53,7 @@ export async function listAgents(userId: string): Promise<AgentRow[]> {
     WHERE user_id = ${userId}
     ORDER BY created_at DESC
   `;
-  return rows;
+  return rows.map(withScopes);
 }
 
 export async function getAgent(id: string, userId: string): Promise<AgentRow | null> {
@@ -57,7 +69,7 @@ export async function getAgent(id: string, userId: string): Promise<AgentRow | n
     FROM lelu_agents
     WHERE id = ${id} AND user_id = ${userId}
   `;
-  return row ?? null;
+  return row ? withScopes(row) : null;
 }
 
 export async function createAgent(input: CreateAgentInput): Promise<AgentRow> {
@@ -74,7 +86,7 @@ export async function createAgent(input: CreateAgentInput): Promise<AgentRow> {
       ${input.description ?? ""},
       ${input.agentType ?? "autonomous"},
       ${input.ownerEmail ?? ""},
-      ${JSON.stringify(input.scopes ?? [])}
+      ${sql.json(input.scopes ?? [])}
     )
     RETURNING
       id, user_id AS "userId", name, description,
@@ -83,7 +95,7 @@ export async function createAgent(input: CreateAgentInput): Promise<AgentRow> {
       last_seen_at AS "lastSeenAt",
       created_at AS "createdAt", updated_at AS "updatedAt"
   `;
-  return row;
+  return withScopes(row);
 }
 
 export async function setAgentStatus(

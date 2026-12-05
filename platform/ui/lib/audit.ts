@@ -63,6 +63,56 @@ export async function logAuditEvent(input: LogAuditEventInput): Promise<void> {
   }
 }
 
+export type AuditQuery = {
+  limit: number;
+  cursor: number;
+  actor?: string;
+  action?: string;
+  decision?: string;
+  traceId?: string;
+};
+
+export const AUDIT_MAX_PAGE = 500;
+const MAX_TRACE_ID_LEN = 128;
+
+/**
+ * Query parameters of GET /api/v1/audit. limit: 1-500 (larger values are
+ * capped), default 20. cursor: the previous page's next_cursor (an event id);
+ * 0 or absent starts from the newest event. trace_id: exact match.
+ */
+export function parseAuditQuery(params: URLSearchParams): { ok: true; query: AuditQuery } | { ok: false; error: string } {
+  const limitParam = params.get("limit");
+  const cursorParam = params.get("cursor");
+  const limit = limitParam === null ? 20 : Number(limitParam);
+  if (!Number.isInteger(limit) || limit < 1) return { ok: false, error: "'limit' must be a positive integer." };
+  const cursor = cursorParam === null || cursorParam === "" ? 0 : Number(cursorParam);
+  if (!Number.isSafeInteger(cursor) || cursor < 0) return { ok: false, error: "'cursor' must be a non-negative integer." };
+  const traceId = params.get("trace_id") || undefined;
+  if (traceId !== undefined && traceId.length > MAX_TRACE_ID_LEN) {
+    return { ok: false, error: `'trace_id' must be ${MAX_TRACE_ID_LEN} characters or less.` };
+  }
+  return {
+    ok: true,
+    query: {
+      limit: Math.min(limit, AUDIT_MAX_PAGE),
+      cursor,
+      actor: params.get("actor") ?? undefined,
+      action: params.get("action") ?? undefined,
+      decision: params.get("decision") ?? undefined,
+      traceId,
+    },
+  };
+}
+
+/**
+ * The cursor for the next page: the last event's id when the page is full,
+ * 0 when there is nothing more. ids are BIGSERIAL, which the Postgres driver
+ * returns as strings; the SDKs' types (and docs) say this is a number.
+ */
+export function auditNextCursor(events: ReadonlyArray<{ id: number | string }>, pageSize: number): number {
+  return events.length === pageSize && events.length > 0 ? Number(events[events.length - 1].id) : 0;
+}
+
 // Whose events a query may return. Exactly one owner, always: a user's own
 // events, or the shared sandbox's (user_id NULL, mode 'sandbox'). There is no
 // "everyone" scope, so a missing user can never widen a query to all tenants.
@@ -89,6 +139,8 @@ export async function listAuditEvents(opts: {
   actor?: string;
   action?: string;
   decision?: string;
+  /** Exact trace id (the requestId / trace_id an authorize call returned). */
+  traceId?: string;
   limit?: number;
   /** Only events with an id below this (the previous page's next_cursor). */
   beforeId?: number | null;
@@ -116,6 +168,7 @@ export async function listAuditEvents(opts: {
       AND (${opts.actor ?? null}::text IS NULL OR actor ILIKE ${'%' + (opts.actor ?? '') + '%'})
       AND (${opts.action ?? null}::text IS NULL OR action ILIKE ${'%' + (opts.action ?? '') + '%'})
       AND (${opts.decision ?? null}::text IS NULL OR decision = ${opts.decision ?? null})
+      AND (${opts.traceId ?? null}::text IS NULL OR trace_id = ${opts.traceId ?? null})
       AND (${beforeId}::bigint IS NULL OR id < ${beforeId})
     ORDER BY created_at DESC, id DESC
     LIMIT ${limit}

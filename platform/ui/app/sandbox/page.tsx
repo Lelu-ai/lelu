@@ -559,7 +559,7 @@ function SandboxContent() {
         <div className={`${ui.card} mt-12 flex flex-col items-start justify-between gap-6 p-6 sm:p-8 md:flex-row md:items-center`}>
           <div>
             <h3 className={ui.h3}>Ready to protect your agents?</h3>
-            <p className={`mt-1 ${ui.body}`}>Get a real API key and configure custom policies for your stack.</p>
+            <p className={`mt-1 ${ui.body}`}>Get a real API key and authorize your agents against the hosted engine.</p>
           </div>
           <Link href="/register" className={`${ui.btnPrimary} h-11 shrink-0 px-5`}>
             Get started free

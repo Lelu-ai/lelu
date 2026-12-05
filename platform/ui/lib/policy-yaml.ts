@@ -64,6 +64,33 @@ export function validateRules(input: unknown): { ok: true; rules: RuleInput[] } 
 }
 
 /**
+ * Rules as read back from storage, made safe to render and compile. Rows
+ * written before the jsonb double-encoding fix (lib/policies.ts) hold the
+ * rules array as a JSON *string*, so a string is parsed once. Anything that
+ * is not an array, and any entry that is not a well-formed rule, is dropped
+ * instead of crashing the policies page or the engine sync.
+ */
+export function normalizeStoredRules(value: unknown): RuleInput[] {
+  let v = value;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(v)) return [];
+  const rules: RuleInput[] = [];
+  for (const r of v as unknown[]) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+    const { id, pattern, decision, reason } = r as Record<string, unknown>;
+    if (typeof id !== "string" || !id || typeof pattern !== "string" || !isRuleDecision(decision)) continue;
+    rules.push({ id, pattern, decision, reason: typeof reason === "string" ? reason : "" });
+  }
+  return rules;
+}
+
+/**
  * A double-quoted YAML scalar. JSON string syntax is valid YAML, and JSON
  * escapes quotes, backslashes and C0 controls; the characters YAML parsers
  * treat as line breaks or refuse (DEL, C1 controls, U+2028/2029, BOM) are

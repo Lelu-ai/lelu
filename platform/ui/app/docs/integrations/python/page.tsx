@@ -42,8 +42,8 @@ import os
 from lelu import AgentContext, AuthorizeRequest, LeluClient
 
 async def main():
-    # Point at the engine you run and pass its key. Without base_url (or
-    # LELU_BASE_URL), an API key makes the client target https://lelu-ai.com.
+    # Point at the engine you run and pass its key. Always set base_url (or
+    # LELU_BASE_URL): use base_url="https://lelu-ai.com" for the hosted cloud.
     async with LeluClient(
         base_url="http://localhost:8083",  # e.g. the Docker Compose engine
         api_key=os.environ["LELU_API_KEY"],

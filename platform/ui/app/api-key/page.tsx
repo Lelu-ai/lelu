@@ -447,30 +447,61 @@ export default function ApiKeyPage() {
               <h3 className="mb-4 text-[15px] font-semibold text-zinc-950 dark:text-white">Quick start</h3>
               <div className="space-y-4">
                 {[
-                  { label: "1. Install the SDK", code: "npm install lelu-agent-auth" },
-                  { label: "2. Add to your .env", code: "LELU_API_KEY=lelu_sk_••••••••••••••" },
+                  { label: "1. Install the SDK", code: "npm install lelu-agent-auth openai" },
+                  { label: "2. Add to your .env", code: "LELU_API_KEY=lelu_sk_••••••••••••••\nOPENAI_API_KEY=sk-••••••••" },
                 ].map((item) => (
                   <div key={item.label}>
                     <p className="mb-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">{item.label}</p>
                     <div className={`${ui.code} overflow-x-auto px-3 py-2.5`}>
-                      <code>{item.code}</code>
+                      <pre>{item.code}</pre>
                     </div>
                   </div>
                 ))}
                 <div>
                   <p className="mb-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">3. Authorize an agent action</p>
+                  <p className="mb-1.5 text-[12px] leading-relaxed text-zinc-500">
+                    The hosted engine requires a confidence signal from your model&apos;s response; a call without one is
+                    denied. Custom policies and human review are not available on hosted calls yet.
+                  </p>
                   <div className={`${ui.code} overflow-x-auto px-3 py-2.5`}>
-                    <pre>{`import { createClient } from "lelu-agent-auth";
+                    <pre>{`import OpenAI from "openai";
+import { LeluClient } from "lelu-agent-auth";
 
-const lelu = createClient({ apiKey: process.env.LELU_API_KEY });
-
-const decision = await lelu.agentAuthorize({
-  actor: "invoice_bot",
-  action: "approve_refunds",
-  resource: { amount: "500" },
+// baseUrl is required for the hosted cloud: the SDK
+// never picks it from an API key alone.
+const lelu = new LeluClient({
+  baseUrl: "https://lelu-ai.com",
+  apiKey: process.env.LELU_API_KEY,
 });
 
-if (!decision.allowed) throw new Error(decision.reason);`}</pre>
+// The model response that proposed the action, with logprobs.
+const completion = await new OpenAI().chat.completions.create({
+  model: "gpt-4o-mini",
+  messages: [{ role: "user", content: "Refund invoice INV-1042 ($500)?" }],
+  logprobs: true,
+});
+const signal = LeluClient.signalFrom.openai(completion);
+
+const decision = await lelu.authorize({
+  tool: "approve_refund",
+  actor: "invoice_bot",
+  args: { invoice: "INV-1042", amount: 500 },
+  context: signal ? { signal } : {}, // no signal: denied
+});
+
+switch (decision.decision) {
+  case "allow":
+    // run the action
+    break;
+  case "compute":
+    // run decision.safeTool with decision.safeArgs instead
+    break;
+  case "human_review":
+    // no review queue on the hosted cloud yet: don't run it
+    break;
+  case "deny":
+    console.log("Denied:", decision.reason);
+}`}</pre>
                   </div>
                 </div>
               </div>

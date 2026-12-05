@@ -67,7 +67,7 @@ export default function ApiKeysPage() {
                 <tr className="border-t border-zinc-200 dark:border-white/[0.08]">
                   <td className="px-4 py-3 font-mono text-[13px] text-zinc-950 dark:text-zinc-200">lelu_sk_…</td>
                   <td className="px-4 py-3">Yes</td>
-                  <td className="px-4 py-3">Hosted API with your own policies, revocation, expiry, and audit history.</td>
+                  <td className="px-4 py-3">Hosted API with revocation, expiry, and audit history. Custom policies are not yet enforced on hosted calls.</td>
                 </tr>
               </tbody>
             </table>
@@ -129,7 +129,10 @@ export default function ApiKeysPage() {
           </h2>
 
           <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-5">
-            The key authenticates requests to the hosted API. With the SDK, point <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">baseUrl</code> at your engine (self-hosted binary, Docker, or the one lelu-mcp runs for you):
+            The key authenticates requests to the hosted API. With the SDK, set <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">baseUrl</code> to 
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">https://lelu-ai.com</code>: the SDKs never pick the cloud from an API key alone. (A self-hosted
+            engine takes its own URL and the key it was started with, not a dashboard key.) The hosted engine requires a
+            confidence signal on every call; see <a href="/docs/confidence#providing-confidence" className="underline underline-offset-2">Confidence</a>.
           </p>
 
           <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-6">
@@ -140,7 +143,7 @@ export default function ApiKeysPage() {
 {`import { createClient } from "lelu-agent-auth";
 
 const lelu = createClient({
-  baseUrl: process.env.LELU_ENGINE_URL ?? "http://localhost:8080",
+  baseUrl: "https://lelu-ai.com", // the hosted cloud
   apiKey: process.env.LELU_API_KEY,
 });`}
             </pre>
@@ -158,7 +161,10 @@ const lelu = createClient({
 {`curl -X POST https://lelu-ai.com/api/v1/authorize \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer $LELU_API_KEY" \\
-  -d '{"tool":"refund_payment"}'`}
+  -d '{
+    "tool": "refund_payment",
+    "confidence_signal": { "provider": "openai", "token_logprobs": [-0.02, -0.11, -0.05] }
+  }'`}
             </pre>
           </div>
         </section>

@@ -45,7 +45,7 @@ export default function DocsConfidence() {
         <List
           items={[
             <>A bare <C>confidence</C> number is ignored unless the engine runs with <C>CONFIDENCE_ALLOW_UNVERIFIED=true</C>. <C>npx lelu-mcp start</C> sets that for local development; the hosted cloud does not.</>,
-            <>With no usable signal, <C>CONFIDENCE_MISSING_MODE</C> decides: <C>deny</C> (the default), <C>review</C> or <C>read_only</C>. A request that the policy denies stays denied either way.</>,
+            <>With no usable signal, <C>CONFIDENCE_MISSING_MODE</C> decides: <C>deny</C> (the default), <C>review</C> or <C>read_only</C>. A request that the policy denies stays denied either way. The hosted cloud runs with <C>deny</C>: a hosted call without a signal is denied, and there is no engine setting a cloud customer can change.</>,
             <>Anthropic&apos;s API does not return log-probs, so a signal labelled <C>anthropic</C> is rejected and the missing-signal mode decides.</>,
           ]}
         />
@@ -59,7 +59,7 @@ export default function DocsConfidence() {
         <CodeBlock file="agent.ts">{`import { createClient, LeluClient } from 'lelu-agent-auth';
 
 const lelu = createClient({
-  baseUrl: process.env.LELU_BASE_URL,
+  baseUrl: process.env.LELU_BASE_URL, // "https://lelu-ai.com" for the hosted cloud
   apiKey: process.env.LELU_API_KEY,
 });
 

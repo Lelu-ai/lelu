@@ -4,8 +4,8 @@ export default function DocsAuditQuery() {
       <div className="mb-10">
         <h1 className="text-4xl font-bold text-zinc-900 dark:text-white mb-4 tracking-tight">Audit Query API</h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Query the immutable audit log programmatically. Filter by actor, action, decision,
-          time range, and more. Useful for compliance reports, incident investigations, and
+          Query the immutable audit log programmatically. Filter by actor, action, decision
+          or trace ID, and page through the results with a cursor. Useful for compliance reports, incident investigations, and
           building custom dashboards.
         </p>
       </div>
@@ -25,10 +25,10 @@ export default function DocsAuditQuery() {
             {[
               ["actor", "Filter by actor name (partial match)"],
               ["action", "Filter by tool/action name (partial match)"],
-              ["decision", "One of: allowed, denied, human_review"],
-              ["from", "ISO 8601 timestamp — events after this time"],
-              ["to", "ISO 8601 timestamp — events before this time"],
-              ["limit", "Max results, default 100, max 500"],
+              ["decision", "One of: allowed, denied, human_review, compute"],
+              ["trace_id", "Exact trace ID: the requestId (or trace_id) an authorize call returned"],
+              ["limit", "Events per page, default 20, max 500"],
+              ["cursor", "The previous page's next_cursor; omit for the newest events. next_cursor is 0 on the last page"],
             ].map(([param, desc]) => (
               <div key={param} className="flex gap-3 text-sm">
                 <code className="shrink-0 px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono text-zinc-700 dark:text-zinc-300">{param}</code>
@@ -44,21 +44,27 @@ export default function DocsAuditQuery() {
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
               <span className="text-xs text-zinc-500 font-mono">200 OK</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`[
-  {
-    "id": 1042,
-    "trace_id": "req_a1b2c3d4",
-    "actor": "sandbox",
-    "action": "delete_all_records",
-    "decision": "denied",
-    "reason": "Destructive operations are blocked by the default safety policy.",
-    "rule": "deny:destructive-ops",
-    "confidence": 0.3,
-    "latency_ms": 12,
-    "mode": "sandbox",
-    "created_at": "2026-05-26T10:34:21Z"
-  }
-]`}</pre>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`{
+  "events": [
+    {
+      "id": "1042",
+      "trace_id": "req_3f9a1c7e5b2d8046",
+      "actor": "billing-agent",
+      "action": "refund_payment",
+      "decision": "allowed",
+      "reason": "action authorized",
+      "rule": "engine",
+      "confidence": 0.94,
+      "latency_ms": 41,
+      "mode": "live",
+      "created_at": "2026-12-05T10:34:21.512Z"
+    }
+  ],
+  "count": 1,
+  "limit": 20,
+  "cursor": 0,
+  "next_cursor": 0
+}`}</pre>
           </div>
         </section>
 
@@ -68,13 +74,19 @@ export default function DocsAuditQuery() {
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
               <span className="text-xs text-zinc-500 font-mono">report.ts</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`const res = await fetch(
-  "https://lelu-ai.com/api/v1/audit?decision=denied&from=2026-05-01T00:00:00Z",
-  { headers: { Authorization: \`Bearer \${process.env.LELU_API_KEY}\` } }
-);
-
-const events = await res.json();
-console.log(\`\${events.length} denied events in May\`);`}</pre>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`// Every denied event, page by page.
+let cursor = 0;
+let total = 0;
+do {
+  const res = await fetch(
+    \`https://lelu-ai.com/api/v1/audit?decision=denied&limit=500&cursor=\${cursor}\`,
+    { headers: { Authorization: \`Bearer \${process.env.LELU_API_KEY}\` } }
+  );
+  const page = await res.json();
+  total += page.count;
+  cursor = page.next_cursor;
+} while (cursor);
+console.log(\`\${total} denied events\`);`}</pre>
           </div>
         </section>
       </div>

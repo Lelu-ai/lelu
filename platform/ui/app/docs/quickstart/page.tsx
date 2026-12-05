@@ -60,20 +60,20 @@ export default function DocsQuickStart() {
           <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/policy.coding-agent.yaml</code>:
           editing files, running tests and local git are allowed; package installs, pushes and
           deploys go to human review. Edit the policy file and restart to change the rules. When you want
-          cloud-managed policies and audit history, continue below.
+          the hosted engine and audit history, continue below.
         </p>
         <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mt-4">
-          An MCP tool only helps when the model chooses to call it. To enforce on every call, put 
-          <a href="/docs/integrations/mcp#proxy" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">lelu-mcp proxy</a> 
-          in front of an MCP server, or use the 
+          An MCP tool only helps when the model chooses to call it. To enforce on every call, put{" "}
+          <a href="/docs/integrations/mcp#proxy" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">lelu-mcp proxy</a>{" "}
+          in front of an MCP server, or use the{" "}
           <a href="/docs/integrations/claude-code-plugin" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Claude Code and Codex hooks</a>.
         </p>
         <div className="mt-4 flex gap-3 p-4 rounded-md bg-amber-50 dark:bg-amber-900/10 border-l-[3px] border-amber-500">
           <p className="text-[14px] text-zinc-950 dark:text-white leading-relaxed">
-            <strong>Before you trust human review:</strong> only a reviewer key should be able to approve. 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-mcp start</code> generates one and keeps it in 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/engine.reviewer.key</code>; send it in the 
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">X-Lelu-Reviewer-Key</code> header to approve or deny. For your own engine, set 
+            <strong>Before you trust human review:</strong> only a reviewer key should be able to approve.{" "}
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-mcp start</code> generates one and keeps it in{" "}
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/engine.reviewer.key</code>; send it in the{" "}
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">X-Lelu-Reviewer-Key</code> header to approve or deny. For your own engine, set{" "}
             <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_REVIEWER_KEYS=name:secret</code>. Never give a reviewer key to the agent.
           </p>
         </div>
@@ -225,6 +225,8 @@ export default function DocsQuickStart() {
 // For a Docker or self-hosted engine, pass its URL (an API key alone does not
 // select one); the key falls back to LELU_API_KEY if you omit it, e.g.:
 //   lelu({ baseUrl: "http://localhost:8083", apiKey: process.env.LELU_API_KEY })
+// For the hosted cloud, pass its URL and your dashboard key:
+//   lelu({ baseUrl: "${CLOUD_URL}", apiKey: process.env.LELU_API_KEY })
 const auth = lelu();
 
 const request = {
@@ -243,13 +245,43 @@ if (result.decision === "allow") {
   // runTool(result.safeTool, result.safeArgs);
 } else if (result.decision === "human_review") {
   // queued — wait for a reviewer, then re-check this exact request
-  // against the approval (keyed by result.reviewId, not result.requestId)
+  // against the approval (keyed by result.reviewId, not result.requestId).
+  // Local and self-hosted engines only: the hosted cloud has no review queue
+  // yet, so there treat human_review as not allowed.
   const outcome = await auth.api.waitAndRedeem(result, request);
   if (!outcome.allowed) throw new Error(\`Not approved: \${outcome.reason}\`);
 } else {
   throw new Error(\`Denied: \${result.reason}\`);
 }`}
               </pre>
+            </div>
+            <div id="hosted-cloud" className="mb-5 flex gap-3 p-4 rounded-md bg-amber-50 dark:bg-amber-900/10 border-l-[3px] border-amber-500">
+              <div className="text-[14px] text-zinc-950 dark:text-white leading-relaxed space-y-2">
+                <p><strong>Using the hosted cloud ({CLOUD_URL})?</strong></p>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li>
+                    Set the base URL explicitly:{" "}
+                    <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">baseUrl: &quot;{CLOUD_URL}&quot;</code> in TypeScript,{" "}
+                    <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">base_url=&quot;{CLOUD_URL}&quot;</code> in Python. The SDKs do not pick the cloud from an API key alone.
+                  </li>
+                  <li>
+                    <strong>The hosted engine requires a confidence signal.</strong> A call without one is denied
+                    (&quot;no confidence signal detected&quot;), and a bare <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">confidence</code> number does not count.
+                    Pass <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">context: {"{ signal }"}</code> built with{" "}
+                    <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LeluClient.signalFrom.openai(completion)</code>; see{" "}
+                    <a href="/docs/confidence#providing-confidence" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Confidence</a>.
+                  </li>
+                  <li>
+                    Custom policies from the <a href="/policies" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Policies</a> page are{" "}
+                    <strong>not yet enforced on hosted calls</strong>. Hosted calls are evaluated against Lelu&apos;s default
+                    cloud policy; to enforce your own rules today, self-host the engine.
+                  </li>
+                  <li>
+                    Human review has no path on the cloud yet: a hosted <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">human_review</code> decision cannot be
+                    looked up, approved or redeemed there (see <a href="/docs/approvals#hosted-cloud" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Approvals</a>).
+                  </li>
+                </ul>
+              </div>
             </div>
             <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-5">
               The instance also exposes the full engine API under{" "}
@@ -266,9 +298,9 @@ if (result.decision === "allow") {
               number and only uses a{" "}
               <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">confidence_signal</code>,
               built from the token log-probs of the model response that proposed the call (the values
-              below are placeholders). This is the hosted endpoint, 
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">/api/v1/authorize</code>. A self-hosted engine&apos;s endpoint is 
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">POST /v1/agent/authorize</code>, which the SDK calls for you:
+              below are placeholders). This is the hosted endpoint,{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">/api/v1/authorize</code>. The SDKs call the engine-shaped{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">POST /v1/agent/authorize</code> instead, which the hosted cloud and every engine serve:
             </p>
             <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm">
               <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
@@ -302,7 +334,9 @@ if (result.decision === "allow") {
           </div>
           <div className="ml-[52px]">
             <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
-              The hosted API evaluates the request against your policies and returns one of four decisions:
+              The hosted API evaluates the request against Lelu&apos;s default cloud policy (custom policies from the
+              Policies page are not enforced on hosted calls yet) and returns one of four decisions. With a real API key,
+              the curl call above returns:
             </p>
             <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-6">
               <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
@@ -310,22 +344,37 @@ if (result.decision === "allow") {
               </div>
               <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`{
-  "requestId": "req_7f30c2a4e1b8",
-  "tool":      "refund_payment",
-  "decision":  "human_review",
-  "reason":    "Financial operations require a human to approve before execution.",
-  "rule":      "review:financial-ops",
-  "latencyMs": 6,
-  "mode":      "live"
+  "requestId": "req_3f9a1c7e5b2d8046",
+  "tool": "refund_payment",
+  "decision": "allow",
+  "reason": "action authorized",
+  "rule": "engine",
+  "providerSignalPresent": true,
+  "quota": { "plan": "free", "used": 42, "limit": 1000 },
+  "latencyMs": 41,
+  "mode": "live",
+  "keyId": "8c1d2e4f0a9b7c6d5e3f2a1b0c9d8e7f",
+  "timestamp": "2026-12-05T10:34:21.512Z",
+  "inputHash": "5b1f0c…",
+  "outputHash": "e94a27…"
 }`}
               </pre>
             </div>
+            <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-6">
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">rule</code> is <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">&quot;engine&quot;</code> for every hosted call: the engine decides and
+              does not name the rule. <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">requestId</code> is the event&apos;s <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">trace_id</code> in the
+              audit log (<code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">GET /api/v1/audit?trace_id=…</code>). <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">riskScore</code> appears when the
+              engine computes one, and a <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">compute</code> decision adds <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">safeTool</code> and{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">safeArgs</code>. A sandbox key (<code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu_sk_sandbox_…</code>) never reaches the engine: it
+              gets a demo evaluation with rule names such as <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">review:financial-ops</code> and{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">&quot;mode&quot;: &quot;sandbox&quot;</code>.
+            </p>
             <dl className="space-y-3 text-[14px]">
               {[
                 { field: 'decision: "allow"', desc: "Action is permitted — proceed immediately." },
                 {
                   field: 'decision: "human_review"',
-                  desc: "Action queued for a human. On a self-hosted engine the SDK decision carries a reviewId — wait on it with waitAndRedeem(decision, request). requestId is only the trace ID and is not a queue key.",
+                  desc: "Action needs a human. On a local or self-hosted engine the SDK decision carries a reviewId — wait on it with waitAndRedeem(decision, request). requestId is only the trace ID and is not a queue key. The hosted cloud has no review queue yet: there a human_review decision cannot be looked up, approved or redeemed, so treat it as not allowed.",
                 },
                 {
                   field: 'decision: "deny"',

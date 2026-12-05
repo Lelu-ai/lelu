@@ -4,6 +4,7 @@
 // `typescript` dependency; no extra tooling is needed.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import ts from "typescript";
 
 const load = async (file) => {
@@ -169,6 +170,89 @@ test("a non-string or overlong session_id is rejected", () => {
 test("namespacedSessionId (used by /api/v1/authorize for context.sessionId)", () => {
   assert.deepEqual(m.namespacedSessionId("abc", "u1"), { ok: true, sessionId: "u1:abc" });
   assert.deepEqual(m.namespacedSessionId(undefined, "u1"), { ok: true });
+});
+
+// ── L-44: missing-confidence reason rewritten for cloud customers ──
+const ENGINE_HINT = " — pass a confidence_signal derived from your LLM provider's response, or set CONFIDENCE_MISSING_MODE=review on the engine during development";
+test("cloudReason drops the engine-operator advice and says how to send a signal", () => {
+  const r = m.cloudReason(`no confidence signal detected; request denied${ENGINE_HINT}`);
+  assert.ok(r.startsWith("no confidence signal detected; request denied."), r);
+  assert.ok(!r.includes("CONFIDENCE_MISSING_MODE"), r);
+  assert.match(r, /signalFrom\.openai/);
+  assert.match(r, /signal_from\.openai/);
+  assert.ok(r.includes(m.CONFIDENCE_DOCS_URL));
+});
+test("cloudReason keeps the engine's outcome for every missing-signal mode", () => {
+  for (const outcome of ["request denied", "routed to human review", "scope downgraded to read_only"]) {
+    const r = m.cloudReason(`no confidence signal detected; ${outcome} — pass a confidence_signal derived from your LLM provider's response`);
+    assert.ok(r.startsWith(`no confidence signal detected; ${outcome}.`), r);
+  }
+  assert.ok(m.cloudReason("no confidence signal detected").startsWith("no confidence signal detected."));
+  assert.ok(!m.cloudReason("No confidence signal detected; request denied, or set CONFIDENCE_MISSING_MODE=review").includes("CONFIDENCE_MISSING_MODE"));
+});
+test("cloudReason leaves every other reason unchanged", () => {
+  for (const r of ["action authorized", 'action "delete_x" is hard-denied for agent "cloud_customer" by pattern "*delete*"',
+    "refund (no confidence signal was supplied)", ""]) {
+    assert.equal(m.cloudReason(r), r);
+  }
+  assert.equal(m.cloudReason(undefined), "");
+});
+test("both cloud authorize routes rewrite the reason (and so audit the rewritten one)", () => {
+  for (const f of ["../app/api/v1/authorize/route.ts", "../app/v1/agent/authorize/route.ts"]) {
+    const src = fs.readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.match(src, /cloudReason\(/, f);
+  }
+});
+
+// ── engine 400/429 pass through; everything else is a 502 ──
+test("engineRejection passes 400 and 429 through with the engine's body", () => {
+  assert.deepEqual(m.engineRejection(429, { error: "rate limit exceeded for tenant" }, "3"), {
+    status: 429, body: { error: "rate limit exceeded for tenant" }, retryAfter: "3",
+  });
+  assert.deepEqual(m.engineRejection(400, { error: "bad", field: "action" }, null), {
+    status: 400, body: { error: "bad", field: "action" },
+  });
+  assert.equal(m.engineRejection(400, {}, null).body.error, "The authorization engine rejected the request.");
+});
+test("engineRejection refuses other statuses and non-JSON bodies (the route answers 502)", () => {
+  for (const s of [401, 403, 404, 500, 502, 503, 200]) assert.equal(m.engineRejection(s, { error: "x" }, null), null, String(s));
+  assert.equal(m.engineRejection(429, null, null), null);
+  assert.equal(m.engineRejection(400, "oops", null), null);
+});
+test("both cloud authorize routes use engineRejection", () => {
+  for (const f of ["../app/api/v1/authorize/route.ts", "../app/v1/agent/authorize/route.ts"]) {
+    const src = fs.readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.match(src, /engineRejection\(engineRes\.status/, f);
+  }
+});
+
+// ── L-47: engine routes the cloud does not serve answer JSON 501 ──
+test("the review queue answers a JSON 501 that says human review is not on the cloud", () => {
+  const r = m.unsupportedEngineRoute(["queue", "rev_123", "wait"]);
+  assert.equal(r.status, 501);
+  assert.match(r.body.error, /^human review queue is not available on the hosted cloud yet/);
+  assert.equal(r.body.docs, m.HUMAN_REVIEW_DOCS_URL);
+  assert.equal(r.body.path, "/v1/queue/rev_123/wait");
+});
+test("other engine routes answer a JSON 501 naming the path", () => {
+  for (const p of [["scan", "output"], ["mcp", "tools", "check"], ["sessions", "s1", "taint"], ["audit"], ["tokens", "mint"]]) {
+    const r = m.unsupportedEngineRoute(p);
+    assert.equal(r.status, 501);
+    assert.ok(r.body.error.includes(`/v1/${p.join("/")}`), r.body.error);
+    assert.equal(typeof r.body.docs, "string");
+  }
+});
+test("the /v1 catch-all exists and cannot shadow /v1/agent/authorize", () => {
+  assert.ok(fs.existsSync(new URL("../app/v1/[...path]/route.ts", import.meta.url)));
+  assert.ok(fs.existsSync(new URL("../app/v1/agent/authorize/route.ts", import.meta.url)));
+  const require = createRequire(import.meta.url);
+  const { getSortedRoutes } = require("next/dist/shared/lib/router/utils/sorted-routes");
+  const { isDynamicRoute } = require("next/dist/shared/lib/router/utils/is-dynamic");
+  // A route with no dynamic segment is matched by exact path before any
+  // dynamic route; among dynamic routes, more specific ones sort first.
+  assert.equal(isDynamicRoute("/v1/agent/authorize"), false);
+  const sorted = getSortedRoutes(["/v1/[...path]", "/v1/agent/authorize"]);
+  assert.ok(sorted.indexOf("/v1/agent/authorize") < sorted.indexOf("/v1/[...path]"));
 });
 
 console.log(`\n${passed} passed`);

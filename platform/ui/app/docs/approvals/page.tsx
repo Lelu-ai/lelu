@@ -31,6 +31,24 @@ export default function DocsApprovals() {
           </ol>
         </section>
 
+        <section id="hosted-cloud">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">On the hosted cloud</h2>
+          <div className="p-4 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/[0.08] text-zinc-700 dark:text-zinc-300 leading-relaxed space-y-3">
+            <p>
+              <strong>The hosted cloud (lelu-ai.com) supports no review flow yet.</strong> It serves the authorize call, so a
+              hosted call can return <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">human_review</code>, but that decision cannot be looked up, approved or
+              redeemed there: the cloud does not serve the review queue.
+            </p>
+            <p>
+              Every <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">/v1/queue/...</code> request to lelu-ai.com (and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">waitAndRedeem()</code>,{" "}
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">wait_and_redeem()</code>, or the approve and deny calls) gets HTTP 501 with a JSON body:{" "}
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">{"{\"error\": \"human review queue is not available on the hosted cloud yet ...\"}"}</code>.
+              Treat a hosted <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">human_review</code> as not allowed. For review flows today, use the engine that{" "}
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">npx lelu-mcp start</code> runs or a self-hosted engine; everything on this page applies to those.
+            </p>
+          </div>
+        </section>
+
         <section>
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Waiting for approval</h2>
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">

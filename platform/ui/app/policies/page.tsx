@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { AlertTriangle, Plus, Trash2, Shield, ToggleLeft, ToggleRight, ChevronDown, ChevronRight, Edit2, Check, X } from "lucide-react";
 import { Badge } from "@/components/Badge";
+import { normalizeStoredRules } from "@/lib/policy-yaml";
 import { DECISION_COLOR, ui } from "@/lib/ui";
 
 const FIELD =
@@ -36,6 +37,12 @@ const DEFAULT_RULES: Omit<PolicyRule, "id">[] = [
   { pattern: "transfer|payment|charge|refund", decision: "human_review", reason: "Financial operations require approval." },
   { pattern: "read|get|list|query|search|fetch", decision: "allow", reason: "Read-only operations are permitted." },
 ];
+
+// The API normalizes rules, but a policy that still arrives malformed (an
+// older server, a rules string) must render, not take the page down.
+function toPolicy(p: Policy): Policy {
+  return { ...p, rules: normalizeStoredRules((p as { rules: unknown }).rules) };
+}
 
 function makeRuleId() { return Math.random().toString(36).slice(2, 10); }
 
@@ -74,7 +81,7 @@ export default function PoliciesPage() {
       const res = await fetch("/api/policies");
       if (!res.ok) throw new Error("Failed to load");
       const data = await res.json();
-      setPolicies(data.policies);
+      setPolicies(Array.isArray(data.policies) ? data.policies.map(toPolicy) : []);
     } catch {
       setError("Failed to load policies. Please refresh.");
     } finally {
@@ -96,7 +103,7 @@ export default function PoliciesPage() {
       });
       const data = await res.json();
       if (!res.ok) { setCreateError(data.error || "Failed to create"); return; }
-      setPolicies(prev => [data.policy, ...prev]);
+      setPolicies(prev => [toPolicy(data.policy), ...prev]);
       setExpandedId(data.policy.id);
       setShowCreate(false);
       setNewName(""); setNewDesc("");
@@ -136,7 +143,7 @@ export default function PoliciesPage() {
       });
       const data = await res.json();
       if (!res.ok) return;
-      setPolicies(prev => prev.map(p => p.id === editDraft.id ? data.policy : p));
+      setPolicies(prev => prev.map(p => p.id === editDraft.id ? toPolicy(data.policy) : p));
       setEditingPolicyId(null);
       setEditDraft(null);
     } finally { setSaving(false); }

@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 import { logAuditEvent } from "@/lib/audit";
-import { buildEngineAuthorizeBody, ENGINE_TIMEOUT_MS, engineDecision } from "@/lib/engine-proxy";
+import {
+  buildEngineAuthorizeBody,
+  cloudReason,
+  ENGINE_TIMEOUT_MS,
+  engineDecision,
+  engineRejection,
+} from "@/lib/engine-proxy";
 import { reserveQuota } from "@/lib/quota";
 
 // Engine-compatible authorize endpoint on the hosted cloud.
@@ -15,8 +21,9 @@ import { reserveQuota } from "@/lib/quota";
 // logging as /api/v1/authorize, forwards the request to the real engine and
 // returns the engine's response unchanged.
 //
-// Only authorize is proxied. The review-queue endpoints (/v1/queue/...) are
-// not served by the cloud yet.
+// Only authorize is proxied. The review-queue endpoints (/v1/queue/...) and
+// the rest of the engine API are not served by the cloud yet; they answer a
+// JSON 501 from app/v1/[...path]/route.ts.
 
 const ENGINE_URL = (process.env.LELU_ENGINE_URL ?? "http://localhost:8080").replace(/\/$/, "");
 const ENGINE_API_KEY = process.env.LELU_API_KEY;
@@ -106,8 +113,12 @@ export async function POST(req: NextRequest) {
   // 429; both are the caller's to see. Anything else unexpected is ours.
   if (!engineRes.ok || !data) {
     await quota.release();
-    if (data && (engineRes.status === 400 || engineRes.status === 429)) {
-      return error(engineRes.status, data.error ?? "The authorization engine rejected the request.");
+    const rejected = engineRejection(engineRes.status, data, engineRes.headers.get("retry-after"));
+    if (rejected) {
+      return NextResponse.json(rejected.body, {
+        status: rejected.status,
+        ...(rejected.retryAfter ? { headers: { "Retry-After": rejected.retryAfter } } : {}),
+      });
     }
     console.error("[v1/agent/authorize] engine returned", engineRes.status);
     return error(502, "The authorization engine returned an unexpected response.");
@@ -115,7 +126,10 @@ export async function POST(req: NextRequest) {
 
   // --- Audit (also what the monthly quota counts: mode 'live') ---
   const decision = engineDecision(data);
-  const reason = data.reason ?? "";
+  // The engine's missing-signal advice is for engine operators; cloud
+  // customers get how to send a signal instead. The decision is unchanged.
+  const reason = cloudReason(data.reason);
+  if (typeof data.reason === "string") data.reason = reason;
   const traceId = data.trace_id || `req_${randomBytes(8).toString("hex")}`;
   // The agent name the caller sent (e.g. "billing-agent") is shown in the
   // audit log so customers can tell their agents apart. It is a label only:

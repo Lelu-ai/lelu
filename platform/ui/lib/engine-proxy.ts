@@ -172,3 +172,81 @@ export function engineDecision(data: {
   if (data.allowed) return "allow";
   return "deny";
 }
+
+// ── Responses the cloud shapes for its customers ────────────────────────────
+
+/** Where the docs explain how to send a confidence signal. */
+export const CONFIDENCE_DOCS_URL = "https://lelu-ai.com/docs/confidence#providing-confidence";
+
+/** Stable start of every engine reason for a call without a confidence signal. */
+export const MISSING_CONFIDENCE_PREFIX = "no confidence signal detected";
+
+/**
+ * The engine's reason, as a cloud customer should read it. For a call without
+ * a confidence signal the engine appends advice for whoever runs it ("set
+ * CONFIDENCE_MISSING_MODE=review on the engine"), which a cloud customer
+ * cannot follow. That advice is replaced with how to send a signal from the
+ * SDKs. The outcome ("request denied") is kept as the engine wrote it; the
+ * decision itself is never changed here. Every other reason passes through.
+ */
+export function cloudReason(reason: string | undefined | null): string {
+  if (typeof reason !== "string") return "";
+  if (!reason.toLowerCase().startsWith(MISSING_CONFIDENCE_PREFIX)) return reason;
+  // "no confidence signal detected; request denied — pass a ..." -> the part
+  // before the engine's hint.
+  const outcome = /^no confidence signal detected(?:;[^—,.]*[^—,.\s])?/i.exec(reason)?.[0] ?? MISSING_CONFIDENCE_PREFIX;
+  return (
+    `${outcome}. The hosted engine requires a confidence signal derived from your LLM provider's response: ` +
+    "with the TypeScript SDK pass context: { signal: LeluClient.signalFrom.openai(completion) }, " +
+    "with the Python SDK AgentContext(confidence_signal=LeluClient.signal_from.openai(completion)), " +
+    `or send confidence_signal in the request body. See ${CONFIDENCE_DOCS_URL}`
+  );
+}
+
+export type EngineRejection = { status: 400 | 429; body: Record<string, unknown>; retryAfter?: string };
+
+/**
+ * The engine answers a malformed request with 400 and a busy tenant with 429.
+ * Both are the caller's to see, so the cloud passes them through with the
+ * engine's JSON body (and Retry-After, if the engine sent one). Returns null
+ * for anything else, which the routes report as a 502: a real upstream fault.
+ */
+export function engineRejection(status: number, data: unknown, retryAfter?: string | null): EngineRejection | null {
+  if (status !== 400 && status !== 429) return null;
+  if (!isPlainObject(data)) return null;
+  const error =
+    typeof data.error === "string" && data.error ? data.error : "The authorization engine rejected the request.";
+  return { status, body: { ...data, error }, ...(retryAfter ? { retryAfter } : {}) };
+}
+
+// ── Engine routes the cloud does not serve ──────────────────────────────────
+
+export const HUMAN_REVIEW_DOCS_URL = "https://lelu-ai.com/docs/approvals#hosted-cloud";
+
+/**
+ * The JSON 501 for an engine path under /v1/ that the hosted cloud does not
+ * serve (app/v1/[...path]/route.ts). Without it these paths got the site's
+ * HTML 404 page, and the SDKs failed with "Unexpected token '<'".
+ */
+export function unsupportedEngineRoute(path: readonly string[]): { status: 501; body: { error: string; docs: string; path: string } } {
+  const p = `/v1/${path.map((s) => encodeURIComponent(s)).join("/")}`;
+  if (path[0] === "queue") {
+    return {
+      status: 501,
+      body: {
+        error:
+          "human review queue is not available on the hosted cloud yet: a human_review decision cannot be looked up, approved or redeemed here. Treat it as not allowed, or self-host the engine for review flows.",
+        docs: HUMAN_REVIEW_DOCS_URL,
+        path: p,
+      },
+    };
+  }
+  return {
+    status: 501,
+    body: {
+      error: `${p} is not available on the hosted cloud yet. The cloud serves POST /v1/agent/authorize; other engine endpoints need a self-hosted engine.`,
+      docs: "https://lelu-ai.com/docs/installation",
+      path: p,
+    },
+  };
+}

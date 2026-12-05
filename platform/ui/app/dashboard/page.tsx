@@ -140,7 +140,7 @@ export default function DashboardPage() {
   const stats = [
     { label: "API keys", value: apiKeys.length, sub: "Active credentials", icon: Key, href: "/api-key" },
     { label: "Active agents", value: agentCount, sub: "Registered and active", icon: Bot, href: "/agents" },
-    { label: "Policies", value: null, sub: "Rules your agents run under", icon: Shield, href: "/policies" },
+    { label: "Policies", value: null, sub: "Not yet enforced on hosted calls", icon: Shield, href: "/policies" },
     { label: "Security", value: null, sub: "Non-human identity risk", icon: AlertTriangle, href: "/nhi" },
   ];
 
@@ -311,7 +311,8 @@ export default function DashboardPage() {
             </Link>
           </div>
           <div className={`${ui.code} mt-4 overflow-x-auto whitespace-nowrap`}>
-            <span className="text-zinc-500">const</span> lelu = createClient({"{"} apiKey:{" "}
+            <span className="text-zinc-500">const</span> lelu = createClient({"{"} baseUrl:{" "}
+            <span className="text-zinc-950 dark:text-white">&quot;https://lelu-ai.com&quot;</span>, apiKey:{" "}
             <span className="text-zinc-950 dark:text-white">process.env.LELU_API_KEY</span> {"}"});
           </div>
         </div>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { PLANS } from "@/lib/billing/plans";
 import {
   FiShield,
   FiLock,
@@ -245,7 +246,7 @@ export default function PrivacyPage() {
                 7. Data Retention & Account Deletion
               </h2>
               <p>
-                <strong className={STRONG}>Audit Log Retention:</strong> By default, evaluation audit records are retained for 90 days (or longer depending on Customer&apos;s subscription plan).
+                <strong className={STRONG}>Audit Log Retention:</strong> On the Free plan, the dashboard and audit API show evaluation audit records from the last {PLANS.free.auditRetentionDays} days; paid plans show the full history. Older records are no longer shown on the Free plan, but they are not deleted on that schedule.
               </p>
               <p>
                 <strong className={STRONG}>Account Termination:</strong> Upon account closure or written deletion request, Lelu permanently purges all Customer policies, API keys, and stored telemetry within 30 days, except where retention is required for legal or tax compliance.

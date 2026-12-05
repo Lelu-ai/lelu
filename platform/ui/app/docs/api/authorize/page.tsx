@@ -22,9 +22,11 @@ export default function DocsApiAuthorize() {
           POST /api/v1/authorize
         </h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          The hosted cloud&apos;s REST endpoint for requesting authorization, at https://lelu-ai.com. A
-          self-hosted engine uses a different endpoint, <code className="font-mono text-base">POST /v1/agent/authorize</code>,
-          which the SDKs call for you; see <a href="/docs/concepts/api" className="underline">API</a>.
+          The hosted cloud&apos;s REST endpoint for requesting authorization, at https://lelu-ai.com. The SDKs call
+          the engine-shaped <code className="font-mono text-base">POST /v1/agent/authorize</code> instead, which the
+          hosted cloud and every engine serve; see <a href="/docs/concepts/api" className="underline">API</a>. Hosted
+          calls are evaluated against Lelu&apos;s default cloud policy: custom policies from the dashboard are not
+          enforced on them yet.
         </p>
       </div>
 
@@ -41,6 +43,10 @@ export default function DocsApiAuthorize() {
               <pre>
                 <code>{`{
   "tool": "send_email",            // Required: the tool/action to authorize (≤128 chars)
+  "confidence_signal": {           // Required in practice: the hosted engine denies a call
+    "provider": "openai",          // without one. Token log-probs of the model response
+    "token_logprobs": [-0.02, -0.11, -0.05]   // that proposed the call.
+  },
   "context": "optional context",   // Optional: free-form context string
   "args": {                        // Optional: structured tool arguments
     "to": "user@example.com"
@@ -62,8 +68,9 @@ export default function DocsApiAuthorize() {
             decision carries tamper-evident <span className="font-mono">inputHash</span> /{" "}
             <span className="font-mono">outputHash</span>. Errors return a JSON{" "}
             <span className="font-mono">error</span> and no <span className="font-mono">decision</span>: 400 for a bad
-            request, 401 for a missing or revoked key, 429 when the plan&apos;s quota is used up, and 502 or 503 when the
-            engine can&apos;t answer. Treat any response without <span className="font-mono">decision: &quot;allow&quot;</span>{" "}
+            request (including one the engine rejects), 401 for a missing or revoked key, 429 when the plan&apos;s quota is
+            used up or the engine is rate-limiting your account (with <span className="font-mono">Retry-After</span> when
+            the engine sends one), and 502 or 503 when the engine can&apos;t answer. Treat any response without <span className="font-mono">decision: &quot;allow&quot;</span>{" "}
             as not allowed.
           </p>
 
@@ -77,14 +84,17 @@ export default function DocsApiAuthorize() {
                 <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
                   <pre>
                     <code>{`{
-  "requestId": "req_a1b2c3d4",
+  "requestId": "req_a1b2c3d4e5f60718",
   "tool": "list_invoices",
   "decision": "allow",
-  "reason": "Read-only operations are permitted by the default policy.",
-  "rule": "allow:read-ops",
-  "latencyMs": 5,
+  "reason": "action authorized",
+  "rule": "engine",
+  "providerSignalPresent": true,
+  "quota": { "plan": "free", "used": 42, "limit": 1000 },
+  "latencyMs": 38,
   "mode": "live",
-  "timestamp": "2026-06-23T12:00:00.000Z",
+  "keyId": "8c1d2e4f0a9b7c6d5e3f2a1b0c9d8e7f",
+  "timestamp": "2026-12-05T12:00:00.000Z",
   "inputHash": "9f2c…",
   "outputHash": "4a7b…"
 }`}</code>
@@ -98,18 +108,25 @@ export default function DocsApiAuthorize() {
                 <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                 Human review (200 OK)
               </h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-3">
+                The hosted cloud has no review queue yet, so this decision cannot be approved or redeemed there: treat
+                it as not allowed. See <a href="/docs/approvals#hosted-cloud" className="underline">Approvals</a>.
+              </p>
               <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
                 <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
                   <pre>
                     <code>{`{
-  "requestId": "req_5e6f7a8b",
+  "requestId": "req_5e6f7a8b9c0d1e2f",
   "tool": "issue_refund",
   "decision": "human_review",
-  "reason": "Financial operations require a human to approve before execution.",
-  "rule": "review:financial-ops",
-  "latencyMs": 6,
+  "reason": "confidence 82% requires human approval (threshold 90%)",
+  "rule": "engine",
+  "providerSignalPresent": true,
+  "quota": { "plan": "free", "used": 43, "limit": 1000 },
+  "latencyMs": 40,
   "mode": "live",
-  "timestamp": "2026-06-23T12:00:00.000Z",
+  "keyId": "8c1d2e4f0a9b7c6d5e3f2a1b0c9d8e7f",
+  "timestamp": "2026-12-05T12:00:00.000Z",
   "inputHash": "1b3d…",
   "outputHash": "8c2e…"
 }`}</code>
@@ -121,20 +138,23 @@ export default function DocsApiAuthorize() {
             <div>
               <h3 className="text-lg font-medium text-zinc-900 dark:text-white mb-3 flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-red-500"></span>
-                Denied (200 OK)
+                Denied (200 OK), here for a call without a confidence signal
               </h3>
               <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
                 <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
                   <pre>
                     <code>{`{
-  "requestId": "req_9c0d1e2f",
-  "tool": "delete_all_records",
+  "requestId": "req_9c0d1e2f3a4b5c6d",
+  "tool": "send_email",
   "decision": "deny",
-  "reason": "Destructive operations are blocked by the default safety policy.",
-  "rule": "deny:destructive-ops",
-  "latencyMs": 4,
+  "reason": "no confidence signal detected; request denied. The hosted engine requires a confidence signal derived from your LLM provider's response: … See https://lelu-ai.com/docs/confidence#providing-confidence",
+  "rule": "engine",
+  "providerSignalPresent": false,
+  "quota": { "plan": "free", "used": 44, "limit": 1000 },
+  "latencyMs": 35,
   "mode": "live",
-  "timestamp": "2026-06-23T12:00:00.000Z",
+  "keyId": "8c1d2e4f0a9b7c6d5e3f2a1b0c9d8e7f",
+  "timestamp": "2026-12-05T12:00:00.000Z",
   "inputHash": "2a4f…",
   "outputHash": "6d9b…"
 }`}</code>

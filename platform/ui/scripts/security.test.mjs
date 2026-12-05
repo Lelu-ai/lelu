@@ -96,6 +96,40 @@ test("compileToEngineYaml with no rules clears the engine's rules", () => {
   assert.equal(py.compileToEngineYaml([]), 'version: "1"\nrules: []\n');
 });
 
+// ── stored policy rules (L-45: "110 rules" and the policies page crash) ──
+// Rules used to be written as JSON.stringify(rules) into a jsonb column;
+// postgres.js stringifies jsonb parameters itself, so the column held a JSON
+// string and the API returned that string (110 characters for one rule).
+const oneRule = { id: "r_abc123", pattern: "read_invoice", decision: "deny", reason: "" };
+test("normalizeStoredRules passes a stored array through", () => {
+  assert.deepEqual(py.normalizeStoredRules([oneRule]), [oneRule]);
+});
+test("normalizeStoredRules parses a double-encoded row once (one rule, not 110)", () => {
+  const stored = JSON.stringify([oneRule]);
+  assert.ok(stored.length > 50, "the old page counted these characters as rules");
+  const rules = py.normalizeStoredRules(stored);
+  assert.equal(rules.length, 1);
+  assert.deepEqual(rules, [oneRule]);
+});
+test("normalizeStoredRules never throws and drops invalid entries", () => {
+  for (const v of [null, undefined, "", "not json", "{}", '"[]"', 42, {}, { rules: [] }]) {
+    assert.deepEqual(py.normalizeStoredRules(v), [], JSON.stringify(v));
+  }
+  const mixed = [null, "x", [], { id: 5, pattern: "a", decision: "deny" }, { id: "a", pattern: "a", decision: "nope" },
+    { id: "b", pattern: "b", decision: "allow" }, oneRule];
+  assert.deepEqual(py.normalizeStoredRules(mixed), [{ id: "b", pattern: "b", decision: "allow", reason: "" }, oneRule]);
+});
+test("normalized rules compile to the engine YAML", () => {
+  const out = py.compileToEngineYaml(py.normalizeStoredRules(JSON.stringify([oneRule])));
+  assert.match(out, /match: "read_invoice"/);
+});
+test("policies and agents never JSON.stringify a value into a jsonb column", () => {
+  for (const f of ["../lib/policies.ts", "../lib/agents.ts"]) {
+    const src = fs.readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.ok(!/\$\{\s*JSON\.stringify\(/.test(src), `${f} interpolates JSON.stringify(...) into SQL`);
+  }
+});
+
 // ── rate limiter ──
 test("the limiter allows `limit` requests per window, then refuses", () => {
   const l = rl.createRateLimiter({ limit: 3, windowMs: 1000 });

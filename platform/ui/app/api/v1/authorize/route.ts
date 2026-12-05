@@ -6,7 +6,13 @@ import { validateApiKey } from "@/lib/apikeys";
 // for now. Left in place as the natural hook for per-tenant policy sync
 // (engine/internal/sync polls a control-plane URL per tenant) once that's built.
 import { logAuditEvent } from "@/lib/audit";
-import { cleanConfidenceSignal, ENGINE_TIMEOUT_MS, namespacedSessionId } from "@/lib/engine-proxy";
+import {
+  cleanConfidenceSignal,
+  cloudReason,
+  ENGINE_TIMEOUT_MS,
+  engineRejection,
+  namespacedSessionId,
+} from "@/lib/engine-proxy";
 import { detectInjection } from "@/lib/injection";
 import { reserveQuota } from "@/lib/quota";
 
@@ -280,6 +286,7 @@ export async function POST(req: NextRequest) {
     }
 
     const engineData = (await engineRes.json().catch(() => null)) as {
+      error?: string;
       allowed?: boolean;
       reason?: string;
       requires_human_review?: boolean;
@@ -296,6 +303,17 @@ export async function POST(req: NextRequest) {
 
     if (!engineRes.ok || !engineData) {
       await quota.release();
+      // A malformed request (400) or a busy tenant (429) is the caller's to
+      // see, as on /v1/agent/authorize. Before, both became a 502, so a rate
+      // limit looked like an outage and clients could not back off.
+      const rejected = engineRejection(engineRes.status, engineData, engineRes.headers.get("retry-after"));
+      if (rejected) {
+        return NextResponse.json(rejected.body, {
+          status: rejected.status,
+          ...(rejected.retryAfter ? { headers: { "Retry-After": rejected.retryAfter } } : {}),
+        });
+      }
+      console.error("[v1/authorize] engine returned", engineRes.status);
       return NextResponse.json(
         { error: "The authorization engine returned an unexpected response." },
         { status: 502 }
@@ -313,7 +331,9 @@ export async function POST(req: NextRequest) {
 
     result = {
       decision,
-      reason: engineData.reason ?? "",
+      // Missing-signal advice rewritten for cloud customers; the decision is
+      // the engine's. The audit row below stores this same reason.
+      reason: cloudReason(engineData.reason),
       rule: "engine",
       safeTool: engineData.redirect ? engineData.redirect.tool : engineData.safe_tool,
       safeArgs: engineData.redirect ? engineData.redirect.args : engineData.safe_args,

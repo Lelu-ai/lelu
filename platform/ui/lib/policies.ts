@@ -1,5 +1,7 @@
 import { randomBytes } from "crypto";
+import type { JSONValue } from "postgres";
 import { db, ensureSchema } from "./db";
+import { normalizeStoredRules } from "./policy-yaml";
 
 export interface PolicyRule {
   id: string;
@@ -19,13 +21,22 @@ export interface Policy {
   updatedAt: string;
 }
 
+// Rules go to the jsonb column through sql.json(). Passing JSON.stringify(rules)
+// instead double-encodes them: postgres.js serializes every jsonb parameter
+// with JSON.stringify, so the column stored a JSON string, the API returned a
+// string, and the policies page showed "110 rules" (its length) and crashed.
+function rulesJson(rules: PolicyRule[]): JSONValue {
+  return rules.map((r) => ({ id: r.id, pattern: r.pattern, decision: r.decision, reason: r.reason }));
+}
+
 function rowToPolicy(r: Record<string, unknown>): Policy {
   return {
     id: r.id as string,
     userId: r.user_id as string,
     name: r.name as string,
     description: r.description as string,
-    rules: r.rules as PolicyRule[],
+    // Parsed defensively: older rows hold the array double-encoded as a string.
+    rules: normalizeStoredRules(r.rules),
     isActive: r.is_active as boolean,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
@@ -66,7 +77,7 @@ export async function createPolicy(
   const id = randomBytes(12).toString("hex");
   await sql`
     INSERT INTO lelu_policies (id, user_id, name, description, rules, is_active)
-    VALUES (${id}, ${userId}, ${name}, ${description}, ${JSON.stringify(rules)}, TRUE)
+    VALUES (${id}, ${userId}, ${name}, ${description}, ${sql.json(rulesJson(rules))}, TRUE)
   `;
   const rows = await sql`SELECT * FROM lelu_policies WHERE id = ${id}`;
   return rowToPolicy(rows[0]);
@@ -80,7 +91,7 @@ export async function updatePolicy(
   const sql = db();
   const name: string | null = patch.name ?? null;
   const description: string | null = patch.description ?? null;
-  const rules: string | null = patch.rules !== undefined ? JSON.stringify(patch.rules) : null;
+  const rules = patch.rules !== undefined ? sql.json(rulesJson(patch.rules)) : null;
   const isActive: boolean | null = patch.isActive ?? null;
 
   await sql`

@@ -15,6 +15,20 @@
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 
+## [0.3.2](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.1...typescript-sdk-v0.3.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **sdk-typescript:** load optional OpenAI peer lazily ([65f689f](https://github.com/Lelu-ai/lelu/commit/65f689f5e53f27b878b157be203d4bcd7a8e1647))
+* **sdk:** send resource on authorize and explain non-JSON engine responses ([6966aed](https://github.com/Lelu-ai/lelu/commit/6966aed0773d82b1fcd4cd6fdc743315277c1204))
+
+
+### Documentation
+
+* **platform:** update SSO and self-hosting guidance ([71e26e6](https://github.com/Lelu-ai/lelu/commit/71e26e6ebbb9fbdd9641229340118b16eb0b855a))
+* **sdk:** say what the hosted cloud serves in the TypeScript client comments ([f2c2f2f](https://github.com/Lelu-ai/lelu/commit/f2c2f2f5d9b6d51aa37d7f85892302e836a7797a))
+
 ## [0.3.1](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.0...typescript-sdk-v0.3.1) (2026-12-05)
 
 

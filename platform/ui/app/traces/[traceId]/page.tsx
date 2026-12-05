@@ -1,17 +1,36 @@
 import { ArrowLeft } from "lucide-react";
+import { notFound, redirect } from "next/navigation";
 import { getTrace } from "@/lib/api";
+import { getCurrentUser } from "@/lib/auth";
 import { AuditTable } from "@/components/AuditTable";
 import { Badge } from "@/components/Badge";
 import { ui } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
 
+// Trace ids are generated ids (UUIDs, req_<hex>); anything else is not one.
+const TRACE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+
 export default async function TracePage({
   params,
 }: {
-  params: { traceId: string };
+  params: Promise<{ traceId: string }>;
 }) {
-  const trace = await getTrace(params.traceId);
+  const { traceId } = await params;
+
+  // The middleware only checks that a session cookie is present; this checks
+  // the session itself (signature, expiry, not logged out).
+  const user = await getCurrentUser();
+  if (!user) redirect(`/login?next=${encodeURIComponent(`/traces/${traceId}`)}`);
+
+  if (!TRACE_ID_RE.test(traceId)) notFound();
+  // Only this user's tenant: another tenant's trace looks the same as a
+  // missing one. In the cloud the tenant is the user's id. A single-tenant
+  // self-hosted install, whose engine logs under one tenant ("default"), sets
+  // LELU_DASHBOARD_TENANT so every signed-in user sees that tenant.
+  const tenantId = process.env.LELU_DASHBOARD_TENANT?.trim() || user.userId;
+  const trace = await getTrace(traceId, tenantId);
+  if (!trace) notFound();
 
   const avgConf =
     trace.events.length > 0
@@ -32,7 +51,7 @@ export default async function TracePage({
 
       <header className="mb-8">
         <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Trace</h1>
-        <p className="mt-1 break-all font-mono text-[13px] text-zinc-500">{params.traceId}</p>
+        <p className="mt-1 break-all font-mono text-[13px] text-zinc-500">{traceId}</p>
       </header>
 
       <div className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">

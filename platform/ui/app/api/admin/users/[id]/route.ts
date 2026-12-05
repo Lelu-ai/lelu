@@ -101,6 +101,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     });
   } catch (err) {
     console.error("[admin/users] detail", err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Failed to load user" }, { status: 500 });
+    return NextResponse.json({ error: "Failed to load user" }, { status: 500 });
   }
 }

@@ -257,6 +257,19 @@ async function applySchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_lelu_audit_decision ON lelu_audit_events (decision, created_at DESC)
   `;
 
+  // Per-user, per-month count of live authorize calls, incremented atomically
+  // before a call is served on a plan with a hard limit (lib/quota.ts
+  // reserveQuota). Counting audit rows alone let parallel bursts past the
+  // Free limit, since rows are written after the response.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_call_counters (
+      user_id      TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      period_start TIMESTAMPTZ NOT NULL,
+      used         BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, period_start)
+    )
+  `;
+
   await sql`
     CREATE TABLE IF NOT EXISTS lelu_agents (
       id           TEXT PRIMARY KEY,

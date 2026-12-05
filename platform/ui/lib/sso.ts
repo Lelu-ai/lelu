@@ -144,6 +144,49 @@ export function ssoRequiredFor(email: string, cfg: SsoConfig | null): boolean {
   return Boolean(cfg?.required && cfg.allowedDomains.includes(emailDomain(email.trim())));
 }
 
+/**
+ * Whether a password (or Google/GitHub) sign-in or sign-up may go ahead for
+ * this email, failing closed. A valid config decides as ssoRequiredFor does.
+ * When the SSO settings are present but can't be loaded (a typo, a missing
+ * client id, LELU_SSO_REQUIRED without an issuer), the answer is
+ * "sso_unavailable", unless the settings that can still be read show SSO
+ * would never apply to this email: LELU_SSO_REQUIRED clearly off, or
+ * LELU_SSO_ALLOWED_DOMAINS listing domains that don't include it. A broken
+ * config must not quietly turn "SSO required" into "password allowed".
+ */
+export type SsoSignInGate =
+  | { kind: "allow" }
+  | { kind: "sso_required" }
+  | { kind: "sso_unavailable"; error: string };
+
+export function ssoSignInGate(
+  email: string,
+  env: Record<string, string | undefined> = process.env,
+): SsoSignInGate {
+  let cfg: SsoConfig | null;
+  let error: string;
+  try {
+    cfg = ssoConfigFromEnv(env);
+    if (cfg) return ssoRequiredFor(email, cfg) ? { kind: "sso_required" } : { kind: "allow" };
+    // No issuer. Fine unless SSO was asked to be required: then the issuer
+    // is missing, not SSO switched off.
+    error = "LELU_SSO_REQUIRED is set but LELU_SSO_ISSUER is not";
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  }
+
+  const requiredRaw = (env.LELU_SSO_REQUIRED ?? "").trim().toLowerCase();
+  if (requiredRaw === "" || requiredRaw === "false" || requiredRaw === "0" || requiredRaw === "no") {
+    return { kind: "allow" };
+  }
+  const domains = (env.LELU_SSO_ALLOWED_DOMAINS ?? "")
+    .split(",")
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ""))
+    .filter(Boolean);
+  if (domains.length > 0 && !domains.includes(emailDomain(email.trim()))) return { kind: "allow" };
+  return { kind: "sso_unavailable", error };
+}
+
 // ── Discovery and keys ────────────────────────────────────────────────────────
 
 export interface ProviderMetadata {

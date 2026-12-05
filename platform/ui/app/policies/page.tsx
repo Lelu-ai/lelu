@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Plus, Trash2, Shield, ToggleLeft, ToggleRight, ChevronDown, ChevronRight, Edit2, Check, X } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, Shield, ToggleLeft, ToggleRight, ChevronDown, ChevronRight, Edit2, Check, X } from "lucide-react";
 import { Badge } from "@/components/Badge";
 import { DECISION_COLOR, ui } from "@/lib/ui";
 
@@ -231,11 +231,24 @@ export default function PoliciesPage() {
 
       {error && <p className="mb-6 text-[14px] text-red-600 dark:text-red-400">{error}</p>}
 
+      {/* Not enforced on the hosted cloud yet: keep this visible until per-tenant policy ships. */}
+      <div
+        role="note"
+        className="mb-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-500/30 dark:bg-amber-500/[0.08]"
+      >
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <p className="text-[13px] leading-relaxed text-amber-900 dark:text-amber-200">
+          <span className="font-semibold">Custom policies are not yet enforced for hosted API calls.</span>{" "}
+          Requests to the hosted API (<code className="font-mono text-[12px]">/api/v1/authorize</code> and the SDKs&apos;{" "}
+          <code className="font-mono text-[12px]">/v1/agent/authorize</code>) are evaluated against Lelu&apos;s default
+          policy, not the rules on this page. To enforce your own rules today, self-host the engine and load them as its policy.
+        </p>
+      </div>
+
       {/* How it works banner */}
       <div className={`${ui.inset} mb-6 flex items-start gap-3 px-4 py-3`}>
         <Shield className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
         <p className="text-[13px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Active policies are applied to your real API key requests at <code className="rounded bg-zinc-200 px-1 py-0.5 font-mono text-[12px] text-zinc-950 dark:bg-white/[0.08] dark:text-white">POST /api/v1/authorize</code>.
           Each rule has a pattern (matched against the tool name) and a decision.
           The first matching rule wins. If no rule matches, the request is allowed.
         </p>

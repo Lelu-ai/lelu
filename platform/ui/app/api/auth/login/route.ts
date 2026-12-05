@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findUserByEmail, verifyPassword, createSession, SESSION_COOKIE, cookieOptions, recordLogin } from "@/lib/auth";
-import { ssoRequiredFor } from "@/lib/sso";
-import { ssoConfigOrNull, SSO_REQUIRED_MESSAGE } from "@/lib/sso-route";
+import { clientIp, loginByEmail, loginByIp, rateLimitedResponse } from "@/lib/rate-limit";
+import { ssoGateResponse } from "@/lib/sso-route";
 
 // Constant-time dummy hash to prevent timing-based email enumeration
 const DUMMY_HASH =
@@ -10,6 +10,9 @@ const DUMMY_HASH =
   "0000000000000000000000000000000000000000000000000000000000000000";
 
 export async function POST(req: NextRequest) {
+  const byIp = loginByIp.check(clientIp(req.headers));
+  if (!byIp.allowed) return rateLimitedResponse(byIp);
+
   let body: unknown;
   try {
     body = await req.json();
@@ -26,11 +29,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Password is required" }, { status: 400 });
   }
 
+  // Per account as well as per IP, so one password can't be guessed from many
+  // addresses. Counted whether or not the account exists, so the limit says
+  // nothing about which emails are registered.
+  const byEmail = loginByEmail.check(email.toLowerCase().trim());
+  if (!byEmail.allowed) return rateLimitedResponse(byEmail);
+
   // Decided by the email's domain alone, so it says nothing about whether an
   // account exists.
-  if (ssoRequiredFor(email, ssoConfigOrNull())) {
-    return NextResponse.json({ error: SSO_REQUIRED_MESSAGE, code: "SSO_REQUIRED" }, { status: 403 });
-  }
+  // Fails closed: broken SSO settings refuse the sign-in rather than allow it.
+  const ssoRefusal = ssoGateResponse(email);
+  if (ssoRefusal) return ssoRefusal;
 
   try {
     const user = await findUserByEmail(email);

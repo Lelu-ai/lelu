@@ -17,10 +17,12 @@ export async function applyPlanChange(provider: "paddle", change: PlanChange): P
   if (change.userId) {
     // custom_data.user_id is set by the browser that opened the checkout, so it
     // is a claim, not proof. Someone could pay for a subscription labelled with
-    // another user's id and then cancel it to downgrade that user. A downgrade
-    // is therefore only accepted from the subscription we already recorded for
-    // the user (or when none is recorded yet). Upgrades always apply: whoever
-    // pays, the account gets the paid plan. Opening the checkout from a
+    // another user's id, then cancel it to downgrade that user, or move a
+    // paying user onto a cheaper plan and onto the payer's subscription (so
+    // the user's portal and plan changes would act on it). So an event is
+    // only applied when the user has no subscription recorded, is on Free
+    // (any earlier subscription has ended; downgrades excepted), or the event
+    // is for the subscription already recorded. Opening the checkout from a
     // server-created transaction would close this entirely (see docs).
     const isPaid = change.plan !== "free";
     const rows = await sql`
@@ -33,7 +35,11 @@ export async function applyPlanChange(provider: "paddle", change: PlanChange): P
           billing_subscription_id = COALESCE(${change.subscriptionId}, billing_subscription_id)
       WHERE id = ${change.userId}
         AND (plan_event_at IS NULL OR plan_event_at <= ${change.occurredAt})
-        AND (${isPaid} OR billing_subscription_id IS NULL OR billing_subscription_id = ${change.subscriptionId})
+        AND (
+          billing_subscription_id IS NULL
+          OR billing_subscription_id = ${change.subscriptionId}
+          OR (${isPaid} AND plan = 'free')
+        )
       RETURNING id
     `;
     return rows.length;

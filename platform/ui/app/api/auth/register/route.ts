@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createUser, createVerificationToken, markEmailVerified } from "@/lib/auth";
+import { createUser, createVerificationToken } from "@/lib/auth";
 import { emailConfigured, sendVerificationEmail } from "@/lib/email";
-import { ssoRequiredFor } from "@/lib/sso";
-import { ssoConfigOrNull, SSO_REQUIRED_MESSAGE } from "@/lib/sso-route";
+import { clientIp, rateLimitedResponse, registerByIp } from "@/lib/rate-limit";
+import { ssoGateResponse } from "@/lib/sso-route";
 
 const NAME_RE = /^[a-zA-Z\s'\-.]{2,80}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export async function POST(req: NextRequest) {
+  const limited = registerByIp.check(clientIp(req.headers));
+  if (!limited.allowed) return rateLimitedResponse(limited);
+
   let body: unknown;
   try {
     body = await req.json();
@@ -32,9 +35,8 @@ export async function POST(req: NextRequest) {
   if (password.length > 128) {
     return NextResponse.json({ error: "Password too long" }, { status: 400 });
   }
-  if (ssoRequiredFor(email, ssoConfigOrNull())) {
-    return NextResponse.json({ error: SSO_REQUIRED_MESSAGE, code: "SSO_REQUIRED" }, { status: 403 });
-  }
+  const ssoRefusal = ssoGateResponse(email);
+  if (ssoRefusal) return ssoRefusal;
 
   // Without a configured email provider a verification link could never arrive,
   // so the account is created pre-verified instead of locking the user out.
@@ -66,17 +68,14 @@ export async function POST(req: NextRequest) {
       const token = await createVerificationToken(userId);
       await sendVerificationEmail(userEmail, userName, token);
     } catch (err) {
-      // The account exists but the email never left — verify it directly rather
-      // than stranding the user behind a link they'll never receive.
+      // The account stays unverified: marking it verified here would let
+      // anyone sign up with an address they don't own whenever sending fails.
+      // The user can ask for a new link from the sign-in page
+      // (/api/auth/resend-verification).
       console.error("[auth/register] verification email failed:", err);
-      try {
-        await markEmailVerified(userId);
-      } catch (markErr) {
-        console.error("[auth/register] markEmailVerified fallback failed:", markErr);
-      }
-      return NextResponse.json({ ok: true, requiresVerification: false }, { status: 201 });
+      return NextResponse.json({ ok: true, requiresVerification: true, emailSent: false }, { status: 201 });
     }
   }
 
-  return NextResponse.json({ ok: true, requiresVerification }, { status: 201 });
+  return NextResponse.json({ ok: true, requiresVerification, emailSent: requiresVerification }, { status: 201 });
 }

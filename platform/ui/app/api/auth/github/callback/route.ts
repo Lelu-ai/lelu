@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exchangeCode, fetchProfile } from "@/lib/oauth";
+import { exchangeCode, fetchProfile, safeNextPath } from "@/lib/oauth";
 import { findOrCreateOAuthUser, createSession, SESSION_COOKIE, cookieOptions, recordLogin } from "@/lib/auth";
 import { OAUTH_EMAIL_UNVERIFIED } from "@/lib/oauth-link";
-import { ssoRequiredFor } from "@/lib/sso";
-import { ssoConfigOrNull } from "@/lib/sso-route";
+import { ssoGateFor } from "@/lib/sso-route";
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL ?? "https://lelu-ai.com";
 const STATE_COOKIE = "lelu_oauth_state";
@@ -31,7 +30,10 @@ export async function GET(req: NextRequest) {
     const accessToken = await exchangeCode("github", code, redirectUri);
     const profile = await fetchProfile("github", accessToken);
     // An organization that requires SSO owns sign-in for its domains.
-    if (ssoRequiredFor(profile.email, ssoConfigOrNull())) return fail("sso_required");
+    // Fails closed: broken SSO settings refuse the sign-in rather than allow it.
+    const gate = ssoGateFor(profile.email);
+    if (gate.kind === "sso_required") return fail("sso_required");
+    if (gate.kind === "sso_unavailable") return fail("sso_unavailable");
     const user = await findOrCreateOAuthUser("github", profile);
 
     try {
@@ -42,7 +44,7 @@ export async function GET(req: NextRequest) {
 
     const jwt = await createSession(user);
 
-    const res = NextResponse.redirect(`${BASE_URL}${saved.next}`);
+    const res = NextResponse.redirect(`${BASE_URL}${safeNextPath(saved.next)}`);
     res.cookies.set(SESSION_COOKIE, jwt, cookieOptions(60 * 60 * 24 * 7));
     res.cookies.delete(STATE_COOKIE);
     return res;

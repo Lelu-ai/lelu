@@ -6,6 +6,7 @@ import Link from "next/link";
 import { LeluMark } from "@/components/ui/LeluMark";
 import { OAuthButtons } from "@/components/OAuthButtons";
 import { DecisionPill } from "@/components/home/DecisionConsole";
+import { safeNextPath } from "@/lib/safe-next";
 import { DECISION_COLOR, ui } from "@/lib/ui";
 
 const inputCls = `${ui.input} h-11`;
@@ -13,7 +14,8 @@ const inputCls = `${ui.input} h-11`;
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = params.get("next") || "/dashboard";
+  // Only a path on this site: ?next=https://evil.example falls back to the dashboard.
+  const next = safeNextPath(params.get("next"));
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -61,7 +63,10 @@ function LoginForm() {
       ? "Single sign-on failed. Please try again, or contact your administrator."
       : null;
 
-  const showResend = notVerified || queryError === "token_expired";
+  const emailFailed = params.get("email_failed") === "1";
+  // Right after sign-up the link may not have arrived (or, with email_failed,
+  // could not be sent), so offer to send it again.
+  const showResend = notVerified || queryError === "token_expired" || (registered && verifyPending);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -115,6 +120,8 @@ function LoginForm() {
             <CheckIcon />
             {reset
               ? "Password updated! Sign in with your new password."
+              : registered && verifyPending && emailFailed
+              ? "Account created, but we couldn't send the verification email. Enter your email below and resend the link."
               : registered && verifyPending
               ? "Account created! Check your inbox for a verification link before signing in."
               : registered

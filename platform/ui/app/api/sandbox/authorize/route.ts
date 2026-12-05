@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { detectInjection } from "@/lib/injection";
+import { clientIp, rateLimitedResponse, sandboxByIp } from "@/lib/rate-limit";
 
 type Decision = "allow" | "deny" | "human_review" | "compute";
 
@@ -146,7 +147,50 @@ async function callEngine(
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 
+const DECISIONS: readonly Decision[] = ["allow", "deny", "human_review", "compute"];
+
+function str(v: unknown, max = 500): string | undefined {
+  return typeof v === "string" ? v.slice(0, max) : undefined;
+}
+
+// The sandbox is public and calls the engine with this app's key, so only the
+// fields the sandbox page shows are passed back, never the engine's whole
+// answer (which can carry internal ids, policy digests and debugging detail).
+function sandboxView(
+  d: Record<string, unknown>,
+  toolName: string,
+  latencyMs: number,
+): Record<string, unknown> {
+  const redirect = d.redirect && typeof d.redirect === "object" ? (d.redirect as Record<string, unknown>) : null;
+  const decision: Decision =
+    typeof d.decision === "string" && (DECISIONS as readonly string[]).includes(d.decision)
+      ? (d.decision as Decision)
+      : redirect || d.compute
+      ? "compute"
+      : d.requires_human_review
+      ? "human_review"
+      : d.allowed
+      ? "allow"
+      : "deny";
+  const safeTool = str(redirect?.tool ?? d.safe_tool ?? d.safeTool, 128);
+  return {
+    requestId: str(d.requestId ?? d.trace_id, 128) ?? `req_${randomBytes(8).toString("hex")}`,
+    tool: toolName,
+    decision,
+    reason: str(d.reason) ?? "",
+    rule: str(d.rule, 128) ?? "engine",
+    ...(decision === "compute" && safeTool ? { safeTool } : {}),
+    latencyMs,
+    mode: "sandbox",
+    engineUsed: true,
+  };
+}
+
 export async function POST(req: NextRequest) {
+  // Public endpoint that drives the real engine: limit each client.
+  const limited = sandboxByIp.check(clientIp(req.headers));
+  if (!limited.allowed) return rateLimitedResponse(limited);
+
   let body: unknown;
   try {
     body = await req.json();
@@ -174,13 +218,7 @@ export async function POST(req: NextRequest) {
   const engineResult = await callEngine(toolName, contextStr, argsObj);
 
   if (engineResult) {
-    // Engine responded — return its decision directly, tag as real engine
-    const d = engineResult.data;
-    return NextResponse.json({
-      ...d,
-      mode: "sandbox",
-      engineUsed: true,
-    });
+    return NextResponse.json(sandboxView(engineResult.data, toolName, Date.now() - start));
   }
 
   // Fallback path (engine unreachable): run the injection check FIRST, across

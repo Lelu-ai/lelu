@@ -20,6 +20,7 @@ import {
   SSO_NOT_PROVISIONED,
 } from "@/lib/auth";
 import { BASE_URL, flowCookieOptions, jwtSecret, ssoConfigOrResponse, SSO_REDIRECT_URI } from "@/lib/sso-route";
+import { safeNextPath } from "@/lib/safe-next";
 
 // Completes an OpenID Connect sign-in. Every outcome clears the flow cookie,
 // so one flow can be completed at most once.
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
     }
 
     const jwt = await createSession(user);
-    const res = NextResponse.redirect(`${BASE_URL}${flow.next}`);
+    const res = NextResponse.redirect(`${BASE_URL}${safeNextPath(flow.next)}`);
     res.cookies.set(SESSION_COOKIE, jwt, cookieOptions(SESSION_TTL));
     res.cookies.set(SSO_STATE_COOKIE, "", flowCookieOptions(0));
     return res;

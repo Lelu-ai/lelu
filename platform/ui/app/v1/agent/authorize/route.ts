@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 import { logAuditEvent } from "@/lib/audit";
 import { buildEngineAuthorizeBody, ENGINE_TIMEOUT_MS, engineDecision } from "@/lib/engine-proxy";
-import { checkQuota } from "@/lib/quota";
+import { reserveQuota } from "@/lib/quota";
 
 // Engine-compatible authorize endpoint on the hosted cloud.
 //
@@ -59,7 +59,9 @@ export async function POST(req: NextRequest) {
   const engineBody = built.body;
 
   // --- Quota (before any engine load) ---
-  const quota = await checkQuota(userId);
+  // Reserved atomically on Free, so parallel bursts can't pass the limit;
+  // released below for any call the engine doesn't serve.
+  const quota = await reserveQuota(userId);
   if (!quota.allowed) {
     return error(
       429,
@@ -82,6 +84,7 @@ export async function POST(req: NextRequest) {
       signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
     });
   } catch (err) {
+    await quota.release();
     console.error("[v1/agent/authorize] engine unreachable:", err);
     return error(503, "The authorization engine is temporarily unavailable. Please retry.");
   }
@@ -102,6 +105,7 @@ export async function POST(req: NextRequest) {
   // The engine rejects a malformed request with 400 and a busy tenant with
   // 429; both are the caller's to see. Anything else unexpected is ours.
   if (!engineRes.ok || !data) {
+    await quota.release();
     if (data && (engineRes.status === 400 || engineRes.status === 429)) {
       return error(engineRes.status, data.error ?? "The authorization engine rejected the request.");
     }

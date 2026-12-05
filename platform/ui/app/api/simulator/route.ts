@@ -1,4 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clientIp, rateLimitedResponse, simulatorByIp } from "@/lib/rate-limit";
+
+// Public demo endpoint: bounded so one request can't tie up the server.
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_TRACES = 500;
+const MAX_POLICY_YAML_LEN = 64 * 1024;
+const MAX_ACTION_LEN = 128;
+const MAX_LOGPROBS = 4096;
 
 interface Trace {
   id: string;
@@ -46,24 +54,69 @@ interface SimulatorResult {
  * This endpoint simulates a proposed policy change against historical traces
  * to show the "blast radius" - what decisions would change.
  */
-export async function POST(request: NextRequest) {
-  try {
-    const body: SimulatorRequest = await request.json();
+function badRequest(error: string) {
+  return NextResponse.json({ error }, { status: 400 });
+}
 
-    if (!body.proposed_policy_yaml || !body.traces) {
-      return NextResponse.json(
-        { error: "Missing required fields: proposed_policy_yaml and traces" },
-        { status: 400 },
-      );
+// Checks every trace's shape and size; returns an error message or null.
+function invalidTrace(t: unknown, i: number): string | null {
+  if (!t || typeof t !== "object" || Array.isArray(t)) return `traces[${i}] must be an object`;
+  const tr = t as Record<string, unknown>;
+  if (typeof tr.id !== "string" || tr.id.length > 128) return `traces[${i}].id must be a string`;
+  if (tr.kind !== "human" && tr.kind !== "agent") return `traces[${i}].kind must be "human" or "agent"`;
+  if (typeof tr.action !== "string" || tr.action.length > MAX_ACTION_LEN) {
+    return `traces[${i}].action must be a string of ${MAX_ACTION_LEN} characters or less`;
+  }
+  const sig = tr.confidence_signal as Record<string, unknown> | undefined;
+  if (sig !== undefined) {
+    const lp = sig && typeof sig === "object" ? sig.token_logprobs : undefined;
+    if (
+      lp !== undefined &&
+      (!Array.isArray(lp) || lp.length > MAX_LOGPROBS || !lp.every((n) => typeof n === "number" && Number.isFinite(n)))
+    ) {
+      return `traces[${i}].confidence_signal.token_logprobs must be at most ${MAX_LOGPROBS} numbers`;
+    }
+  }
+  return null;
+}
+
+export async function POST(request: NextRequest) {
+  const limited = simulatorByIp.check(clientIp(request.headers));
+  if (!limited.allowed) return rateLimitedResponse(limited);
+
+  try {
+    const raw = await request.text();
+    if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) {
+      return NextResponse.json({ error: "Request body too large (max 256 KB)" }, { status: 413 });
+    }
+    let body: SimulatorRequest;
+    try {
+      body = JSON.parse(raw) as SimulatorRequest;
+    } catch {
+      return badRequest("Invalid JSON body");
+    }
+
+    if (!body || typeof body.proposed_policy_yaml !== "string" || !body.proposed_policy_yaml || !Array.isArray(body.traces)) {
+      return badRequest("Missing required fields: proposed_policy_yaml and traces");
+    }
+    if (body.proposed_policy_yaml.length > MAX_POLICY_YAML_LEN) {
+      return badRequest("proposed_policy_yaml is too long (max 64 KB)");
+    }
+    if (body.traces.length > MAX_TRACES) {
+      return badRequest(`At most ${MAX_TRACES} traces per request`);
+    }
+    for (let i = 0; i < body.traces.length; i++) {
+      const err = invalidTrace(body.traces[i], i);
+      if (err) return badRequest(err);
     }
 
     // Simulate the policy change
     const result = simulatePolicyChange(body.proposed_policy_yaml, body.traces);
 
     return NextResponse.json(result);
-  } catch (error: any) {
+  } catch (error) {
     console.error("Simulator error:", error);
-    return NextResponse.json({ error: error.message || "Simulation failed" }, { status: 500 });
+    return NextResponse.json({ error: "Simulation failed" }, { status: 500 });
   }
 }
 

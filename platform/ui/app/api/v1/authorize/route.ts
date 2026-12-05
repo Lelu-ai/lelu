@@ -6,9 +6,9 @@ import { validateApiKey } from "@/lib/apikeys";
 // for now. Left in place as the natural hook for per-tenant policy sync
 // (engine/internal/sync polls a control-plane URL per tenant) once that's built.
 import { logAuditEvent } from "@/lib/audit";
-import { cleanConfidenceSignal, ENGINE_TIMEOUT_MS } from "@/lib/engine-proxy";
+import { cleanConfidenceSignal, ENGINE_TIMEOUT_MS, namespacedSessionId } from "@/lib/engine-proxy";
 import { detectInjection } from "@/lib/injection";
-import { checkQuota } from "@/lib/quota";
+import { reserveQuota } from "@/lib/quota";
 
 // Matches the ui service's actual env vars in docker-compose.production.yml —
 // NOT the same names the (separately, pre-existingly, incorrectly) named
@@ -181,6 +181,10 @@ export async function POST(req: NextRequest) {
   // evaluates every cloud call as cloud_customer, and the key is in key_id).
   const actorInput = raw.actor ?? ctxObj?.actor;
   const actorLabel = typeof actorInput === "string" ? actorInput.trim().slice(0, 128) : "";
+  // Session id for the engine's session taint tracking: top-level session_id
+  // (the engine's name) or context.sessionId (the SDK's). Namespaced by tenant
+  // below, once the key's owner is known.
+  const sessionInput = raw.session_id ?? ctxObj?.sessionId ?? ctxObj?.session_id;
   let confidenceSignal: Record<string, unknown> | undefined;
   if (signalInput !== undefined && signalInput !== null) {
     const cleaned = cleanConfidenceSignal(signalInput);
@@ -217,7 +221,13 @@ export async function POST(req: NextRequest) {
   } else {
     // Real cloud API key — check quota, then run the actual engine pipeline.
     // Only Free stops at its limit; paid plans continue and are billed overage.
-    const quota = await checkQuota(userId!);
+    const owner = userId as string; // set by the key check above for non-sandbox keys
+    const session = namespacedSessionId(sessionInput, owner);
+    if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
+
+    // Reserves the call atomically on Free, so parallel bursts can't pass the
+    // limit; released below if the engine doesn't answer.
+    const quota = await reserveQuota(owner);
     quotaInfo = { plan: quota.plan, used: quota.used, limit: quota.limit };
     if (!quota.allowed) {
       return NextResponse.json(
@@ -256,10 +266,12 @@ export async function POST(req: NextRequest) {
           ...(confidenceSignal ? { confidence_signal: confidenceSignal } : {}),
           ...(typeof context === "string" && context ? { resource: { context } } : {}),
           ...(args && typeof args === "object" ? { args } : {}),
+          ...(session.sessionId ? { session_id: session.sessionId } : {}),
         }),
         signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
       });
     } catch (err) {
+      await quota.release();
       console.error("[v1/authorize] engine unreachable:", err);
       return NextResponse.json(
         { error: "The authorization engine is temporarily unavailable. Please retry." },
@@ -283,6 +295,7 @@ export async function POST(req: NextRequest) {
     } | null;
 
     if (!engineRes.ok || !engineData) {
+      await quota.release();
       return NextResponse.json(
         { error: "The authorization engine returned an unexpected response." },
         { status: 502 }
@@ -322,7 +335,8 @@ export async function POST(req: NextRequest) {
 
   const outputHash = sha256({ requestId, decision: decisionMapped, reason: result.reason });
 
-  // Log async — don't await so response isn't delayed
+  // Log async — don't await so response isn't delayed. The Free quota is
+  // enforced by the counter reserved above, not by these rows.
   void logAuditEvent({
     traceId: requestId,
     userId,

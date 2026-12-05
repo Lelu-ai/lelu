@@ -90,6 +90,8 @@ export async function listAuditEvents(opts: {
   action?: string;
   decision?: string;
   limit?: number;
+  /** Only events with an id below this (the previous page's next_cursor). */
+  beforeId?: number | null;
 }): Promise<AuditEventRow[]> {
   const scope = scopeOf(opts);
   if (!scope) return [];
@@ -98,6 +100,7 @@ export async function listAuditEvents(opts: {
   const limit = Math.min(opts.limit ?? 100, 500);
   const scopeUser = "userId" in scope ? scope.userId : null;
   const since = retentionCutoff(opts.sinceDays);
+  const beforeId = opts.beforeId && opts.beforeId > 0 ? opts.beforeId : null;
 
   // Build filters dynamically
   const rows = await sql`
@@ -113,7 +116,8 @@ export async function listAuditEvents(opts: {
       AND (${opts.actor ?? null}::text IS NULL OR actor ILIKE ${'%' + (opts.actor ?? '') + '%'})
       AND (${opts.action ?? null}::text IS NULL OR action ILIKE ${'%' + (opts.action ?? '') + '%'})
       AND (${opts.decision ?? null}::text IS NULL OR decision = ${opts.decision ?? null})
-    ORDER BY created_at DESC
+      AND (${beforeId}::bigint IS NULL OR id < ${beforeId})
+    ORDER BY created_at DESC, id DESC
     LIMIT ${limit}
   `;
 

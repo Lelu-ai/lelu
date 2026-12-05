@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
 import { resolveUserId } from "@/lib/request-auth";
 import { createApiKey, listApiKeys } from "@/lib/apikeys";
 
-// Programmatic key management. Keys always belong to a user account; the
-// acting user is resolved from either a dashboard session cookie or an
-// existing `Authorization: Bearer lelu_sk_…` key — so server code can mint
-// additional keys without going through the dashboard UI.
+// Key management. Keys always belong to a user account. Listing accepts a
+// dashboard session cookie or an existing `Authorization: Bearer lelu_sk_…`
+// key. Creating a key needs a signed-in dashboard session: if an API key
+// could mint keys, a leaked key could make non-expiring copies of itself
+// that survive its own revocation.
 
 export async function GET(req: NextRequest) {
   const userId = await resolveUserId(req);
@@ -23,10 +25,17 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const userId = await resolveUserId(req);
-  if (!userId) {
+  if (req.headers.get("authorization")) {
+    return NextResponse.json(
+      { error: "API keys can't create API keys. Create keys from the dashboard while signed in." },
+      { status: 403 },
+    );
+  }
+  const session = await getCurrentUser();
+  if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const userId = session.userId;
 
   let body: unknown;
   try {

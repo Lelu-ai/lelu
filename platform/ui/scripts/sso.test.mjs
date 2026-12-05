@@ -338,5 +338,40 @@ await test("IdP logout URL only when enabled and advertised", async () => {
   assert.equal(u.searchParams.get("post_logout_redirect_uri"), "https://app.example/login");
 });
 
+// ── fail closed when SSO settings can't be loaded (ssoSignInGate) ──
+const gate = (email, over) => m.ssoSignInGate(email, env(over)).kind;
+const REQ = { LELU_SSO_REQUIRED: "true", LELU_SSO_ALLOWED_DOMAINS: "acme.example" };
+await test("a valid config: SSO domain refused, other domains allowed", () => {
+  assert.equal(gate("ada@acme.example", REQ), "sso_required");
+  assert.equal(gate("ada@other.example", REQ), "allow");
+  assert.equal(gate("ada@acme.example", {}), "allow");
+});
+await test("no SSO settings at all allows password sign-in", () => {
+  assert.equal(m.ssoSignInGate("ada@acme.example", {}).kind, "allow");
+});
+await test("a broken config with SSO required refuses the SSO domain instead of allowing it", () => {
+  // Before: the config error made ssoConfigOrNull return null, and password
+  // sign-in went through for the very domain SSO was meant to own.
+  assert.equal(gate("ada@acme.example", { ...REQ, LELU_SSO_CLIENT_ID: "" }), "sso_unavailable");
+  assert.equal(gate("ada@acme.example", { ...REQ, LELU_SSO_ISSUER: "http://idp.example" }), "sso_unavailable");
+  assert.equal(gate("ada@acme.example", { ...REQ, LELU_SSO_GROUP_ROLES: "admins:owner" }), "sso_unavailable");
+});
+await test("a broken config still allows domains SSO would never cover", () => {
+  assert.equal(gate("ada@other.example", { ...REQ, LELU_SSO_CLIENT_ID: "" }), "allow");
+});
+await test("a broken config without required SSO allows password sign-in", () => {
+  assert.equal(gate("ada@acme.example", { LELU_SSO_CLIENT_ID: "" }), "allow");
+  assert.equal(gate("ada@acme.example", { LELU_SSO_CLIENT_ID: "", LELU_SSO_REQUIRED: "false" }), "allow");
+});
+await test("an unreadable LELU_SSO_REQUIRED or missing domains refuses everyone", () => {
+  assert.equal(gate("ada@other.example", { LELU_SSO_REQUIRED: "yes please" }), "sso_unavailable");
+  assert.equal(gate("ada@other.example", { LELU_SSO_REQUIRED: "true" }), "sso_unavailable");
+});
+await test("LELU_SSO_REQUIRED without an issuer refuses the SSO domain", () => {
+  const e = { LELU_SSO_REQUIRED: "true", LELU_SSO_ALLOWED_DOMAINS: "acme.example" };
+  assert.equal(m.ssoSignInGate("ada@acme.example", e).kind, "sso_unavailable");
+  assert.equal(m.ssoSignInGate("ada@other.example", e).kind, "allow");
+});
+
 server.close();
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

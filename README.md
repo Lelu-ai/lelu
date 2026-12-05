@@ -59,8 +59,8 @@ Read this before you depend on Lelu. Each limit has a tracking issue.
 - **It advises; it does not enforce on its own.** Something on the agent's side must obey the decision. [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy), the coding-agent hooks and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
 - **One API key does everything by default.** Set `LELU_REVIEWER_KEYS` so only a reviewer can approve, and keep the admin key away from the agent. Without it, the agent that triggered a review can approve it.
 - **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`).
-- **YAML roles and deny lists match action names, not arguments.** Put argument checks in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml)) or in Rego.
-- **The injection screen is a speed bump**: a short list of English phrases, easy to evade.
+- **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml); on `main`, not yet in a tagged engine release).
+- **The injection screen is a speed bump**: English phrase and heuristic checks, easy to evade with paraphrase, encodings or other languages. Only clear-cut hits are denied; weaker ones go to human review. Don't treat it as a security boundary.
 - **Audit events can be dropped under load** unless you set `LELU_AUDIT_BLOCK_ON_FULL=true`.
 - **Single process.** The engine keeps state in SQLite and memory; don't run more than one replica.
 - **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
@@ -120,16 +120,16 @@ Works with OpenAI, Anthropic, LangChain, LangGraph, CrewAI, Strands Agents, Verc
 
 ## How it works
 
-Every action goes through a layered pipeline, and the strictest outcome wins:
+Every action goes through a layered pipeline, and the strictest outcome wins. Items marked *(main)* are merged but not yet in a tagged engine release, so `npx lelu-mcp start` does not have them until the next one:
 
 - **Prompt-injection screen**: exact, homoglyph, fuzzy, structural and entropy checks
 - **Confidence gate**: a caller-supplied signal that can only tighten a decision
-- **Policy**: YAML roles and rules, OPA/Rego, CEL `when:` conditions on arguments
+- **Policy**: YAML roles and rules, OPA/Rego, CEL `when:` conditions on arguments *(main)*
 - **Risk model**: `criticality × (1 − confidence) × reliability × anomaly_factor`
-- **Session taint**: after a sensitive read, egress in the same session goes to review
-- **Human review**: approvals bound to the exact call, standing grants, multi-reviewer quorum ([docs/APPROVALS.md](docs/APPROVALS.md))
+- **Session taint** *(main)*: after a sensitive read, egress in the same session goes to review
+- **Human review**: approvals bound to the exact call; standing grants, multi-reviewer quorum and escalation *(main)* ([docs/APPROVALS.md](docs/APPROVALS.md))
 
-The audit log can be verified, replayed against a new policy, exported as evidence, or streamed to a SIEM: [audit receipts](docs/AUDIT_RECEIPTS.md) · [policy replay](docs/POLICY_REPLAY.md) · [evidence](docs/EVIDENCE.md) · [SIEM export](docs/SIEM_EXPORT.md).
+The audit log can be verified, replayed against a new policy, exported as evidence, or streamed to a SIEM (the `lelu-cli` verify, replay and evidence commands and SIEM export are *(main)*): [audit receipts](docs/AUDIT_RECEIPTS.md) · [policy replay](docs/POLICY_REPLAY.md) · [evidence](docs/EVIDENCE.md) · [SIEM export](docs/SIEM_EXPORT.md).
 
 **Stack:** Go engine · Next.js dashboard · SQLite for the engine · Postgres for the dashboard
 

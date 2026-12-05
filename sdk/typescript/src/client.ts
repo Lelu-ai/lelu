@@ -157,9 +157,11 @@ export class LeluClient {
   private readonly apiKey: string | undefined;
 
   /**
-   * Lelu platform URL. Serves the platform API (audit via /api/v1/*) — it does
-   * NOT serve the engine's /v1/* endpoints; authorize/tokens/queue calls need a
-   * running engine (self-hosted or the one `npx lelu-mcp` starts for you).
+   * Lelu hosted cloud URL. Serves POST /v1/agent/authorize (a confidence
+   * signal is required) and the platform API (audit via /api/v1/*). Other
+   * engine endpoints, including the review queue, answer 501 there: tokens,
+   * queue and grant calls need a running engine (self-hosted or the one
+   * `npx lelu-mcp` starts for you).
    */
   static readonly CLOUD_URL = "https://lelu-ai.com";
 
@@ -312,9 +314,8 @@ export class LeluClient {
     const env = typeof process !== "undefined" && process.env ? process.env : undefined;
     const envBaseUrl = env?.["LELU_BASE_URL"];
 
-    // Engine endpoints (/v1/*) are only served by a Lelu engine — the
-    // hosted platform does not proxy them yet, so an apiKey alone must not
-    // silently target the cloud. Set baseUrl (or LELU_BASE_URL) explicitly
+    // The hosted cloud serves only authorize of the engine API, so an apiKey
+    // alone must not silently target it. Set baseUrl (or LELU_BASE_URL) explicitly
     // to point anywhere other than a local engine.
     const defaultUrl = "http://localhost:8080";
 

@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import * as net from "node:net";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gzipSync } from "node:zlib";
 import {
   compareEngineTags,
+  configuredProxy,
   describeFetchError,
   downloadEngineRelease,
   engineTagForVersion,
@@ -324,5 +327,129 @@ describe("downloadEngineRelease", () => {
     await expect(downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: url, backoffMs: 0 }))
       .rejects.toThrow(/No checksum entry/);
     expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  // ── Compressed assets ──
+  const GZ = gzipSync(BIN);
+
+  async function gzReleaseServer(sums: string, gzBody: Buffer = GZ) {
+    return serve((req, res) => {
+      if (req.url === `/engine-v0.3.1/${SUMS}`) { res.writeHead(200); res.end(sums); return; }
+      if (req.url === `/engine-v0.3.1/${ASSET}.gz`) { res.writeHead(200, { "Content-Length": gzBody.length }); res.end(gzBody); return; }
+      if (req.url === `/engine-v0.3.1/${ASSET}`) { res.writeHead(200, { "Content-Length": BIN.length }); res.end(BIN); return; }
+      res.writeHead(404); res.end();
+    });
+  }
+  const bothSums = (gz: Buffer = GZ) => `${sha256Hex(BIN)}  ${ASSET}\n${sha256Hex(gz)}  ${ASSET}.gz\n`;
+
+  it("downloads the .gz copy when the checksums list it, and installs the decompressed binary", async () => {
+    const { url, requests } = await gzReleaseServer(bothSums());
+    const sha = await downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: url, backoffMs: 0 });
+    expect(sha).toBe(sha256Hex(BIN));
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+    expect(requests).toEqual([`/engine-v0.3.1/${SUMS}`, `/engine-v0.3.1/${ASSET}.gz`]);
+  });
+
+  it("does not ask for a .gz the checksums don't list", async () => {
+    const { url, requests } = await gzReleaseServer(`${sha256Hex(BIN)}  ${ASSET}\n`);
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: url, backoffMs: 0 });
+    expect(requests).toEqual([`/engine-v0.3.1/${SUMS}`, `/engine-v0.3.1/${ASSET}`]);
+  });
+
+  it("falls back to the uncompressed binary when the .gz fails its checksum", async () => {
+    const tampered = gzipSync(Buffer.from("something else"));
+    const { url, requests } = await gzReleaseServer(bothSums(), tampered);
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: url, backoffMs: 0 });
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+    expect(requests).toContain(`/engine-v0.3.1/${ASSET}`);
+  });
+
+  it("falls back to the uncompressed binary when the .gz is missing", async () => {
+    const { url } = await releaseServer(bothSums());
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: url, backoffMs: 0 });
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+  });
+
+  it("refuses a .gz that decompresses to something other than the listed binary", async () => {
+    // The .gz matches its own checksum but holds a different binary, and the
+    // uncompressed asset is gone: nothing that fails the binary's checksum
+    // may be installed.
+    const evil = gzipSync(Buffer.from("not the engine"));
+    const { url } = await serve((req, res) => {
+      if (req.url === `/engine-v0.3.1/${SUMS}`) { res.writeHead(200); res.end(bothSums(evil)); return; }
+      if (req.url === `/engine-v0.3.1/${ASSET}.gz`) { res.writeHead(200); res.end(evil); return; }
+      res.writeHead(404); res.end();
+    });
+    await expect(downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: url, backoffMs: 0 }))
+      .rejects.toThrow(/Checksum mismatch/);
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+});
+
+describe("proxy support", () => {
+  const PROXY_ENV = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+  let saved: Record<string, string | undefined>;
+  beforeEach(() => {
+    saved = Object.fromEntries(PROXY_ENV.map((k) => [k, process.env[k]]));
+    for (const k of PROXY_ENV) delete process.env[k];
+  });
+  afterEach(() => {
+    for (const k of PROXY_ENV) {
+      if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    }
+  });
+
+  it("reads the proxy from the usual variables", () => {
+    expect(configuredProxy({})).toBeNull();
+    expect(configuredProxy({ HTTPS_PROXY: " " })).toBeNull();
+    expect(configuredProxy({ http_proxy: "http://p:3128" })).toBe("http://p:3128");
+    expect(configuredProxy({ HTTPS_PROXY: "http://a:1", HTTP_PROXY: "http://b:2" })).toBe("http://a:1");
+  });
+
+  it("sends release downloads through HTTP_PROXY", async () => {
+    const BIN = Buffer.from("engine via proxy");
+    const origin = await serve((req, res) => {
+      if (req.url === `/engine-v0.3.1/${SUMS}`) { res.writeHead(200); res.end(`${sha256Hex(BIN)}  ${ASSET}\n`); return; }
+      if (req.url === `/engine-v0.3.1/${ASSET}`) { res.writeHead(200, { "Content-Length": BIN.length }); res.end(BIN); return; }
+      res.writeHead(404); res.end();
+    });
+    // A forward proxy that tunnels CONNECT requests, as undici's proxy agent
+    // (like curl for https) asks for a tunnel to the target.
+    const proxy = await serve((_req, res) => { res.writeHead(405); res.end(); });
+    const proxyServer = servers[servers.length - 1]!;
+    const tunnels: string[] = [];
+    proxyServer.on("connect", (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+      tunnels.push(req.url ?? "");
+      const [host, port] = (req.url ?? "").split(":");
+      const upstream = net.connect(Number(port), host, () => {
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length) upstream.write(head);
+        upstream.pipe(client);
+        client.pipe(upstream);
+      });
+      upstream.on("error", () => client.destroy());
+      client.on("error", () => upstream.destroy());
+    });
+    process.env["HTTP_PROXY"] = proxy.url;
+
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: origin.url, backoffMs: 0 });
+
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+    expect(tunnels.length).toBeGreaterThan(0);
+    expect(new Set(tunnels)).toEqual(new Set([new URL(origin.url).host]));
+  });
+
+  it("goes direct for hosts in NO_PROXY", async () => {
+    const BIN = Buffer.from("direct");
+    const origin = await serve((req, res) => {
+      if (req.url === `/engine-v0.3.1/${SUMS}`) { res.writeHead(200); res.end(`${sha256Hex(BIN)}  ${ASSET}\n`); return; }
+      if (req.url === `/engine-v0.3.1/${ASSET}`) { res.writeHead(200); res.end(BIN); return; }
+      res.writeHead(404); res.end();
+    });
+    process.env["HTTP_PROXY"] = await deadUrl();
+    process.env["NO_PROXY"] = "127.0.0.1";
+
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, { downloadBase: origin.url, backoffMs: 0, attempts: 1 });
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
   });
 });

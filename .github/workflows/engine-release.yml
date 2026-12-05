@@ -103,6 +103,15 @@ jobs:
           path: binaries
           merge-multiple: true
 
+      # A gzipped copy of each binary, beside the uncompressed one. lelu-mcp
+      # downloads the .gz when SHA256SUMS.txt lists it (much less to fetch on a
+      # slow link); install.sh and older lelu-mcp versions keep using the
+      # uncompressed files. -n leaves the name and timestamp out of the
+      # header, so the same binary always gzips to the same bytes.
+      - name: Compress
+        working-directory: binaries
+        run: for f in lelu-engine-*; do gzip -9 -k -n "$f"; done
+
       - name: Checksums
         working-directory: binaries
         run: sha256sum lelu-engine-* > SHA256SUMS.txt

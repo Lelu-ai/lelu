@@ -22,6 +22,9 @@
  *   LELU_POLICY_PATH     policy file to load (default ~/.lelu/policy.yaml, or
  *                        ~/.lelu/policy.<preset>.yaml for a non-general preset)
  *   LELU_POLICY_PRESET   starter policy preset: general | coding-agent
+ *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY
+ *                        route the GitHub lookups and downloads through a
+ *                        proxy (Node's built-in fetch ignores these)
  *
  * Per-install secrets, generated on first run and kept in LELU_HOME (0600):
  *   engine.key        API_KEY the engine requires from callers
@@ -39,8 +42,57 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 
 const REPO = "Lelu-ai/lelu";
+
+// ─── Proxy-aware fetch for GitHub ─────────────────────────────────────────────
+
+const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] as const;
+
+/** The proxy URL configured in the environment, or null. */
+export function configuredProxy(env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const name of PROXY_VARS) {
+    const v = env[name]?.trim();
+    if (v) return v;
+  }
+  return null;
+}
+
+/** "http://user:pass@proxy:3128" → "proxy:3128", so credentials never reach a log. */
+function proxyHost(proxy: string): string {
+  try { return new URL(proxy).host || proxy; } catch { return "(unparsable proxy URL)"; }
+}
+
+let proxied: { key: string; fetch: Promise<typeof fetch> } | undefined;
+
+/**
+ * fetch() for the GitHub release lookups and downloads.
+ *
+ * Node's built-in fetch ignores HTTPS_PROXY/HTTP_PROXY, so on a network that
+ * only reaches the internet through a proxy every download failed with a bare
+ * "fetch failed" while curl or Python, which honor those variables, worked.
+ * When a proxy is configured, requests go through undici's EnvHttpProxyAgent,
+ * which reads the same variables and honors NO_PROXY.
+ */
+export async function githubFetch(url: string, init?: RequestInit): Promise<Response> {
+  const proxy = configuredProxy();
+  if (!proxy) return fetch(url, init);
+  const key = [proxy, process.env["NO_PROXY"] ?? process.env["no_proxy"] ?? ""].join("|");
+  if (proxied?.key !== key) {
+    proxied = {
+      key,
+      fetch: import("undici").then(({ fetch: undiciFetch, EnvHttpProxyAgent }) => {
+        const dispatcher = new EnvHttpProxyAgent();
+        console.error(`[lelu-mcp] Using proxy ${proxyHost(proxy)} for engine downloads`);
+        return ((u: string, i?: RequestInit) =>
+          undiciFetch(u, { ...(i as object), dispatcher } as never)) as unknown as typeof fetch;
+      }),
+    };
+  }
+  return (await proxied.fetch)(url, init);
+}
 
 export interface LocalEngine {
   /** Base URL of the running local engine, e.g. http://127.0.0.1:53421 */
@@ -395,7 +447,7 @@ export async function findLatestEngineRelease(asset: string, opts: ReleaseLookup
     pages++;
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await githubFetch(url, {
         headers: { "User-Agent": "lelu-mcp", Accept: "application/vnd.github+json" },
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -513,7 +565,7 @@ export async function downloadWithResume(url: string, opts: DownloadOptions = {}
       armStallTimer();
       const headers: Record<string, string> = { "User-Agent": "lelu-mcp" };
       if (received > 0) headers["Range"] = `bytes=${received}-`;
-      const res = await fetch(url, { headers, signal: controller.signal });
+      const res = await githubFetch(url, { headers, signal: controller.signal });
 
       let total: number | null;
       if (res.status === 206) {
@@ -590,6 +642,8 @@ export function findChecksum(checksumsText: string, filename: string): string | 
   return null;
 }
 
+const gunzipAsync = promisify(gunzip);
+
 export function sha256Hex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
@@ -606,6 +660,13 @@ export interface EngineDownloadOptions {
  * Downloads `asset` from release `tag`, verifies it against the release's
  * SHA256SUMS.txt and only then writes it to `dest` (atomically, via rename).
  * Returns the verified SHA-256.
+ *
+ * When the checksums file also lists `<asset>.gz`, that compressed copy is
+ * downloaded instead (well under half the size, which matters on slow links),
+ * checked against its own checksum, and decompressed. If anything goes wrong
+ * with it, the uncompressed asset is downloaded. Either way the binary that
+ * gets installed must match the uncompressed asset's checksum. Releases from
+ * before compression have no .gz entry and go straight to the asset.
  */
 export async function downloadEngineRelease(
   tag: string,
@@ -642,25 +703,44 @@ export async function downloadEngineRelease(
   }
 
   // Progress in 10% steps, so a slow first download doesn't look hung.
-  let lastStep = 0;
-  const onProgress = (received: number, total: number | null) => {
-    if (!total) return;
-    const step = Math.floor((received / total) * 10);
-    if (step > lastStep) {
-      lastStep = step;
-      const mb = (n: number) => (n / 1_048_576).toFixed(1);
-      console.error(`[lelu-mcp] Downloading engine… ${step * 10}% (${mb(received)}/${mb(total)} MB)`);
-    }
+  const progress = () => {
+    let lastStep = 0;
+    return (received: number, total: number | null) => {
+      if (!total) return;
+      const step = Math.floor((received / total) * 10);
+      if (step > lastStep) {
+        lastStep = step;
+        const mb = (n: number) => (n / 1_048_576).toFixed(1);
+        console.error(`[lelu-mcp] Downloading engine… ${step * 10}% (${mb(received)}/${mb(total)} MB)`);
+      }
+    };
   };
 
-  let buf: Buffer;
-  try {
-    buf = await downloadWithResume(`${baseUrl}/${asset}`, { ...retry, onProgress, onRetry });
-  } catch (err) {
-    throw new Error(
-      `Engine download failed: ${describeFetchError(err)}. ` +
-      `Set LELU_ENGINE_BINARY to a locally built engine, or LELU_ENGINE_URL to a running one.`
-    );
+  let buf: Buffer | undefined;
+  const gzAsset = `${asset}.gz`;
+  const expectedGz = findChecksum(checksumsText, gzAsset);
+  if (expectedGz) {
+    try {
+      const gz = await downloadWithResume(`${baseUrl}/${gzAsset}`, { ...retry, onProgress: progress(), onRetry });
+      const gzSha = sha256Hex(gz);
+      if (gzSha !== expectedGz) throw new Error(`checksum mismatch: expected ${expectedGz}, got ${gzSha}`);
+      buf = await gunzipAsync(gz);
+    } catch (err) {
+      console.error(
+        `[lelu-mcp] Compressed engine download failed (${describeFetchError(err)}); downloading the uncompressed one.`
+      );
+    }
+  }
+
+  if (!buf) {
+    try {
+      buf = await downloadWithResume(`${baseUrl}/${asset}`, { ...retry, onProgress: progress(), onRetry });
+    } catch (err) {
+      throw new Error(
+        `Engine download failed: ${describeFetchError(err)}. ` +
+        `Set LELU_ENGINE_BINARY to a locally built engine, or LELU_ENGINE_URL to a running one.`
+      );
+    }
   }
 
   const actual = sha256Hex(buf);

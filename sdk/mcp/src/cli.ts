@@ -29,6 +29,7 @@
  *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
  *   LELU_POLICY_PATH     Policy file for the local engine (default ~/.lelu/policy.yaml)
  *   LELU_POLICY_PRESET   Starter policy preset: general | coding-agent
+ *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY  Proxy for the engine download
  */
 
 import { runAdd } from "./add.js";
@@ -153,9 +154,22 @@ Examples:
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
+const MIN_NODE_MAJOR = 20;
+
 async function main() {
   const args    = process.argv.slice(2);
   const command = args[0];
+
+  // npx only warns about package.json "engines", in a block that is easy to
+  // miss among install output, so say it plainly. Older Node still runs for
+  // now, but its dependencies no longer support it.
+  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  if (nodeMajor < MIN_NODE_MAJOR) {
+    console.error(
+      `[lelu-mcp] WARNING: Node.js ${process.versions.node} is not supported; lelu-mcp needs Node.js ${MIN_NODE_MAJOR} or newer. ` +
+      `Things may break without notice. Upgrade from https://nodejs.org.`
+    );
+  }
 
   if (!command || command === "--help" || command === "-h") {
     printHelp();

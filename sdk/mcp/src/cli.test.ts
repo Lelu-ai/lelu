@@ -73,6 +73,40 @@ describe("lelu-mcp start", () => {
   }, 60_000);
 });
 
+describe("lelu-mcp start with the local engine", () => {
+  // A stand-in engine binary: answers /healthz on LISTEN_ADDR like the real one.
+  function fakeEngineBinary(): string {
+    const bin = path.join(dir, "fake-engine");
+    fs.writeFileSync(
+      bin,
+      `#!${process.execPath}\n` +
+        `const [host, port] = process.env.LISTEN_ADDR.split(":");\n` +
+        `require("http").createServer((req, res) => {\n` +
+        `  res.writeHead(200, { "Content-Type": "application/json" });\n` +
+        `  res.end(JSON.stringify({ status: "ok", version: "test" }));\n` +
+        `}).listen(Number(port), host);\n`,
+      { mode: 0o755 },
+    );
+    return bin;
+  }
+
+  it("uses the local engine's key, not LELU_API_KEY, and says so once without the key", async () => {
+    const res = await runCli(["start"], {
+      LELU_HOME: dir,
+      LELU_ENGINE_BINARY: fakeEngineBinary(),
+      LELU_API_KEY: "lelu_sk_from_dashboard_env_WXYZ",
+    });
+    expect(res.stderr).toMatch(/Starting MCP server/);
+    const notices = res.stderr.split("\n").filter((l) => l.includes("LELU_API_KEY is set but ignored"));
+    expect(notices).toHaveLength(1);
+    expect(res.stderr).not.toContain("lelu_sk_from_dashboard_env");
+    expect(res.stderr).not.toContain("WXYZ");
+    // The key line shows the end of the key in use: the generated local key.
+    const localKey = fs.readFileSync(path.join(dir, "engine.key"), "utf8").trim();
+    expect(res.stderr).toContain(`API key    : ***${localKey.slice(-4)}`);
+  }, 60_000);
+});
+
 describe("lelu-mcp proxy --url", () => {
   const noEngine = () => ({ LELU_HOME: dir, LELU_ENGINE_BINARY: path.join(dir, "missing-engine") });
 

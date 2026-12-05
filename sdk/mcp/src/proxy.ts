@@ -54,6 +54,7 @@ import {
   type ServerCapabilities,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
+import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
 import { stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
 import { connectUpstream, normalizeServerUrl, type UpstreamSpec } from "./upstream.js";
 
@@ -172,34 +173,48 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: ctrl.signal,
       });
-      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      return { status: res.status, json };
+      const read = await readEngineBody(res);
+      const json: Record<string, unknown> = read.ok ? read.json : {};
+      return read.ok ? { status: res.status, json } : { status: res.status, json, nonJson: read };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
   }
+  /** The error for a response that isn't the answer `path` should give. */
+  function failure(
+    method: string,
+    path: string,
+    r: { status: number; json: Record<string, unknown>; nonJson?: { contentType: string; bodyPreview: string } },
+  ): Error {
+    if (r.nonJson) return nonJsonError(method, path, r.status, r.nonJson);
+    return engineStatusError(method, path, r.status, r.json, (error) => `engine returned ${r.status}: ${error ?? ""}`);
+  }
   return {
     async authorize(body) {
-      const { status, json } = await request("POST", "/v1/agent/authorize", body, timeoutMs);
-      if (status !== 200) throw new Error(`engine returned ${status}: ${String(json["error"] ?? "")}`);
-      return json as unknown as ProxyEngineDecision;
+      const r = await request("POST", "/v1/agent/authorize", body, timeoutMs);
+      if (r.status !== 200 || r.nonJson) throw failure("POST", "/v1/agent/authorize", r);
+      return r.json as unknown as ProxyEngineDecision;
     },
     async waitReview(reviewId, waitMs, signal) {
       const path = `/v1/queue/${encodeURIComponent(reviewId)}/wait?timeout_ms=${Math.max(1, Math.round(waitMs))}`;
       // 200 = resolved, 408 = still pending when the wait ended.
-      const { status, json } = await request("GET", path, undefined, waitMs + timeoutMs, signal);
-      if (status !== 200 && status !== 408) throw new Error(`engine returned ${status}: ${String(json["error"] ?? "")}`);
+      const r = await request("GET", path, undefined, waitMs + timeoutMs, signal);
+      if ((r.status !== 200 && r.status !== 408) || r.nonJson) throw failure("GET", path, r);
+      const json = r.json;
       return { status: String(json["status"] ?? "pending"), resolution_note: json["resolution_note"] as string | undefined };
     },
     async redeem(reviewId, body) {
-      const { status, json } = await request("POST", `/v1/queue/${encodeURIComponent(reviewId)}/redeem`, body, timeoutMs);
-      if (status !== 200 && status !== 403) throw new Error(`engine returned ${status}: ${String(json["error"] ?? "")}`);
+      const path = `/v1/queue/${encodeURIComponent(reviewId)}/redeem`;
+      const r = await request("POST", path, body, timeoutMs);
+      if ((r.status !== 200 && r.status !== 403) || r.nonJson) throw failure("POST", path, r);
+      const json = r.json;
       return { allowed: json["allowed"] === true, reason: String(json["reason"] ?? "") };
     },
     async scanOutput(body) {
-      const { status, json } = await request("POST", "/v1/scan/output", body, timeoutMs);
-      if (status !== 200) throw new Error(`engine returned ${status}: ${String(json["error"] ?? "")}`);
+      const r = await request("POST", "/v1/scan/output", body, timeoutMs);
+      if (r.status !== 200 || r.nonJson) throw failure("POST", "/v1/scan/output", r);
+      const json = r.json;
       return {
         detected: json["detected"] === true,
         ...(typeof json["pattern"] === "string" ? { pattern: json["pattern"] } : {}),
@@ -209,8 +224,9 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
       };
     },
     async checkTool(actor, tool) {
-      const { status, json } = await request("POST", "/v1/mcp/tools/check", { actor, tool }, timeoutMs);
-      if (status !== 200) throw new Error(`engine returned ${status}: ${String(json["error"] ?? "")}`);
+      const r = await request("POST", "/v1/mcp/tools/check", { actor, tool }, timeoutMs);
+      if (r.status !== 200 || r.nonJson) throw failure("POST", "/v1/mcp/tools/check", r);
+      const json = r.json;
       return {
         status: String(json["status"] ?? ""),
         ...(typeof json["decision"] === "string" ? { decision: json["decision"] } : {}),

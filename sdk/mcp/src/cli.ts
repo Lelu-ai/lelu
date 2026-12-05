@@ -14,7 +14,8 @@
  *
  * Options:
  *   --engine-url  <url>   Lelu Engine base URL (default: run a local engine)
- *   --api-key     <key>   Lelu Engine API key  (or set LELU_API_KEY env var)
+ *   --api-key     <key>   Lelu Engine API key  (or set LELU_API_KEY env var); not
+ *                         used with the local engine, which has its own key
  *   --timeout     <ms>    Request timeout in ms  (default: 10000)
  *   --no-local            Never spawn a local engine; use http://localhost:8082
  *   --preset      <name>  Starter policy preset: general | coding-agent (default: general)
@@ -24,7 +25,7 @@
  *
  * Environment variables:
  *   LELU_ENGINE_URL      Lelu Engine base URL (disables local mode)
- *   LELU_API_KEY         Lelu Engine API key
+ *   LELU_API_KEY         Lelu Engine API key (ignored in local mode)
  *   LELU_HOME            Local data dir (default ~/.lelu)
  *   LELU_ENGINE_BINARY   Use a locally built engine binary (skips download)
  *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
@@ -41,6 +42,7 @@ import { describeUpstream, runProxy } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
 import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
 
@@ -94,7 +96,8 @@ run (cached in ~/.lelu/bin), starts it locally with a starter policy at
 
 Options:
   --engine-url <url>    Lelu Engine base URL (default: run a local engine)
-  --api-key    <key>    Lelu Engine API key  (or LELU_API_KEY env var)
+  --api-key    <key>    Lelu Engine API key  (or LELU_API_KEY env var). Ignored when
+                        lelu-mcp runs the local engine, which uses its own key
   --timeout    <ms>     Request timeout in ms  (default: 10000)
   --transport  <mode>   Transport mode: stdio | http  (default: stdio)
   --port       <port>   HTTP port when --transport=http  (default: 3001)
@@ -285,7 +288,8 @@ async function main() {
   // An empty LELU_ENGINE_URL counts as unset, not as a URL.
   const explicitUrl = flags["engine-url"] || process.env["LELU_ENGINE_URL"] || undefined;
   let engineUrl     = explicitUrl ?? "http://localhost:8082";
-  let apiKey       = flags["api-key"]    ?? process.env["LELU_API_KEY"];
+  // The key for an engine the user chose. The local engine replaces it below.
+  let apiKey       = chooseEngineApiKey({ flagKey: flags["api-key"], envKey: process.env["LELU_API_KEY"] }).apiKey;
   const timeoutMs  = flags["timeout"]    ? parseInt(flags["timeout"], 10) : 10_000;
   const transport  = flags["transport"]  ?? process.env["MCP_TRANSPORT"] ?? "stdio";
   const port       = flags["port"]       ? parseInt(flags["port"], 10)
@@ -309,9 +313,17 @@ async function main() {
     try {
       localEngine = await startLocalEngine({ preset: flags["preset"] });
       engineUrl = localEngine.url;
-      // The launcher starts the engine with a generated per-install key —
-      // use it unless the user supplied their own.
-      apiKey = apiKey ?? localEngine.apiKey;
+      // The launcher starts the engine with its generated per-install key,
+      // the only key it accepts. A LELU_API_KEY or --api-key meant for the
+      // cloud or another engine would get 401 on every call, so it is
+      // ignored here, and said so once.
+      const choice = chooseEngineApiKey({
+        localKey: localEngine.apiKey,
+        flagKey: flags["api-key"],
+        envKey: process.env["LELU_API_KEY"],
+      });
+      apiKey = choice.apiKey;
+      if (choice.notice) console.error(choice.notice);
     } catch (err) {
       // No fallback to whatever happens to answer on localhost:8082: that
       // would send authorization decisions to an engine the user never chose

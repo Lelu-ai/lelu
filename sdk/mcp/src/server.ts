@@ -5,6 +5,7 @@ import * as http from "http";
 import * as crypto from "crypto";
 import type { Readable, Writable } from "stream";
 import { z } from "zod";
+import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -38,10 +39,16 @@ async function call<T>(
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
     });
-    const json = (await res.json()) as Record<string, unknown>;
+    const read = await readEngineBody(res);
+    if (!read.ok) throw nonJsonError(method, path, res.status, read);
+    const json = read.json;
     if (!res.ok) {
-      throw new Error(
-        `Lelu Engine error ${res.status}: ${(json["error"] as string) ?? JSON.stringify(json)}`
+      throw engineStatusError(
+        method,
+        path,
+        res.status,
+        json,
+        (error) => `Lelu Engine error ${res.status}: ${error ?? JSON.stringify(json)}`,
       );
     }
     return json as T;

@@ -124,7 +124,7 @@ func (h *Handler) createGrantFromApproval(ctx context.Context, item *queue.Revie
 	if err != nil {
 		return nil, err
 	}
-	h.audit.LogDecision(ctx, item.TenantID, "reviewer:"+reviewer, "grant:create",
+	h.audit.LogEngineDecision(ctx, item.TenantID, "reviewer:"+reviewer, "grant:create",
 		map[string]string{
 			"grant_id":     created.ID,
 			"review_id":    item.ID,
@@ -240,7 +240,7 @@ func (h *Handler) handleGrantRevoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	h.audit.LogDecision(r.Context(), g.TenantID, by, "grant:revoke",
+	h.audit.LogEngineDecision(r.Context(), g.TenantID, by, "grant:revoke",
 		map[string]string{"grant_id": g.ID, "review_id": g.ReviewID, "actor": g.Actor, "grant_action": g.Action},
 		true, fmt.Sprintf("standing grant %s revoked by %s", g.ID, by), 0, 0)
 	writeJSON(w, http.StatusOK, map[string]any{"grant": g})
@@ -323,10 +323,14 @@ func (h *Handler) handleQueueExecuted(w http.ResponseWriter, r *http.Request) {
 			"execution_status":    req.Status,
 			"output_hash":         req.OutputHash,
 		},
-		Decision:   "executed",
-		Reason:     reason,
-		OutputHash: req.OutputHash,
-		Timestamp:  time.Now().UTC(),
+		EngineResource: true,
+		// The tool's error text can quote its input or output; payload
+		// privacy modes drop it (see audit.Event.PayloadText).
+		PayloadText: []string{req.Error},
+		Decision:    "executed",
+		Reason:      reason,
+		OutputHash:  req.OutputHash,
+		Timestamp:   time.Now().UTC(),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"review_id": id,
@@ -368,8 +372,10 @@ func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duratio
 			escalated = append(escalated, item.ID)
 			reason := fmt.Sprintf("review %s has waited %s without a decision: %s", item.ID, age.Round(time.Second), item.Reason)
 			resource := map[string]string{"review_id": item.ID, "pending_for": age.Round(time.Second).String()}
-			h.audit.LogDecision(ctx, item.TenantID, item.Actor, "review:escalated", resource, false, reason, item.ConfidenceScore, 0)
-			h.notifyIncident(ctx, incident.Event{
+			// item.Reason is the original decision's reason, which can quote
+			// the call's payload; hash mode drops it whole.
+			h.audit.LogEngineDecision(ctx, item.TenantID, item.Actor, "review:escalated", resource, false, reason, item.ConfidenceScore, 0, item.Reason)
+			h.notifyIncidentWith(ctx, incidentPayload{Engine: true, Text: []string{item.Reason}}, incident.Event{
 				Type:                "review.escalated",
 				Severity:            "high",
 				TenantID:            item.TenantID,

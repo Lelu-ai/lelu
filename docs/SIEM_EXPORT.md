@@ -23,6 +23,13 @@ Two exporters, which can run together:
 - **It only sends what reached the primary log.** An event is copied after it
   has been written to stdout, with its receipt (`prev_hash`, `signature`,
   `kid`) already set. A copy never contains an event the primary log does not.
+- **It follows the payload mode.** The copy is taken from the event as
+  written, after `LELU_AUDIT_PAYLOAD_MODE` was applied, so a `redact` or
+  `hash` deployment never sends the SIEM a payload the primary log does not
+  hold. OCSF records carry `payload_mode`, `payload_hash` and `payload_keys`
+  in the `unmapped.lelu` object; OTLP records carry them as
+  `lelu.payload_mode`, `lelu.payload_hash` and `lelu.payload_keys`. See
+  [AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md#payload-privacy).
 - **It is not evidence on its own.** Because it can drop, a SIEM copy can be
   incomplete. Use it for search and alerting. Use the primary log and
   `lelu-cli audit verify` when you need to show the record is complete. The

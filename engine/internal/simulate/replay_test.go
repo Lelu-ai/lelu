@@ -98,6 +98,44 @@ func TestGlobMatch(t *testing.T) {
 	}
 }
 
+func TestReplay_PayloadModeWithheldResource(t *testing.T) {
+	dep := AnalyzePolicy([]byte(`
+rules:
+  - id: eu-only
+    match: "export_*"
+    when: resource.region == "eu"
+    decision: allow
+`), false)
+	if len(dep.ResourceRules) != 1 || len(dep.Rules) != 0 {
+		t.Fatalf("dep = %+v", dep)
+	}
+	if !AnalyzePolicy([]byte(`allow if input.resource.region == "eu"`), true).ResourceAll {
+		t.Error("input.resource not detected")
+	}
+
+	events := []audit.Event{
+		{Decision: "allowed", Action: "export_csv", InputHash: "h", PayloadMode: "hash", PayloadKeys: []string{"resource.region"}},
+		{Decision: "allowed", Action: "export_csv", InputHash: "h", PayloadMode: "redact", Resource: map[string]string{"region": "[redacted]"}},
+	}
+	res := Replay(context.Background(), events, ReplayOptions{Deps: []ArgsDependence{dep}})
+	if res.Summary.NotReplayable != 2 {
+		t.Fatalf("summary = %+v", res.Summary)
+	}
+	for _, it := range res.Items {
+		if it.Replayable || it.NotReplayed == "" {
+			t.Errorf("item = %+v", it)
+		}
+	}
+	// A redact-mode event whose resource values all survived, or a policy
+	// that never reads resource, still replays.
+	if resourceWithheld(audit.Event{PayloadMode: "redact", Resource: map[string]string{"region": "eu"}}) {
+		t.Error("intact redact-mode resource reported as withheld")
+	}
+	if (ArgsDependence{}).ExplainResource("export_csv", "hash") != "" {
+		t.Error("a policy that ignores resource was flagged")
+	}
+}
+
 func TestSimulatedComputeOutcome(t *testing.T) {
 	ev := evaluator.New()
 	if err := ev.LoadPolicyBytes([]byte(`

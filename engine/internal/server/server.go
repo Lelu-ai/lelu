@@ -1079,6 +1079,7 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 			Actor:    req.Actor,
 			Action:   req.Action,
 			Resource: req.Resource,
+			Args:     req.Args,
 			Decision: "shadow_detected",
 			Reason:   "shadow agent detected: " + res.Reason,
 		})
@@ -1126,10 +1127,11 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 			Actor:    req.Actor,
 			Action:   req.Action,
 			Resource: req.Resource,
+			Args:     req.Args,
 			Decision: "injection_suspected",
 			Reason:   reason,
 		})
-		h.notifyIncident(r.Context(), incident.Event{
+		h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
 			Type:                "security.injection_attempt",
 			Severity:            "high",
 			TenantID:            req.TenantID,
@@ -1145,12 +1147,12 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 
 	traceID := audit.NewTraceID()
 	reason := fmt.Sprintf("prompt injection detected in %s: %q", hit.Source, hit.Pattern)
-	h.audit.LogDecision(r.Context(), req.TenantID, req.Actor, req.Action, req.Resource, false, reason, 0, ms(start))
+	h.audit.LogDecisionArgs(r.Context(), req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, reason, 0, ms(start))
 
 	// Record enhanced metrics
 	observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "injection_denied")
 
-	h.notifyIncident(r.Context(), incident.Event{
+	h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
 		Type:     "security.injection_attempt",
 		Severity: "critical",
 		TenantID: req.TenantID,
@@ -1342,7 +1344,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			observability.RecordHumanReview(req.Actor, "missing_confidence_signal")
 		}
 
-		h.notifyIncident(r.Context(), incident.Event{
+		h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
 			Type:                eventTypeFrom(resp.Allowed, resp.RequiresHumanReview),
 			Severity:            severityFrom(resp.Allowed, resp.RequiresHumanReview),
 			TenantID:            req.TenantID,
@@ -1676,6 +1678,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Actor:                         req.Actor,
 		Action:                        req.Action,
 		Resource:                      req.Resource,
+		Args:                          req.Args,
 		ConfidenceScore:               confidenceScore,
 		ProviderSignalPresent:         providerSignalPresent,
 		ActorVerified:                 actorVerified,
@@ -1692,7 +1695,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.
 	permitted := resp.Allowed || resp.Redirect != nil
-	h.notifyIncident(r.Context(), incident.Event{
+	h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
 		Type:                eventTypeFrom(permitted, resp.RequiresHumanReview),
 		Severity:            severityFrom(permitted, resp.RequiresHumanReview),
 		TenantID:            req.TenantID,
@@ -1898,7 +1901,7 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !dec.Allowed {
 		traceID := audit.NewTraceID()
-		h.audit.LogDecision(r.Context(), req.TenantID, req.Delegator,
+		h.audit.LogEngineDecision(r.Context(), req.TenantID, req.Delegator,
 			"agent:delegate", map[string]string{"delegatee": req.Delegatee},
 			false, dec.Reason, req.Confidence, ms(start))
 
@@ -1941,7 +1944,7 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	traceID := audit.NewTraceID()
-	h.audit.LogDecision(r.Context(), req.TenantID, req.Delegator,
+	h.audit.LogEngineDecision(r.Context(), req.TenantID, req.Delegator,
 		"agent:delegate", map[string]string{"delegatee": req.Delegatee, "scope": scope},
 		true, dec.Reason, req.Confidence, ms(start))
 
@@ -2000,7 +2003,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// optional field.
 	policyDenied, policyReview, policyReason, policyApprovals := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
-		h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, false, policyReason, 0, ms(start))
+		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
 		resp := agentAuthorizeResponse{
 			Allowed:               false,
@@ -2070,7 +2073,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
-	h.audit.LogDecision(ctx, req.TenantID, req.Actor, req.Action, req.Resource, allowed, reason, 0, ms(start))
+	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	var reviewID string
@@ -2808,7 +2811,7 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	// record the vote and stop. Nothing below may run until the item is
 	// actually resolved.
 	if approve && !vote.Approved {
-		h.audit.LogDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
+		h.audit.LogEngineDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
 			map[string]string{
 				"review_id":          id,
 				"reviewed_actor":     item.Actor,
@@ -2816,7 +2819,7 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 				"approvals":          strconv.Itoa(vote.Count),
 				"approvals_required": strconv.Itoa(vote.Required),
 			},
-			true, fmt.Sprintf("human_review %s: approval %d of %d by %s: %s", id, vote.Count, vote.Required, resolvedBy, req.Note), rawConfidence, 0)
+			true, fmt.Sprintf("human_review %s: approval %d of %d by %s: %s", id, vote.Count, vote.Required, resolvedBy, req.Note), rawConfidence, 0, req.Note)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"success":                true,
 			"status":                 string(queue.StatusPending),
@@ -2838,14 +2841,14 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	if approve {
 		verb, past = "approve", "approved"
 	}
-	h.audit.LogDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
+	h.audit.LogEngineDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
 		map[string]string{
 			"review_id":              id,
 			"reviewed_actor":         item.Actor,
 			"reviewed_action":        item.Action,
 			"reviewer_authenticated": strconv.FormatBool(reviewerAuthenticated),
 		},
-		approve, fmt.Sprintf("human_review %s %s by %s: %s", id, past, resolvedBy, req.Note), rawConfidence, 0)
+		approve, fmt.Sprintf("human_review %s %s by %s: %s", id, past, resolvedBy, req.Note), rawConfidence, 0, req.Note)
 
 	// The verdict is the outcome signal for the agent's reputation (#74), but
 	// only an authenticated reviewer's: a self-asserted resolved_by would let
@@ -2957,6 +2960,7 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 		Actor:     req.Actor,
 		Action:    req.Action,
 		Resource:  req.Resource,
+		Args:      req.Args,
 		Decision:  decision,
 		Reason:    "redeem review " + id + ": " + res.Reason,
 		Timestamp: time.Now().UTC(),
@@ -3516,7 +3520,33 @@ func minFloat(a, b float64) float64 {
 	return b
 }
 
-func (h *Handler) notifyIncident(_ context.Context, evt incident.Event, allowed, requiresReview bool) {
+// incidentPayload says which parts of an incident event are a caller's
+// payload, so incident webhooks follow the audit log's payload mode
+// (LELU_AUDIT_PAYLOAD_MODE): an operator who keeps payloads out of the audit
+// log should not find them in Slack or PagerDuty instead.
+type incidentPayload struct {
+	// Args are the call's arguments. Never sent; used to find argument
+	// values echoed in the reason.
+	Args map[string]any
+	// Engine marks a Resource the engine built (review IDs, MCP pin
+	// hashes) rather than copied from the request.
+	Engine bool
+	// Text lists substrings of the reason that came from a caller or tool.
+	Text []string
+}
+
+// notifyIncident sends an incident whose Resource, if any, is the caller's
+// request resource, or (for mcp.* events) the engine's MCP pin record.
+func (h *Handler) notifyIncident(ctx context.Context, evt incident.Event, allowed, requiresReview bool) {
+	h.notifyIncidentWith(ctx, incidentPayload{Engine: strings.HasPrefix(evt.Type, "mcp.")}, evt, allowed, requiresReview)
+}
+
+// notifyIncidentArgs is notifyIncident for an event about a call with args.
+func (h *Handler) notifyIncidentArgs(ctx context.Context, args map[string]any, evt incident.Event, allowed, requiresReview bool) {
+	h.notifyIncidentWith(ctx, incidentPayload{Args: args}, evt, allowed, requiresReview)
+}
+
+func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt incident.Event, allowed, requiresReview bool) {
 	if h.mode == EnforcementModeShadow {
 		return
 	}
@@ -3525,6 +3555,18 @@ func (h *Handler) notifyIncident(_ context.Context, evt incident.Event, allowed,
 	}
 	if allowed && !requiresReview {
 		return
+	}
+	if h.audit != nil {
+		scrubbed := h.audit.PayloadPolicy().Apply(audit.Event{
+			Actor:          evt.Actor,
+			Action:         evt.Action,
+			Resource:       evt.Resource,
+			Reason:         evt.Reason,
+			Args:           p.Args,
+			EngineResource: p.Engine,
+			PayloadText:    p.Text,
+		})
+		evt.Resource, evt.Reason = scrubbed.Resource, scrubbed.Reason
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -71,14 +71,15 @@ func (h *Handler) evaluateMCPToolForAuthorize(
 		traceID := audit.NewTraceID()
 		auditRes := mcpAuditResource(res)
 		h.audit.Log(audit.Event{
-			TenantID:  req.TenantID,
-			TraceID:   traceID,
-			Actor:     req.Actor,
-			Action:    "mcp:tool:poisoning_detected",
-			Resource:  auditRes,
-			Decision:  "denied",
-			Reason:    res.Reason,
-			LatencyMS: ms(start),
+			TenantID:       req.TenantID,
+			TraceID:        traceID,
+			Actor:          req.Actor,
+			Action:         "mcp:tool:poisoning_detected",
+			Resource:       auditRes,
+			EngineResource: true,
+			Decision:       "denied",
+			Reason:         res.Reason,
+			LatencyMS:      ms(start),
 		})
 		injectionAttemptsTotal.Inc()
 		observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "mcp_tool_poisoned")
@@ -112,23 +113,25 @@ func (h *Handler) evaluateMCPToolForAuthorize(
 
 	case mcptools.StatusFirstSightPinned:
 		h.audit.Log(audit.Event{
-			TenantID: req.TenantID,
-			Actor:    req.Actor,
-			Action:   "mcp:tool:pinned",
-			Resource: mcpAuditResource(res),
-			Decision: "allowed",
-			Reason:   res.Reason,
+			TenantID:       req.TenantID,
+			Actor:          req.Actor,
+			Action:         "mcp:tool:pinned",
+			Resource:       mcpAuditResource(res),
+			EngineResource: true,
+			Decision:       "allowed",
+			Reason:         res.Reason,
 		})
 
 	case mcptools.StatusDriftPending:
 		auditRes := mcpAuditResource(res)
 		h.audit.Log(audit.Event{
-			TenantID: req.TenantID,
-			Actor:    req.Actor,
-			Action:   "mcp:tool:drift_detected",
-			Resource: auditRes,
-			Decision: "human_review",
-			Reason:   res.Reason,
+			TenantID:       req.TenantID,
+			Actor:          req.Actor,
+			Action:         "mcp:tool:drift_detected",
+			Resource:       auditRes,
+			EngineResource: true,
+			Decision:       "human_review",
+			Reason:         res.Reason,
 		})
 		h.notifyIncident(ctx, incident.Event{
 			Type:                "mcp.tool.drift_detected",
@@ -146,12 +149,13 @@ func (h *Handler) evaluateMCPToolForAuthorize(
 	case mcptools.StatusTyposquatPending:
 		auditRes := mcpAuditResource(res)
 		h.audit.Log(audit.Event{
-			TenantID: req.TenantID,
-			Actor:    req.Actor,
-			Action:   "mcp:server:typosquat",
-			Resource: auditRes,
-			Decision: "human_review",
-			Reason:   res.Reason,
+			TenantID:       req.TenantID,
+			Actor:          req.Actor,
+			Action:         "mcp:server:typosquat",
+			Resource:       auditRes,
+			EngineResource: true,
+			Decision:       "human_review",
+			Reason:         res.Reason,
 		})
 		h.notifyIncident(ctx, incident.Event{
 			Type:                "mcp.server.typosquat",
@@ -276,12 +280,13 @@ func (h *Handler) logMCPToolAccepted(acc mcptools.AcceptResult, reviewID string,
 		res["review_id"] = reviewID
 	}
 	h.audit.Log(audit.Event{
-		TenantID: acc.TenantID,
-		Actor:    "reviewer:" + acc.AcceptedBy,
-		Action:   "mcp:tool:accepted",
-		Resource: res,
-		Decision: "allowed",
-		Reason:   fmt.Sprintf("MCP tool %s/%s definition accepted by %s (%s -> %s)", acc.Server, acc.ToolName, acc.AcceptedBy, shortDigest(acc.OldHash), shortDigest(acc.NewHash)),
+		TenantID:       acc.TenantID,
+		Actor:          "reviewer:" + acc.AcceptedBy,
+		Action:         "mcp:tool:accepted",
+		Resource:       res,
+		EngineResource: true,
+		Decision:       "allowed",
+		Reason:         fmt.Sprintf("MCP tool %s/%s definition accepted by %s (%s -> %s)", acc.Server, acc.ToolName, acc.AcceptedBy, shortDigest(acc.OldHash), shortDigest(acc.NewHash)),
 	})
 }
 
@@ -451,14 +456,15 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.audit.Log(audit.Event{
-		TenantID:  req.TenantID,
-		TraceID:   traceID,
-		Actor:     actor,
-		Action:    auditAction,
-		Resource:  auditRes,
-		Decision:  string(res.Decision),
-		Reason:    res.Reason,
-		LatencyMS: ms(start),
+		TenantID:       req.TenantID,
+		TraceID:        traceID,
+		Actor:          actor,
+		Action:         auditAction,
+		Resource:       auditRes,
+		EngineResource: true,
+		Decision:       string(res.Decision),
+		Reason:         res.Reason,
+		LatencyMS:      ms(start),
 	})
 
 	writeJSON(w, http.StatusOK, mcpToolCheckResponse{
@@ -626,12 +632,13 @@ func (h *Handler) handleMCPServerTrust(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.audit.Log(audit.Event{
-		TenantID: req.TenantID,
-		Actor:    trustedBy,
-		Action:   "mcp:server:trusted",
-		Resource: map[string]string{"mcp_server": serverName},
-		Decision: "allowed",
-		Reason:   fmt.Sprintf("MCP server %q registered as trusted by %s", serverName, trustedBy),
+		TenantID:       req.TenantID,
+		Actor:          trustedBy,
+		Action:         "mcp:server:trusted",
+		Resource:       map[string]string{"mcp_server": serverName},
+		EngineResource: true,
+		Decision:       "allowed",
+		Reason:         fmt.Sprintf("MCP server %q registered as trusted by %s", serverName, trustedBy),
 	})
 
 	writeJSON(w, http.StatusCreated, map[string]any{

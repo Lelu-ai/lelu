@@ -164,6 +164,14 @@ func leluFields(e audit.Event) map[string]any {
 	put("policy_digest", e.PolicyDigest)
 	put("external_evidence_ref", e.ExternalEvidenceRef)
 	put("external_evidence_receipt_digest", e.ExternalEvidenceReceiptDigest)
+	// The export is fed from the already-rewritten event (see
+	// audit.PayloadPolicy), so it never holds more payload than the log.
+	// These say what was left out.
+	put("payload_mode", e.PayloadMode)
+	put("payload_hash", e.PayloadHash)
+	if len(e.PayloadKeys) > 0 {
+		m["payload_keys"] = e.PayloadKeys
+	}
 	put("prev_hash", e.PrevHash)
 	put("signature", e.Signature)
 	put("kid", e.KeyID)

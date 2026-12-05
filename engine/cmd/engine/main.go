@@ -213,10 +213,31 @@ func main() {
 	// queued. Default off preserves existing latency behaviour; operators who
 	// treat the log as evidence rather than telemetry should turn it on.
 	auditBlockOnFull := strings.EqualFold(strings.TrimSpace(envOr("LELU_AUDIT_BLOCK_ON_FULL", "false")), "true")
+	// LELU_AUDIT_PAYLOAD_MODE keeps tool-call payloads out of the audit log
+	// (and the SIEM export and incident webhooks fed from the same rules).
+	// An unknown value is fatal: starting in full mode when the operator
+	// asked for redact or hash would store exactly what they asked us not to.
+	auditPayload, err := audit.PayloadPolicyFromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("audit: %v", err)
+	}
 	auditWriter := audit.New(audit.Config{
 		StatePath:   auditStatePath,
 		BlockOnFull: auditBlockOnFull,
+		Payload:     auditPayload,
 	})
+	switch auditPayload.Mode() {
+	case audit.PayloadModeRedact:
+		log.Printf("audit: payload mode redact — values of keys matching %s are stored as %q, secret shapes are scrubbed; each event carries payload_mode=redact",
+			strings.Join(auditPayload.RedactKeys(), ","), audit.RedactedMarker)
+	case audit.PayloadModeHash:
+		log.Printf("audit: payload mode hash — no payload values are stored, only payload_hash and payload_keys; each event carries payload_mode=hash")
+	default:
+		log.Printf("audit: payload mode full — resources and reasons are stored as received (set %s=redact or hash to keep payloads out of the log)", audit.EnvPayloadMode)
+	}
+	if auditPayload.Mode() != audit.PayloadModeRedact && strings.TrimSpace(os.Getenv(audit.EnvRedactKeys)) != "" {
+		log.Printf("audit: %s is set but only applies when %s=redact", audit.EnvRedactKeys, audit.EnvPayloadMode)
+	}
 	if auditBlockOnFull {
 		log.Printf("audit: backpressure enabled — decisions block rather than go unrecorded")
 	} else {

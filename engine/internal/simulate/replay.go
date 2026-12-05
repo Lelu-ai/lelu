@@ -104,6 +104,46 @@ type ArgsDependence struct {
 	// Refunds is set when an agent scope has max_refund_amount, which reads
 	// args.amount for refund actions.
 	Refunds bool
+	// ResourceAll and ResourceRules describe decisions that read resource
+	// values. Those replay from a full-mode log, but not from one written
+	// with LELU_AUDIT_PAYLOAD_MODE=redact or hash, where the values are
+	// replaced or absent.
+	ResourceAll   bool
+	ResourceRules []ArgsRule
+}
+
+// ExplainResource returns why action can't be replayed from an event whose
+// resource values were not stored, or "".
+func (d ArgsDependence) ExplainResource(action, mode string) string {
+	if d.ResourceAll {
+		return "the Rego policy reads input.resource, and this event was written with payload_mode=" + mode + ", which does not keep resource values"
+	}
+	for _, r := range d.ResourceRules {
+		if globMatch(r.Match, action) {
+			return "rule " + quote(r.ID) + " has a when: condition on resource, and this event was written with payload_mode=" + mode + ", which does not keep resource values"
+		}
+	}
+	return ""
+}
+
+// resourceWithheld reports whether the audit log left out some of the
+// event's resource values (LELU_AUDIT_PAYLOAD_MODE=redact or hash).
+func resourceWithheld(e audit.Event) bool {
+	switch e.PayloadMode {
+	case string(audit.PayloadModeHash):
+		for _, k := range e.PayloadKeys {
+			if strings.HasPrefix(k, "resource.") {
+				return true
+			}
+		}
+	case string(audit.PayloadModeRedact):
+		for _, v := range e.Resource {
+			if strings.Contains(v, "[redacted") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ArgsRule is one YAML rule that reads call arguments.
@@ -112,17 +152,21 @@ type ArgsRule struct {
 	Match string
 }
 
-var regoArgsRef = regexp.MustCompile(`input\s*(\.\s*args\b|\[\s*"args"\s*\])`)
+var (
+	regoArgsRef     = regexp.MustCompile(`input\s*(\.\s*args\b|\[\s*"args"\s*\])`)
+	regoResourceRef = regexp.MustCompile(`input\s*(\.\s*resource\b|\[\s*"resource"\s*\])`)
+)
 
 // AnalyzePolicy reports how a policy file depends on call arguments. isRego
 // selects the format; YAML is parsed loosely so a field this package does not
 // know about yet cannot make the analysis fail.
 func AnalyzePolicy(data []byte, isRego bool) ArgsDependence {
 	if isRego {
+		dep := ArgsDependence{ResourceAll: regoResourceRef.Match(data)}
 		if regoArgsRef.Match(data) {
-			return ArgsDependence{All: true, Reason: "the Rego policy reads input.args, which the audit log does not record"}
+			dep.All, dep.Reason = true, "the Rego policy reads input.args, which the audit log does not record"
 		}
-		return ArgsDependence{}
+		return dep
 	}
 	var doc struct {
 		Rules []struct {
@@ -142,6 +186,9 @@ func AnalyzePolicy(data []byte, isRego bool) ArgsDependence {
 	for _, r := range doc.Rules {
 		if r.When != "" && (strings.Contains(r.When, "args") || strings.Contains(r.When, "context")) {
 			dep.Rules = append(dep.Rules, ArgsRule{ID: r.ID, Match: r.Match})
+		}
+		if r.When != "" && strings.Contains(r.When, "resource") {
+			dep.ResourceRules = append(dep.ResourceRules, ArgsRule{ID: r.ID, Match: r.Match})
 		}
 	}
 	for _, sc := range doc.AgentScopes {
@@ -307,6 +354,14 @@ func Replay(ctx context.Context, events []audit.Event, opts ReplayOptions) Repla
 		if kind == kindReplayable {
 			for _, d := range opts.Deps {
 				if why = d.Explain(e.Action); why != "" {
+					kind = kindUnreplayable
+					break
+				}
+			}
+		}
+		if kind == kindReplayable && resourceWithheld(e) {
+			for _, d := range opts.Deps {
+				if why = d.ExplainResource(e.Action, e.PayloadMode); why != "" {
 					kind = kindUnreplayable
 					break
 				}

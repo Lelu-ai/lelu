@@ -293,6 +293,8 @@ func TestEngineError(t *testing.T) {
 }
 
 func TestNewClient_DefaultURL(t *testing.T) {
+	t.Setenv("LELU_BASE_URL", "")
+	t.Setenv("LELU_API_KEY", "")
 	// No API key → localhost
 	c := NewClient(ClientConfig{})
 	if c.baseURL != "http://localhost:8080" {
@@ -318,5 +320,34 @@ func TestNewClient_DefaultURL(t *testing.T) {
 	c3 := NewClient(ClientConfig{APIKey: "lelu_sk_test", BaseURL: "http://custom:9090"})
 	if c3.baseURL != "http://custom:9090" {
 		t.Fatalf("expected custom URL, got %s", c3.baseURL)
+	}
+}
+
+func TestNewClient_ReadsEnvironment(t *testing.T) {
+	// With nothing in the config, the environment supplies the base URL and key.
+	t.Setenv("LELU_BASE_URL", "https://lelu-ai.com/")
+	t.Setenv("LELU_API_KEY", "lelu_sk_from_env")
+	c := NewClient(ClientConfig{})
+	if c.baseURL != LeluCloudURL {
+		t.Fatalf("expected LELU_BASE_URL %s, got %s", LeluCloudURL, c.baseURL)
+	}
+	if c.apiKey != "lelu_sk_from_env" {
+		t.Fatalf("expected LELU_API_KEY to be used, got %q", c.apiKey)
+	}
+
+	// A value in the config wins over the environment.
+	c2 := NewClient(ClientConfig{BaseURL: "http://custom:9090", APIKey: "lelu_sk_cfg"})
+	if c2.baseURL != "http://custom:9090" || c2.apiKey != "lelu_sk_cfg" {
+		t.Fatalf("config must win over the environment, got %s %q", c2.baseURL, c2.apiKey)
+	}
+
+	// A key in the environment alone still does not select the cloud.
+	t.Setenv("LELU_BASE_URL", "")
+	c3 := NewClient(ClientConfig{})
+	if c3.baseURL != "http://localhost:8080" {
+		t.Fatalf("a key alone must not select the cloud, got %s", c3.baseURL)
+	}
+	if c3.apiKey != "lelu_sk_from_env" {
+		t.Fatalf("expected LELU_API_KEY to be used with the local default, got %q", c3.apiKey)
 	}
 }

@@ -1,8 +1,10 @@
 package injection
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -257,4 +259,41 @@ func letterSpacedRuns(s string) []string {
 	}
 	flush()
 	return runs
+}
+
+// RevealHidden returns s with every rune a reader would not see written out
+// as a visible "[U+XXXX]" marker: zero-width and bidi control characters,
+// variation selectors, Unicode Tag characters (U+E0000..U+E007F, which can
+// spell out hidden ASCII), other format characters (category Cf, such as
+// U+200E/U+200F direction marks) and control characters other than newline
+// and tab. A byte that is not valid UTF-8 is written as "[0xNN]". Use it
+// before showing agent-controlled text to a person who has to decide based
+// on it, so a reviewer cannot be shown one string while the engine acts on
+// another.
+func RevealHidden(s string) string {
+	if utf8.ValidString(s) && strings.IndexFunc(s, isHiddenFromReader) < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, "[0x%02X]", s[i])
+		case isHiddenFromReader(r):
+			fmt.Fprintf(&b, "[U+%04X]", r)
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+func isHiddenFromReader(r rune) bool {
+	if r == '\n' || r == '\t' {
+		return false
+	}
+	return isInvisibleRune(r) || unicode.Is(unicode.Cf, r) || unicode.IsControl(r)
 }

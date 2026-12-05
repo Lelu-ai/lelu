@@ -192,7 +192,8 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
   server.tool(
     "lelu_get_review",
     "Look up a human-review item by the review_id returned from lelu_agent_authorize. " +
-    "Returns its status (pending | approved | denied | expired) and, once resolved, who resolved it and their note. " +
+    "Returns its status (pending | approved | denied | expired), the args and scope the reviewer is shown and the approval binds, " +
+    "and, once resolved, who resolved it and their note. " +
     "Read-only: reviews are resolved by a human, not by the agent.",
     {
       // snake_case on purpose: it is the same name lelu_agent_authorize returns
@@ -206,6 +207,10 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         action: string;
         status: string;
         reason?: string;
+        args?: Record<string, unknown>;
+        scope?: string;
+        args_truncated?: boolean;
+        args_redacted?: boolean;
         enqueued_at?: string;
         resolved_at?: string;
         resolved_by?: string;
@@ -223,6 +228,11 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
                 actor:           item.actor,
                 action:          item.action,
                 reason:          item.reason,
+                // What the approval binds: redeem must repeat exactly these.
+                ...(item.args !== undefined ? { args: item.args } : {}),
+                ...(item.scope ? { scope: item.scope } : {}),
+                ...(item.args_truncated ? { args_truncated: true } : {}),
+                ...(item.args_redacted ? { args_redacted: true } : {}),
                 enqueued_at:     item.enqueued_at,
                 ...(item.resolved_at     ? { resolved_at: item.resolved_at } : {}),
                 ...(item.resolved_by     ? { resolved_by: item.resolved_by } : {}),

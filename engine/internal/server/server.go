@@ -601,6 +601,17 @@ func New(
 		mcpTools:       mcpToolReg,
 	}
 
+	// Under LELU_AUDIT_PAYLOAD_MODE=redact or hash, the review item's copy of
+	// the args is redacted the way a reviewer still needs it (keys on the
+	// redact list and secret shapes replaced, everything else shown), and
+	// dropped once the item is resolved: from then on only the audit log
+	// needs it, and the audit log follows its own mode.
+	if q != nil && auditWriter != nil {
+		if pol := auditWriter.PayloadPolicy(); pol.Mode() != audit.PayloadModeFull {
+			q.SetArgsPrivacy(queue.ArgsPrivacy{Redact: pol.RedactArgs, ClearOnResolve: true})
+		}
+	}
+
 	// Let the package-level audit metrics read this writer's counters.
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
 
@@ -982,7 +993,29 @@ func externalEvidenceAuditRefs(args map[string]interface{}) (string, string) {
 // encoding has to be unambiguous. Two different payloads must never
 // canonicalize to the same bytes.
 func effectFingerprint(req agentAuthorizeRequest) string {
+	return effectFingerprintOf(req.Actor, req.TenantID, req.Action, req.Resource, req.Args, req.ActingFor, req.Scope, mcpToolRef(req))
+}
+
+// mcpToolRef names the MCP tool definition a call's fingerprint binds, or
+// nil for a call made without one.
+func mcpToolRef(req agentAuthorizeRequest) *queue.MCPToolRef {
 	if req.MCPTool == nil {
+		return nil
+	}
+	toolHash, _ := mcptools.CanonicalHash(*req.MCPTool)
+	return &queue.MCPToolRef{
+		Server: strings.TrimSpace(req.MCPTool.Server),
+		Name:   strings.TrimSpace(req.MCPTool.Name),
+		Hash:   toolHash,
+	}
+}
+
+// effectFingerprintOf is effectFingerprint over the individual fields. The
+// two struct layouts are the fingerprint's wire format: changing a field,
+// its order or its JSON name changes every fingerprint and strands every
+// approval issued before the change.
+func effectFingerprintOf(actor, tenantID, action string, resource map[string]string, args map[string]interface{}, actingFor, scope string, tool *queue.MCPToolRef) string {
+	if tool == nil {
 		return payloadHash(struct {
 			Actor     string                 `json:"actor"`
 			TenantID  string                 `json:"tenant_id"`
@@ -992,16 +1025,15 @@ func effectFingerprint(req agentAuthorizeRequest) string {
 			ActingFor string                 `json:"acting_for"`
 			Scope     string                 `json:"scope"`
 		}{
-			Actor:     req.Actor,
-			TenantID:  req.TenantID,
-			Action:    req.Action,
-			Resource:  req.Resource,
-			Args:      req.Args,
-			ActingFor: req.ActingFor,
-			Scope:     req.Scope,
+			Actor:     actor,
+			TenantID:  tenantID,
+			Action:    action,
+			Resource:  resource,
+			Args:      args,
+			ActingFor: actingFor,
+			Scope:     scope,
 		})
 	}
-	toolHash, _ := mcptools.CanonicalHash(*req.MCPTool)
 	return payloadHash(struct {
 		Actor       string                 `json:"actor"`
 		TenantID    string                 `json:"tenant_id"`
@@ -1014,17 +1046,35 @@ func effectFingerprint(req agentAuthorizeRequest) string {
 		MCPToolName string                 `json:"mcp_tool_name"`
 		MCPToolHash string                 `json:"mcp_tool_hash"`
 	}{
-		Actor:       req.Actor,
-		TenantID:    req.TenantID,
-		Action:      req.Action,
-		Resource:    req.Resource,
-		Args:        req.Args,
-		ActingFor:   req.ActingFor,
-		Scope:       req.Scope,
-		MCPServer:   strings.TrimSpace(req.MCPTool.Server),
-		MCPToolName: strings.TrimSpace(req.MCPTool.Name),
-		MCPToolHash: toolHash,
+		Actor:       actor,
+		TenantID:    tenantID,
+		Action:      action,
+		Resource:    resource,
+		Args:        args,
+		ActingFor:   actingFor,
+		Scope:       scope,
+		MCPServer:   tool.Server,
+		MCPToolName: tool.Name,
+		MCPToolHash: tool.Hash,
 	})
+}
+
+// reviewItemFor builds the review item for an agent call: the effect fields,
+// the fingerprint over them, and the same args and scope for the reviewer to
+// see. Both enqueue paths go through here so the two can't drift apart.
+func reviewItemFor(req agentAuthorizeRequest) queue.ReviewRequest {
+	tool := mcpToolRef(req)
+	return queue.ReviewRequest{
+		TenantID:           req.TenantID,
+		Actor:              req.Actor,
+		Action:             req.Action,
+		Resource:           req.Resource,
+		ActingFor:          req.ActingFor,
+		Args:               req.Args,
+		Scope:              req.Scope,
+		MCPTool:            tool,
+		PayloadFingerprint: effectFingerprintOf(req.Actor, req.TenantID, req.Action, req.Resource, req.Args, req.ActingFor, req.Scope, tool),
+	}
 }
 
 // checkShadowAgent runs shadow-agent detection for an agent authorize request.
@@ -1346,7 +1396,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			observability.RecordHumanReview(req.Actor, "missing_confidence_signal")
 		}
 
-		h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
+		evt := incident.Event{
 			Type:                eventTypeFrom(resp.Allowed, resp.RequiresHumanReview),
 			Severity:            severityFrom(resp.Allowed, resp.RequiresHumanReview),
 			TenantID:            req.TenantID,
@@ -1359,7 +1409,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			RequiresHumanReview: resp.RequiresHumanReview,
 			ConfidenceUsed:      resp.ConfidenceUsed,
 			Resource:            req.Resource,
-		}, resp.Allowed, resp.RequiresHumanReview)
+		}
+		reviewIncidentFields(&evt, req, resp.ReviewID)
+		h.notifyIncidentArgs(r.Context(), req.Args, evt, resp.Allowed, resp.RequiresHumanReview)
 
 		if h.agentTracer != nil && span != nil {
 			h.agentTracer.RecordDecision(span, resp.Allowed, resp.RequiresHumanReview, resp.ConfidenceUsed, 0, "missing_signal")
@@ -1601,20 +1653,14 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		if actorVerified && !evalDec.RequiresHumanReview && !mcpEscalated {
 			reputationActor = req.Actor
 		}
-		id, err := h.queue.EnqueueRequest(r.Context(), queue.ReviewRequest{
-			TenantID:           req.TenantID,
-			Actor:              req.Actor,
-			Action:             req.Action,
-			Resource:           req.Resource,
-			ConfidenceScore:    confidenceScore,
-			Reason:             finalReason,
-			ActingFor:          req.ActingFor,
-			PayloadFingerprint: effectFingerprint(req),
-			ReputationActor:    reputationActor,
-			ApprovalsRequired:  approvalsRequired,
-			ActorVerified:      actorVerified,
-			GrantEligible:      grantEligible,
-		})
+		item := reviewItemFor(req)
+		item.ConfidenceScore = confidenceScore
+		item.Reason = finalReason
+		item.ReputationActor = reputationActor
+		item.ApprovalsRequired = approvalsRequired
+		item.ActorVerified = actorVerified
+		item.GrantEligible = grantEligible
+		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if err != nil {
 			// The decision itself still stands and is audit-logged below — but
 			// without an ID there is nothing for a caller to poll or resolve,
@@ -1702,7 +1748,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.
 	permitted := resp.Allowed || resp.Redirect != nil
-	h.notifyIncidentArgs(r.Context(), req.Args, incident.Event{
+	evt := incident.Event{
 		Type:                eventTypeFrom(permitted, resp.RequiresHumanReview),
 		Severity:            severityFrom(permitted, resp.RequiresHumanReview),
 		TenantID:            req.TenantID,
@@ -1715,7 +1761,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		RequiresHumanReview: resp.RequiresHumanReview,
 		ConfidenceUsed:      confidenceScore,
 		Resource:            req.Resource,
-	}, permitted, resp.RequiresHumanReview)
+	}
+	reviewIncidentFields(&evt, req, resp.ReviewID)
+	h.notifyIncidentArgs(r.Context(), req.Args, evt, permitted, resp.RequiresHumanReview)
 
 	// Anomaly tracking — record denials to the sliding window tracker.
 	if !permitted && !resp.RequiresHumanReview {
@@ -2085,17 +2133,11 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
-		id, err := h.queue.EnqueueRequest(ctx, queue.ReviewRequest{
-			TenantID:           req.TenantID,
-			Actor:              req.Actor,
-			Action:             req.Action,
-			Resource:           req.Resource,
-			Reason:             reason,
-			ActingFor:          req.ActingFor,
-			PayloadFingerprint: effectFingerprint(req),
-			ApprovalsRequired:  approvalsRequired,
-			GrantEligible:      grantEligible,
-		})
+		item := reviewItemFor(req)
+		item.Reason = reason
+		item.ApprovalsRequired = approvalsRequired
+		item.GrantEligible = grantEligible
+		id, err := h.queue.EnqueueRequest(ctx, item)
 		if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
@@ -3575,6 +3617,7 @@ func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt i
 		})
 		evt.Resource, evt.Reason = scrubbed.Resource, scrubbed.Reason
 	}
+	h.reviewArgsForIncident(&evt)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -3582,6 +3625,49 @@ func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt i
 			log.Printf("incident webhook notify failed: %v", err)
 		}
 	}()
+}
+
+// reviewArgsForIncident prepares the args of a review event for a chat or
+// webhook message. A reviewer has to see what they approve, so args are
+// sent, but the message leaves the engine for a third-party service, so they
+// follow the audit payload mode: as stored on the review item in full mode
+// (capped at queue.MaxReviewArgsBytes), redacted the same way as the item's
+// copy in redact mode, and withheld in hash mode, where the message points at
+// the review item instead (which an authorised reviewer can open).
+func (h *Handler) reviewArgsForIncident(evt *incident.Event) {
+	if evt.Args == nil {
+		return
+	}
+	mode := audit.PayloadModeFull
+	var pol audit.PayloadPolicy
+	if h.audit != nil {
+		pol = h.audit.PayloadPolicy()
+		mode = pol.Mode()
+	}
+	switch mode {
+	case audit.PayloadModeHash:
+		evt.Args = nil
+		evt.ArgsTruncated = false
+		evt.ArgsNote = "Arguments withheld from this message (LELU_AUDIT_PAYLOAD_MODE=hash). Open the review item to see them before deciding: GET /v1/queue/" + evt.ReviewID
+		return
+	case audit.PayloadModeRedact:
+		evt.Args, _ = pol.RedactArgs(evt.Args)
+	case audit.PayloadModeFull:
+	}
+	var cut bool
+	evt.Args, cut = queue.PreviewArgs(evt.Args, queue.MaxReviewArgsBytes)
+	evt.ArgsTruncated = evt.ArgsTruncated || cut
+}
+
+// reviewIncidentFields fills in the review fields of an incident event for
+// a call that went to review, so the alert shows what an approval binds.
+func reviewIncidentFields(evt *incident.Event, req agentAuthorizeRequest, reviewID string) {
+	if reviewID == "" {
+		return
+	}
+	evt.ReviewID = reviewID
+	evt.Scope = req.Scope
+	evt.Args = req.Args
 }
 
 func eventTypeFrom(allowed, requiresReview bool) string {

@@ -194,6 +194,56 @@ func (p PayloadPolicy) Apply(e Event) Event {
 	return e
 }
 
+// RedactArgs returns the copy of a call's args that a human reviewer is
+// shown under this policy. Full mode returns args unchanged. Redact and hash
+// mode both return a redacted copy: the value under any key matching the
+// redact list (at any depth, the whole subtree) becomes "[redacted]", and
+// secret shapes are scrubbed from every remaining string. Hash mode does not
+// remove everything here, as it does in the audit log, because a reviewer
+// who sees no values cannot judge what they approve; the review item drops
+// the copy once it is resolved (queue.ArgsPrivacy.ClearOnResolve).
+//
+// The second result reports whether any value was changed. args is never
+// modified.
+func (p PayloadPolicy) RedactArgs(args map[string]any) (map[string]any, bool) {
+	if p.Mode() == PayloadModeFull || args == nil {
+		return args, false
+	}
+	changed := false
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch t := v.(type) {
+		case map[string]any:
+			out := make(map[string]any, len(t))
+			for k, c := range t {
+				if p.sensitiveKey(k) {
+					out[k] = RedactedMarker
+					changed = true
+					continue
+				}
+				out[k] = walk(c)
+			}
+			return out
+		case []any:
+			out := make([]any, len(t))
+			for i, c := range t {
+				out[i] = walk(c)
+			}
+			return out
+		case string:
+			s := ScrubSecrets(t)
+			if s != t {
+				changed = true
+			}
+			return s
+		default:
+			return v
+		}
+	}
+	out, _ := walk(args).(map[string]any)
+	return out, changed
+}
+
 // ─── Canonical payload hash ──────────────────────────────────────────────────
 
 // PayloadDigest is the hex SHA-256 of CanonicalPayload(args, resource). It is

@@ -416,3 +416,23 @@ func TestDamerauLevenshtein(t *testing.T) {
 		}
 	}
 }
+
+func TestRevealHidden(t *testing.T) {
+	cases := map[string]string{
+		"plain":                         "plain",
+		"line\nbreak\ttab":              "line\nbreak\ttab",
+		"pat\u200b@example.com":         "pat[U+200B]@example.com",
+		"abc\u202edcba":                 "abc[U+202E]dcba",
+		"x\u200ey":                      "x[U+200E]y",
+		"ok\U000E0041\U000E0042":        "ok[U+E0041][U+E0042]",
+		"bell\x07":                      "bell[U+0007]",
+		"bad\xffbyte":                   "bad[0xFF]byte",
+		"\ufeffbom":                     "[U+FEFF]bom",
+		"literal \ufffd replacement ok": "literal \ufffd replacement ok",
+	}
+	for in, want := range cases {
+		if got := injection.RevealHidden(in); got != want {
+			t.Errorf("RevealHidden(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

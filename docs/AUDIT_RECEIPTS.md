@@ -219,20 +219,30 @@ is treated as payload like any other call.
   it was written, so it carries the same redacted or hashed content, plus
   `payload_mode`, `payload_hash` and `payload_keys`.
 - **Incident webhooks** (Slack, Teams, PagerDuty, generic) get the same
-  treatment for their `resource` and `reason`.
+  treatment for their `resource` and `reason`. A review event also carries
+  the call's `args` so the reviewer sees what they are asked to approve:
+  as sent in `full`, redacted as described below in `redact`, and left out
+  in `hash`, where `args_note` points at the review item instead.
 - **`lelu-cli policy replay`** reports an event as not replayable when the
   policy reads `resource` in a `when:` condition or in Rego and the event's
   resource values were redacted or not stored.
 
 ### What is not covered
 
-- **The review queue.** A pending review stores the full call (`resource`,
-  reason and the fields needed to match the redemption) so a reviewer can see
-  what they are approving. It is held in Redis (or memory) until the review is
-  resolved, then kept for the resolved-item retention period. The queue is
-  not the audit log and does not follow `LELU_AUDIT_PAYLOAD_MODE`. The same
-  applies to the execution report stored on a review item, which keeps the
-  agent's error text. Restrict who can read the queue (`LELU_REVIEWER_KEYS`,
+- **The review queue, partly.** A pending review stores the call's
+  `resource`, `reason`, `args` and `scope` so a reviewer can see what they
+  are approving ([APPROVALS.md](APPROVALS.md#what-a-reviewer-sees)). The
+  queue is not the audit log, so it does not drop values the way `hash` mode
+  does: a reviewer who sees no values cannot judge a call. In `redact` and
+  `hash` modes the item's copy of `args` gets the `redact` treatment (keys on
+  `LELU_AUDIT_REDACT_KEYS` become `"[redacted]"`, secret shapes and email
+  addresses are scrubbed, `args_redacted: true`), and it is dropped once the
+  item is approved, denied or expires (`args_cleared: true`); from then on
+  only the audit log has the call, in its own mode. In `full` mode the item
+  keeps the args for its whole retention period. `resource` and `reason` on
+  the item are not redacted in any mode, and neither is the execution report
+  stored on a review item, which keeps the agent's error text. Restrict who
+  can read the queue (`LELU_REVIEWER_KEYS`,
   [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md)) if this matters.
 - **The response to the caller.** The authorize response still carries the
   full reason, including any quoted snippet. It goes back to the agent that

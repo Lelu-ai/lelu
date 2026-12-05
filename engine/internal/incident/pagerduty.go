@@ -3,6 +3,8 @@ package incident
 import (
 	"fmt"
 	"time"
+
+	"github.com/lelu-ai/lelu/engine/internal/injection"
 )
 
 // PagerDuty Events API v2 severity mapping.
@@ -28,7 +30,7 @@ func pagerDutySeverity(s string) string {
 // the HITL queue item when the event requires human review.
 func FormatPagerDuty(event Event, routingKey, engineURL string) map[string]any {
 	summary := fmt.Sprintf("Lelu %s — %s: %s (actor: %s)",
-		event.Severity, humanEventType(event.Type), event.Action, event.Actor)
+		event.Severity, humanEventType(event.Type), injection.RevealHidden(event.Action), injection.RevealHidden(event.Actor))
 
 	ts := event.Timestamp
 	if ts == "" {
@@ -47,6 +49,25 @@ func FormatPagerDuty(event Event, routingKey, engineURL string) map[string]any {
 	if event.ActingFor != "" {
 		customDetails["acting_for"] = event.ActingFor
 	}
+	// The review fields. args goes in as rendered text (compact JSON, hidden
+	// characters made visible, capped) rather than an object: PagerDuty shows
+	// custom details to a person, who must see what the approval binds.
+	if event.ReviewID != "" {
+		customDetails["review_id"] = event.ReviewID
+	}
+	if event.Scope != "" {
+		customDetails["scope"] = injection.RevealHidden(event.Scope)
+	}
+	if event.Args != nil {
+		rendered, cut := RenderArgs(event.Args, MaxChatArgsChars)
+		customDetails["args"] = rendered
+		if note := argsTruncationNote(event, cut, engineURL); note != "" {
+			customDetails["args_truncated"] = note
+		}
+	}
+	if event.ArgsNote != "" {
+		customDetails["args_note"] = event.ArgsNote
+	}
 
 	payload := map[string]any{
 		"summary":        summary,
@@ -61,9 +82,9 @@ func FormatPagerDuty(event Event, routingKey, engineURL string) map[string]any {
 
 	// Deep link to the review queue item when relevant.
 	var links []map[string]any
-	if event.RequiresHumanReview && engineURL != "" && event.TraceID != "" {
+	if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
 		links = append(links, map[string]any{
-			"href": fmt.Sprintf("%s/v1/queue/%s", engineURL, event.TraceID),
+			"href": fmt.Sprintf("%s/v1/queue/%s", engineURL, event.queueRef()),
 			"text": "Review in Lelu Queue",
 		})
 	}

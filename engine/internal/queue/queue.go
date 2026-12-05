@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -115,6 +116,32 @@ type ReviewRequest struct {
 	// rather than silently matching anything.
 	PayloadFingerprint string `json:"payload_fingerprint,omitempty"`
 
+	// Args and Scope are the call arguments and scope the fingerprint was
+	// computed over, so a reviewer sees what the approval binds rather than
+	// a hash of it. Before these were stored, two calls that differed only
+	// in args (a mail to one customer and a mail to every customer) were
+	// indistinguishable in the queue, and the reviewer approved a payload
+	// they had never seen. See args.go for the size cap and the privacy-mode
+	// rules (ArgsPrivacy): the stored copy can be a truncated preview or
+	// redacted, and is then flagged as such, but the fingerprint always
+	// covers the full original args.
+	Args  map[string]interface{} `json:"args,omitempty"`
+	Scope string                 `json:"scope,omitempty"`
+	// ArgsTruncated is true when Args is a preview of arguments whose JSON
+	// exceeded MaxReviewArgsBytes. ArgsBytes is then the size of the full
+	// arguments, which the fingerprint still covers.
+	ArgsTruncated bool `json:"args_truncated,omitempty"`
+	ArgsBytes     int  `json:"args_bytes,omitempty"`
+	// ArgsRedacted is true when values in Args were replaced under
+	// LELU_AUDIT_PAYLOAD_MODE=redact or hash.
+	ArgsRedacted bool `json:"args_redacted,omitempty"`
+	// ArgsCleared is true when Args was dropped after the item was resolved
+	// or expired, under LELU_AUDIT_PAYLOAD_MODE=redact or hash.
+	ArgsCleared bool `json:"args_cleared,omitempty"`
+	// MCPTool names the pinned MCP tool definition the fingerprint also
+	// binds, for a call made through an MCP tool.
+	MCPTool *MCPToolRef `json:"mcp_tool,omitempty"`
+
 	// ReputationActor is the verified agent ID whose reputation a verdict on
 	// this item counts toward, or empty when it counts toward none. Set at
 	// enqueue only when the actor was proven by a workload token and the
@@ -186,6 +213,9 @@ type inMemoryStore struct {
 	items  map[string]*ReviewRequest
 	grants map[string]*Grant
 	db     *sql.DB
+	// clearArgs drops an item's args once it resolves or expires (see
+	// ArgsPrivacy.ClearOnResolve).
+	clearArgs bool
 }
 
 func newInMemoryStore() *inMemoryStore {
@@ -268,6 +298,14 @@ func (s *inMemoryStore) get(id string) (*ReviewRequest, bool) {
 	if !ok {
 		return nil, false
 	}
+	// An item that aged out keeps its args until it is next read; drop them
+	// now when the privacy mode says resolved items don't keep them.
+	prev := *r
+	if clearResolvedArgs(r, s.clearArgs) {
+		if err := s.persist(r); err != nil {
+			*r = prev
+		}
+	}
 	// Copy: callers adjust Status for ageing and must not be able to write
 	// through into the store.
 	cp := *r
@@ -325,6 +363,7 @@ func (s *inMemoryStore) resolveIfPending(id string, status Status, resolvedBy, n
 	r.ResolvedAt = &now
 	r.ResolvedBy = resolvedBy
 	r.ResolutionNote = note
+	clearResolvedArgs(r, s.clearArgs)
 	if err := s.persist(r); err != nil {
 		// Not stored, so the resolution did not happen.
 		*r = prev
@@ -360,6 +399,8 @@ func (s *inMemoryStore) markRedeemed(id string) error {
 type Queue struct {
 	rdb   *redis.Client
 	inmem *inMemoryStore
+	// privacy controls the item's copy of the call args (args.go).
+	privacy atomic.Pointer[ArgsPrivacy]
 }
 
 // New creates a Queue backed by Redis and ensures the consumer group exists.
@@ -429,6 +470,8 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 	req.ID = id
 	req.EnqueuedAt = time.Now().UTC()
 	req.Status = StatusPending
+	privacy := q.argsPrivacy()
+	prepareArgs(&req, privacy)
 
 	if q.rdb == nil {
 		if err := q.inmem.set(&req); err != nil {
@@ -467,11 +510,23 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 
 	// Notify fan-out consumers. Capped: this is a notification channel, not
 	// the system of record, and an untrimmed stream was itself a defect.
+	//
+	// Stream entries are never rewritten, so under a privacy mode that drops
+	// args once an item resolves they would outlive the item's own copy.
+	// Leave them out of the stream instead; consumers fetch the item.
+	streamPayload := payload
+	if privacy.ClearOnResolve && req.Args != nil {
+		slim := req
+		slim.Args = nil
+		if streamPayload, err = json.Marshal(slim); err != nil {
+			return "", fmt.Errorf("queue: marshal: %w", err)
+		}
+	}
 	if err := q.rdb.XAdd(ctx, &redis.XAddArgs{
 		Stream: StreamKey,
 		MaxLen: StreamMaxLen,
 		Approx: true,
-		Values: map[string]any{"id": id, "payload": string(payload)},
+		Values: map[string]any{"id": id, "payload": string(streamPayload)},
 	}).Err(); err != nil {
 		return "", fmt.Errorf("queue: xadd: %w", err)
 	}
@@ -505,6 +560,7 @@ func (q *Queue) Get(ctx context.Context, id string) (*ReviewRequest, error) {
 	// Report ageing as the status, so a caller cannot read "pending" for an
 	// item that no longer accepts a decision.
 	req.Status = req.expiredIfStale()
+	q.clearArgsOnRead(ctx, &req)
 	return &req, nil
 }
 
@@ -749,6 +805,7 @@ func (q *Queue) resolveRedisLocked(ctx context.Context, id string, status Status
 	req.ResolvedAt = &now
 	req.ResolvedBy = resolvedBy
 	req.ResolutionNote = note
+	clearResolvedArgs(req, q.argsPrivacy().ClearOnResolve)
 
 	payload, err := json.Marshal(req)
 	if err != nil {

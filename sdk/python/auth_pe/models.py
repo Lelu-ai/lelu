@@ -420,6 +420,26 @@ class ReviewItem(BaseModel):
     confidence_score: float = 0.0
     reason: str = ""
     acting_for: str | None = None
+    #: The call arguments ``payload_fingerprint`` was computed over, so a
+    #: reviewer sees what an approval binds. Can be a preview
+    #: (``args_truncated``), redacted (``args_redacted``, under
+    #: LELU_AUDIT_PAYLOAD_MODE=redact or hash) or dropped after resolution
+    #: (``args_cleared``); the fingerprint always covers the full args.
+    args: dict[str, Any] | None = None
+    #: The call's scope, also bound by the fingerprint.
+    scope: str | None = None
+    #: True when ``args`` is a preview of arguments over 64 KiB of JSON.
+    args_truncated: bool = False
+    #: Size in bytes of the full arguments' JSON when ``args_truncated``.
+    args_bytes: int | None = None
+    #: True when values in ``args`` were replaced under a payload privacy mode.
+    args_redacted: bool = False
+    #: True when ``args`` was dropped after the item resolved (privacy mode).
+    args_cleared: bool = False
+    #: Hash binding the approval to actor, action, resource, args, acting_for and scope.
+    payload_fingerprint: str | None = None
+    #: The pinned MCP tool definition the fingerprint also binds: ``{"server", "name", "hash"}``.
+    mcp_tool: dict[str, str] | None = None
     enqueued_at: datetime | None = None
     status: str = "pending"
     resolved_at: datetime | None = None

@@ -44,6 +44,30 @@ type Event struct {
 	RequiresHumanReview bool              `json:"requires_human_review"`
 	ConfidenceUsed      float64           `json:"confidence_used,omitempty"`
 	Resource            map[string]string `json:"resource,omitempty"`
+
+	// Fields for an event that asks a person to review a call. ReviewID is
+	// the queue item (GET /v1/queue/{review_id}); Args and Scope are what
+	// the approval binds, so a reviewer reading the alert sees the payload
+	// rather than only its action name. Args follow the audit payload mode:
+	// redacted under redact, withheld (nil, with ArgsNote saying so) under
+	// hash. ArgsTruncated marks a preview of arguments too large to send.
+	// All of it is agent-controlled: the chat formatters escape it and make
+	// hidden characters visible (see render.go).
+	ReviewID      string         `json:"review_id,omitempty"`
+	Args          map[string]any `json:"args,omitempty"`
+	ArgsTruncated bool           `json:"args_truncated,omitempty"`
+	ArgsNote      string         `json:"args_note,omitempty"`
+	Scope         string         `json:"scope,omitempty"`
+}
+
+// queueRef is the queue item an event's links point at: the review ID when
+// the event carries one, otherwise the trace ID (events from before review
+// IDs were attached).
+func (e Event) queueRef() string {
+	if e.ReviewID != "" {
+		return e.ReviewID
+	}
+	return e.TraceID
 }
 
 type Notifier struct {

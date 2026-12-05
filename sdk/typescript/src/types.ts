@@ -635,6 +635,28 @@ export interface ReviewQueueItem {
   confidence_score: number;
   reason: string;
   acting_for?: string;
+  /**
+   * The call arguments the item's payload_fingerprint was computed over, so a
+   * reviewer sees what an approval binds. Can be a preview
+   * (`args_truncated`), redacted (`args_redacted`, under
+   * LELU_AUDIT_PAYLOAD_MODE=redact or hash) or dropped after resolution
+   * (`args_cleared`); the fingerprint always covers the full original args.
+   */
+  args?: Record<string, unknown>;
+  /** The call's scope, also bound by the fingerprint. */
+  scope?: string;
+  /** True when `args` is a preview of arguments over 64 KiB of JSON. */
+  args_truncated?: boolean;
+  /** Size in bytes of the full arguments' JSON when `args_truncated`. */
+  args_bytes?: number;
+  /** True when values in `args` were replaced under a payload privacy mode. */
+  args_redacted?: boolean;
+  /** True when `args` was dropped after the item resolved (privacy mode). */
+  args_cleared?: boolean;
+  /** Hash binding the approval to actor, action, resource, args, acting_for and scope. */
+  payload_fingerprint?: string;
+  /** The pinned MCP tool definition the fingerprint also binds, for MCP tool calls. */
+  mcp_tool?: { server: string; name: string; hash: string };
   enqueued_at: string;
   status: QueueItemStatus;
   resolved_at?: string;

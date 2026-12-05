@@ -386,6 +386,9 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 			Action:   "mcp:" + res.Server + "/" + res.ToolName,
 			Resource: auditRes,
 			Reason:   res.Reason,
+			// A tool-definition review has no call args: what is approved
+			// is this pinned definition, which the fingerprint binds.
+			MCPTool: &queue.MCPToolRef{Server: res.Server, Name: res.ToolName, Hash: res.ToolHash},
 			PayloadFingerprint: payloadHash(struct {
 				TenantID string `json:"tenant_id"`
 				Server   string `json:"server"`
@@ -434,6 +437,7 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 			Decision:            "human_review",
 			RequiresHumanReview: true,
 			Resource:            auditRes,
+			ReviewID:            reviewID,
 		}, false, true)
 	case mcptools.StatusTyposquatPending:
 		auditAction = "mcp:server:typosquat"
@@ -448,6 +452,7 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 			Decision:            "human_review",
 			RequiresHumanReview: true,
 			Resource:            auditRes,
+			ReviewID:            reviewID,
 		}, false, true)
 	case mcptools.StatusFirstSightPinned:
 		auditAction = "mcp:tool:pinned"

@@ -28,6 +28,76 @@ proposed ──► approved ──► redeemed ──► executed
 
 Each step is written to the signed audit log.
 
+## What a reviewer sees
+
+`GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the
+approval is for: `actor`, `action`, `resource`, `acting_for`, `reason`, and
+the call's `args` and `scope`. The `payload_fingerprint` is a hash of exactly
+those fields (plus `tenant_id`, and `mcp_tool` for a call made through a
+pinned MCP tool), so what you see is what an approval binds: the agent can
+only redeem the approval with that call. Two calls that differ only in
+arguments, such as an email to one customer and an email to the whole
+customer list, are two items with different `args` and different
+fingerprints.
+
+```json
+{
+  "id": "4f1c…",
+  "actor": "mailer",
+  "action": "send_customer_email",
+  "resource": {"campaign": "renewals"},
+  "acting_for": "user_7",
+  "scope": "outbound",
+  "args": {"to": "pat@example.com", "subject": "Your renewal"},
+  "payload_fingerprint": "9b2e…",
+  "status": "pending"
+}
+```
+
+Two things can change the view, never the binding:
+
+- **Large arguments.** If the args are more than 64 KiB of JSON, the item
+  stores a preview: still valid JSON, with long strings cut, long arrays and
+  objects shortened, and each cut marked `[truncated …]`.
+  `args_truncated` is `true` and `args_bytes` is the size of the full args.
+  The fingerprint still covers the full args, so the item can be approved,
+  but you are approving something you have only partly seen. Every rendering
+  says so; ask the agent's owner for the full payload if the cut part
+  matters.
+- **Payload privacy.** With `LELU_AUDIT_PAYLOAD_MODE=redact` or `hash`, the
+  item's `args` are redacted before they are stored: values under keys on
+  `LELU_AUDIT_REDACT_KEYS` become `"[redacted]"`, and secret shapes (bearer
+  tokens, API keys, AWS key IDs, private keys, email addresses) become
+  `"[redacted:…]"`, with `args_redacted: true`. Everything else stays visible.
+  Once the item is approved, denied or expires, `args` are dropped
+  (`args_cleared: true`); the audit log keeps the call in its own mode. In
+  `full` mode the item keeps the args as sent. Note that a redacted value
+  looks the same on two items, so in these modes two calls that differ only
+  in a redacted value (two email addresses, for example) are not told apart
+  by their `args`; only by their fingerprints.
+
+Items enqueued before args were stored have no `args` field. A tool-definition
+review (MCP drift or typosquatting) has no call args; its `mcp_tool` names
+the definition being approved.
+
+### In Slack, Teams and PagerDuty
+
+The `authorization.review_required` and `review.escalated` incident events
+carry `review_id`, `scope` and `args` (`args_truncated` when the stored copy
+is a preview). Slack, Teams and PagerDuty messages show the args as compact
+JSON, cut to 1,500 characters with a note pointing at the full item
+(`GET /v1/queue/{id}`) when cut, and the Approve and Deny links go to the
+review. In `hash` mode the args are left out of the message and `args_note`
+says to open the item; in `redact` mode they are redacted as above.
+
+Everything in these messages that the agent controls (actor, action, scope,
+reason, args) is treated as untrusted. It is escaped for the target format,
+so it can't add Slack mentions, links or a fake code block, and characters a
+reader would not see are written out as `[U+XXXX]`: zero-width characters,
+bidi controls such as U+202E, Unicode tag characters (U+E0000–U+E007F) and
+other format or control characters. An address shown as
+`pat@example.com[U+200B]…` is not `pat@example.com`.
+
 ## Standing grants: approve once, for a while
 
 Approving every call one by one doesn't scale. When you approve, you can also

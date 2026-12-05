@@ -388,6 +388,13 @@ func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duratio
 				RequiresHumanReview: true,
 				ConfidenceUsed:      item.ConfidenceScore,
 				Resource:            resource,
+				// What the reviewer is being chased to decide on: the
+				// item's stored copy (already capped and, under a privacy
+				// mode, redacted).
+				ReviewID:      item.ID,
+				Scope:         item.Scope,
+				Args:          item.Args,
+				ArgsTruncated: item.ArgsTruncated,
 			}, false, true)
 		}
 		if offset+pageSize >= page.Total {

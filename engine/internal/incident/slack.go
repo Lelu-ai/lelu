@@ -27,27 +27,42 @@ func FormatSlack(event Event, engineURL string) map[string]any {
 		confidenceText = fmt.Sprintf("%.0f%%", event.ConfidenceUsed*100)
 	}
 
+	// Every value below except the confidence comes from, or can quote, the
+	// agent under review: escaped for mrkdwn and hidden characters shown
+	// (render.go).
 	actingForText := "*Acting For:*\n—"
 	if event.ActingFor != "" {
-		actingForText = fmt.Sprintf("*Acting For:*\n%s", event.ActingFor)
+		actingForText = fmt.Sprintf("*Acting For:*\n%s", slackText(event.ActingFor))
 	}
 
 	fields := []map[string]any{
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Agent:*\n`%s`", event.Actor)},
-		{"type": "mrkdwn", "text": fmt.Sprintf("*Action:*\n`%s`", event.Action)},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Agent:*\n%s", slackCode(event.Actor))},
+		{"type": "mrkdwn", "text": fmt.Sprintf("*Action:*\n%s", slackCode(event.Action))},
 		{"type": "mrkdwn", "text": fmt.Sprintf("*Confidence:*\n%s", confidenceText)},
 		{"type": "mrkdwn", "text": actingForText},
+	}
+	if event.Scope != "" {
+		fields = append(fields, map[string]any{
+			"type": "mrkdwn",
+			"text": fmt.Sprintf("*Scope:*\n%s", slackCode(event.Scope)),
+		})
 	}
 	if event.Reason != "" {
 		fields = append(fields, map[string]any{
 			"type": "mrkdwn",
-			"text": fmt.Sprintf("*Reason:*\n%s", event.Reason),
+			"text": fmt.Sprintf("*Reason:*\n%s", slackText(event.Reason)),
+		})
+	}
+	if event.ReviewID != "" {
+		fields = append(fields, map[string]any{
+			"type": "mrkdwn",
+			"text": fmt.Sprintf("*Review ID:*\n%s", slackCode(event.ReviewID)),
 		})
 	}
 	if event.TraceID != "" {
 		fields = append(fields, map[string]any{
 			"type": "mrkdwn",
-			"text": fmt.Sprintf("*Trace ID:*\n`%s`", event.TraceID),
+			"text": fmt.Sprintf("*Trace ID:*\n%s", slackCode(event.TraceID)),
 		})
 	}
 
@@ -64,14 +79,15 @@ func FormatSlack(event Event, engineURL string) map[string]any {
 			"type":   "section",
 			"fields": fields,
 		},
-		{"type": "divider"},
 	}
+	blocks = append(blocks, slackArgsBlocks(event, engineURL)...)
+	blocks = append(blocks, map[string]any{"type": "divider"})
 
 	// Only add Approve / Deny buttons for human-review events, where a
 	// queue item exists that a reviewer can act on.
-	if event.RequiresHumanReview && engineURL != "" && event.TraceID != "" {
-		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.TraceID)
-		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.TraceID)
+	if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
+		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.queueRef())
+		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.queueRef())
 
 		blocks = append(blocks, map[string]any{
 			"type": "actions",
@@ -106,6 +122,34 @@ func FormatSlack(event Event, engineURL string) map[string]any {
 	return map[string]any{"blocks": blocks}
 }
 
+// slackArgsBlocks renders the call's arguments for a review event: a code
+// block of compact JSON, plus a context line when the view is partial
+// (truncated here or on the item) or redacted, and the reason when args are
+// withheld. Nothing for an event without args.
+func slackArgsBlocks(event Event, engineURL string) []map[string]any {
+	var blocks []map[string]any
+	if event.Args != nil {
+		rendered, cut := RenderArgs(event.Args, MaxChatArgsChars)
+		blocks = append(blocks, map[string]any{
+			"type": "section",
+			"text": map[string]any{"type": "mrkdwn", "text": "*Arguments (what an approval binds):*\n" + slackArgsBlock(rendered)},
+		})
+		if note := argsTruncationNote(event, cut, engineURL); note != "" {
+			blocks = append(blocks, map[string]any{
+				"type":     "context",
+				"elements": []map[string]any{{"type": "mrkdwn", "text": ":warning: *" + slackText(note) + "*"}},
+			})
+		}
+	}
+	if event.ArgsNote != "" {
+		blocks = append(blocks, map[string]any{
+			"type":     "context",
+			"elements": []map[string]any{{"type": "mrkdwn", "text": slackText(event.ArgsNote)}},
+		})
+	}
+	return blocks
+}
+
 func humanEventType(t string) string {
 	switch t {
 	case "authorization.denied":
@@ -116,6 +160,8 @@ func humanEventType(t string) string {
 		return "🛡️ Prompt Injection Attempt Detected"
 	case "security.anomaly_spike":
 		return "🔴 Anomaly: Unusual Denial Spike"
+	case "review.escalated":
+		return "Review Still Waiting for a Decision"
 	default:
 		return t
 	}

@@ -22,6 +22,11 @@ async function fakeEngine(): Promise<{ url: string; requests: Array<{ method?: s
     res.writeHead(200, { "Content-Type": "application/json" });
     if (req.method === "POST" && req.url === "/v1/tokens/mint") {
       res.end(JSON.stringify({ token: "jwt", token_id: "tok-123", expires_at: 1_900_000_000 }));
+    } else if (req.method === "GET" && req.url === "/v1/queue/rv-1") {
+      res.end(JSON.stringify({
+        id: "rv-1", actor: "mailer", action: "send_customer_email", status: "pending", reason: "emails need a person",
+        args: { to: "entire-customer-list@example.com" }, scope: "outbound", args_truncated: true,
+      }));
     } else {
       res.end(JSON.stringify({ success: true }));
     }
@@ -71,6 +76,20 @@ describe("lelu_revoke_token", () => {
     expect(res.isError).toBe(true);
     expect(text(res)).toMatch(/token_id is required/);
     expect(engine.requests).toHaveLength(0);
+  });
+});
+
+describe("lelu_get_review", () => {
+  it("returns the args and scope the approval binds", async () => {
+    const engine = await fakeEngine();
+    const client = await connect(engine.url);
+    const res = await client.callTool({ name: "lelu_get_review", arguments: { review_id: "rv-1" } });
+    expect(res.isError).toBeFalsy();
+    const item = JSON.parse(text(res));
+    expect(item.args).toEqual({ to: "entire-customer-list@example.com" });
+    expect(item.scope).toBe("outbound");
+    expect(item.args_truncated).toBe(true);
+    expect(item.args_redacted).toBeUndefined();
   });
 });
 

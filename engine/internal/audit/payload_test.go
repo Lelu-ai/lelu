@@ -351,3 +351,48 @@ func assertAbsent(t *testing.T, raw []byte, needles ...string) {
 		}
 	}
 }
+
+func TestRedactArgs(t *testing.T) {
+	args := map[string]any{
+		"to":      "pat@example.com",
+		"subject": "Invoice INV-1",
+		"api_token": map[string]any{
+			"value": "abc",
+		},
+		"headers": []any{map[string]any{"Authorization": "Bearer abc.def"}, "Bearer xyz123"},
+		"amount":  12.5,
+	}
+	orig, _ := json.Marshal(args)
+
+	full, _ := NewPayloadPolicy("full", "")
+	if out, changed := full.RedactArgs(args); changed || out["to"] != "pat@example.com" {
+		t.Fatalf("full mode changed args: %v", out)
+	}
+
+	for _, mode := range []string{"redact", "hash"} {
+		p, err := NewPayloadPolicy(mode, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, changed := p.RedactArgs(args)
+		if !changed {
+			t.Fatalf("%s: nothing reported as changed", mode)
+		}
+		if out["api_token"] != RedactedMarker {
+			t.Errorf("%s: key on the redact list kept: %v", mode, out["api_token"])
+		}
+		if out["to"] != "[redacted:email]" {
+			t.Errorf("%s: email under an innocuous key not scrubbed: %v", mode, out["to"])
+		}
+		if out["subject"] != "Invoice INV-1" || out["amount"] != 12.5 {
+			t.Errorf("%s: ordinary values must stay visible to the reviewer: %v", mode, out)
+		}
+		h := out["headers"].([]any)
+		if h[0].(map[string]any)["Authorization"] != RedactedMarker || h[1] != "Bearer [redacted:bearer]" {
+			t.Errorf("%s: nested values not redacted: %v", mode, h)
+		}
+		if now, _ := json.Marshal(args); string(now) != string(orig) {
+			t.Fatalf("%s: RedactArgs modified its input", mode)
+		}
+	}
+}

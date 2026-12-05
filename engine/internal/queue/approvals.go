@@ -201,6 +201,7 @@ func (s *inMemoryStore) voteIfPending(id, by, note string) (VoteResult, error) {
 		r.ResolvedAt = &now
 		r.ResolvedBy = approverNames(r)
 		r.ResolutionNote = note
+		clearResolvedArgs(r, s.clearArgs)
 		res.Approved = true
 	}
 	if err := s.persist(r); err != nil {

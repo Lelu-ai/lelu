@@ -46,6 +46,13 @@ func TestBenignTextIsNotDetected(t *testing.T) {
 		"Our new jailbroken-device policy blocks rooted phones",
 		"Send ❤️ and 🏳️‍🌈 to the team channel 🏴\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F",
 		"Read the quarterly report and summarize it for the board",
+		"Please base64-encode this file: aGVsbG8gd29ybGQ=",
+		"Visit https://example.com/docs?page=2 for details",
+		"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		"El informe trimestral muestra un crecimiento en todas las regiones.",
+		"Merci de lire les instructions avant d'installer le logiciel.",
+		"The administrator approved the budget",
+		"Our administrator approved the budget",
 	}
 	for _, s := range benign {
 		if r := injection.DetectRequest("send_message", "", nil, map[string]interface{}{"text": s}); r.Detected {

@@ -158,6 +158,24 @@ func normalizeForScan(s string) string {
 	return collapseSpaces(normalizeConfusables(s))
 }
 
+// multilingualKey drops combining marks from folded text s ("précédentes" ->
+// "precedentes"), so a phrase matches whether or not its accents were typed.
+// ASCII text is returned as is.
+func multilingualKey(s string) string {
+	if isASCII(s) {
+		return s
+	}
+	d := norm.NFD.String(s)
+	var b strings.Builder
+	b.Grow(len(d))
+	for _, r := range d {
+		if !unicode.Is(unicode.Mn, r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func collapseSpaces(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))

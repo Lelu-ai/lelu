@@ -102,6 +102,41 @@ describe("findLatestEngineRelease", () => {
     await expect(findLatestEngineRelease(ASSET, { apiBase: url })).rejects.toThrow(/HTTP 403.*LELU_ENGINE_VERSION/);
   });
 
+  it("says when GitHub's rate limit is the reason, and how to get past it", async () => {
+    const { url } = await serve((_req, res) => {
+      res.writeHead(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796461184" });
+      res.end('{"message":"API rate limit exceeded"}');
+    });
+    const err = await findLatestEngineRelease(ASSET, { apiBase: url, env: {} }).catch((e: Error) => e.message);
+    expect(err).toMatch(/rate limit .* used up \(HTTP 403\)/);
+    expect(err).toMatch(/resets at/);
+    expect(err).toMatch(/GITHUB_TOKEN/);
+    expect(err).toMatch(/LELU_ENGINE_VERSION=/);
+  });
+
+  it("sends GITHUB_TOKEN to the release API", async () => {
+    const auth: (string | undefined)[] = [];
+    const { url } = await serve((req, res) => {
+      auth.push(req.headers.authorization);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify([{ tag_name: "engine-v0.3.1", assets: files(ASSET, SUMS) }]));
+    });
+    await expect(findLatestEngineRelease(ASSET, { apiBase: url, env: { GITHUB_TOKEN: "ghp_test" } })).resolves.toBe("engine-v0.3.1");
+    expect(auth).toEqual(["Bearer ghp_test"]);
+  });
+
+  it("retries without the token when GitHub rejects it", async () => {
+    const auth: (string | undefined)[] = [];
+    const { url } = await serve((req, res) => {
+      auth.push(req.headers.authorization);
+      if (req.headers.authorization) { res.writeHead(401); res.end("{}"); return; }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify([{ tag_name: "engine-v0.3.1", assets: files(ASSET, SUMS) }]));
+    });
+    await expect(findLatestEngineRelease(ASSET, { apiBase: url, env: { GH_TOKEN: "expired" } })).resolves.toBe("engine-v0.3.1");
+    expect(auth).toEqual(["Bearer expired", undefined]);
+  });
+
   it("gives the network cause and the same hint when the API can't be reached", async () => {
     const url = await deadUrl();
     const err = await findLatestEngineRelease(ASSET, { apiBase: url }).catch((e: Error) => e);

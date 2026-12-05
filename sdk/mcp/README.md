@@ -56,6 +56,7 @@ At each start, `lelu-mcp` prints the engine version it is running and where the 
 A download that receives no data for 30 seconds is retried with backoff (up to 8 attempts, resuming where it stopped), and each retry is logged. Releases that ship a gzipped copy of the binary are downloaded compressed. If that isn't enough:
 
 - **Behind a proxy**: set `HTTPS_PROXY` (and `NO_PROXY` for hosts to reach directly). lelu-mcp routes its GitHub requests through it; Node's own `fetch` ignores these variables.
+- **"GitHub's API rate limit … is used up"**: without a token GitHub allows 60 API requests an hour per IP address, which a shared office or CI network can use up. Set `GITHUB_TOKEN` to any GitHub token, or pin a version with `LELU_ENGINE_VERSION`.
 - **`api.github.com` unreachable** (proxies or firewalls often block the API but not release downloads): pin a release so no API lookup is made, e.g. `LELU_ENGINE_VERSION=0.3.3 npx -y lelu-mcp start`.
 - **No release downloads at all**: download `lelu-engine-<os>-<arch>` from the [engine releases](https://github.com/Lelu-ai/lelu/releases?q=engine-v) yourself, or build it (`go build ./cmd/engine` in `engine/`), then run with `LELU_ENGINE_BINARY=/path/to/lelu-engine`.
 - **Engine already running elsewhere**: set `LELU_ENGINE_URL` to it and nothing is downloaded.
@@ -223,6 +224,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_POLICY_PATH` | Policy file for the local engine | `~/.lelu/policy.yaml` (`policy.<preset>.yaml` for a non-general preset) |
 | `LELU_POLICY_PRESET` | Starter policy written on first run: `general` or `coding-agent` | `general` |
 | `LELU_ENGINE_BINARY` | Use a locally built engine binary (skips download) | *(download)* |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Sent to `api.github.com` for the engine release lookup only, raising GitHub's limit of 60 anonymous requests an hour | none |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Proxy for the engine release lookup and download | none |
 | `LELU_ENGINE_VERSION` | Pin an engine release, e.g. `0.1.0`; a cached binary of another release is replaced | newest, checked at each start |
 | `MCP_AUTH_TOKEN` | Bearer token HTTP clients must send; required for `--transport http` (16+ chars) | *(none — HTTP won't start)* |

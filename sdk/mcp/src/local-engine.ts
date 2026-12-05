@@ -22,6 +22,9 @@
  *   LELU_POLICY_PATH     policy file to load (default ~/.lelu/policy.yaml, or
  *                        ~/.lelu/policy.<preset>.yaml for a non-general preset)
  *   LELU_POLICY_PRESET   starter policy preset: general | coding-agent
+ *   GITHUB_TOKEN / GH_TOKEN
+ *                        sent to api.github.com for the release lookup only,
+ *                        raising the 60-requests-an-hour anonymous limit
  *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY
  *                        route the GitHub lookups and downloads through a
  *                        proxy (Node's built-in fetch ignores these)
@@ -418,6 +421,13 @@ export interface ReleaseLookupOptions {
   maxPages?: number;
   /** Per-request timeout. Default 15s. */
   timeoutMs?: number;
+  /** Environment to read GITHUB_TOKEN / GH_TOKEN from. Default process.env. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/** A GitHub token from the environment, used only for the release-list API. */
+export function githubToken(env: NodeJS.ProcessEnv): string | undefined {
+  return env["GITHUB_TOKEN"]?.trim() || env["GH_TOKEN"]?.trim() || undefined;
 }
 
 /**
@@ -443,20 +453,50 @@ export async function findLatestEngineRelease(asset: string, opts: ReleaseLookup
   let url: string | null = `${apiBase}/repos/${REPO}/releases?per_page=100`;
   let newest: string | undefined;
   let pages = 0;
+  // Without a token GitHub allows 60 API requests an hour per IP address,
+  // which a shared office or CI network can use up. A token raises that to
+  // 5,000. It is dropped if GitHub rejects it, so a stale token never breaks
+  // a lookup that would have worked without one.
+  let token = githubToken(opts.env ?? process.env);
   while (url && pages < maxPages) {
     pages++;
     let res: Response;
     try {
-      res = await githubFetch(url, {
-        headers: { "User-Agent": "lelu-mcp", Accept: "application/vnd.github+json" },
+      const get = (withToken: boolean) => githubFetch(url!, {
+        headers: {
+          "User-Agent": "lelu-mcp",
+          Accept: "application/vnd.github+json",
+          ...(withToken && token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         signal: AbortSignal.timeout(timeoutMs),
       });
+      res = await get(true);
+      if (res.status === 401 && token) {
+        console.error(`[lelu-mcp] GitHub rejected the token in GITHUB_TOKEN/GH_TOKEN; listing releases without it.`);
+        token = undefined;
+        res = await get(false);
+      }
     } catch (err) {
       throw new Error(
         `Could not reach ${new URL(url).host} to list Lelu engine releases (${describeFetchError(err)}). ${ENGINE_SOURCE_HINT}`
       );
     }
     if (!res.ok) {
+      const limited = (res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0";
+      if (limited) {
+        const reset = Number(res.headers.get("x-ratelimit-reset"));
+        const when = Number.isFinite(reset) && reset > 0
+          ? ` It resets at ${new Date(reset * 1000).toLocaleTimeString()}.`
+          : "";
+        const pin = "LELU_ENGINE_VERSION to pin a version (no lookup needed), e.g. LELU_ENGINE_VERSION=0.4.0";
+        const fix = token
+          ? `Set ${pin}.`
+          : `Set GITHUB_TOKEN to any GitHub token to raise the limit, or set ${pin}.`;
+        throw new Error(
+          `GitHub's API rate limit for this network is used up (HTTP ${res.status}), ` +
+          `so the newest engine release can't be looked up.${when} ${fix}`
+        );
+      }
       throw new Error(`Could not list Lelu engine releases (HTTP ${res.status}). ${ENGINE_SOURCE_HINT}`);
     }
     const releases = (await res.json()) as EngineReleaseInfo[];

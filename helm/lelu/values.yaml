@@ -9,10 +9,16 @@ secrets:
     reviewerKeys: ""        # e.g. "alice:<random 16+ chars>" — set this, or any API-key holder can approve reviews
     cpHmacSecret: ""
   platform:
-    apiKey: platform-dev-key
+    # Empty: a random key is generated on install and kept on upgrade. Set it
+    # to share the key with an engine or tool outside the chart.
+    apiKey: ""
     databaseUrl: postgres://lelu:lelu-dev-secret@lelu-postgres:5432/lelu?sslmode=disable
+    # Shared secret (16+ chars) the authenticating proxy sends in
+    # X-Lelu-Proxy-Secret. Required with SSO_TRUSTED_HEADER unless
+    # SSO_TRUSTED_PROXY_CIDRS is set.
+    trustedProxySecret: ""
   ui:
-    platformApiKey: platform-dev-key
+    platformApiKey: ""      # empty: same as secrets.platform.apiKey
   postgres:
     password: lelu-dev-secret
 
@@ -40,10 +46,16 @@ platform:
   servicePort: 9090
   resources: {}
   env:
+    # "production" makes the platform refuse to start with a missing, short or
+    # published PLATFORM_API_KEY.
+    APP_ENV: ""
     OIDC_ISSUER_URL: ""
     OIDC_AUDIENCE: ""
+    LELU_SSO_TENANT: ""
+    LELU_SSO_TENANT_CLAIM: ""
     SSO_TRUSTED_HEADER: ""
     SSO_TRUSTED_EMAIL_DOMAIN: ""
+    SSO_TRUSTED_PROXY_CIDRS: ""
     EVIDENCE_SIGNING_KEY: ""
 
 ui:

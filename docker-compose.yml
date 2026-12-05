@@ -123,7 +123,10 @@ services:
     container_name: lelu-platform
     restart: unless-stopped
     ports:
-      - "9091:9090"
+      # Loopback only: the UI reaches the platform over the compose network
+      # (http://platform:9090); 9091 is for local tools on this host. Expose
+      # it further only behind TLS and auth you control.
+      - "127.0.0.1:9091:9090"
     environment:
       LISTEN_ADDR:      ":9090"
       DATABASE_URL:     "postgres://lelu:${POSTGRES_PASSWORD:-lelu-dev-secret}@postgres:5432/lelu?sslmode=disable"
@@ -157,6 +160,8 @@ services:
       PLATFORM_API_KEY: "${PLATFORM_API_KEY:-platform-dev-key}"
       LELU_ENGINE_URL:  "http://engine:8080"
       LELU_API_KEY:     "${API_KEY:-lelu-dev-key}"
+      # Single-tenant self-hosting: every signed-in user sees this tenant's traces.
+      LELU_DASHBOARD_TENANT: "${LELU_DASHBOARD_TENANT:-default}"
     depends_on:
       platform:
         condition: service_healthy

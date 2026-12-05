@@ -101,7 +101,7 @@ func newAuthHandler(t *testing.T, f *fakeIssuer, vars map[string]string) *Handle
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(nil, nil, "the-api-key", auth, "", "", "")
+	return New(nil, nil, "the-api-key", auth, nil, "")
 }
 
 // call runs a request through authRole(min) and returns the status and the

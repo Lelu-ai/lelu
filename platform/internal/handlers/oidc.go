@@ -24,14 +24,24 @@ var roleRank = map[string]int{RoleMember: 1, RoleReviewer: 2, RoleAdmin: 3}
 
 // Identity is who an OIDC bearer token belongs to, mapped the way the
 // dashboard maps an SSO sign-in: (Issuer, Subject) is the stable key, Role
-// comes from the groups claim.
+// comes from the groups claim, Tenant from the tenant claim (or the
+// configured SSO tenant). The tenant is never taken from a request header.
 type Identity struct {
 	Issuer  string
 	Subject string
 	Email   string
 	Groups  []string
 	Role    string
+	Tenant  string
 }
+
+// DefaultSSOTenant is the tenant of SSO callers when neither
+// LELU_SSO_TENANT_CLAIM nor LELU_SSO_TENANT is set. It is the tenant the
+// dashboard (which calls the API with the platform key and no X-Tenant-ID)
+// reads and writes.
+const DefaultSSOTenant = "default"
+
+const maxTenantLen = 128
 
 // SSOMapping turns ID token claims into an Identity.
 type SSOMapping struct {
@@ -46,14 +56,20 @@ type SSOMapping struct {
 	DefaultRole string
 	// AllowedDomains limits callers to these lower-case email domains. Empty: any.
 	AllowedDomains []string
+	// TenantClaim, when set, is the claim holding the caller's tenant. A
+	// token without it is refused.
+	TenantClaim string
+	// Tenant is every caller's tenant when TenantClaim is empty.
+	Tenant string
 }
 
 // RolesEnforced reports whether group→role mapping is configured.
 func (m SSOMapping) RolesEnforced() bool { return len(m.GroupRoles) > 0 }
 
 // SSOMappingFromEnv reads LELU_SSO_GROUPS_CLAIM, LELU_SSO_GROUP_ROLES,
-// LELU_SSO_DEFAULT_ROLE and LELU_SSO_ALLOWED_DOMAINS. A value that is set but
-// invalid is an error, so a typo can't quietly widen access.
+// LELU_SSO_DEFAULT_ROLE, LELU_SSO_ALLOWED_DOMAINS, LELU_SSO_TENANT_CLAIM and
+// LELU_SSO_TENANT. A value that is set but invalid is an error, so a typo
+// can't quietly widen access.
 func SSOMappingFromEnv(getenv func(string) string) (SSOMapping, error) {
 	m := SSOMapping{GroupsClaim: strings.TrimSpace(getenv("LELU_SSO_GROUPS_CLAIM")), GroupRoles: map[string]string{}}
 	if m.GroupsClaim == "" {
@@ -92,7 +108,27 @@ func SSOMappingFromEnv(getenv func(string) string) (SSOMapping, error) {
 			m.AllowedDomains = append(m.AllowedDomains, d)
 		}
 	}
+	m.TenantClaim = strings.TrimSpace(getenv("LELU_SSO_TENANT_CLAIM"))
+	tenant, err := SSOTenantFromEnv(getenv)
+	if err != nil {
+		return SSOMapping{}, err
+	}
+	m.Tenant = tenant
 	return m, nil
+}
+
+// SSOTenantFromEnv reads LELU_SSO_TENANT, the tenant of SSO callers (OIDC
+// without LELU_SSO_TENANT_CLAIM, and trusted-header callers). Default
+// DefaultSSOTenant.
+func SSOTenantFromEnv(getenv func(string) string) (string, error) {
+	t := strings.TrimSpace(getenv("LELU_SSO_TENANT"))
+	if t == "" {
+		return DefaultSSOTenant, nil
+	}
+	if len(t) > maxTenantLen {
+		return "", fmt.Errorf("LELU_SSO_TENANT is longer than %d characters", maxTenantLen)
+	}
+	return t, nil
 }
 
 // ClockSkewFromEnv reads LELU_SSO_CLOCK_SKEW_SECONDS (default 60, at most 600).
@@ -177,7 +213,18 @@ func (m SSOMapping) identity(issuer, subject string, claims map[string]any) (*Id
 			return nil, fmt.Errorf("%w: no group maps to a role", ErrOIDCRefused)
 		}
 	}
-	return &Identity{Issuer: issuer, Subject: subject, Email: email, Groups: groups, Role: role}, nil
+	tenant := m.Tenant
+	if m.TenantClaim != "" {
+		t, _ := claims[m.TenantClaim].(string)
+		tenant = strings.TrimSpace(t)
+		if tenant == "" || len(tenant) > maxTenantLen {
+			return nil, fmt.Errorf("%w: no usable %q tenant claim", ErrOIDCRefused, m.TenantClaim)
+		}
+	}
+	if tenant == "" {
+		tenant = DefaultSSOTenant
+	}
+	return &Identity{Issuer: issuer, Subject: subject, Email: email, Groups: groups, Role: role, Tenant: tenant}, nil
 }
 
 func groupsFromClaim(v any) []string {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.1...lelu-mcp-v0.1.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **mcp:** use the local engine's key and explain non-JSON engine responses ([f312f53](https://github.com/Lelu-ai/lelu/commit/f312f53e1be0236a38ad61db0db2beebd175bbf8))
+
 ## [0.1.1](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.0...lelu-mcp-v0.1.1) (2026-12-05)
 
 

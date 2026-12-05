@@ -95,9 +95,18 @@ rules:
   # error" rule (see config/argument-conditions.yaml). Case does not matter.
   #
   # Each regex is kept short and in its own rule because a condition's CEL
-  # cost grows with argument length times regex length. With these, an
-  # argument up to about 8 KB is checked; a longer one goes over the cost
-  # limit, and that error denies the call.
+  # cost grows with argument length times regex length. An argument up to
+  # about 8 KB can be checked; past that the cost limit would deny the call.
+  # So an argument over 6 KiB goes to human review first (rules match in
+  # order) instead of being denied unread.
+  - id: cloud-review-oversized-args
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement", "command", "cmd"].exists(k, k in args &&
+      type(args[k]) == string && size(args[k]) > 6144)
+    decision: human_review
+    reason: "SQL or shell argument is too long to check automatically (over 6 KiB), so a person must review it"
   #
   # SQL in args.query, args.sql or args.statement.
   - id: cloud-deny-sql-ddl

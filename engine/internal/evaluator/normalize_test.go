@@ -204,6 +204,25 @@ func TestCloudCustomerPolicy(t *testing.T) {
 			t.Errorf("%s(%v): want allow, got allowed=%v review=%v (%s)", c.action, c.args, d.Allowed, d.RequiresHumanReview, d.Reason)
 		}
 	}
+	// An argument too long to check goes to review instead of being denied by
+	// the CEL cost limit; one just under the cut-off is still checked.
+	for _, args := range []map[string]interface{}{
+		{"query": "SELECT a FROM t WHERE " + strings.Repeat("a = 1 OR ", 1000) + "a = 2"},
+		{"command": "ls " + strings.Repeat("dir ", 2500)},
+		{"sql": strings.Repeat("-- padding\n", 1500) + "DROP TABLE users"},
+	} {
+		if d := evalArgs("cloud_customer", "sql_query", args); d.Allowed || !d.RequiresHumanReview {
+			t.Errorf("oversized args: want human review, got allowed=%v review=%v (%s)", d.Allowed, d.RequiresHumanReview, d.Reason)
+		}
+	}
+	nearLimit := strings.Repeat("-- padding\n", 550) + "DROP TABLE users"
+	if len(nearLimit) > 6144 {
+		t.Fatalf("test input is %d bytes, want <= 6144", len(nearLimit))
+	}
+	if d := evalArgs("cloud_customer", "sql_query", map[string]interface{}{"query": nearLimit}); d.Allowed || d.RequiresHumanReview {
+		t.Errorf("DROP in a %d-byte query: want deny, got allowed=%v review=%v (%s)", len(nearLimit), d.Allowed, d.RequiresHumanReview, d.Reason)
+	}
+
 	// The argument rules are scoped to cloud_customer.
 	if d := evalArgs("invoice_bot", "sql_query", map[string]interface{}{"query": "DROP TABLE users"}); strings.Contains(d.Reason, "Destructive SQL") {
 		t.Errorf("cloud argument rule applied to invoice_bot: %s", d.Reason)

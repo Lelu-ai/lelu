@@ -6,6 +6,21 @@
 
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.1](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.0...python-sdk-v0.5.1) (2026-12-05)
+
+
+### Features
+
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
+
+
+### Bug Fixes
+
+* **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
+
 ## [0.5.0](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.4.44...python-sdk-v0.5.0) (2026-12-01)
 
 

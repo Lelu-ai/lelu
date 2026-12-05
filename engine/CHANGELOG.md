@@ -16,6 +16,38 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.0...engine-v0.4.1) (2026-12-05)
+
+
+### Features
+
+* **cli:** add `lelu-cli audit verify` to check receipt chains and signatures ([6eac15a](https://github.com/Lelu-ai/lelu/commit/6eac15a0d98be238ed2672974a62dac91f983553))
+* **cli:** add `lelu-cli policy replay` to test a policy against real audit history ([37905f3](https://github.com/Lelu-ai/lelu/commit/37905f3b9d5fb08a9129dc352d2d467eb592768c))
+* **cli:** add `lelu-cli policy replay` to test a policy against real audit history ([f7ee06e](https://github.com/Lelu-ai/lelu/commit/f7ee06e76d478ae38457fe72819d0709efe42f8f))
+* compliance pack: threat model, OWASP Agentic mapping, EU AI Act notes and `lelu-cli audit evidence` ([1bc61d4](https://github.com/Lelu-ai/lelu/commit/1bc61d433832ce1e51637fea8d70959cbe0980ca))
+* compliance pack: threat model, OWASP Agentic mapping, EU AI Act notes and `lelu-cli audit evidence` ([9023f3c](https://github.com/Lelu-ai/lelu/commit/9023f3c07e7de26907e77247ec012793ee293767)), closes [#152](https://github.com/Lelu-ai/lelu/issues/152)
+* **config:** deny destructive SQL and shell arguments for cloud agents ([264b8ee](https://github.com/Lelu-ai/lelu/commit/264b8ee516c6d26fb055b72d1c9a110d06e63828))
+* **engine:** add LELU_AUDIT_PAYLOAD_MODE to keep tool-call payloads out of the audit log ([a451871](https://github.com/Lelu-ai/lelu/commit/a451871e1306fe7a465e6e20c9c02980ff9289da))
+* **engine:** argument-aware `when:` conditions on YAML rules, using CEL ([9e4f07a](https://github.com/Lelu-ai/lelu/commit/9e4f07a5ba386d6768eb8d9705f086a5554a75cc))
+* **engine:** argument-aware `when:` conditions on YAML rules, using CEL ([ae2a505](https://github.com/Lelu-ai/lelu/commit/ae2a5053965ed01aadb6609a5a74a96555215602)), closes [#143](https://github.com/Lelu-ai/lelu/issues/143)
+* **engine:** close session-taint escapes and add external taint endpoint ([8a4f75f](https://github.com/Lelu-ai/lelu/commit/8a4f75f9eec8f957701a6914e9d061c0484f8f7e))
+* **engine:** decode encoded injections and flag exfil, authority and non-English overrides ([cd394c6](https://github.com/Lelu-ai/lelu/commit/cd394c618810ce7dc51ab99c6bfc84ac4dd34da0))
+* **engine:** export the audit log to SIEMs as OCSF, Splunk HEC, Elastic or OTLP logs ([76285ba](https://github.com/Lelu-ai/lelu/commit/76285ba3f49c969716671d9007305b7ecc8924dc))
+* **engine:** export the audit log to SIEMs as OCSF, Splunk HEC, Elastic or OTLP logs ([290d975](https://github.com/Lelu-ai/lelu/commit/290d975e9d2de292cbfc8aa9564fc6ed36fb6340))
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
+
+
+### Bug Fixes
+
+* **config:** send oversized SQL and shell arguments to review, not deny ([8b4fed7](https://github.com/Lelu-ai/lelu/commit/8b4fed702a8bbf85c057590a106fbbb44cb01955))
+* **engine:** let TENANT_AUTH_RATE_LIMIT=0 and TENANT_MINT_RATE_LIMIT=0 disable the limit ([511da07](https://github.com/Lelu-ai/lelu/commit/511da074c14150e5ebfe005dcae146ded422e1ad))
+* **engine:** let TENANT_AUTH_RATE_LIMIT=0 and TENANT_MINT_RATE_LIMIT=0 disable the limit ([bbf86d0](https://github.com/Lelu-ai/lelu/commit/bbf86d010738523ce3f24eb4f6c0389dc5a86db3)), closes [#195](https://github.com/Lelu-ai/lelu/issues/195)
+* **engine:** normalize action names, harden the injection screen ([9e24f97](https://github.com/Lelu-ai/lelu/commit/9e24f97293f147ab65bd6ac735ad3dab0561111c))
+* **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
+
 ## [0.4.0](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.3...engine-v0.4.0) (2026-12-01)
 
 

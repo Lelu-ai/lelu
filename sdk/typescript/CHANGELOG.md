@@ -9,6 +9,7 @@
 
 ### Fixes
 
+* **LangChain imports no longer require `openai`** (#105). `SemanticPolicyGenerator` loads the optional peer on its first generation call and explains how to install it when unavailable.
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 

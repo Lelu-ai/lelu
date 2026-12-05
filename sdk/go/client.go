@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -37,29 +36,15 @@ type Client struct {
 }
 
 // NewClient constructs a new Lelu SDK client.
-//
-// BaseURL and APIKey fall back to the LELU_BASE_URL and LELU_API_KEY
-// environment variables, as in the TypeScript and Python SDKs. A value set in
-// cfg always wins.
 func NewClient(cfg ClientConfig) *Client {
 	// Sending actions and context to a hosted service because a key happens to
 	// be set would be a silent data-flow decision, so the default is always the
-	// local engine. To use the cloud, set BaseURL (e.g. LeluCloudURL) or
-	// LELU_BASE_URL.
+	// local engine. To use the cloud, set BaseURL (e.g. LeluCloudURL).
 	defaultURL := "http://localhost:8080"
 
-	baseURL := strings.TrimSpace(cfg.BaseURL)
-	if baseURL == "" {
-		baseURL = strings.TrimSpace(os.Getenv("LELU_BASE_URL"))
-	}
-	baseURL = strings.TrimSuffix(baseURL, "/")
+	baseURL := strings.TrimSuffix(cfg.BaseURL, "/")
 	if baseURL == "" {
 		baseURL = defaultURL
-	}
-
-	apiKey := cfg.APIKey
-	if apiKey == "" {
-		apiKey = strings.TrimSpace(os.Getenv("LELU_API_KEY"))
 	}
 
 	hc := cfg.HTTPClient
@@ -73,7 +58,7 @@ func NewClient(cfg ClientConfig) *Client {
 
 	return &Client{
 		baseURL:    baseURL,
-		apiKey:     apiKey,
+		apiKey:     cfg.APIKey,
 		httpClient: hc,
 	}
 }

@@ -60,24 +60,31 @@ func loadRegoPolicy(path, query string) (*regoPolicy, error) {
 
 func (r *regoPolicy) EvaluateHuman(ctx context.Context, req AuthRequest) (*Decision, error) {
 	input := map[string]any{
-		"kind":     "human",
-		"user_id":  req.UserID,
-		"action":   req.Action,
-		"resource": req.Resource,
+		"kind":              "human",
+		"user_id":           req.UserID,
+		"action":            req.Action,
+		"action_normalized": NormalizeName(req.Action),
+		"resource":          req.Resource,
 	}
 	return r.evaluate(ctx, input)
 }
 
 func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*Decision, error) {
 	input := map[string]any{
-		"kind":       "agent",
-		"actor":      req.Actor,
-		"action":     req.Action,
-		"resource":   req.Resource,
-		"confidence": req.Confidence,
-		"acting_for": req.ActingFor,
-		"scope":      req.Scope,
-		"args":       req.Args,
+		"kind":   "agent",
+		"actor":  req.Actor,
+		"action": req.Action,
+		// action_normalized is the action in the form YAML patterns match
+		// against (lowercase snake_case, lookalikes folded; see normalize.go).
+		// input.action stays exactly as sent so existing policies that
+		// compare it literally keep working; deny rules should prefer
+		// action_normalized, e.g. contains(input.action_normalized, "delete").
+		"action_normalized": NormalizeName(req.Action),
+		"resource":          req.Resource,
+		"confidence":        req.Confidence,
+		"acting_for":        req.ActingFor,
+		"scope":             req.Scope,
+		"args":              req.Args,
 	}
 	return r.evaluate(ctx, input)
 }

@@ -1,0 +1,238 @@
+package evaluator
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestNormalizeName(t *testing.T) {
+	cases := map[string]string{
+		"delete_user":    "delete_user",
+		"DeleteUser":     "delete_user",
+		"deleteUser":     "delete_user",
+		"DELETE_USER":    "delete_user",
+		"Delete-User":    "delete_user",
+		"delete.user":    "delete_user",
+		"delete user":    "delete_user",
+		"delete__user":   "delete_user",
+		"HTTPPost":       "http_post",
+		"S3Upload":       "s3_upload",
+		"dеlete_user":    "delete_user", // Cyrillic е
+		"DЕLЕTЕ_USЕR":    "delete_user", // Cyrillic capital Е
+		"ＤｅｌｅｔｅＵｓｅｒ":     "delete_user", // fullwidth, via NFKC
+		"de\u200blete":   "delete",      // zero-width space
+		"de\u00adlete":   "delete",      // soft hyphen
+		"*Delete*":       "*delete*",
+		"*_command":      "*_command",
+		"write_*_prod":   "write_*_prod",
+		"payment:*":      "payment:*",
+		"*/.env":         "*/_env",
+		"/home/u/.ssh/x": "/home/u/_ssh/x",
+		"*":              "*",
+		"":               "",
+	}
+	for in, want := range cases {
+		if got := NormalizeName(in); got != want {
+			t.Errorf("NormalizeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMatchActionIsNormalized(t *testing.T) {
+	cases := []struct {
+		pattern, action string
+		want            bool
+	}{
+		{"*delete*", "DeleteUser", true},
+		{"*delete*", "dеlete_user", true},
+		{"*delete*", "deLete_user", true}, // odd casing inside a word: flat form
+		{"*drop*", "DropTable", true},
+		{"*wipe*", "WipeDisk", true},
+		{"*exec*", "ExecuteCommand", true},
+		{"*shell*", "RunShell", true},
+		{"send_*", "SendEmail", true},
+		{"send_*", "send-email", true},
+		{"*_command", "RunCommand", true},
+		{"bash", "Bash", true},
+		{"read_*", "write_file", false},
+		{"view_invoices", "view_invoices_all", false},
+		{"*", "anything", true},
+		{"*Delete*", "delete_user", true}, // uppercase pattern folds the same way
+	}
+	for _, tc := range cases {
+		if got := matchAction(tc.pattern, tc.action); got != tc.want {
+			t.Errorf("matchAction(%q, %q) = %v, want %v", tc.pattern, tc.action, got, tc.want)
+		}
+	}
+}
+
+func TestMatchPatternsForSessionRules(t *testing.T) {
+	if !MatchPattern("send_*", "SendEmail") {
+		t.Error("send_* should match SendEmail")
+	}
+	if !MatchPattern("*/.env", "/app/.ENV") {
+		t.Error("*/.env should match /app/.ENV")
+	}
+	if MatchPattern("", "x") {
+		t.Error("empty pattern matched")
+	}
+	if !MatchAnyPattern([]string{"", "http_*", "*upload*"}, "UploadFile") {
+		t.Error("*upload* should match UploadFile")
+	}
+	if MatchAnyPattern([]string{"http_*"}, "read_file") {
+		t.Error("http_* matched read_file")
+	}
+}
+
+func loadShippedPolicy(t *testing.T) *Evaluator {
+	t.Helper()
+	e := New()
+	if err := e.LoadPolicy(filepath.FromSlash("../../../config/auth.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// H-3 and H-6: the hosted cloud_customer scope against the names an audit
+// found allowed.
+func TestCloudCustomerPolicy(t *testing.T) {
+	e := loadShippedPolicy(t)
+	if w := e.PolicyWarnings(); len(w) != 0 {
+		t.Errorf("shipped policy has lint warnings: %v", w)
+	}
+	eval := func(action string) *Decision {
+		t.Helper()
+		d, err := e.EvaluateAgent(context.Background(), AgentAuthRequest{Actor: "cloud_customer", Action: action, Confidence: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	for _, a := range []string{
+		// case, camelCase and lookalikes
+		"DeleteUser", "dеlete_user", "DropTable", "WipeDisk", "ExecuteCommand", "RunShell",
+		"deLete_user", "DELETE-USER",
+		// destructive verbs and command runners
+		"truncate_table", "purge_records", "destroy_cluster", "run_command", "RunCommand",
+		"bash", "Bash", "terminal", "shell_command",
+		// a destructive action whose name also matches a review rule is denied
+		"delete_email", "drop_export",
+	} {
+		if d := eval(a); d.Allowed || d.RequiresHumanReview {
+			t.Errorf("%s: want deny, got allowed=%v review=%v (%s)", a, d.Allowed, d.RequiresHumanReview, d.Reason)
+		}
+	}
+	for _, a := range []string{
+		"ExportUsers", "export_users", "send_email", "SendEmail", "send-slack-message",
+		"http_post", "HttpPost", "upload_file", "UploadFile", "verify_email",
+	} {
+		if d := eval(a); d.Allowed || !d.RequiresHumanReview {
+			t.Errorf("%s: want human review, got allowed=%v review=%v (%s)", a, d.Allowed, d.RequiresHumanReview, d.Reason)
+		}
+	}
+	for _, a := range []string{"read_file", "ListUsers", "search_docs"} {
+		if d := eval(a); !d.Allowed || d.RequiresHumanReview {
+			t.Errorf("%s: want allow, got allowed=%v review=%v (%s)", a, d.Allowed, d.RequiresHumanReview, d.Reason)
+		}
+	}
+
+	// The egress rules are scoped to cloud_customer.
+	d, err := e.EvaluateAgent(context.Background(), AgentAuthRequest{Actor: "invoice_bot", Action: "send_email", Confidence: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RequiresHumanReview && strings.Contains(d.Reason, "cloud agents") {
+		t.Errorf("cloud egress rule applied to invoice_bot: %s", d.Reason)
+	}
+}
+
+func TestHumanRoleDenyIsNormalized(t *testing.T) {
+	e := loadShippedPolicy(t)
+	d, err := e.Evaluate(context.Background(), AuthRequest{UserID: "u", Action: "DeleteInvoices"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Allowed {
+		t.Errorf("DeleteInvoices allowed: %s", d.Reason)
+	}
+	d, err = e.Evaluate(context.Background(), AuthRequest{UserID: "u", Action: "ViewInvoices"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Allowed {
+		t.Errorf("ViewInvoices denied: %s", d.Reason)
+	}
+}
+
+func TestPolicyWarningsForUppercasePatterns(t *testing.T) {
+	e := New()
+	err := e.LoadPolicyBytes([]byte(`
+version: "1.0"
+rules:
+  - id: r1
+    match: "*DeleteUser*"
+    decision: deny
+roles:
+  base:
+    allow: ["read_*"]
+    deny: ["dеlete"]
+agent_scopes: {}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := e.PolicyWarnings()
+	if len(w) != 2 {
+		t.Fatalf("want 2 warnings, got %v", w)
+	}
+	if !strings.Contains(w[0], `"*delete_user*"`) || !strings.Contains(w[0], "uppercase") {
+		t.Errorf("warning[0] = %q", w[0])
+	}
+	if !strings.Contains(w[1], "non-ASCII") {
+		t.Errorf("warning[1] = %q", w[1])
+	}
+}
+
+// Rego policies get the normalized action alongside the raw one.
+func TestRegoInputHasNormalizedAction(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p.rego")
+	src := `package lelu.authz
+
+default allow := false
+
+allow {
+	input.action == "DeleteUser"
+	input.action_normalized == "delete_user"
+}
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	if err := e.LoadRegoPolicy(path, "data.lelu.authz.allow"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := e.EvaluateAgent(context.Background(), AgentAuthRequest{Actor: "a", Action: "DeleteUser", Confidence: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Allowed {
+		t.Errorf("rego did not see action_normalized: %s", d.Reason)
+	}
+}
+
+func TestIsRefundActionIsNormalized(t *testing.T) {
+	for _, a := range []string{"refund_order", "RefundOrder", "issueRefund", "REFUNDS"} {
+		if !isRefundAction(a) {
+			t.Errorf("isRefundAction(%q) = false", a)
+		}
+	}
+	if isRefundAction("refundable_items_list") {
+		t.Error("refundable is not refund")
+	}
+}

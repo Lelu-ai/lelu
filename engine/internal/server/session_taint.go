@@ -113,16 +113,12 @@ func sessionTaintSubjects(req agentAuthorizeRequest) (action string, paths []str
 // the paths, and which path matched ("" for the action itself).
 func sessionTaintMatch(patterns []string, req agentAuthorizeRequest) (string, bool) {
 	action, paths := sessionTaintSubjects(req)
-	for _, p := range patterns {
-		if evaluator.MatchPattern(p, action) {
-			return "", true
-		}
+	if evaluator.MatchAnyPattern(patterns, action) {
+		return "", true
 	}
 	for _, path := range paths {
-		for _, p := range patterns {
-			if evaluator.MatchPattern(p, path) {
-				return path, true
-			}
+		if evaluator.MatchAnyPattern(patterns, path) {
+			return path, true
 		}
 	}
 	return "", false

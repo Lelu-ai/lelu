@@ -10,7 +10,8 @@ package evaluator
 //	  egress: ["http_*", "send_*", "*upload*", "git_push"]
 //	  ttl_seconds: 86400
 //
-// Patterns use the same "*" wildcard syntax as rule `match`.
+// Patterns use the same "*" wildcard syntax and name normalization as rule
+// `match`, so "send_*" also tags "SendEmail" and "send-email".
 type SessionRules struct {
 	SensitiveRead []string `yaml:"sensitive_read,omitempty"`
 	Egress        []string `yaml:"egress,omitempty"`
@@ -35,10 +36,27 @@ func (e *Evaluator) SessionRules() SessionRules {
 }
 
 // MatchPattern reports whether s matches a policy pattern, using the same
-// wildcard rules as a rule's `match`. An empty pattern matches nothing.
+// wildcard rules and name normalization as a rule's `match` (case, lookalike
+// characters, camelCase and separators do not matter; see normalize.go). An
+// empty pattern matches nothing.
 func MatchPattern(pattern, s string) bool {
 	if pattern == "" {
 		return false
 	}
 	return matchAction(pattern, s)
+}
+
+// MatchAnyPattern reports whether s matches any of patterns, normalizing s
+// once. Empty patterns match nothing.
+func MatchAnyPattern(patterns []string, s string) bool {
+	if len(patterns) == 0 {
+		return false
+	}
+	name := newActionName(s)
+	for _, p := range patterns {
+		if p != "" && newNamePattern(p).matches(name) {
+			return true
+		}
+	}
+	return false
 }

@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
+	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 )
 
 type decisionOutcome int
@@ -429,7 +430,9 @@ func actionKeywordToken(action string, keywords []string) bool {
 }
 
 func actionCriticality(action string) float64 {
-	a := strings.ToLower(strings.TrimSpace(action))
+	// Normalized like policy matching, so "DeleteUser" and "dеlete_user"
+	// (Cyrillic е) are tokenized as delete + user.
+	a := evaluator.NormalizeName(strings.TrimSpace(action))
 
 	// disable/drop/shell/exec/sudo/root cover security-control-disabling and
 	// destructive-infrastructure actions (disable_mfa, drop_table,
@@ -472,7 +475,7 @@ var writeActionKeywords = []string{
 	"remove", "rm", "publish", "upload", "save", "edit", "rename", "move", "merge",
 	"cancel", "submit", "invite", "add", "assign", "close", "reset", "restart",
 	"stop", "kill", "purge", "truncate", "pay", "charge", "notify", "apply",
-	"enable", "start",
+	"enable", "start", "wipe", "destroy", "erase", "terminate",
 }
 
 // isReadOnlyAction reports whether an action name only reads. It is true when
@@ -480,7 +483,9 @@ var writeActionKeywords = []string{
 // including one with no recognised keyword, counts as a write, so a read_only
 // downgrade of an action Lelu cannot classify is a deny (#114).
 func isReadOnlyAction(action string) bool {
-	a := strings.ToLower(strings.TrimSpace(action))
+	// Case and lookalike characters are folded, but camelCase is not split:
+	// "fetchAndWipe" stays one unrecognised token and so counts as a write.
+	a := evaluator.NormalizeNameNoSplit(strings.TrimSpace(action))
 	return actionKeywordToken(a, readActionKeywords) && !actionKeywordToken(a, writeActionKeywords)
 }
 

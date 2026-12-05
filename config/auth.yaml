@@ -14,7 +14,80 @@ version: "1.0"
 # allow. Route these to human_review here instead of trusting every scope to
 # independently cover the same verbs. Not an exhaustive taxonomy — a stopgap
 # for the obvious cases until scopes define real allowlists.
+# Action names are matched case-insensitively, with lookalike characters
+# folded and camelCase split into snake_case, so "*delete*" also matches
+# "DeleteUser", "delete-user" and "dеlete_user" (Cyrillic е).
 rules:
+  # ── cloud_customer hard denies ──────────────────────────────────────────────
+  # The same list as cloud_customer's own `deny` below, repeated here because
+  # top-level rules run first and the first match wins: without these, a
+  # destructive action whose name also matches a review rule further down
+  # ("delete_email", "drop_export") would be routed to review instead of denied.
+  # Substring patterns also deny some harmless names ("undelete_backup",
+  # "dropdown_select"); matching on whole words would stop that but would also
+  # let "droptable" and "deleteall" through, so the substrings stay.
+  - id: cloud-deny-delete
+    actor: cloud_customer
+    match: "*delete*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-drop
+    actor: cloud_customer
+    match: "*drop*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-wipe
+    actor: cloud_customer
+    match: "*wipe*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-exec
+    actor: cloud_customer
+    match: "*exec*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-shell
+    actor: cloud_customer
+    match: "*shell*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-truncate
+    actor: cloud_customer
+    match: "*truncate*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-purge
+    actor: cloud_customer
+    match: "*purge*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-destroy
+    actor: cloud_customer
+    match: "*destroy*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-bash
+    actor: cloud_customer
+    match: "bash"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-terminal
+    actor: cloud_customer
+    match: "terminal"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-run-command
+    actor: cloud_customer
+    match: "run_command"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-command
+    actor: cloud_customer
+    match: "*_command"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+
+  # ── Bulk data movement (all agents) ─────────────────────────────────────────
   - id: bulk-export-review
     match: "*export*"
     decision: human_review
@@ -27,6 +100,30 @@ rules:
     match: "*dump*"
     decision: human_review
     reason: "Bulk data dump requires human approval"
+
+  # ── cloud_customer egress review ────────────────────────────────────────────
+  # Sending data out of the customer's environment goes to a human. export_*
+  # is already covered for every agent by bulk-export-review above.
+  - id: cloud-egress-review-send
+    actor: cloud_customer
+    match: "send_*"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
+  - id: cloud-egress-review-email
+    actor: cloud_customer
+    match: "*email*"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
+  - id: cloud-egress-review-http-post
+    actor: cloud_customer
+    match: "http_post"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
+  - id: cloud-egress-review-upload
+    actor: cloud_customer
+    match: "*upload*"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
 
 # ── Standard RBAC roles (humans) ─────────────────────────────────────────────
 roles:
@@ -158,9 +255,19 @@ agent_scopes:
         safe_args:
           environment: staging
           sandboxed: true
+    # Default-allow ("*" via cloud_default) with a deny list is a stopgap; see
+    # the top-level cloud-deny-* rules, which repeat this list so it also
+    # wins over the review rules.
     deny:
       - "*delete*"
       - "*drop*"
       - "*wipe*"
       - "*exec*"
       - "*shell*"
+      - "*truncate*"
+      - "*purge*"
+      - "*destroy*"
+      - "bash"
+      - "terminal"
+      - "run_command"
+      - "*_command"

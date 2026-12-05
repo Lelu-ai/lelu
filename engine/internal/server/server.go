@@ -854,6 +854,12 @@ type agentAuthorizeRequest struct {
 	// description, inputSchema, outputSchema, annotations) for pinning, drift
 	// detection, description injection scanning, and server typosquat checks.
 	MCPTool *mcptools.ToolDefinition `json:"mcp_tool,omitempty"`
+
+	// injectionReview is set by checkPromptInjection when the screen found a
+	// low-confidence injection signal. The request still goes through the
+	// policy pipeline, which then requires human review at least. Never
+	// decoded from the request body.
+	injectionReview *injection.Result
 }
 
 type agentAuthorizeResponse struct {
@@ -1090,19 +1096,56 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 	return false
 }
 
-// checkPromptInjection runs the prompt-injection pre-filter. It returns true when
-// an injection is detected and a denial response has already been written (the
-// caller must stop); otherwise it returns false and the pipeline continues.
-func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) bool {
+// checkPromptInjection runs the prompt-injection pre-filter.
+//
+// A high-confidence hit (an exact override phrase, decoded smuggled text, a
+// fake tool-result boundary; see injection.Result.HighConfidence) is denied
+// here: the denial response is written and handled is true, so the caller
+// must stop.
+//
+// A low-confidence hit (fuzzy, structural or entropy heuristics, softer
+// phrases, quoted mentions, anything scoring below 0.9) is not reliable enough
+// to deny: those layers flag benign text such as "set CSS override; bypass
+// cache". It is audited and reported, and returned as review so the caller
+// runs the normal pipeline with the outcome raised to at least human review.
+// The policy can still deny, and a standing grant cannot stand in for the
+// reviewer.
+func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result) {
 	hit := injection.DetectRequest(req.Action, req.Scope, req.Resource, req.Args)
 	if !hit.Detected {
-		return false
+		return false, nil
+	}
+	injectionAttemptsTotal.Inc()
+
+	if !hit.HighConfidence() {
+		reason := injectionReviewReason(hit)
+		// Monitoring event, not an authorization decision: the pipeline
+		// still runs and records its own decision for this request.
+		h.audit.Log(audit.Event{
+			TenantID: req.TenantID,
+			Actor:    req.Actor,
+			Action:   req.Action,
+			Resource: req.Resource,
+			Decision: "injection_suspected",
+			Reason:   reason,
+		})
+		h.notifyIncident(r.Context(), incident.Event{
+			Type:                "security.injection_attempt",
+			Severity:            "high",
+			TenantID:            req.TenantID,
+			Actor:               req.Actor,
+			Action:              req.Action,
+			Reason:              reason,
+			Decision:            "human_review",
+			RequiresHumanReview: true,
+			Resource:            req.Resource,
+		}, false, true)
+		return false, &hit
 	}
 
 	traceID := audit.NewTraceID()
 	reason := fmt.Sprintf("prompt injection detected in %s: %q", hit.Source, hit.Pattern)
 	h.audit.LogDecision(r.Context(), req.TenantID, req.Actor, req.Action, req.Resource, false, reason, 0, ms(start))
-	injectionAttemptsTotal.Inc()
 
 	// Record enhanced metrics
 	observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "injection_denied")
@@ -1130,7 +1173,13 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 		Reason:  reason,
 		TraceID: traceID,
 	}))
-	return true
+	return true, nil
+}
+
+// injectionReviewReason is the decision reason for a low-confidence
+// injection hit routed to review.
+func injectionReviewReason(hit injection.Result) string {
+	return fmt.Sprintf("possible prompt injection in %s (%s, score %.2f): %q; human review required", hit.Source, hit.Method, hit.Score, hit.Pattern)
 }
 
 // recordAsyncAnalytics fires the post-decision observability work that must not
@@ -1441,6 +1490,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		finalOutcome, finalReason = o, reason
 		mcpEscalated = true
 	}
+	// A low-confidence prompt-injection hit (see checkPromptInjection) needs
+	// a human. Like the MCP layer it is about the request's content, not the
+	// agent's own confidence, so the verdict doesn't count toward reputation.
+	if req.injectionReview != nil {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = injectionReviewReason(*req.injectionReview)
+		}
+		mcpEscalated = true
+	}
 
 	// A standing grant (approvals.go) can stand in for a human on a
 	// human_review outcome only (never a deny or read_only) and only when the
@@ -1449,7 +1508,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil, anomalyCount, approvalsRequired)
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
@@ -1747,9 +1806,11 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── Prompt injection pre-filter (fastest path, before confidence gate) ──
-	if h.checkPromptInjection(w, r, req, span, start) {
+	handled, injectionReview := h.checkPromptInjection(w, r, req, span, start)
+	if handled {
 		return
 	}
+	req.injectionReview = injectionReview
 
 	res, handled := h.evaluateAgentDecision(ctx, w, r, req, span, start, inputHash)
 	if handled {
@@ -1980,6 +2041,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
 	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
 	mcpOut, mcpReason := mcpOutcome(mcpRes)
+	// A low-confidence prompt-injection hit tightens this path the same way.
+	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
+		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
+	}
 	if mcpOut == outcomeReview {
 		if downgradedScope != "" {
 			downgradedScope = ""
@@ -3022,10 +3087,14 @@ func (h *Handler) handlePolicyValidate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"valid":  true,
 		"digest": probe.PolicyDigest(),
-	})
+	}
+	if warnings := probe.PolicyWarnings(); len(warnings) > 0 {
+		out["warnings"] = warnings
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
@@ -3088,6 +3157,9 @@ func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
 	// Swap — cannot fail: identical bytes were just parsed successfully.
 	prev := h.eval.PolicyDigest()
 	_ = h.eval.LoadPolicyBytes(body)
+	for _, warning := range h.eval.PolicyWarnings() {
+		log.Printf("policy warning: %s", warning)
+	}
 
 	h.audit.Log(audit.Event{
 		Actor:     apiKeyPrefix(r),

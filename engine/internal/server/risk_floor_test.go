@@ -129,3 +129,22 @@ func TestRiskConfig_InertThresholdWarnings(t *testing.T) {
 		})
 	}
 }
+
+// Action names are normalized before keyword tokenization, so casing and
+// lookalike characters cannot lower an action's criticality.
+func TestActionCriticalityIsNormalized(t *testing.T) {
+	for _, a := range []string{"DeleteUser", "dеlete_user", "DropTable", "ExecuteShell", "TransferFunds"} {
+		if got := actionCriticality(a); got != criticalityHigh {
+			t.Errorf("actionCriticality(%q) = %v, want high", a, got)
+		}
+	}
+	if !isReadOnlyAction("READ_FILE") || !isReadOnlyAction("rеad_file") {
+		t.Error("case and lookalikes should not change a read")
+	}
+	// camelCase is not split here, so these fail closed as writes.
+	for _, a := range []string{"ReadAndDeleteFile", "fetchAndWipe", "read_dеlete", "read_and_wipe"} {
+		if isReadOnlyAction(a) {
+			t.Errorf("%q should not be read-only", a)
+		}
+	}
+}

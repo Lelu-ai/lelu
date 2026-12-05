@@ -100,6 +100,10 @@ type Policy struct {
 	AgentScopes map[string]AgentScope `yaml:"agent_scopes"`
 	// SessionRules drives session taint; see session_rules.go.
 	SessionRules SessionRules `yaml:"session_rules,omitempty"`
+
+	// patterns caches every action pattern above in normalized form, built
+	// once at load time (see normalize.go).
+	patterns map[string]namePattern
 }
 
 // Role maps a role name to its allowed/denied actions.
@@ -160,6 +164,16 @@ type Evaluator struct {
 	policy       *Policy
 	rego         *regoPolicy
 	policyDigest string // SHA-256 hex of last loaded policy bytes
+	warnings     []string
+}
+
+// PolicyWarnings returns lint warnings for the loaded policy: patterns that
+// load fine but may not match what their author expects, such as patterns
+// with uppercase letters (matching is case-insensitive).
+func (e *Evaluator) PolicyWarnings() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return append([]string(nil), e.warnings...)
 }
 
 // PolicyDigest returns the SHA-256 hex digest of the currently loaded policy.
@@ -257,9 +271,10 @@ func numericArg(args map[string]interface{}, key string) (float64, bool) {
 	return 0, false
 }
 
-// isRefundAction reports whether an action name has "refund" as a whole token.
+// isRefundAction reports whether an action name has "refund" as a whole token,
+// after normalization, so "RefundOrder" counts.
 func isRefundAction(action string) bool {
-	for _, t := range strings.FieldsFunc(strings.ToLower(action), func(r rune) bool {
+	for _, t := range strings.FieldsFunc(NormalizeName(action), func(r rune) bool {
 		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9')
 	}) {
 		if t == "refund" || t == "refunds" {
@@ -281,11 +296,14 @@ func (e *Evaluator) LoadPolicyBytes(data []byte) error {
 	if err := compileRuleConditions(&p); err != nil {
 		return fmt.Errorf("evaluator: invalid policy: %w", err)
 	}
+	compilePatterns(&p)
+	warnings := policyWarnings(&p)
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	e.mu.Lock()
 	e.policy = &p
 	e.policyDigest = digest
+	e.warnings = warnings
 	e.mu.Unlock()
 	return nil
 }
@@ -304,54 +322,6 @@ func ruleReason(rule PatternRule, whenErr error) string {
 	return reason
 }
 
-// matchAction checks whether a policy pattern matches an action string.
-//
-// Supported pattern syntax: "*" is a multi-character wildcard, usable any
-// number of times and in any position:
-//
-//	"*"             — matches everything
-//	"read_*"        — prefix wildcard (action must start with "read_")
-//	"*_prod"        — suffix wildcard (action must end with "_prod")
-//	"*_prod_*"      — contains wildcard (action must contain "_prod_")
-//	"write_*_prod"  — wildcard in the middle (action must start with "write_"
-//	                  and end with "_prod", in that order)
-//	"read_file"     — exact match (no wildcards)
-func matchAction(pattern, action string) bool {
-	if pattern == "*" {
-		return true
-	}
-	if !strings.Contains(pattern, "*") {
-		return pattern == action
-	}
-
-	segments := strings.Split(pattern, "*")
-	anchoredStart := segments[0] != ""             // pattern does not start with "*"
-	anchoredEnd := segments[len(segments)-1] != "" // pattern does not end with "*"
-
-	rest := action
-	for i, seg := range segments {
-		if seg == "" {
-			continue
-		}
-		if i == 0 && anchoredStart {
-			if !strings.HasPrefix(rest, seg) {
-				return false
-			}
-			rest = rest[len(seg):]
-			continue
-		}
-		if i == len(segments)-1 && anchoredEnd {
-			return strings.HasSuffix(rest, seg)
-		}
-		idx := strings.Index(rest, seg)
-		if idx == -1 {
-			return false
-		}
-		rest = rest[idx+len(seg):]
-	}
-	return true
-}
-
 // Evaluate checks a human auth request against the loaded policy.
 func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, error) {
 	e.mu.RLock()
@@ -363,9 +333,12 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 		return rp.EvaluateHuman(ctx, req)
 	}
 
+	// The action is normalized once; patterns were normalized at load.
+	act := newActionName(req.Action)
+
 	// Top-level rules first (same as agent path).
 	for _, rule := range p.Rules {
-		if !matchAction(rule.Match, req.Action) {
+		if !p.match(rule.Match, act) {
 			continue
 		}
 		outcome, whenErr := checkWhen(ctx, rule, humanWhenInput(req))
@@ -389,14 +362,14 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 	// Walk all roles — deny rules checked first, then allow (deny wins).
 	for _, role := range p.Roles {
 		for _, denied := range role.Deny {
-			if matchAction(denied, req.Action) {
+			if p.match(denied, act) {
 				return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is explicitly denied by pattern %q", req.Action, denied)}, nil
 			}
 		}
 	}
 	for _, role := range p.Roles {
 		for _, allowed := range role.Allow {
-			if matchAction(allowed, req.Action) {
+			if p.match(allowed, act) {
 				return &Decision{Allowed: true, Reason: fmt.Sprintf("action %q allowed by pattern %q", req.Action, allowed)}, nil
 			}
 		}
@@ -426,11 +399,16 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	// Top-level rules — first match wins, evaluated before role/scope checks.
 	// Note: confidence constraints (applied by the server layer) are NOT
 	// bypassed by an allow rule; this only short-circuits role/scope logic.
+	// The action is normalized once; patterns were normalized at load.
+	act := newActionName(req.Action)
+
 	for _, rule := range p.Rules {
-		if !matchAction(rule.Match, req.Action) {
+		if !p.match(rule.Match, act) {
 			continue
 		}
-		if rule.Actor != "" && !matchAction(rule.Actor, req.Actor) {
+		// Actor is a scope name, looked up exactly in agent_scopes, so it is
+		// matched literally rather than normalized.
+		if rule.Actor != "" && !matchGlob(rule.Actor, req.Actor) {
 			continue
 		}
 		outcome, whenErr := checkWhen(ctx, rule, agentWhenInput(req))
@@ -460,14 +438,14 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 
 	// Hard deny overrides — wildcard-aware.
 	for _, denied := range scope.Deny {
-		if matchAction(denied, req.Action) {
+		if p.match(denied, act) {
 			return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", req.Action, req.Actor, denied), PolicyDigest: e.policyDigest}, nil
 		}
 	}
 
 	// Compute rules — safe redirect instead of block/allow.
 	for _, cr := range scope.Compute {
-		if matchAction(cr.Action, req.Action) {
+		if p.match(cr.Action, act) {
 			return &Decision{
 				Allowed:      true,
 				Compute:      true,
@@ -523,7 +501,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	}
 	permitted := false
 	for _, a := range role.Allow {
-		if matchAction(a, req.Action) {
+		if p.match(a, act) {
 			permitted = true
 			break
 		}

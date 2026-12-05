@@ -119,6 +119,9 @@ func main() {
 			log.Fatalf("failed to load policy from %s: %v", policyPath, err)
 		}
 		log.Printf("policy loaded from %s", policyPath)
+		for _, warning := range eval.PolicyWarnings() {
+			log.Printf("policy warning: %s", warning)
+		}
 	} else {
 		log.Printf("no policy file at %s — starting with empty policy", policyPath)
 	}

@@ -126,10 +126,10 @@ Every action goes through a layered pipeline, and the strictest outcome wins. It
 - **Confidence gate**: a caller-supplied signal that can only tighten a decision
 - **Policy**: YAML roles and rules, OPA/Rego, CEL `when:` conditions on arguments *(main)*
 - **Risk model**: `criticality × (1 − confidence) × reliability × anomaly_factor`
-- **Session taint** *(main)*: after a sensitive read, egress in the same session goes to review
+- **Session taint** *(main)*: after a sensitive read, or a tool output the MCP proxy flags, egress from the same session or agent goes to review ([docs/SESSION_TAINT.md](docs/SESSION_TAINT.md))
 - **Human review**: approvals bound to the exact call; standing grants, multi-reviewer quorum and escalation *(main)* ([docs/APPROVALS.md](docs/APPROVALS.md))
 
-The audit log can be verified, replayed against a new policy, exported as evidence, or streamed to a SIEM (the `lelu-cli` verify, replay and evidence commands and SIEM export are *(main)*): [audit receipts](docs/AUDIT_RECEIPTS.md) · [policy replay](docs/POLICY_REPLAY.md) · [evidence](docs/EVIDENCE.md) · [SIEM export](docs/SIEM_EXPORT.md).
+The audit log can be verified, replayed against a new policy, exported as evidence, or streamed to a SIEM (the `lelu-cli` verify, replay and evidence commands and SIEM export are *(main)*): [audit receipts](docs/AUDIT_RECEIPTS.md) · [policy replay](docs/POLICY_REPLAY.md) · [evidence](docs/EVIDENCE.md) · [SIEM export](docs/SIEM_EXPORT.md). Set `LELU_AUDIT_PAYLOAD_MODE=redact` or `hash` *(main)* to keep tool-call payloads out of the log.
 
 **Stack:** Go engine · Next.js dashboard · SQLite for the engine · Postgres for the dashboard
 

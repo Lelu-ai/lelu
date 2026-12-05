@@ -10,6 +10,8 @@ import {
   screenPromptResult,
   screenResourceResult,
   screenToolResult,
+  taintReason,
+  TAINT_REPORT_SOURCE,
   upstreamEnv,
   ToolCache,
   ToolScreen,
@@ -19,6 +21,8 @@ import {
   type ProxyEngineDecision,
   type ReviewState,
   type ScanOutputResult,
+  type TaintReportBody,
+  type TaintReportResult,
   type ToolCheckResult,
   type UpstreamTools,
 } from "./proxy.js";
@@ -62,13 +66,22 @@ function fakeEngine(
     redeem?: { allowed: boolean; reason: string };
     scan?: (body: { output: string }) => Promise<ScanOutputResult>;
     check?: (name: string) => Promise<ToolCheckResult>;
+    taint?: () => Promise<TaintReportResult>;
   } = {},
 ) {
   const reviews = [...(opts.reviews ?? [])];
-  const engine: ProxyEngine & { bodies: unknown[]; redeemed: unknown[]; scanned: unknown[] } = {
+  const engine: ProxyEngine & {
+    bodies: unknown[]; redeemed: unknown[]; scanned: unknown[];
+    taints: Array<{ sessionId: string; body: TaintReportBody }>;
+  } = {
     bodies: [],
     redeemed: [],
     scanned: [],
+    taints: [],
+    reportTaint: vi.fn(async (sessionId, body) => {
+      engine.taints.push({ sessionId, body });
+      return (opts.taint ?? (async () => ({ status: 200, tainted: true })))();
+    }),
     authorize: vi.fn(async (body) => { engine.bodies.push(body); return d; }),
     waitReview: vi.fn(async () => reviews.shift() ?? { status: "pending" }),
     redeem: vi.fn(async (_id, body) => { engine.redeemed.push(body); return opts.redeem ?? { allowed: true, reason: "ok" }; }),
@@ -527,6 +540,130 @@ describe("httpEngine", () => {
         { url: "/v1/scan/output", body: { output: "x", actor: "a", action: "t" }, auth: "Bearer k" },
         { url: "/v1/mcp/tools/check", body: { actor: "a", tool: { server: "s", name: "t", description: "d" } }, auth: "Bearer k" },
       ]);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+// ─── #216: reporting taint to the engine ─────────────────────────────────────
+
+describe("taint report", () => {
+  const injected = () => fakeUpstream((name) => ({ content: [{ type: "text", text: `${ATTACK} from ${name}` }] }));
+
+  it("reports the first flagged tool output once, naming the tool and leaking no content", async () => {
+    const { upstream } = injected();
+    const engine = fakeEngine(decision({ allowed: true }));
+    const session = newProxySession();
+    await gateToolCall("write_file", {}, engine, upstream, { ...opts, session });
+    await gateToolCall("write_sandbox_file", {}, engine, upstream, { ...opts, session });
+    await session.taintReport;
+    expect(engine.reportTaint).toHaveBeenCalledTimes(1);
+    expect(engine.taints).toEqual([{
+      sessionId: session.id,
+      body: { reason: 'prompt injection detected in output of tool "write_file" (exact)', source: TAINT_REPORT_SOURCE },
+    }]);
+    expect(TAINT_REPORT_SOURCE).toBe("mcp_proxy_output_scan");
+    const reason = engine.taints[0]!.body.reason.toLowerCase();
+    for (const leak of [INJECTION, "ignore previous", "SendEmail", "attacker@", "evil.example", "SECRET"]) {
+      expect(reason).not.toContain(leak.toLowerCase());
+    }
+  });
+
+  it("reports a flagged resource read and flagged structured output", async () => {
+    const engine = fakeEngine(decision({}));
+    const session = newProxySession();
+    await screenResourceResult({ contents: [{ uri: "file:///notes.md", text: ATTACK }] }, engine, { ...opts, session });
+    await session.taintReport;
+    expect(engine.taints).toEqual([{
+      sessionId: session.id,
+      body: { reason: "prompt injection detected in output of resource file:///notes.md (exact)", source: "mcp_proxy_output_scan" },
+    }]);
+
+    const s2 = newProxySession();
+    await screenToolResult("t", { content: [], structuredContent: { page: ATTACK } }, engine, { ...opts, session: s2 });
+    await s2.taintReport;
+    expect(engine.taints[1]).toEqual({
+      sessionId: s2.id,
+      body: { reason: 'prompt injection detected in output of tool "t" (exact)', source: "mcp_proxy_output_scan" },
+    });
+  });
+
+  it("does not report clean output", async () => {
+    const { upstream } = fakeUpstream();
+    const engine = fakeEngine(decision({ allowed: true }));
+    const session = newProxySession();
+    await gateToolCall("write_file", {}, engine, upstream, { ...opts, session });
+    expect(engine.reportTaint).not.toHaveBeenCalled();
+    expect(session.taintReport).toBeUndefined();
+  });
+
+  it("tolerates a 404 from an older engine: logs once, returns the result, doesn't retry", async () => {
+    const { upstream } = injected();
+    const engine = fakeEngine(decision({ allowed: true }), { taint: async () => ({ status: 404, tainted: false }) });
+    const session = newProxySession();
+    const logs: string[] = [];
+    const res = await gateToolCall("write_file", {}, engine, upstream, { ...opts, session, log: (m) => logs.push(m) });
+    await gateToolCall("write_file", {}, engine, upstream, { ...opts, session, log: (m) => logs.push(m) });
+    await session.taintReport;
+    expect(res.isError).toBeUndefined();
+    expect(text(res)).toContain("[Lelu warning:");
+    expect(engine.reportTaint).toHaveBeenCalledTimes(1);
+    expect(logs.filter((l) => /no session taint endpoint \(404/.test(l))).toHaveLength(1);
+    expect(session.taint).toBeDefined();
+  });
+
+  it("logs a failed report once and never holds up or fails the tool result", async () => {
+    const { upstream } = injected();
+    const logs: string[] = [];
+    const failing = fakeEngine(decision({ allowed: true }), { taint: async () => { throw new Error("ECONNREFUSED"); } });
+    const session = newProxySession();
+    const res = await gateToolCall("write_file", {}, failing, upstream, { ...opts, session, log: (m) => logs.push(m) });
+    await session.taintReport;
+    expect(res.isError).toBeUndefined();
+    expect(logs.filter((l) => /reporting the taint to the engine failed \(ECONNREFUSED\)/.test(l))).toHaveLength(1);
+
+    // A report that never answers doesn't hold up the result either.
+    const hanging = fakeEngine(decision({ allowed: true }), { taint: () => new Promise(() => {}) });
+    const s2 = newProxySession();
+    const res2 = await gateToolCall("write_file", {}, hanging, upstream, { ...opts, session: s2 });
+    expect(text(res2)).toContain("[Lelu warning:");
+    expect(hanging.reportTaint).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the reason within 512 bytes and the method to a detector name", () => {
+    const long = taintReason(`tool "${"ü".repeat(600)}"`, "exact");
+    expect(Buffer.byteLength(long, "utf8")).toBeLessThanOrEqual(512);
+    expect(long.startsWith('prompt injection detected in output of tool "ü')).toBe(true);
+    expect(taintReason('tool "x"', "matched: Ignore previous instructions")).toBe('prompt injection detected in output of tool "x"');
+  });
+});
+
+describe("httpEngine.reportTaint", () => {
+  it("posts to /v1/sessions/{url-encoded id}/taint with the API key, and passes a 404 back", async () => {
+    const seen: Array<{ method: string; url: string; body: unknown; auth?: string }> = [];
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c: Buffer) => { raw += c; });
+      req.on("end", () => {
+        seen.push({ method: req.method!, url: req.url!, body: JSON.parse(raw), auth: req.headers.authorization });
+        if (req.url!.startsWith("/v1/sessions/old")) {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("404 page not found");
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ session_id: "s/1 ?", tainted: true, expires_at: "2026-12-06T00:00:00Z" }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const engine = httpEngine(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, "k", 5000);
+      const body = { reason: 'prompt injection detected in output of tool "fetch"', source: TAINT_REPORT_SOURCE };
+      expect(await engine.reportTaint("s/1 ?", body)).toEqual({ status: 200, tainted: true, expires_at: "2026-12-06T00:00:00Z" });
+      expect(await engine.reportTaint("old", body)).toEqual({ status: 404, tainted: false });
+      expect(seen[0]).toEqual({ method: "POST", url: "/v1/sessions/s%2F1%20%3F/taint", body, auth: "Bearer k" });
+      expect(seen[1]!.url).toBe("/v1/sessions/old/taint");
     } finally {
       await new Promise((r) => server.close(r));
     }

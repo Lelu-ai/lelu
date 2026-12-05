@@ -254,7 +254,7 @@ server sends before the model sees it:
   and HTML entities) is made inert so it can't close the wrapper. If the scan
   flags the output, a warning goes on the first line inside the wrapper. The
   content stays, so a false positive (a page about prompt injection) is still
-  usable. The proxy also notes that the session is tainted and logs it on stderr. If the
+  usable. The proxy also marks the session as tainted (see below). If the
   scan itself fails, the output is still wrapped and image-stripped, with a
   note that it wasn't scanned; it is not dropped. `structuredContent` is
   scanned as JSON and image-stripped; if it is flagged it is removed and the
@@ -274,10 +274,17 @@ server sends before the model sees it:
 
 The proxy sends a random `session_id`, generated once per proxy process, with
 every authorization, so the engine's `session_rules` (egress after a
-sensitive read goes to review) work for proxied servers. An injection found by
-an output scan is recorded and logged by the proxy, but the engine has no way
-yet to accept it as a taint signal, so it doesn't change later decisions on
-its own.
+sensitive read goes to review) work for proxied servers.
+
+When an output scan flags a tool result, resource or prompt, the proxy logs
+it and tells the engine once per session with
+`POST /v1/sessions/{session_id}/taint` (`source: "mcp_proxy_output_scan"`,
+and a reason that names the tool or resource but never includes the
+content). The engine then treats the session as tainted, so its
+`session_rules` apply to later calls just as after a sensitive read. The
+report is sent in the background and never holds up or fails the tool
+result. If it fails, or the engine is older and answers 404, the proxy says
+so once on stderr and the taint is recorded by the proxy only.
 
 What to know:
 

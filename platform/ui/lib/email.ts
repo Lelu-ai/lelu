@@ -1,5 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { escapeHtml } from "./html";
 
 const FROM =
   process.env.SMTP_FROM ?? process.env.SES_FROM ?? process.env.EMAIL_FROM ?? "Lelu <noreply@lelu-ai.com>";
@@ -117,7 +118,9 @@ export async function sendPasswordResetEmail(
 ): Promise<void> {
   const base = baseUrl ?? BASE_URL;
   const link = `${base}/reset-password?token=${token}`;
-  const firstName = name.split(" ")[0];
+  // Names from Google, GitHub or SSO can hold any characters; escape them so
+  // a name can't add markup or links to the email.
+  const firstName = escapeHtml(name.split(" ")[0]);
 
   await send(
     to,
@@ -189,7 +192,9 @@ export async function sendVerificationEmail(
 ): Promise<void> {
   const base = baseUrl ?? BASE_URL;
   const link = `${base}/api/auth/verify-email?token=${token}`;
-  const firstName = name.split(" ")[0];
+  // Names from Google, GitHub or SSO can hold any characters; escape them so
+  // a name can't add markup or links to the email.
+  const firstName = escapeHtml(name.split(" ")[0]);
 
   await send(
     to,

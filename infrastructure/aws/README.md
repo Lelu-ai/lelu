@@ -89,25 +89,32 @@ aws secretsmanager put-secret-value \
 ## Step 3 — Build and push Docker images to ECR
 
 ```bash
+# Still in infrastructure/aws/terraform: read the ECR repository URLs
+ECR_ENGINE=$(terraform output -raw ecr_engine_url)
+ECR_PLATFORM=$(terraform output -raw ecr_platform_url)
+ECR_UI=$(terraform output -raw ecr_ui_url)
+
 # Authenticate Docker to ECR
 aws ecr get-login-password --region us-east-1 \
-  | docker login --username AWS \
-    --password-stdin $(terraform output -raw ecr_engine_url | cut -d/ -f1)
+  | docker login --username AWS --password-stdin "${ECR_ENGINE%%/*}"
 
-# Engine (Go)
-docker build -t lelu-engine ./engine
-docker tag lelu-engine:latest $(terraform output -raw ecr_engine_url):latest
-docker push $(terraform output -raw ecr_engine_url):latest
+# Build from the repository root
+cd ../../..
+
+# Engine (Go) — its Dockerfile copies engine/, so the context is the repo root
+docker build -t lelu-engine -f engine/Dockerfile .
+docker tag lelu-engine:latest "$ECR_ENGINE:latest"
+docker push "$ECR_ENGINE:latest"
 
 # Platform (Go)
 docker build -t lelu-platform ./platform
-docker tag lelu-platform:latest $(terraform output -raw ecr_platform_url):latest
-docker push $(terraform output -raw ecr_platform_url):latest
+docker tag lelu-platform:latest "$ECR_PLATFORM:latest"
+docker push "$ECR_PLATFORM:latest"
 
 # UI (Next.js)
 docker build -t lelu-ui ./platform/ui
-docker tag lelu-ui:latest $(terraform output -raw ecr_ui_url):latest
-docker push $(terraform output -raw ecr_ui_url):latest
+docker tag lelu-ui:latest "$ECR_UI:latest"
+docker push "$ECR_UI:latest"
 ```
 
 ---

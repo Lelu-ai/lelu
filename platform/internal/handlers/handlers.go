@@ -2,17 +2,21 @@
 package handlers
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	auditstore "github.com/lelu/platform/internal/audit"
 	"github.com/lelu/platform/internal/policy"
 )
@@ -25,21 +29,19 @@ type Handler struct {
 	audit              *auditstore.Store
 	apiKey             string // SHA-256 of the real key stored in memory
 	oidcAuth           *OIDCAuth
-	trustedHeader      string
-	trustedDomain      string
+	trustedProxy       *TrustedProxy
 	evidenceSigningKey string
 }
 
-// New returns a Handler.
-func New(policies *policy.Store, audit *auditstore.Store, apiKey string, oidcAuth *OIDCAuth, trustedHeader, trustedDomain, evidenceSigningKey string) *Handler {
+// New returns a Handler. oidcAuth and trustedProxy are optional (nil).
+func New(policies *policy.Store, audit *auditstore.Store, apiKey string, oidcAuth *OIDCAuth, trustedProxy *TrustedProxy, evidenceSigningKey string) *Handler {
 	hash := sha256.Sum256([]byte(apiKey))
 	return &Handler{
 		policies:           policies,
 		audit:              audit,
 		apiKey:             hex.EncodeToString(hash[:]),
 		oidcAuth:           oidcAuth,
-		trustedHeader:      trustedHeader,
-		trustedDomain:      strings.ToLower(strings.TrimSpace(trustedDomain)),
+		trustedProxy:       trustedProxy,
 		evidenceSigningKey: evidenceSigningKey,
 	}
 }
@@ -49,19 +51,21 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	// Health
 	mux.HandleFunc("GET /healthz", h.handleHealth)
 
-	// Policies (requires API key)
+	// Policies. Reads need any role; changes need admin (for OIDC callers
+	// when LELU_SSO_GROUP_ROLES is set; the API key always has full access).
 	mux.HandleFunc("GET /api/v1/policies", h.auth(h.handleListPolicies))
 	mux.HandleFunc("GET /api/v1/policies/{name}", h.auth(h.handleGetPolicy))
-	mux.HandleFunc("PUT /api/v1/policies/{name}", h.auth(h.handleUpsertPolicy))
-	mux.HandleFunc("DELETE /api/v1/policies/{name}", h.auth(h.handleDeletePolicy))
+	mux.HandleFunc("PUT /api/v1/policies/{name}", h.authRole(RoleAdmin, h.handleUpsertPolicy))
+	mux.HandleFunc("DELETE /api/v1/policies/{name}", h.authRole(RoleAdmin, h.handleDeletePolicy))
 
-	// Audit / Trace Explorer (requires API key)
+	// Audit / Trace Explorer
 	mux.HandleFunc("GET /api/v1/audit", h.auth(h.handleListAudit))
 	mux.HandleFunc("GET /api/v1/audit/trace/{traceID}", h.auth(h.handleGetTrace))
 	mux.HandleFunc("GET /api/v1/compliance/export", h.auth(h.handleComplianceExport))
 
-	// Ingest — called by engine sidecar (requires API key)
-	mux.HandleFunc("POST /api/v1/audit/ingest", h.auth(h.handleIngestAudit))
+	// Ingest — called by the engine sidecar with the API key. An OIDC caller
+	// writing audit events needs admin.
+	mux.HandleFunc("POST /api/v1/audit/ingest", h.authRole(RoleAdmin, h.handleIngestAudit))
 }
 
 // ─── Health ──────────────────────────────────────────────────────────────────
@@ -73,26 +77,24 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 // ─── Policies ─────────────────────────────────────────────────────────────────
 
 func (h *Handler) handleListPolicies(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 	list, err := h.policies.List(tenantID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		internalError(w, "list policies", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"policies": list, "count": len(list)})
 }
 
 func (h *Handler) handleGetPolicy(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 	p, err := h.policies.Get(tenantID, r.PathValue("name"))
+	if errors.Is(err, policy.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "policy not found")
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		internalError(w, "get policy", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
@@ -104,13 +106,10 @@ type upsertPolicyRequest struct {
 }
 
 func (h *Handler) handleUpsertPolicy(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 	var req upsertPolicyRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	if req.Content == "" {
@@ -122,19 +121,20 @@ func (h *Handler) handleUpsertPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	p, err := h.policies.Upsert(tenantID, r.PathValue("name"), req.Content, req.Version)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		internalError(w, "upsert policy", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
 }
 
 func (h *Handler) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 	if err := h.policies.Delete(tenantID, r.PathValue("name")); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		if errors.Is(err, policy.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "policy not found")
+			return
+		}
+		internalError(w, "delete policy", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
@@ -143,14 +143,15 @@ func (h *Handler) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {
 // ─── Audit / Trace Explorer ───────────────────────────────────────────────────
 
 func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 	q := r.URL.Query()
 	limit, cursor, err := parsePagination(q.Get("limit"), q.Get("cursor"), defaultAuditPageLimit, maxAuditPageLimit)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if tid := q.Get("trace_id"); tid != "" && !validTraceID(tid) {
+		writeError(w, http.StatusBadRequest, "trace_id must be a UUID")
 		return
 	}
 	filter := auditstore.QueryFilter{
@@ -177,7 +178,7 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 
 	events, err := h.audit.Query(filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		internalError(w, "query audit", err)
 		return
 	}
 	nextCursor := int64(0)
@@ -194,33 +195,50 @@ func (h *Handler) handleListAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleGetTrace(w http.ResponseWriter, r *http.Request) {
-	events, err := h.audit.GetByTraceID(r.PathValue("traceID"))
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	traceID := r.PathValue("traceID")
+	if !validTraceID(traceID) {
+		writeError(w, http.StatusBadRequest, "trace id must be a UUID")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"trace_id": r.PathValue("traceID"), "events": events})
+	events, err := h.audit.GetByTraceID(TenantFromContext(r.Context()), traceID)
+	if err != nil {
+		internalError(w, "get trace", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trace_id": traceID, "events": events})
+}
+
+// validTraceID reports whether id is a UUID, the type of audit_events.trace_id.
+// Checking first turns a client mistake into a 400 instead of a database error.
+func validTraceID(id string) bool {
+	_, err := uuid.Parse(id)
+	return err == nil
 }
 
 func (h *Handler) handleIngestAudit(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 	var e auditstore.Event
 	if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	if e.TenantID == "" {
 		e.TenantID = tenantID
+	} else if e.TenantID != tenantID && !callerIsAPIKey(r.Context()) {
+		// Only the platform key may write into a tenant other than its own.
+		writeError(w, http.StatusForbidden, "tenant_id does not match your tenant")
+		return
+	}
+	if !validTraceID(e.TraceID) {
+		writeError(w, http.StatusBadRequest, "trace_id must be a UUID")
+		return
 	}
 	if e.Timestamp.IsZero() {
 		e.Timestamp = time.Now().UTC()
 	}
 	id, err := h.audit.Append(e)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		internalError(w, "append audit event", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
@@ -267,10 +285,7 @@ const (
 )
 
 func (h *Handler) handleComplianceExport(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.Header.Get("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = "default"
-	}
+	tenantID := TenantFromContext(r.Context())
 
 	q := r.URL.Query()
 	limit, cursor, err := parsePagination(q.Get("limit"), q.Get("cursor"), defaultCompliancePageLimit, maxCompliancePageLimit)
@@ -308,7 +323,7 @@ func (h *Handler) handleComplianceExport(w http.ResponseWriter, r *http.Request)
 
 	events, err := h.audit.Query(filter)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		internalError(w, "compliance export query", err)
 		return
 	}
 
@@ -528,37 +543,136 @@ func mapEventToControls(framework complianceFramework, e auditstore.Event) []con
 
 // ─── Auth middleware ──────────────────────────────────────────────────────────
 
+type identityKey struct{}
+type principalKey struct{}
+
+type callerKind int
+
+const (
+	callerAPIKey callerKind = iota + 1
+	callerOIDC
+	callerTrustedProxy
+)
+
+// principal is the authenticated caller and the tenant every handler scopes
+// its reads and writes to.
+type principal struct {
+	kind   callerKind
+	tenant string
+}
+
+// IdentityFromContext returns the OIDC identity of the caller, or nil for an
+// API-key or trusted-header caller.
+func IdentityFromContext(ctx context.Context) *Identity {
+	id, _ := ctx.Value(identityKey{}).(*Identity)
+	return id
+}
+
+// TenantFromContext returns the tenant the auth middleware resolved for the
+// caller, or "" outside an authenticated request.
+func TenantFromContext(ctx context.Context) string {
+	p, _ := ctx.Value(principalKey{}).(principal)
+	return p.tenant
+}
+
+func callerIsAPIKey(ctx context.Context) bool {
+	p, _ := ctx.Value(principalKey{}).(principal)
+	return p.kind == callerAPIKey
+}
+
+// auth admits any authenticated caller.
 func (h *Handler) auth(next http.HandlerFunc) http.HandlerFunc {
+	return h.authRole(RoleMember, next)
+}
+
+// authRole admits, and resolves the tenant of:
+//
+//   - the platform API key (the engine and the dashboard's server side): full
+//     access, tenant from X-Tenant-ID (default "default"). This is the only
+//     caller that may pick its tenant with a header.
+//   - an OIDC token whose mapped role is at least min: tenant from the
+//     identity (LELU_SSO_TENANT_CLAIM or LELU_SSO_TENANT).
+//   - a trusted-header identity on a request proven to come from the
+//     authenticating proxy (shared secret and/or trusted peer CIDR): full
+//     access, tenant LELU_SSO_TENANT.
+//
+// An SSO caller that sends an X-Tenant-ID other than its own is refused, so a
+// client that expects another tenant fails loudly instead of reading its own.
+func (h *Handler) authRole(min string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		raw := r.Header.Get("Authorization")
-		raw = strings.TrimPrefix(raw, "Bearer ")
+		raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if raw != "" {
+			got := sha256.Sum256([]byte(raw))
+			gotHex := hex.EncodeToString(got[:])
+			if subtle.ConstantTimeCompare([]byte(gotHex), []byte(h.apiKey)) == 1 {
+				tenant := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
+				if tenant == "" {
+					tenant = "default"
+				}
+				if len(tenant) > maxTenantLen {
+					writeError(w, http.StatusBadRequest, "X-Tenant-ID is too long")
+					return
+				}
+				next(w, withPrincipal(r, principal{kind: callerAPIKey, tenant: tenant}))
+				return
+			}
+			if h.oidcAuth != nil {
+				id, err := h.oidcAuth.Verify(r.Context(), raw)
+				if err == nil {
+					if !HasRole(id.Role, min) {
+						writeError(w, http.StatusForbidden, "your role does not allow this")
+						return
+					}
+					if !tenantHeaderMatches(r, id.Tenant) {
+						writeError(w, http.StatusForbidden, "X-Tenant-ID does not match your tenant")
+						return
+					}
+					r = r.WithContext(context.WithValue(r.Context(), identityKey{}, id))
+					next(w, withPrincipal(r, principal{kind: callerOIDC, tenant: id.Tenant}))
+					return
+				}
+				if errors.Is(err, ErrOIDCRefused) {
+					// A valid token from someone the mapping refuses. The error
+					// never contains the token.
+					log.Printf("platform: oidc caller refused: %v", err)
+					writeError(w, http.StatusForbidden, "this identity is not allowed to use the API")
+					return
+				}
+			}
+		}
+		if tp := h.trustedProxy; tp != nil && r.Header.Get(tp.Header) != "" {
+			if !tp.fromProxy(r) {
+				log.Printf("platform: ignored %s header from %s: request did not come from the trusted proxy", tp.Header, r.RemoteAddr)
+				writeError(w, http.StatusUnauthorized, "untrusted identity header")
+				return
+			}
+			if tp.identity(r) == "" {
+				writeError(w, http.StatusForbidden, "this identity is not allowed to use the API")
+				return
+			}
+			if !tenantHeaderMatches(r, tp.Tenant) {
+				writeError(w, http.StatusForbidden, "X-Tenant-ID does not match your tenant")
+				return
+			}
+			next(w, withPrincipal(r, principal{kind: callerTrustedProxy, tenant: tp.Tenant}))
+			return
+		}
 		if raw == "" {
 			writeError(w, http.StatusUnauthorized, "missing Authorization header")
 			return
 		}
-		got := sha256.Sum256([]byte(raw))
-		gotHex := hex.EncodeToString(got[:])
-		if subtle.ConstantTimeCompare([]byte(gotHex), []byte(h.apiKey)) != 1 {
-			if h.oidcAuth != nil {
-				if err := h.oidcAuth.Verify(r.Context(), raw); err == nil {
-					next(w, r)
-					return
-				}
-			}
-			if h.trustedHeader != "" {
-				identity := strings.TrimSpace(r.Header.Get(h.trustedHeader))
-				if identity != "" {
-					if h.trustedDomain == "" || strings.HasSuffix(strings.ToLower(identity), "@"+h.trustedDomain) {
-						next(w, r)
-						return
-					}
-				}
-			}
-			writeError(w, http.StatusUnauthorized, "invalid API key or OIDC token")
-			return
-		}
-		next(w, r)
+		writeError(w, http.StatusUnauthorized, "invalid API key or OIDC token")
 	}
+}
+
+func withPrincipal(r *http.Request, p principal) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
+}
+
+// tenantHeaderMatches reports whether X-Tenant-ID is absent or names tenant.
+func tenantHeaderMatches(r *http.Request, tenant string) bool {
+	h := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
+	return h == "" || h == tenant
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -571,4 +685,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// internalError logs err and sends the client a generic 500, so database
+// errors (table names, constraint names, connection details) never leak.
+func internalError(w http.ResponseWriter, op string, err error) {
+	log.Printf("platform: %s: %v", op, err)
+	writeError(w, http.StatusInternalServerError, "internal error")
 }

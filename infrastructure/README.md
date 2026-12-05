@@ -8,7 +8,7 @@ Deploy Lelu on the cloud provider that fits your stack. All paths produce the sa
 |---|---|---|
 | **AWS ECS Fargate + Terraform** | [`aws/`](aws/) | AWS Generative AI Accelerator, production |
 | **GCP Cloud Run** | [`gcp/`](gcp/) | GCP-native teams, serverless preference |
-| **Kubernetes (any cloud)** | [`../helm/prism/`](../helm/prism/) | EKS, GKE, AKS, or self-hosted |
+| **Kubernetes (any cloud)** | [`../helm/lelu/`](../helm/lelu/) | EKS, GKE, AKS, or self-hosted |
 
 ---
 
@@ -40,9 +40,11 @@ Full guide: [gcp/README.md](gcp/README.md)
 ## Quickstart — Kubernetes (Helm)
 
 ```bash
-helm install lelu ./helm/prism \
+helm install lelu ./helm/lelu \
   --set engine.image=<your-registry>/lelu-engine:latest \
-  --set global.engineApiKey=<your-api-key>
+  --set secrets.engine.apiKey=<your-api-key> \
+  --set secrets.engine.jwtSigningKey=<random 32+ chars> \
+  --set secrets.engine.vaultKey=<random 32+ chars>
 ```
 
 Works on EKS, GKE, AKS, or any CNCF-conformant cluster.

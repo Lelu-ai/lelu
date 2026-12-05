@@ -21,9 +21,9 @@ export default function DocsAdaptersRedis() {
           Redis
         </h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Redis is used by the Lelu Engine as a high-speed queue and cache for in-flight
-          authorization requests, confidence scores, and human-in-the-loop state. It is not used for
-          durable storage — all long-lived data lives in PostgreSQL.
+          Redis is optional. When REDIS_ADDR is set, the Lelu Engine keeps its human-review queue,
+          standing grants and the list of minted tokens in Redis instead of in memory or SQLite.
+          Everything else the engine stores stays in SQLite, and the hosted platform uses PostgreSQL.
         </p>
       </div>
 
@@ -36,7 +36,7 @@ export default function DocsAdaptersRedis() {
           <p className="text-zinc-600 dark:text-zinc-400 mb-4">
             Point the Engine at a running Redis instance via the{" "}
             <code className="font-mono text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800">
-              REDIS_URL
+              REDIS_ADDR
             </code>{" "}
             environment variable.
           </p>
@@ -45,13 +45,13 @@ export default function DocsAdaptersRedis() {
               <span className="text-xs text-zinc-500 font-mono">.env</span>
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`# Standard Redis
-REDIS_URL=redis://localhost:6379
+REDIS_ADDR=redis://localhost:6379
 
 # Redis with password
-REDIS_URL=redis://:yourpassword@localhost:6379
+REDIS_ADDR=redis://:yourpassword@localhost:6379
 
 # TLS (production)
-REDIS_URL=rediss://localhost:6380`}</pre>
+REDIS_ADDR=rediss://localhost:6380`}</pre>
           </div>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-3">
             For production, use{" "}
@@ -173,21 +173,19 @@ appendfsync everysec`}</pre>
             {[
               {
                 name: "Redis Sentinel",
-                desc: "Automatic failover with a primary + replica topology. Set REDIS_SENTINEL_MASTER and REDIS_SENTINEL_NODES.",
-                badge: "Supported",
-                badgeColor:
-                  "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400",
+                desc: "Not supported. The engine connects to the single Redis URL in REDIS_ADDR; it has no Sentinel settings.",
+                badge: "Not supported",
+                badgeColor: "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400",
               },
               {
                 name: "Redis Cluster",
-                desc: "Horizontal sharding. All lelu:* keys must map to the same hash slot — prefix keys with {lelu} to force this.",
-                badge: "Supported",
-                badgeColor:
-                  "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400",
+                desc: "Not supported. The engine uses a single-node Redis client.",
+                badge: "Not supported",
+                badgeColor: "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400",
               },
               {
                 name: "Upstash Redis",
-                desc: "Serverless Redis. Use the REDIS_URL from the Upstash console. TLS is enabled by default.",
+                desc: "Serverless Redis. Put the rediss:// URL from the Upstash console in REDIS_ADDR.",
                 badge: "Compatible",
                 badgeColor: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400",
               },
@@ -256,10 +254,10 @@ appendfsync everysec`}</pre>
           Previous: PostgreSQL
         </a>
         <a
-          href="/docs/plugins/confidence-plugin"
+          href="/docs/migrations"
           className="inline-flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
         >
-          Next: Confidence Plugin
+          Next: Migrations
           <svg
             width="16"
             height="16"

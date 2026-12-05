@@ -42,30 +42,26 @@ export default function DocsGuidesTesting() {
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`package lelu.authz_test
 
+import rego.v1
+
+# Tests the policy on the Confidence Scores page. The engine reads
+# data.lelu.authz.allowed and .requires_human_review, so test those keys.
 import data.lelu.authz
 
-# High confidence → auto-allow
-test_high_confidence_allow {
-  authz.allow with input as {
-    "confidence": 0.95,
-    "action": "send_email"
-  }
+# High confidence write → allowed
+test_high_confidence_write_allowed if {
+  authz.allowed with input as {"kind": "agent", "action": "write_record", "confidence": 0.95}
 }
 
-# Low confidence → deny
-test_low_confidence_deny {
-  not authz.allow with input as {
-    "confidence": 0.3,
-    "action": "send_email"
-  }
+# Low confidence write → denied, not reviewed
+test_low_confidence_write_denied if {
+  not authz.allowed with input as {"kind": "agent", "action": "write_record", "confidence": 0.3}
+  not authz.requires_human_review with input as {"kind": "agent", "action": "write_record", "confidence": 0.3}
 }
 
-# Medium confidence → require review
-test_medium_review {
-  authz.require_review with input as {
-    "confidence": 0.7,
-    "action": "send_email"
-  }
+# Medium confidence write → human review
+test_medium_confidence_write_reviewed if {
+  authz.requires_human_review with input as {"kind": "agent", "action": "write_record", "confidence": 0.75}
 }`}</pre>
           </div>
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
@@ -93,26 +89,28 @@ test_medium_review {
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { createClient } from "lelu-agent-auth";
 
+// A local engine started for the tests (docker compose publishes it on 8083;
+// it must accept a bare confidence number: CONFIDENCE_ALLOW_UNVERIFIED=true).
 const lelu = createClient({
-  baseUrl: "https://lelu-ai.com",
-  apiKey: "test-key",
+  baseUrl: process.env.LELU_BASE_URL ?? "http://localhost:8083", // docker compose
+  apiKey: process.env.LELU_API_KEY,
 });
 
-describe("Lelu Engine", () => {
-  it("allows high-confidence actions", async () => {
+describe("Lelu policy", () => {
+  it("allows a high-confidence read", async () => {
     const decision = await lelu.authorize({
-      action: "send_email",
-      confidence: 0.95,
+      tool: "read_invoices",
+      context: { confidence: 0.95 },
     });
-    expect(decision.status).toBe("allow");
+    expect(decision.decision).toBe("allow");
   });
 
-  it("routes low-confidence to queue", async () => {
+  it("denies a low-confidence delete", async () => {
     const decision = await lelu.authorize({
-      action: "delete_records",
-      confidence: 0.3,
+      tool: "delete_records",
+      context: { confidence: 0.3 },
     });
-    expect(decision.status).toBe("deny");
+    expect(decision.decision).toBe("deny");
   });
 });`}</pre>
           </div>
@@ -131,15 +129,15 @@ describe("Lelu Engine", () => {
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { vi } from "vitest";
 
-vi.mock("lelu", () => ({
-  LeluClient: vi.fn().mockImplementation(() => ({
+vi.mock("lelu-agent-auth", () => ({
+  createClient: () => ({
     authorize: vi.fn().mockResolvedValue({
-      status: "allow",
-      requestId: "mock-id",
-      requiresHumanReview: false,
+      decision: "allow", // allow | deny | human_review | compute
       allowed: true,
+      reason: "mocked",
+      requestId: "mock-id",
     }),
-  })),
+  }),
 }));`}</pre>
           </div>
         </section>

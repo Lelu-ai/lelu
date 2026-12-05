@@ -70,6 +70,8 @@ from .models import (
     VaultCredentialSummary,
     # Human review queue
     ReviewItem,
+    StandingGrant,
+    ExecutionReport,
     ListReviewsResult,
     RedeemResult,
     # Output scanning
@@ -156,6 +158,8 @@ __all__ = [
     "AuthEngineError",
     # Human review queue
     "ReviewItem",
+    "StandingGrant",
+    "ExecutionReport",
     "ListReviewsResult",
     "RedeemResult",
     # Output scanning

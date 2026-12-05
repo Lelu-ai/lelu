@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import PlanCta from "@/components/billing/PlanCta";
 import { OVERAGE_BLOCK, OVERAGE_USD_PER_BLOCK, PLANS, type PlanId } from "@/lib/billing/plans";
 import { CONTACT_EMAIL, contactMailto } from "@/lib/contact";
+import { DECISION_COLOR, ui } from "@/lib/ui";
 
 /* ── Pricing: per authorize call, never per seat ───────────────────── */
 
@@ -82,7 +83,8 @@ const TIERS: Tier[] = [
       "Custom authorize-call volume",
       "Annual billing",
       "Help running the engine in your own infrastructure",
-      "SSO / SAML / OIDC and SIEM audit export (coming soon)",
+      "OIDC single sign-on with group-to-role mapping",
+      "SAML, SCIM and SIEM audit export (coming soon)",
       "Custom integrations",
     ],
     cta: { kind: "external", label: "Talk to us", href: contactMailto("Lelu Enterprise plan") },
@@ -139,46 +141,86 @@ const FAQ = [
   },
 ];
 
-const CARD_LINK =
-  "mt-6 rounded-md border border-[#D6D3D1] dark:border-white/[0.12] px-4 py-2.5 text-center text-[13.5px] font-medium text-[#0A0A0A] dark:text-white hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors";
+const fade = {
+  initial: { opacity: 0, y: 16 },
+  whileInView: { opacity: 1, y: 0 },
+  viewport: { once: true, margin: "-80px" },
+  transition: { duration: 0.5 },
+};
+
+const CARD_LINK = `${ui.btnSecondary} mt-6 w-full`;
+
+function Check() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      className="mt-[5px] shrink-0"
+      style={{ color: DECISION_COLOR.allow }}
+      aria-hidden
+    >
+      <path d="M20 6L9 17l-5-5" />
+    </svg>
+  );
+}
+
+function Arrow() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+      <path d="M5 12h14M12 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+function SectionHead({ eyebrow, title, sub }: { eyebrow: string; title: string; sub?: string }) {
+  return (
+    <motion.div {...fade} className="mx-auto max-w-2xl text-center">
+      <p className={ui.eyebrow}>{eyebrow}</p>
+      <h2 className={`mt-4 ${ui.h2}`}>{title}</h2>
+      {sub && <p className={`mt-4 ${ui.lead}`}>{sub}</p>}
+    </motion.div>
+  );
+}
 
 export default function PricingPage() {
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0A0B10] text-[#18181B] dark:text-[#EDEEF0] antialiased">
+    <div className={ui.page}>
       {/* Head */}
-      <section className="px-4 pt-16 sm:pt-20 pb-8 text-center">
-        <span className="inline-flex items-center gap-1.5 text-[12px] font-medium uppercase tracking-[0.08em] text-[#0A0A0A] dark:text-white font-mono">
-          Pricing
-        </span>
-        <h1 className="mx-auto mt-3 max-w-2xl text-[30px] sm:text-[38px] font-semibold tracking-tight text-[#0A0A0A] dark:text-white leading-[1.15]">
-          Start free. Pay for calls, not seats.
-        </h1>
-        <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[#737373] dark:text-[#8B8D98]">
-          Every plan has unlimited agents and team members. Paid plans never stop your agents at a limit; extra
-          calls are simply billed at {OVERAGE}.
-        </p>
+      <section className="px-5 pb-12 pt-20 text-center sm:pt-28">
+        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+          <p className={ui.eyebrow}>Pricing</p>
+          <h1 className={`mx-auto mt-5 max-w-3xl text-balance ${ui.h1}`}>Start free. Pay for calls, not seats.</h1>
+          <p className={`mx-auto mt-5 max-w-[60ch] ${ui.lead}`}>
+            Every plan has unlimited agents and team members. Paid plans never stop your agents at a limit; extra
+            calls are simply billed at {OVERAGE}.
+          </p>
+        </motion.div>
       </section>
 
       {/* Self-host strip */}
-      <section className="px-4 pb-6">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 rounded-2xl border border-[#E7E5E4] dark:border-white/[0.06] bg-white dark:bg-[#0D0E13]/60 p-5 sm:flex-row sm:items-center sm:justify-between">
+      <section className="px-5 pb-6">
+        <div
+          className={`${ui.inset} mx-auto flex max-w-6xl flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6`}
+        >
           <div>
-            <p className="text-[14.5px] font-semibold text-[#0A0A0A] dark:text-white">
-              Open source: $0, forever, on your own machines
-            </p>
-            <p className="mt-1 text-[13px] text-[#737373] dark:text-[#8B8D98]">
+            <p className={`text-[15px] font-semibold ${ui.strong}`}>Open source: $0, forever, on your own machines</p>
+            <p className={`mt-1 ${ui.body}`}>
               The full engine, MIT-licensed, with unlimited calls. No account needed:{" "}
-              <code className="font-mono text-[12px]">npx -y lelu-mcp start</code>
+              <code className="whitespace-nowrap font-mono text-[13px] text-zinc-950 dark:text-white">npx -y lelu-mcp start</code>
             </p>
           </div>
-          <Link href="/docs/quickstart" className={`${CARD_LINK} mt-0 shrink-0`}>
-            Self-host guide
+          <Link href="/docs/quickstart" className={`${ui.btnSecondary} shrink-0`}>
+            Self-host guide <Arrow />
           </Link>
         </div>
       </section>
 
       {/* Tiers */}
-      <section className="px-4 pb-14">
+      <section className="px-5 pb-20 sm:pb-24">
         <div className="mx-auto grid max-w-6xl gap-4 md:grid-cols-2 lg:grid-cols-4">
           {TIERS.map((t, i) => (
             <motion.div
@@ -186,31 +228,27 @@ export default function PricingPage() {
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, delay: i * 0.08 }}
-              className={`flex flex-col rounded-2xl border p-6 ${
-                t.highlight
-                  ? "border-[#3B82F6]/50 bg-white dark:bg-[#0D0E13] shadow-[0_0_50px_rgba(59,130,246,0.08)]"
-                  : "border-[#E7E5E4] dark:border-white/[0.06] bg-white dark:bg-[#0D0E13]/60"
+              className={`${ui.card} relative flex flex-col p-6 ${
+                t.highlight ? "!border-zinc-950 dark:!border-white/40 dark:!bg-white/[0.04]" : ""
               }`}
             >
-              <div className="flex items-center justify-between">
-                <h2 className="text-[16px] font-semibold text-[#0A0A0A] dark:text-white">{PLANS[t.id].name}</h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className={ui.h3}>{PLANS[t.id].name}</h2>
                 {t.badge && (
-                  <span className="rounded-full border border-[#30A46C]/50 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[#30A46C]">
+                  <span className="rounded-full bg-zinc-950 px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-white dark:bg-white dark:text-zinc-950">
                     {t.badge}
                   </span>
                 )}
               </div>
-              <div className="mt-4 flex items-baseline gap-2">
-                <span className="text-[34px] font-semibold tracking-tight text-[#0A0A0A] dark:text-white">{t.price}</span>
-                <span className="text-[13px] text-[#8E8E93] dark:text-[#5A5C66]">/ {t.period}</span>
+              <div className="mt-5 flex items-baseline gap-1.5">
+                <span className={`text-[40px] font-semibold leading-none tracking-[-0.04em] ${ui.strong}`}>{t.price}</span>
+                <span className={`text-[14px] ${ui.faint}`}>/ {t.period}</span>
               </div>
-              <p className="mt-2 text-[13px] leading-relaxed text-[#737373] dark:text-[#8B8D98]">{t.tagline}</p>
-              <ul className="mt-5 space-y-2.5 flex-1">
+              <p className={`mt-3 lg:min-h-[3.25em] ${ui.body}`}>{t.tagline}</p>
+              <ul className={`mt-6 flex-1 space-y-3 border-t pt-6 ${ui.border}`}>
                 {t.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2.5 text-[13px] text-[#3F3F46] dark:text-[#C9C9D2]">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="mt-0.5 shrink-0 text-[#30A46C]">
-                      <path d="M20 6L9 17l-5-5" />
-                    </svg>
+                  <li key={f} className="flex items-start gap-2.5 text-[14px] leading-snug text-zinc-700 dark:text-zinc-300">
+                    <Check />
                     {f}
                   </li>
                 ))}
@@ -232,47 +270,50 @@ export default function PricingPage() {
       </section>
 
       {/* Compare */}
-      <section className="px-4 pb-16">
-        <div className="mx-auto max-w-6xl overflow-x-auto rounded-2xl border border-[#E7E5E4] dark:border-white/[0.06] bg-white dark:bg-[#0D0E13]/60">
-          <table className="w-full min-w-[640px] text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-[#E7E5E4] dark:border-white/[0.06]">
-                <th className="p-4 font-medium text-[#737373] dark:text-[#8B8D98]">Compare plans</th>
-                {TIERS.map((t) => (
-                  <th key={t.id} className="p-4 font-semibold text-[#0A0A0A] dark:text-white">
-                    {PLANS[t.id].name}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {COMPARE.map((row) => (
-                <tr key={row.label} className="border-b last:border-b-0 border-[#E7E5E4] dark:border-white/[0.06]">
-                  <td className="p-4 text-[#3F3F46] dark:text-[#C9C9D2]">{row.label}</td>
-                  {row.cells.map((c, i) => (
-                    <td key={TIERS[i].id} className="p-4 text-[#0A0A0A] dark:text-white">
-                      {c}
-                    </td>
+      <section className={`border-t px-5 py-24 sm:py-32 ${ui.border}`}>
+        <div className="mx-auto max-w-6xl">
+          <SectionHead eyebrow="Compare" title="Every plan, side by side." />
+          <motion.div {...fade} className={`${ui.card} mt-12 overflow-x-auto`}>
+            <table className="w-full min-w-[680px] text-left text-[14px]">
+              <thead>
+                <tr className={`border-b ${ui.border}`}>
+                  <th className={`px-5 py-4 font-medium ${ui.faint}`}>Compare plans</th>
+                  {TIERS.map((t) => (
+                    <th key={t.id} className={`px-5 py-4 font-semibold ${ui.strong}`}>
+                      {PLANS[t.id].name}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {COMPARE.map((row) => (
+                  <tr key={row.label} className={`border-b last:border-b-0 ${ui.border}`}>
+                    <td className={`px-5 py-4 ${ui.muted}`}>{row.label}</td>
+                    {row.cells.map((c, i) => (
+                      <td key={TIERS[i].id} className={`px-5 py-4 ${ui.strong}`}>
+                        {c}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </motion.div>
         </div>
       </section>
 
       {/* FAQ */}
-      <section className="border-t border-[#E7E5E4] dark:border-white/[0.06] px-4 py-16">
+      <section className={`border-t px-5 py-24 sm:py-32 ${ui.border}`}>
         <div className="mx-auto max-w-3xl">
-          <h2 className="text-center text-[22px] font-semibold tracking-tight text-[#0A0A0A] dark:text-white">Questions</h2>
-          <div className="mt-8 space-y-6">
+          <SectionHead eyebrow="FAQ" title="Questions" />
+          <dl className={`mt-12 divide-y border-y ${ui.divide} ${ui.border}`}>
             {FAQ.map((f) => (
-              <div key={f.q} className="rounded-xl border border-[#E7E5E4] dark:border-white/[0.06] bg-white dark:bg-[#0D0E13]/60 p-5">
-                <p className="text-[14.5px] font-semibold text-[#0A0A0A] dark:text-white">{f.q}</p>
-                <p className="mt-2 text-[13.5px] leading-relaxed text-[#737373] dark:text-[#8B8D98]">{f.a}</p>
-              </div>
+              <motion.div key={f.q} {...fade} className="py-7">
+                <dt className={`text-[17px] font-semibold tracking-tight ${ui.strong}`}>{f.q}</dt>
+                <dd className={`mt-2.5 max-w-[65ch] ${ui.body}`}>{f.a}</dd>
+              </motion.div>
             ))}
-          </div>
+          </dl>
         </div>
       </section>
     </div>

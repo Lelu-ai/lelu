@@ -39,6 +39,13 @@ spec:
                 secretKeyRef:
                   name: lelu-api-key
                   key: latest
+            # Required by the HTTP/SSE transport; the server refuses to start
+            # without it (min 16 chars). Clients send it as a Bearer token.
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-mcp-auth-token
+                  key: latest
           startupProbe:
             httpGet:
               path: /healthz

@@ -9,10 +9,11 @@ secrets:
     reviewerKeys: "REPLACE_ME"   # name:secret pairs, secret >= 16 chars
     cpHmacSecret: "REPLACE_ME"
   platform:
-    apiKey: "REPLACE_ME"
+    apiKey: "REPLACE_ME"           # 16+ random chars; the platform refuses REPLACE_ME
     databaseUrl: "postgres://lelu:REPLACE_ME@managed-postgres:5432/lelu?sslmode=require"
+    trustedProxySecret: "REPLACE_ME"   # 16+ chars, sent by the proxy in X-Lelu-Proxy-Secret
   ui:
-    platformApiKey: "REPLACE_ME"
+    platformApiKey: ""             # empty: same as secrets.platform.apiKey
   postgres:
     password: "REPLACE_ME"
 
@@ -56,10 +57,14 @@ platform:
       cpu: 1000m
       memory: 1Gi
   env:
+    APP_ENV: production
     OIDC_ISSUER_URL: https://login.example.com
     OIDC_AUDIENCE: lelu-platform
+    LELU_SSO_TENANT: ""
+    LELU_SSO_TENANT_CLAIM: ""
     SSO_TRUSTED_HEADER: X-Forwarded-Email
     SSO_TRUSTED_EMAIL_DOMAIN: example.com
+    SSO_TRUSTED_PROXY_CIDRS: ""
     EVIDENCE_SIGNING_KEY: "REPLACE_ME"
 
 ui:

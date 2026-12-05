@@ -2,63 +2,149 @@
 
 ## Unreleased
 
-### Breaking
+### Features
 
-* **Agent registry responses use snake_case field names.** `RegisteredAgent` had no JSON tags, so `POST /v1/agents`, `GET /v1/agents` and `GET /v1/agents/{id}` returned `ID`, `TenantID` and so on. The Python SDK's `register_agent`, `list_agents` and `get_agent` raised a validation error on those names, and the TypeScript SDK's `agent.id` was `undefined`. The fields are now `id`, `tenant_id`, `name`, `description`, `agent_type`, `owner_email`, `status`, `scopes`, `metadata`, `created_at` and `updated_at`. Anything reading the old names from the raw API needs to switch. Published TypeScript SDK 0.0.36 gets `id` and `status` from these responses, but `tenantId`, `agentType`, `ownerEmail`, `createdAt` and `updatedAt` stay `undefined` until an SDK release that maps them.
+* **MCP tool-definition pinning, description injection scanning, and server typosquatting guard** ([#147](https://github.com/Lelu-ai/lelu/issues/147)). The engine now pins canonical SHA-256 hashes over every model- and policy-visible MCP tool field (`name`, `title`, `description`, `inputSchema`, `outputSchema`, and `annotations` including `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, and unknown keys) with sorted keys and whitespace-normalized prose so cosmetic reordering does not trigger false reviews. Real definition changes route calls to `human_review` until accepted (via `POST /v1/queue/{id}/approve` or `POST /v1/mcp/tools/accept` with `expected_hash` and `LELU_REVIEWER_KEYS` when configured) and write signed audit records containing `old_hash`, `new_hash`, `changed_fields`, and `severity`. Untrusted MCP annotations never relax a decision (they can only tighten it, e.g. `destructiveHint: true` -> `human_review`), and loosening annotations counts as `high`-severity drift. Tool descriptions, titles, schemas, and annotations are scanned for prompt injection (`injection.DetectToolDefinition`), and incoming server names within edit distance 1 or confusable with a trusted server are held for `human_review`. Added `POST /v1/mcp/tools/check`, `GET /v1/mcp/tools`, `POST /v1/mcp/tools/accept`, `POST /v1/mcp/servers/trust`, `GET /v1/mcp/servers`, and optional `mcp_tool` support on `POST /v1/agent/authorize`.
 
 ### Security Fixes
 
-* **The review queue is scoped to the caller's account in `PLATFORM_URL` mode.** Every queued item carried the account that triggered it, but no queue handler compared it with the caller, so any `lelu_sk_` key could list every account's pending reviews (actor, action, resource, reason), fetch or wait on any item by ID, and — without `LELU_REVIEWER_KEYS` — approve or deny another account's item, which that account's agent could then redeem. `GET /v1/queue/pending` now returns only the caller's items, with `total` counting only those; `GET /v1/queue/{id}`, `/wait`, `/approve`, `/deny` and `/redeem` answer 404 for another account's item, the same as for an unknown ID. The static `API_KEY` still sees and resolves the whole queue. Reported by Thomas.
-
-* **Rate limiting on the static `API_KEY` can no longer be bypassed by relabeling `tenant_id`** ([#113](https://github.com/Lelu-ai/lelu/issues/113)). In single-key mode the limiter used the caller-declared `tenant_id`, so changing that field on each request granted a fresh budget and let one credential saturate the audit writer. Static-key traffic now shares one fixed budget; operators relying on per-tenant buckets in single-key mode should switch those deployments to `PLATFORM_URL` account-bound keys, which still have per-account limits.
-
-### Changes
-
-* **Persisted agent reputation now records human review verdicts, not the engine's own decisions** ([#74](https://github.com/Lelu-ai/lelu/issues/74)). Every allow or review used to count as "correct" and every deny as "incorrect", so persisted reliability was `1 - deny rate`: a single denial as an agent's first decision set it to 0, and low reliability causes more denials. Now, when a reviewer resolves a `human_review` item, approve counts as correct and deny as incorrect — but only when the agent was verified by a workload token, the reviewer authenticated with `LELU_REVIEWER_KEYS`, and the review was raised by the confidence or risk gate rather than a policy rule that reviews the action every time. Persisted reliability replaces the in-memory value only once an agent has 10 verdicts (`MinDecisionsForScore`). Verdicts are stored in a new `agent_review_reputation` table; an existing `agent_reputation` table is left in place but no longer read, so `/v1/analytics/reputation` starts empty. Queued items carry `reputation_actor`, the agent ID a verdict counts toward. The in-memory reliability used without a database (and before 10 verdicts) is unchanged. Proposed by sronix.
+* **Issuing an agent token checks that the caller owns the agent.** `POST /v1/agents/{id}/token` did no ownership check, so in `PLATFORM_URL` mode any `lelu_sk_` key could get a workload token for another account's agent, even though reading, suspending or revoking that agent answered 404. It now answers 404 for another account's agent, the same as for an unknown ID, like the other `/v1/agents/{id}` routes. The static `API_KEY` can still issue tokens for any agent.
 
 ### Fixes
 
-* **The default issuer is right for an explicit listen host.** With `LISTEN_ADDR=127.0.0.1:18960` and no `LELU_ISSUER`, discovery metadata advertised `http://localhost127.0.0.1:18960`. It now uses the host given (`http://127.0.0.1:18960`), and `localhost` for `:8080`, `0.0.0.0` and `::`. Reported in the Nauro pilot.
-* **OpenTelemetry reports the engine's real version** as `service.version`, instead of a hard-coded `0.1.0`.
-* **Engine releases publish a container image again.** Images were only built on plain `v*.*.*` tags, which engine releases stopped using after `v0.0.14`, so no `engine-v*` release had one. `engine-release.yml` now pushes `ghcr.io/lelu-ai/lelu-engine:<version>` (and `latest` for non-prerelease tags) for `linux/amd64` and `linux/arm64`. The Dockerfile no longer forces `GOARCH=amd64`, which put an amd64 binary in the arm64 image, and stamps the version so `/healthz` and `--version` report it. Reported in the Nauro pilot.
-* **Redeeming an approval works for account-bound keys.** The payload fingerprint taken at enqueue includes `tenant_id` after the engine replaces it with the verified account, but redeem fingerprinted the body as sent, so an agent that didn't send its own account ID as `tenant_id` never matched its own approval. Redeem now applies the same replacement. The redeem audit event also records the item's account rather than the body's `tenant_id`.
+* **`TENANT_AUTH_RATE_LIMIT=0` and `TENANT_MINT_RATE_LIMIT=0` disable the limit, as documented** ([#195](https://github.com/Lelu-ai/lelu/issues/195)). A value of `0` was replaced by the default (6000/min for authorize, 600/min for mint), so the tenant rate limiter could not be turned off and the "tenant rate limiting is DISABLED" warning could not be reached. `0` now removes the ceiling for that endpoint: with both at `0` the limiter is not built, and with one at `0` only that endpoint is unlimited. A negative or non-numeric value still falls back to the default, and the engine now logs a line saying the value was ignored. If you already set either variable to `0`, that endpoint loses its ceiling when you upgrade; remove the setting to keep the default.
+* **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
+* **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
-## [0.3.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.0...engine-v0.3.1) (2026-11-21)
+## [0.4.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.0...engine-v0.4.1) (2026-12-05)
+
+
+### Features
+
+* **cli:** add `lelu-cli audit verify` to check receipt chains and signatures ([6eac15a](https://github.com/Lelu-ai/lelu/commit/6eac15a0d98be238ed2672974a62dac91f983553))
+* **cli:** add `lelu-cli policy replay` to test a policy against real audit history ([37905f3](https://github.com/Lelu-ai/lelu/commit/37905f3b9d5fb08a9129dc352d2d467eb592768c))
+* **cli:** add `lelu-cli policy replay` to test a policy against real audit history ([f7ee06e](https://github.com/Lelu-ai/lelu/commit/f7ee06e76d478ae38457fe72819d0709efe42f8f))
+* compliance pack: threat model, OWASP Agentic mapping, EU AI Act notes and `lelu-cli audit evidence` ([1bc61d4](https://github.com/Lelu-ai/lelu/commit/1bc61d433832ce1e51637fea8d70959cbe0980ca))
+* compliance pack: threat model, OWASP Agentic mapping, EU AI Act notes and `lelu-cli audit evidence` ([9023f3c](https://github.com/Lelu-ai/lelu/commit/9023f3c07e7de26907e77247ec012793ee293767)), closes [#152](https://github.com/Lelu-ai/lelu/issues/152)
+* **config:** deny destructive SQL and shell arguments for cloud agents ([264b8ee](https://github.com/Lelu-ai/lelu/commit/264b8ee516c6d26fb055b72d1c9a110d06e63828))
+* **engine:** add LELU_AUDIT_PAYLOAD_MODE to keep tool-call payloads out of the audit log ([a451871](https://github.com/Lelu-ai/lelu/commit/a451871e1306fe7a465e6e20c9c02980ff9289da))
+* **engine:** argument-aware `when:` conditions on YAML rules, using CEL ([9e4f07a](https://github.com/Lelu-ai/lelu/commit/9e4f07a5ba386d6768eb8d9705f086a5554a75cc))
+* **engine:** argument-aware `when:` conditions on YAML rules, using CEL ([ae2a505](https://github.com/Lelu-ai/lelu/commit/ae2a5053965ed01aadb6609a5a74a96555215602)), closes [#143](https://github.com/Lelu-ai/lelu/issues/143)
+* **engine:** close session-taint escapes and add external taint endpoint ([8a4f75f](https://github.com/Lelu-ai/lelu/commit/8a4f75f9eec8f957701a6914e9d061c0484f8f7e))
+* **engine:** decode encoded injections and flag exfil, authority and non-English overrides ([cd394c6](https://github.com/Lelu-ai/lelu/commit/cd394c618810ce7dc51ab99c6bfc84ac4dd34da0))
+* **engine:** export the audit log to SIEMs as OCSF, Splunk HEC, Elastic or OTLP logs ([76285ba](https://github.com/Lelu-ai/lelu/commit/76285ba3f49c969716671d9007305b7ecc8924dc))
+* **engine:** export the audit log to SIEMs as OCSF, Splunk HEC, Elastic or OTLP logs ([290d975](https://github.com/Lelu-ai/lelu/commit/290d975e9d2de292cbfc8aa9564fc6ed36fb6340))
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
+* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
+* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
 
 
 ### Bug Fixes
 
-* **mcpauth:** handle redirect URI edge cases and add table tests ([948d209](https://github.com/Lelu-ai/lelu/commit/948d2090e45fc8e44084f4acd0ba57ec35fa949e))
+* **config:** send oversized SQL and shell arguments to review, not deny ([8b4fed7](https://github.com/Lelu-ai/lelu/commit/8b4fed702a8bbf85c057590a106fbbb44cb01955))
+* **engine:** let TENANT_AUTH_RATE_LIMIT=0 and TENANT_MINT_RATE_LIMIT=0 disable the limit ([511da07](https://github.com/Lelu-ai/lelu/commit/511da074c14150e5ebfe005dcae146ded422e1ad))
+* **engine:** let TENANT_AUTH_RATE_LIMIT=0 and TENANT_MINT_RATE_LIMIT=0 disable the limit ([bbf86d0](https://github.com/Lelu-ai/lelu/commit/bbf86d010738523ce3f24eb4f6c0389dc5a86db3)), closes [#195](https://github.com/Lelu-ai/lelu/issues/195)
+* **engine:** normalize action names, harden the injection screen ([9e24f97](https://github.com/Lelu-ai/lelu/commit/9e24f97293f147ab65bd6ac735ad3dab0561111c))
+* **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
+
+## [0.4.0](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.3...engine-v0.4.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **engine:** allowed is false for compute redirects and for read_only downgrades of non-read actions. Set LELU_LEGACY_COMPUTE=true on the engine for the old compute behaviour.
+
+### Bug Fixes
+
+* **engine:** return allowed:false for read-only writes and compute redirects ([6ca2aa1](https://github.com/Lelu-ai/lelu/commit/6ca2aa149bec958d7efc037c552a245ffdc43409)), closes [#114](https://github.com/Lelu-ai/lelu/issues/114) [#115](https://github.com/Lelu-ai/lelu/issues/115)
+
+## [0.3.3](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.2...engine-v0.3.3) (2026-11-29)
+
+
+### Features
+
+* **engine:** pin MCP tool definitions and scan descriptions for injection ([6ac3110](https://github.com/Lelu-ai/lelu/commit/6ac3110c2a41eec678eed8fa915bb6de2dfdd3eb))
+* **engine:** pin MCP tool definitions and scan tool descriptions for injection ([5a76dad](https://github.com/Lelu-ai/lelu/commit/5a76dada9070f33f33537147b10e44f2a1633dd7))
+
+## [0.3.2](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.1...engine-v0.3.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* **engine:** check agent ownership before issuing an agent token ([484110d](https://github.com/Lelu-ai/lelu/commit/484110d825ce81eb4c441e73cec9743d46bac43e))
+* **engine:** let long-poll review waits outlast the 10 s write timeout ([65706ce](https://github.com/Lelu-ai/lelu/commit/65706ceee99d4163ef6f80bbdf9d185115c9ecc8))
+* **engine:** reject compute rules without safe_tool under agent scopes ([1283ed9](https://github.com/Lelu-ai/lelu/commit/1283ed9d500876b82d599a21f44a9d055b4e76e6))
+* **engine:** review waits past 10 s, agent token ownership, compute rules without a safe tool ([37676ec](https://github.com/Lelu-ai/lelu/commit/37676ec744e3f28216eb53e1589cda783f56c151))
+* install.sh finds the engine release and verifies it; changelog cleanup ([b6bf7c6](https://github.com/Lelu-ai/lelu/commit/b6bf7c6a63eb8ddea8babc13d70223f64747ccf2))
+
+
+### Documentation
+
+* **changelog:** file shipped notes under their releases and drop doubled entries ([89ce782](https://github.com/Lelu-ai/lelu/commit/89ce782c00fce3661c11c8b5a999a3764868fb2c))
+* **engine:** changelog for the wait, agent token and compute rule fixes ([fac4aff](https://github.com/Lelu-ai/lelu/commit/fac4aff9fd2ee2bbea17932d5b890df201bf0094))
+
+
+### Miscellaneous
+
+* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
+* release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
+
+## [0.3.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.0...engine-v0.3.1) (2026-11-21)
+
+
+### Security Fixes
+
+* **Rate limiting on the static `API_KEY` can no longer be bypassed by relabeling `tenant_id`** ([#113](https://github.com/Lelu-ai/lelu/issues/113)). In single-key mode the limiter used the caller-declared `tenant_id`, so changing that field on each request granted a fresh budget and let one credential saturate the audit writer. Static-key traffic now shares one fixed budget; operators relying on per-tenant buckets in single-key mode should switch those deployments to `PLATFORM_URL` account-bound keys, which still have per-account limits.
+
+
+### Bug Fixes
+
 * **mcpauth:** handle redirect URI edge cases and add table tests ([b5406c4](https://github.com/Lelu-ai/lelu/commit/b5406c4116cb426cb1af17094d244a1b900a7aa3))
-* **mcpauth:** refuse unsafe redirect URIs at client registration ([525887a](https://github.com/Lelu-ai/lelu/commit/525887abd85c42bfc062e8fac3e13d85ae59b50b))
 * **mcpauth:** refuse unsafe redirect URIs at client registration ([96424c1](https://github.com/Lelu-ai/lelu/commit/96424c10dd7c38b2377c2320400c3a2b50ee6143))
-* **server:** rate-limit static key on credential, not claimed tenant ([ffe242e](https://github.com/Lelu-ai/lelu/commit/ffe242e08515048147a32e310fdc1116c7b29e07))
 * **server:** rate-limit static key on credential, not claimed tenant (fixes [#113](https://github.com/Lelu-ai/lelu/issues/113)) ([99b0307](https://github.com/Lelu-ai/lelu/commit/99b0307834ec46c20ac54ff19778472a5e57b3e8))
 * **server:** use one fixed rate-limit key for the static credential ([7f99b89](https://github.com/Lelu-ai/lelu/commit/7f99b89e68fd1d8e10e8e8480face160ac95657e))
 
 ## [0.3.0](https://github.com/Lelu-ai/lelu/compare/engine-v0.2.1...engine-v0.3.0) (2026-11-12)
 
 
+### Breaking
+
+* **Agent registry responses use snake_case field names.** `RegisteredAgent` had no JSON tags, so `POST /v1/agents`, `GET /v1/agents` and `GET /v1/agents/{id}` returned `ID`, `TenantID` and so on. The Python SDK's `register_agent`, `list_agents` and `get_agent` raised a validation error on those names, and the TypeScript SDK's `agent.id` was `undefined`. The fields are now `id`, `tenant_id`, `name`, `description`, `agent_type`, `owner_email`, `status`, `scopes`, `metadata`, `created_at` and `updated_at`. Anything reading the old names from the raw API needs to switch. TypeScript SDK 0.0.36 gets only `id` and `status` from these responses; TypeScript SDK 0.1.0 maps every field, and Python SDK 0.4.42 accepts them.
+
+
+### Security Fixes
+
+* **The review queue is scoped to the caller's account in `PLATFORM_URL` mode.** Every queued item carried the account that triggered it, but no queue handler compared it with the caller, so any `lelu_sk_` key could list every account's pending reviews (actor, action, resource, reason), fetch or wait on any item by ID, and — without `LELU_REVIEWER_KEYS` — approve or deny another account's item, which that account's agent could then redeem. `GET /v1/queue/pending` now returns only the caller's items, with `total` counting only those; `GET /v1/queue/{id}`, `/wait`, `/approve`, `/deny` and `/redeem` answer 404 for another account's item, the same as for an unknown ID. The static `API_KEY` still sees and resolves the whole queue. Reported by Thomas.
+
+
+### Changes
+
+* **Persisted agent reputation now records human review verdicts, not the engine's own decisions** ([#74](https://github.com/Lelu-ai/lelu/issues/74)). Every allow or review used to count as "correct" and every deny as "incorrect", so persisted reliability was `1 - deny rate`: a single denial as an agent's first decision set it to 0, and low reliability causes more denials. Now, when a reviewer resolves a `human_review` item, approve counts as correct and deny as incorrect — but only when the agent was verified by a workload token, the reviewer authenticated with `LELU_REVIEWER_KEYS`, and the review was raised by the confidence or risk gate rather than a policy rule that reviews the action every time. Persisted reliability replaces the in-memory value only once an agent has 10 verdicts (`MinDecisionsForScore`). Verdicts are stored in a new `agent_review_reputation` table; an existing `agent_reputation` table is left in place but no longer read, so `/v1/analytics/reputation` starts empty. Queued items carry `reputation_actor`, the agent ID a verdict counts toward. The in-memory reliability used without a database (and before 10 verdicts) is unchanged. Proposed by sronix.
+
+
+### Fixes
+
+* **The default issuer is right for an explicit listen host.** With `LISTEN_ADDR=127.0.0.1:18960` and no `LELU_ISSUER`, discovery metadata advertised `http://localhost127.0.0.1:18960`. It now uses the host given (`http://127.0.0.1:18960`), and `localhost` for `:8080`, `0.0.0.0` and `::`.
+* **OpenTelemetry reports the engine's real version** as `service.version`, instead of a hard-coded `0.1.0`.
+* **Engine releases publish a container image again.** Images were only built on plain `v*.*.*` tags, which engine releases stopped using after `v0.0.14`, so no `engine-v*` release had one. `engine-release.yml` now pushes `ghcr.io/lelu-ai/lelu-engine:<version>` (and `latest` for non-prerelease tags) for `linux/amd64` and `linux/arm64`. The Dockerfile no longer forces `GOARCH=amd64`, which put an amd64 binary in the arm64 image, and stamps the version so `/healthz` and `--version` report it.
+* **Redeeming an approval works for account-bound keys.** The payload fingerprint taken at enqueue includes `tenant_id` after the engine replaces it with the verified account, but redeem fingerprinted the body as sent, so an agent that didn't send its own account ID as `tenant_id` never matched its own approval. Redeem now applies the same replacement. The redeem audit event also records the item's account rather than the body's `tenant_id`.
+
+
 ### Features
 
-* **engine:** use human review verdicts as the reputation outcome signal ([b241085](https://github.com/Lelu-ai/lelu/commit/b241085737d840da607da029684cb35a969622f9))
 * **engine:** use human review verdicts as the reputation outcome signal ([c1bf0e2](https://github.com/Lelu-ai/lelu/commit/c1bf0e2cb35060ce9595609d07203e5614b8f4ff))
 
 
 ### Bug Fixes
 
-* act on round-1 security audit findings ([29b2431](https://github.com/Lelu-ai/lelu/commit/29b2431f38b461749fa6e9b92a264b29234558a9))
 * act on round-1 security audit findings ([5f680c7](https://github.com/Lelu-ai/lelu/commit/5f680c76c7407bd98f8b0abcc822c022a88529b1))
 * **engine:** correct default issuer for an explicit listen host ([a83c442](https://github.com/Lelu-ai/lelu/commit/a83c442748f77b11e4a4ec3ac1d6f8f9e02859df))
-* **engine:** key reputation on verified agent identity ([f7168e7](https://github.com/Lelu-ai/lelu/commit/f7168e754606b7a102825129174b531e00a943e7))
 * **engine:** key reputation on verified agent identity ([cd49051](https://github.com/Lelu-ai/lelu/commit/cd4905151ed2db995f5fcf830e1abbf980b026fd))
 * **engine:** publish a container image for every engine release ([c91ca22](https://github.com/Lelu-ai/lelu/commit/c91ca2238a5be1a1f78d3613a87123842654e115))
-* **engine:** scope the review queue to the caller's account ([85f95a1](https://github.com/Lelu-ai/lelu/commit/85f95a15f582757ba89f1e81c0ac5acd3aa746ce))
 * **engine:** scope the review queue to the caller's account ([e61be0e](https://github.com/Lelu-ai/lelu/commit/e61be0e0ff5e2067fcebdc06e5c042ab66697f86))
-* make agent registry responses match the SDKs ([a75d52e](https://github.com/Lelu-ai/lelu/commit/a75d52ec51277319b4fb206412c4c774e2718757))
 * make agent registry responses match the SDKs ([6431bec](https://github.com/Lelu-ai/lelu/commit/6431becd8b6c8036626a130a44ef258a6e60e00c))
 * **mcpauth:** replace a registered code/state instead of appending a second ([ffcd848](https://github.com/Lelu-ai/lelu/commit/ffcd848df5926d82b9295e1dcff09ba640d68ede))
-* **mcpauth:** URL-encode state when building the OAuth redirect ([#84](https://github.com/Lelu-ai/lelu/issues/84)) ([b7d27f9](https://github.com/Lelu-ai/lelu/commit/b7d27f9cfccf1a1ebb85ccb2f0a2fd3fb6f740f7))
 * **mcpauth:** URL-encode state when building the OAuth redirect ([#84](https://github.com/Lelu-ai/lelu/issues/84)) ([21d2db2](https://github.com/Lelu-ai/lelu/commit/21d2db243874a64bf7a035b1467cea46ead29e78))
 
 

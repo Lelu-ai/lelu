@@ -149,4 +149,26 @@ test("maps engine responses to decisions", () => {
   assert.equal(m.engineDecision({ allowed: true, compute: true, requires_human_review: true }), "compute");
 });
 
+// ── session_id (session taint), namespaced by tenant ──
+test("forwards the SDK's session_id prefixed with the tenant", () => {
+  assert.equal(ok({ action: "read_file", session_id: "s1" }).session_id, `${USER}:s1`);
+});
+test("two tenants with the same session id get different engine sessions", () => {
+  const a = m.buildEngineAuthorizeBody({ action: "x", session_id: "default" }, "tenant_a");
+  const b = m.buildEngineAuthorizeBody({ action: "x", session_id: "default" }, "tenant_b");
+  assert.notEqual(a.body.session_id, b.body.session_id);
+});
+test("no session_id, no session", () => {
+  assert.equal("session_id" in ok({ action: "read_file" }), false);
+  assert.equal("session_id" in ok({ action: "read_file", session_id: "" }), false);
+});
+test("a non-string or overlong session_id is rejected", () => {
+  fails({ action: "x", session_id: 42 }, /session_id/);
+  fails({ action: "x", session_id: "s".repeat(129) }, /session_id/);
+});
+test("namespacedSessionId (used by /api/v1/authorize for context.sessionId)", () => {
+  assert.deepEqual(m.namespacedSessionId("abc", "u1"), { ok: true, sessionId: "u1:abc" });
+  assert.deepEqual(m.namespacedSessionId(undefined, "u1"), { ok: true });
+});
+
 console.log(`\n${passed} passed`);

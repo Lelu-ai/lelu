@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   FiShield,
@@ -9,10 +9,10 @@ import {
   FiEye,
   FiMail,
   FiCheckCircle,
-  FiChevronRight,
   FiServer,
   FiUserCheck,
 } from "react-icons/fi";
+import { ui } from "@/lib/ui";
 
 const SECTIONS = [
   { id: "overview", title: "1. Overview & Privacy Commitment" },
@@ -31,26 +31,33 @@ const SECTIONS = [
 
 const PRIVACY_PILLARS = [
   {
-    icon: <FiLock className="text-[#0A0A0A] dark:text-white" size={18} />,
+    icon: <FiLock className="text-zinc-950 dark:text-white" size={18} />,
     title: "Zero Model Training",
     desc: "Your agent prompts, tool parameters, and payload data are strictly confidential and never used to train public or private LLM models.",
   },
   {
-    icon: <FiDatabase className="text-[#0A0A0A] dark:text-white" size={18} />,
+    icon: <FiDatabase className="text-zinc-950 dark:text-white" size={18} />,
     title: "Encrypted Audit Hashes",
     desc: "Every evaluation event produces cryptographically verifiable SHA-256 input/output hashes stored in encrypted audit logs.",
   },
   {
-    icon: <FiServer className="text-[#0A0A0A] dark:text-white" size={18} />,
+    icon: <FiServer className="text-zinc-950 dark:text-white" size={18} />,
     title: "Tenant Isolation",
     desc: "Data schemas and evaluation states are strictly isolated per workspace using AES-256-GCM encryption at rest.",
   },
   {
-    icon: <FiUserCheck className="text-[#0A0A0A] dark:text-white" size={18} />,
+    icon: <FiUserCheck className="text-zinc-950 dark:text-white" size={18} />,
     title: "Full Data Ownership",
     desc: "Export your complete audit history, security policies, and team activity logs at any time in machine-readable format.",
   },
 ];
+
+const SECTION =
+  "scroll-mt-24 space-y-4 border-t border-zinc-200 pt-10 first:border-t-0 first:pt-0 dark:border-white/[0.08]";
+const H2 = "text-[22px] font-semibold leading-snug tracking-[-0.02em] text-zinc-950 sm:text-[24px] dark:text-white";
+const STRONG = "font-medium text-zinc-950 dark:text-white";
+const LINK = "font-medium text-zinc-950 underline underline-offset-2 hover:decoration-2 dark:text-white";
+const LIST = "list-disc space-y-2.5 pl-5 marker:text-zinc-400 dark:marker:text-zinc-600";
 
 export default function PrivacyPage() {
   const [activeSection, setActiveSection] = useState("overview");
@@ -66,77 +73,60 @@ export default function PrivacyPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0A0B10] text-[#0A0A0A] dark:text-zinc-100 selection:bg-black/10 dark:selection:bg-white/20">
-      <div className="max-w-[1140px] mx-auto px-4 sm:px-6 py-10 sm:py-14">
-        {/* ── Header ─────────────────────────────────────────────────── */}
-        <div className="mb-12 border-b border-[#E7E5E4] dark:border-[#20222B] pb-8">
-          <div className="flex items-center gap-2 mb-3">
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-widest bg-zinc-200/70 dark:bg-white/10 text-zinc-800 dark:text-zinc-200">
-              Privacy & Data Protection
-            </span>
-            <span className="text-[12px] text-[#737373]">Effective: November 23, 2026</span>
-          </div>
-          <h1 className="text-[32px] sm:text-[42px] font-bold tracking-[-0.03em] text-[#0A0A0A] dark:text-white leading-tight mb-4">
-            Privacy Policy
-          </h1>
-          <p className="text-[16px] text-[#737373] max-w-3xl leading-relaxed">
+    <div className={ui.page}>
+      {/* ── Header ─────────────────────────────────────────────────── */}
+      <header className="px-5 pb-14 pt-20 sm:pt-28">
+        <div className="mx-auto max-w-6xl">
+          <p className={ui.eyebrow}>
+            Privacy &amp; Data Protection <span className="text-zinc-400 dark:text-zinc-600">·</span> Effective November 23, 2026
+          </p>
+          <h1 className={`mt-5 ${ui.h1}`}>Privacy Policy</h1>
+          <p className={`mt-6 max-w-[65ch] ${ui.lead}`}>
             Lelu (&quot;we&quot; or &quot;us&quot;) is operated by Lelu-ai, a business owned by Abenezer Getachew Birhane, based in Addis Ababa, Ethiopia. At Lelu, security and data privacy are foundational to everything we build. This Privacy Policy details how we collect, safeguard, process, and handle information when you interact with our AI agent authorization engine, dashboard, APIs, and SDKs.
           </p>
         </div>
+      </header>
 
-        {/* ── Privacy Highlights Grid ───────────────────────────────── */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-14">
-          {PRIVACY_PILLARS.map((p, i) => (
-            <div
-              key={i}
-              className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-5 shadow-sm"
-            >
-              <div className="w-9 h-9 rounded-xl bg-[#F4F4F5] dark:bg-[#12141A] flex items-center justify-center mb-3">
-                {p.icon}
-              </div>
-              <h3 className="text-[14px] font-bold text-[#0A0A0A] dark:text-white mb-1">
-                {p.title}
-              </h3>
-              <p className="text-[12px] text-[#737373] leading-relaxed">{p.desc}</p>
+      {/* ── Highlights ────────────────────────────────────────────── */}
+      <section className="px-5 pb-16 sm:pb-20">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {PRIVACY_PILLARS.map((h) => (
+            <div key={h.title} className={`${ui.card} p-6`}>
+              <div className={`flex h-9 w-9 items-center justify-center rounded-lg border ${ui.border}`}>{h.icon}</div>
+              <h3 className={`mt-4 text-[16px] font-semibold tracking-tight ${ui.strong}`}>{h.title}</h3>
+              <p className={`mt-1.5 text-[14px] leading-relaxed ${ui.muted}`}>{h.desc}</p>
             </div>
           ))}
         </div>
+      </section>
 
-        {/* ── Layout: Table of Contents + Main Body ───────────────────── */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-          {/* Sidebar Table of Contents */}
-          <aside className="lg:col-span-4 hidden lg:block">
-            <div className="sticky top-24 bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-5">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-[#A3A3A3] mb-4">
-                Table of Contents
-              </p>
-              <nav className="space-y-1 max-h-[calc(100vh-160px)] overflow-y-auto pr-1">
+      {/* ── Table of contents + body ──────────────────────────────── */}
+      <div className={`border-t px-5 py-16 sm:py-20 ${ui.border}`}>
+        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-16 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <aside className="hidden lg:block">
+            <div className="sticky top-24">
+              <p className={ui.eyebrow}>On this page</p>
+              <nav className={`mt-4 max-h-[calc(100vh-220px)] space-y-0.5 overflow-y-auto border-l ${ui.border}`}>
                 {SECTIONS.map((sec) => (
                   <button
+                    type="button"
                     key={sec.id}
                     onClick={() => scrollToSection(sec.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-[13px] font-medium transition-colors flex items-center justify-between ${
+                    className={`-ml-px block w-full border-l py-1.5 pl-4 pr-2 text-left text-[13.5px] leading-snug transition-colors ${
                       activeSection === sec.id
-                        ? "bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] font-semibold"
-                        : "text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white hover:bg-[#F5F5F4] dark:hover:bg-[#12141A]"
+                        ? "border-zinc-950 font-medium text-zinc-950 dark:border-white dark:text-white"
+                        : "border-transparent text-zinc-500 hover:text-zinc-950 dark:hover:text-white"
                     }`}
                   >
-                    <span className="truncate">{sec.title}</span>
-                    <FiChevronRight
-                      size={14}
-                      className={`shrink-0 ml-1 transition-transform ${
-                        activeSection === sec.id ? "translate-x-0.5" : "opacity-40"
-                      }`}
-                    />
+                    {sec.title}
                   </button>
                 ))}
               </nav>
-
-              <div className="mt-6 pt-5 border-t border-[#E7E5E4] dark:border-[#20222B]">
-                <p className="text-[12px] text-[#737373] mb-3">Privacy or DPO inquiries?</p>
+              <div className={`mt-8 border-t pt-6 ${ui.border}`}>
+                <p className="text-[13px] text-zinc-500">Privacy or DPO inquiries?</p>
                 <a
                   href="mailto:privacy@lelu-ai.com"
-                  className="inline-flex items-center gap-2 text-[13px] font-bold text-[#0A0A0A] dark:text-white hover:underline"
+                  className="mt-2 inline-flex items-center gap-2 text-[14px] font-medium text-zinc-950 hover:underline dark:text-white"
                 >
                   <FiMail size={14} /> privacy@lelu-ai.com
                 </a>
@@ -144,11 +134,10 @@ export default function PrivacyPage() {
             </div>
           </aside>
 
-          {/* Main Legal Content */}
-          <main className="lg:col-span-8 space-y-12 text-[14px] text-[#52525B] dark:text-zinc-300 leading-relaxed">
+          <main className="max-w-3xl space-y-10 text-[16px] leading-[1.75] text-zinc-600 dark:text-zinc-400">
             {/* Section 1 */}
-            <section id="overview" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="overview" className={SECTION}>
+              <h2 className={H2}>
                 1. Overview & Privacy Commitment
               </h2>
               <p>
@@ -157,30 +146,30 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 2 */}
-            <section id="collection" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="collection" className={SECTION}>
+              <h2 className={H2}>
                 2. Information We Collect
               </h2>
               <p>We collect information in three main categories:</p>
-              
+
               <div className="space-y-3">
-                <div className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#12141A] border border-[#E7E5E4] dark:border-[#20222B]">
-                  <h4 className="font-bold text-[#0A0A0A] dark:text-white mb-1 text-[13px]">A. Account & Contact Information</h4>
-                  <p className="text-[13px] text-[#737373] dark:text-zinc-400">
+                <div className={`${ui.inset} p-5`}>
+                  <h4 className="mb-1.5 text-[15px] font-semibold text-zinc-950 dark:text-white">A. Account & Contact Information</h4>
+                  <p className="text-[15px] leading-relaxed">
                     Full name, business email address, password hash (scrypt with a per-user random salt), organization name, and billing details processed by our PCI-DSS compliant payment provider.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#12141A] border border-[#E7E5E4] dark:border-[#20222B]">
-                  <h4 className="font-bold text-[#0A0A0A] dark:text-white mb-1 text-[13px]">B. Agent Evaluation & Policy Telemetry</h4>
-                  <p className="text-[13px] text-[#737373] dark:text-zinc-400">
-                    Agent identifiers, action names (e.g. <code className="text-[12px] bg-zinc-200 dark:bg-zinc-800 px-1 py-0.5 rounded">database.write</code>), policy evaluation status (allow/deny/review), confidence scores, evaluation latency, and SHA-256 payload hashes.
+                <div className={`${ui.inset} p-5`}>
+                  <h4 className="mb-1.5 text-[15px] font-semibold text-zinc-950 dark:text-white">B. Agent Evaluation & Policy Telemetry</h4>
+                  <p className="text-[15px] leading-relaxed">
+                    Agent identifiers, action names (e.g. <code className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[13px] text-zinc-950 dark:bg-white/[0.08] dark:text-white">database.write</code>), policy evaluation status (allow/deny/review), confidence scores, evaluation latency, and SHA-256 payload hashes.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#F4F4F5] dark:bg-[#12141A] border border-[#E7E5E4] dark:border-[#20222B]">
-                  <h4 className="font-bold text-[#0A0A0A] dark:text-white mb-1 text-[13px]">C. Technical & Diagnostic Information</h4>
-                  <p className="text-[13px] text-[#737373] dark:text-zinc-400">
+                <div className={`${ui.inset} p-5`}>
+                  <h4 className="mb-1.5 text-[15px] font-semibold text-zinc-950 dark:text-white">C. Technical & Diagnostic Information</h4>
+                  <p className="text-[15px] leading-relaxed">
                     IP address, user agent, API key ID, SDK version (TypeScript/Python), timestamp, HTTP response status, and diagnostic error tracebacks.
                   </p>
                 </div>
@@ -188,12 +177,12 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 3 */}
-            <section id="usage" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="usage" className={SECTION}>
+              <h2 className={H2}>
                 3. How We Process & Use Information
               </h2>
               <p>We process Customer data strictly for the following purposes:</p>
-              <ul className="list-disc pl-5 space-y-2 text-[#737373] dark:text-zinc-400">
+              <ul className={LIST}>
                 <li>Evaluating real-time agent authorization requests against Customer&apos;s security policies.</li>
                 <li>Routing low-confidence actions to human approval queues and sending webhook notifications.</li>
                 <li>Constructing immutable, cryptographically verifiable audit logs for compliance and post-mortem analysis.</li>
@@ -203,14 +192,14 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 4 */}
-            <section id="agent-telemetry" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="agent-telemetry" className={SECTION}>
+              <h2 className={H2}>
                 4. Agent Telemetry & Audit Trail Hashing
               </h2>
               <p>
-                To reconcile strict auditability with privacy, Lelu employs <strong className="text-[#0A0A0A] dark:text-white">Cryptographic Payload Hashing</strong>:
+                To reconcile strict auditability with privacy, Lelu employs <strong className={STRONG}>Cryptographic Payload Hashing</strong>:
               </p>
-              <ul className="list-disc pl-5 space-y-2 text-[#737373] dark:text-zinc-400">
+              <ul className={LIST}>
                 <li>Input parameters and output payloads can be hashed locally or on-the-fly into SHA-256 signatures before storage in our centralized audit engine.</li>
                 <li>Customers retaining raw payload logging can configure payload encryption keys, ensuring raw tool arguments are accessible only to authorized team members within Customer&apos;s organization.</li>
                 <li>Raw agent prompt text is never exposed to third parties or logged unencrypted.</li>
@@ -218,60 +207,60 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 5 */}
-            <section id="sharing" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="sharing" className={SECTION}>
+              <h2 className={H2}>
                 5. Data Sharing & Subprocessors
               </h2>
               <p>
                 We do not sell, rent, or trade personal data or customer agent telemetry to advertisers or data brokers. Data is shared only with trusted subprocessors strictly necessary to operate our infrastructure:
               </p>
-              <ul className="list-disc pl-5 space-y-2 text-[#737373] dark:text-zinc-400">
-                <li><strong className="text-[#0A0A0A] dark:text-white">Cloud Hosting & Infrastructure:</strong> AWS / Vercel (Encrypted data centers).</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">Database & Search Engine:</strong> Managed PostgreSQL and Redis clusters with TLS 1.3 encryption.</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">Transactional Email:</strong> Amazon SES / Postmark for security alerts and verification links.</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">OAuth Providers:</strong> GitHub / Google (if Customer selects social sign-in).</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">Payments:</strong> Paddle.com, our Merchant of Record, for paid plans. Paddle collects and processes your payment and billing details (card, billing address, tax information) under its own privacy policy; Lelu receives only your subscription status, plan and Paddle customer reference, never your card number.</li>
+              <ul className={LIST}>
+                <li><strong className={STRONG}>Cloud Hosting & Infrastructure:</strong> AWS / Vercel (Encrypted data centers).</li>
+                <li><strong className={STRONG}>Database & Search Engine:</strong> Managed PostgreSQL and Redis clusters with TLS 1.3 encryption.</li>
+                <li><strong className={STRONG}>Transactional Email:</strong> Amazon SES / Postmark for security alerts and verification links.</li>
+                <li><strong className={STRONG}>OAuth Providers:</strong> GitHub / Google (if Customer selects social sign-in).</li>
+                <li><strong className={STRONG}>Payments:</strong> Paddle.com, our Merchant of Record, for paid plans. Paddle collects and processes your payment and billing details (card, billing address, tax information) under its own privacy policy; Lelu receives only your subscription status, plan and Paddle customer reference, never your card number.</li>
               </ul>
             </section>
 
             {/* Section 6 */}
-            <section id="security" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="security" className={SECTION}>
+              <h2 className={H2}>
                 6. Data Security & Encryption Standards
               </h2>
               <p>
                 Lelu implements enterprise-grade technical and organizational safeguards:
               </p>
-              <ul className="list-disc pl-5 space-y-2 text-[#737373] dark:text-zinc-400">
-                <li><strong className="text-[#0A0A0A] dark:text-white">Encryption in Transit:</strong> All web traffic, API calls, and webhook communications enforce TLS 1.3 with strict HSTS policies.</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">Encryption at Rest:</strong> All database storage, audit logs, and backups are encrypted using AES-256-GCM.</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">Non-Human Identity (NHI) Protection:</strong> API keys and service tokens are salted and hashed; raw tokens are shown only once upon creation.</li>
-                <li><strong className="text-[#0A0A0A] dark:text-white">Access Control:</strong> Strict Role-Based Access Control (RBAC) and least-privilege principles govern internal administrative access.</li>
+              <ul className={LIST}>
+                <li><strong className={STRONG}>Encryption in Transit:</strong> All web traffic, API calls, and webhook communications enforce TLS 1.3 with strict HSTS policies.</li>
+                <li><strong className={STRONG}>Encryption at Rest:</strong> All database storage, audit logs, and backups are encrypted using AES-256-GCM.</li>
+                <li><strong className={STRONG}>Non-Human Identity (NHI) Protection:</strong> API keys and service tokens are salted and hashed; raw tokens are shown only once upon creation.</li>
+                <li><strong className={STRONG}>Access Control:</strong> Strict Role-Based Access Control (RBAC) and least-privilege principles govern internal administrative access.</li>
               </ul>
             </section>
 
             {/* Section 7 */}
-            <section id="retention" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="retention" className={SECTION}>
+              <h2 className={H2}>
                 7. Data Retention & Account Deletion
               </h2>
               <p>
-                <strong className="text-[#0A0A0A] dark:text-white">Audit Log Retention:</strong> By default, evaluation audit records are retained for 90 days (or longer depending on Customer&apos;s subscription plan).
+                <strong className={STRONG}>Audit Log Retention:</strong> By default, evaluation audit records are retained for 90 days (or longer depending on Customer&apos;s subscription plan).
               </p>
               <p>
-                <strong className="text-[#0A0A0A] dark:text-white">Account Termination:</strong> Upon account closure or written deletion request, Lelu permanently purges all Customer policies, API keys, and stored telemetry within 30 days, except where retention is required for legal or tax compliance.
+                <strong className={STRONG}>Account Termination:</strong> Upon account closure or written deletion request, Lelu permanently purges all Customer policies, API keys, and stored telemetry within 30 days, except where retention is required for legal or tax compliance.
               </p>
             </section>
 
             {/* Section 8 */}
-            <section id="compliance" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="compliance" className={SECTION}>
+              <h2 className={H2}>
                 8. Global Compliance (GDPR & CCPA/CPRA)
               </h2>
               <p>
                 What is implemented today is the set of controls above: access, rectification, JSON / CSV export of
                 audit logs and policies, restriction and objection, all exercised through{" "}
-                <a href="mailto:privacy@lelu-ai.com" className="text-[#0A0A0A] dark:text-white font-semibold underline">privacy@lelu-ai.com</a>.
+                <a href="mailto:privacy@lelu-ai.com" className={LINK}>privacy@lelu-ai.com</a>.
               </p>
               <p>
                 Erasure is the one right without a self-serve route. Deleting an account and the data attached to
@@ -284,12 +273,12 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 9 */}
-            <section id="user-rights" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="user-rights" className={SECTION}>
+              <h2 className={H2}>
                 9. Your Rights & Data Portability
               </h2>
               <p>Depending on your jurisdiction, you possess the right to:</p>
-              <ul className="list-disc pl-5 space-y-2 text-[#737373] dark:text-zinc-400">
+              <ul className={LIST}>
                 <li>Access a copy of your personal data and account records.</li>
                 <li>Rectify inaccurate or incomplete account information.</li>
                 <li>Export audit logs and custom policies in JSON / CSV format.</li>
@@ -297,13 +286,13 @@ export default function PrivacyPage() {
                 <li>Object to or restrict certain data processing activities.</li>
               </ul>
               <p>
-                To exercise any of these rights, contact us at <a href="mailto:privacy@lelu-ai.com" className="text-[#0A0A0A] dark:text-white font-semibold underline">privacy@lelu-ai.com</a>.
+                To exercise any of these rights, contact us at <a href="mailto:privacy@lelu-ai.com" className={LINK}>privacy@lelu-ai.com</a>.
               </p>
             </section>
 
             {/* Section 10 */}
-            <section id="cookies" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="cookies" className={SECTION}>
+              <h2 className={H2}>
                 10. Cookies, Sessions & Local Storage
               </h2>
               <p>
@@ -312,8 +301,8 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 11 */}
-            <section id="children" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="children" className={SECTION}>
+              <h2 className={H2}>
                 11. Children&apos;s Privacy
               </h2>
               <p>
@@ -322,23 +311,23 @@ export default function PrivacyPage() {
             </section>
 
             {/* Section 12 */}
-            <section id="dpo-contact" className="bg-white dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded-2xl p-6 sm:p-8 space-y-4">
-              <h2 className="text-[20px] font-bold tracking-[-0.01em] text-[#0A0A0A] dark:text-white">
+            <section id="dpo-contact" className={SECTION}>
+              <h2 className={H2}>
                 12. Policy Changes & Data Protection Officer
               </h2>
               <p>
                 We may update this Privacy Policy from time to time to reflect technological changes, security enhancements, or legal requirements. Material updates will be communicated via email or dashboard notification prior to taking effect.
               </p>
-              <div className="pt-4 flex flex-col sm:flex-row gap-4">
+              <div className="flex flex-col gap-3 pt-4 sm:flex-row">
                 <a
                   href="mailto:privacy@lelu-ai.com"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] font-bold text-[13px] hover:opacity-90 transition-opacity"
+                  className={ui.btnPrimary}
                 >
                   <FiMail size={15} /> Contact Privacy Team
                 </a>
                 <Link
                   href="/terms"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#E7E5E4] dark:border-[#20222B] bg-transparent text-[#0A0A0A] dark:text-white font-bold text-[13px] hover:bg-[#F5F5F4] dark:hover:bg-[#12141A] transition-colors"
+                  className={ui.btnSecondary}
                 >
                   <FiShield size={15} /> View Terms of Service
                 </Link>

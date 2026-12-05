@@ -22,8 +22,9 @@ export default function DocsApiAuthorize() {
           POST /api/v1/authorize
         </h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          The core endpoint for requesting authorization. AI agents call this endpoint before
-          performing any sensitive action.
+          The hosted cloud&apos;s REST endpoint for requesting authorization, at https://lelu-ai.com. A
+          self-hosted engine uses a different endpoint, <code className="font-mono text-base">POST /v1/agent/authorize</code>,
+          which the SDKs call for you; see <a href="/docs/concepts/api" className="underline">API</a>.
         </p>
       </div>
 
@@ -53,13 +54,17 @@ export default function DocsApiAuthorize() {
         <section>
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Response</h2>
           <p className="text-zinc-600 dark:text-zinc-400 mb-6">
-            Every call returns <span className="font-mono">200 OK</span> with the outcome in the{" "}
+            A successful call returns <span className="font-mono">200 OK</span> with the outcome in the{" "}
             <span className="font-mono">decision</span> field — one of <span className="font-mono">allow</span>,{" "}
             <span className="font-mono">deny</span>, <span className="font-mono">human_review</span>, or{" "}
             <span className="font-mono">compute</span> (redirected to a safe alternative, with{" "}
             <span className="font-mono">safeTool</span> / <span className="font-mono">safeArgs</span>). Each
             decision carries tamper-evident <span className="font-mono">inputHash</span> /{" "}
-            <span className="font-mono">outputHash</span>.
+            <span className="font-mono">outputHash</span>. Errors return a JSON{" "}
+            <span className="font-mono">error</span> and no <span className="font-mono">decision</span>: 400 for a bad
+            request, 401 for a missing or revoked key, 429 when the plan&apos;s quota is used up, and 502 or 503 when the
+            engine can&apos;t answer. Treat any response without <span className="font-mono">decision: &quot;allow&quot;</span>{" "}
+            as not allowed.
           </p>
 
           <div className="space-y-6">

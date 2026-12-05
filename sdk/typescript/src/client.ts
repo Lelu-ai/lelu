@@ -7,6 +7,10 @@ import {
   type AuthDecision,
   type AgentAuthDecision,
   type RedeemResult,
+  type ApprovalScope,
+  type ApproveResult,
+  type StandingGrant,
+  type ExecutionReport,
   type MintTokenResult,
   type DelegateScopeResult,
   type DelegateScopeRequest,
@@ -344,6 +348,7 @@ export class LeluClient {
     if (ctx?.confidence !== undefined) body.confidence = ctx.confidence;
     if (ctx?.actingFor)                body.acting_for = ctx.actingFor;
     if (ctx?.scope)                    body.scope       = ctx.scope;
+    if (ctx?.sessionId)                body.session_id  = ctx.sessionId;
     if (validated.args)                body.args        = validated.args;
     return body;
   }
@@ -358,6 +363,7 @@ export class LeluClient {
       reason: string;
       trace_id: string;
       requires_human_review: boolean;
+      redirect?: { tool?: string; args?: Record<string, unknown> };
       compute?: boolean;
       safe_tool?: string;
       safe_args?: Record<string, unknown>;
@@ -369,11 +375,27 @@ export class LeluClient {
       policy_digest?: string;
     }>("/v1/agent/authorize", body);
 
+    // A compute decision redirects to a safe alternative. Current engines
+    // send `redirect: {tool, args}` with `allowed: false`; older ones send
+    // `compute: true, safe_tool, safe_args` with `allowed: true`. Both mean
+    // "do not run the tool you asked for". `allowed` here is true only for a
+    // plain allow. A compute decision without a safe tool to run instead has
+    // nothing safe to offer, so it is a deny.
+    const isRedirect = !!data.redirect || !!data.compute;
+    const rawSafeTool = data.redirect ? data.redirect.tool : data.safe_tool;
+    const rawSafeArgs = data.redirect ? data.redirect.args : data.safe_args;
+    const hasSafeTool = typeof rawSafeTool === "string" && rawSafeTool.trim() !== "";
+    const computeWithoutSafeTool = isRedirect && !hasSafeTool;
     const decision: "allow" | "deny" | "human_review" | "compute" =
-      data.compute              ? "compute"      :
+      computeWithoutSafeTool     ? "deny"         :
+      isRedirect                 ? "compute"      :
       data.requires_human_review ? "human_review" :
       data.allowed               ? "allow"        :
                                    "deny";
+    const isCompute = decision === "compute";
+    const reason = computeWithoutSafeTool
+      ? `compute decision without a safe tool${data.reason ? `: ${data.reason}` : ""}`
+      : data.reason;
 
     return {
       // The engine's trace id, which is also the id the hosted audit log
@@ -381,7 +403,7 @@ export class LeluClient {
       requestId: data.trace_id,
       tool:      validated.tool,
       decision,
-      reason:    data.reason,
+      reason,
       // Every decision here comes from the engine's pipeline, as REST's live
       // calls report it; the matching policy rule isn't returned by the engine.
       rule:      "engine",
@@ -389,10 +411,13 @@ export class LeluClient {
       latencyMs: Date.now() - started,
       mode:      "live",
       timestamp: new Date().toISOString(),
-      allowed:   data.allowed,
-      computed:  !!data.compute,
-      ...(data.safe_tool        !== undefined ? { safeTool:        data.safe_tool        } : {}),
-      ...(data.safe_args        !== undefined ? { safeArgs:        data.safe_args        } : {}),
+      allowed:   decision === "allow",
+      computed:  isCompute,
+      // Only a compute decision carries a safe tool to run; the engine may
+      // echo the rule's safe_tool on a deny or a review, which is not an
+      // instruction to run anything.
+      ...(isCompute                               ? { safeTool: rawSafeTool as string } : {}),
+      ...(isCompute && rawSafeArgs !== undefined ? { safeArgs: rawSafeArgs }           : {}),
       ...(data.downgraded_scope !== undefined ? { downgradedScope: data.downgraded_scope } : {}),
       ...(data.effective_scope  !== undefined ? { effectiveScope:  data.effective_scope  } : {}),
       ...(data.review_id        !== undefined ? { reviewId:        data.review_id        } : {}),
@@ -648,17 +673,61 @@ export class LeluClient {
    * Approves a human-review item. When the engine sets `LELU_REVIEWER_KEYS`,
    * pass one of those secrets as `opts.reviewerKey`: the engine then records
    * the reviewer named by that key and ignores `resolvedBy`.
+   *
+   * `opts.scope` ("same_call" or "action") with `opts.ttlSeconds` also
+   * creates a standing grant (see {@link ApprovalScope}). For an item that
+   * needs several reviewers, the result has `status: "pending"` until the
+   * last approval arrives.
    */
   async approveQueueItem(
     id: string,
     resolvedBy: string,
     note = "",
-    opts?: { reviewerKey?: string | undefined }
-  ): Promise<{ success: boolean }> {
-    return this.post<{ success: boolean }>(
+    opts?: { reviewerKey?: string | undefined; scope?: ApprovalScope; ttlSeconds?: number }
+  ): Promise<ApproveResult> {
+    return this.post<ApproveResult>(
       `/v1/queue/${encodeURIComponent(id)}/approve`,
-      { resolved_by: resolvedBy, note },
+      {
+        resolved_by: resolvedBy,
+        note,
+        ...(opts?.scope !== undefined ? { scope: opts.scope } : {}),
+        ...(opts?.ttlSeconds !== undefined ? { ttl_seconds: opts.ttlSeconds } : {}),
+      },
       reviewerHeaders(opts?.reviewerKey)
+    );
+  }
+
+  /** Lists standing grants. `activeOnly` hides expired and revoked ones. */
+  async listGrants(opts?: { activeOnly?: boolean }): Promise<{ grants: StandingGrant[]; count: number }> {
+    return this.get<{ grants: StandingGrant[]; count: number }>(
+      `/v1/grants${opts?.activeOnly ? "?active=true" : ""}`
+    );
+  }
+
+  /** Revokes a standing grant now. */
+  async revokeGrant(id: string): Promise<{ grant: StandingGrant }> {
+    return this.delete<{ grant: StandingGrant }>(`/v1/grants/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Reports what happened when the agent ran a call it redeemed, so the
+   * review's record reads proposed → approved → redeemed → executed. Call it
+   * once, after a successful {@link redeemReview} or {@link waitAndRedeem}
+   * and after the action ran. `outputHash` is a hash of the result you
+   * choose to record (never the result itself).
+   */
+  async reportExecution(
+    review: string | AuthDecision,
+    report: { status: "succeeded" | "failed"; outputHash?: string; error?: string },
+  ): Promise<{ review_id: string; execution: ExecutionReport; trace_id: string }> {
+    const reviewId = this.reviewIdOf(review);
+    return this.post<{ review_id: string; execution: ExecutionReport; trace_id: string }>(
+      `/v1/queue/${encodeURIComponent(reviewId)}/executed`,
+      {
+        status: report.status,
+        ...(report.outputHash !== undefined ? { output_hash: report.outputHash } : {}),
+        ...(report.error !== undefined ? { error: report.error } : {}),
+      },
     );
   }
 
@@ -727,8 +796,10 @@ export class LeluClient {
           { method: "GET", headers: this.headers(), signal: ctrl.signal }
         );
 
-        // parseResponse handles 408 (still pending) the same as 200 here.
-        const item = await this.parseResponse<ReviewQueueItem>(res);
+        // The engine answers 408 with the item when it is still pending at the
+        // end of the long-poll. That is an answer, not an error: loop, and the
+        // deadline check above returns the pending item.
+        const item = await this.parseResponse<ReviewQueueItem>(res, [408]);
         if (item.status !== "pending") return item;
         // Still pending — loop and issue the next long-poll.
       }

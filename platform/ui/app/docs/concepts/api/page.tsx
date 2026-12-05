@@ -45,11 +45,20 @@ export default function DocsConceptApi() {
               <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5 flex items-center gap-2">
                 <span className="text-xs font-bold text-purple-400">Engine API</span>
                 <span className="text-xs text-zinc-500 font-mono">
-                  Default: https://lelu-ai.com
+                  Your engine, e.g. http://localhost:8083 (docker compose)
                 </span>
               </div>
-              <div className="p-4 text-sm text-zinc-300">
-                Runtime endpoints for authorization, queue approvals, token lifecycle, and health.
+              <div className="p-4 text-sm text-zinc-300 space-y-2">
+                <p>
+                  Runtime endpoints for authorization, the review queue, tokens and health. Agents call{" "}
+                  <code className="text-xs">POST /v1/agent/authorize</code>.
+                </p>
+                <p>
+                  The hosted cloud at https://lelu-ai.com serves only the authorize call in this shape
+                  (<code className="text-xs">/v1/agent/authorize</code>), plus its own REST endpoint{" "}
+                  <code className="text-xs">POST /api/v1/authorize</code>. It doesn&apos;t serve the review-queue
+                  endpoints (<code className="text-xs">/v1/queue/...</code>) yet.
+                </p>
               </div>
             </div>
 
@@ -57,7 +66,7 @@ export default function DocsConceptApi() {
               <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5 flex items-center gap-2">
                 <span className="text-xs font-bold text-blue-400">Platform API</span>
                 <span className="text-xs text-zinc-500 font-mono">
-                  Default: http://localhost:9090
+                  Self-hosted control plane, default http://localhost:9090
                 </span>
               </div>
               <div className="p-4 text-sm text-zinc-300">
@@ -183,7 +192,7 @@ export default function DocsConceptApi() {
                     /v1/queue/{"{id}"}/approve
                   </td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
-                    Approve queued action.
+                    Approve queued action. Needs X-Lelu-Reviewer-Key when LELU_REVIEWER_KEYS is set; optional scope and ttl_seconds create a standing grant.
                   </td>
                 </tr>
                 <tr>
@@ -193,6 +202,51 @@ export default function DocsConceptApi() {
                   </td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
                     Deny queued action.
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">GET</td>
+                  <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">
+                    /v1/queue/{"{id}"}/wait
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
+                    Long-poll until a review is resolved (timeout_ms, up to 60000).
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">POST</td>
+                  <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">
+                    /v1/queue/{"{id}"}/redeem
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
+                    Check an approval against the exact call about to run. Redeemable once.
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">POST</td>
+                  <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">
+                    /v1/queue/{"{id}"}/executed
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
+                    Record what ran after a redeem (succeeded or failed).
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">GET</td>
+                  <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">
+                    /v1/grants
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
+                    List standing grants created by reviewers.
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">DELETE</td>
+                  <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">
+                    /v1/grants/{"{id}"}
+                  </td>
+                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
+                    Revoke a standing grant.
                   </td>
                 </tr>
                 <tr>

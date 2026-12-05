@@ -20,9 +20,10 @@ engine, starts it, runs the requests, and cleans up after itself.
 
 ## What you'll see
 
-Each call goes to `POST /v1/agent/authorize`. The engine returns boolean flags
-(`allowed`, `requires_human_review`, `compute`) — your SDK turns those into one of
-four decisions. This is **actual output** from the run:
+Each call goes to `POST /v1/agent/authorize`. The engine returns `allowed`,
+`requires_human_review` and, for a compute decision, a `redirect` object — your
+SDK turns those into one of four decisions. `allowed: true` always means the
+requested action may run as asked. This is **actual output** from the run:
 
 **1. ALLOW** — a permitted low-risk action (`read_invoices`) with high confidence:
 ```json
@@ -50,13 +51,24 @@ four decisions. This is **actual output** from the run:
 **4. COMPUTE** — a risky production deploy is redirected to a safe sandbox instead of blocked:
 ```json
 {
-  "allowed": true,
+  "allowed": false,
   "requires_human_review": false,
+  "redirect": { "tool": "deploy", "args": { "environment": "staging", "sandboxed": true } },
   "compute": true,
   "safe_tool": "deploy",
   "reason": "action \"deploy_app\" redirected to safe alternative \"deploy\" by compute rule"
 }
 ```
+
+`allowed` is `false` because the original action must not run: run `redirect.tool`
+with `redirect.args` instead. `compute`, `safe_tool` and `safe_args` are the older
+form of the same redirect and will be removed in a later release. Set
+`LELU_LEGACY_COMPUTE=true` on the engine if a client still needs `allowed: true`
+here.
+
+A read-only downgrade works the same way: a read such as `read_invoices` still
+comes back `allowed: true` with `"downgraded_scope": "read_only"`, but a write is
+`allowed: false`.
 
 ## The policy behind it
 
@@ -71,6 +83,38 @@ All four behaviours come from one small file, [`policy.yaml`](./policy.yaml):
 - A compute rule rewrites any `deploy_*` into a sandboxed staging deploy.
 
 Edit `policy.yaml`, re-run `./demo.sh`, and watch the decisions change.
+
+## Before you trust human review
+
+The demo starts the engine with one API key. With only an API key, any caller
+that holds it can approve a human review, including the agent that triggered
+it. Human review is then a record of a decision, not a control.
+
+Set `LELU_REVIEWER_KEYS` to fix this. Its format is `name:secret`, comma
+separated, and each secret must be at least 16 characters. The engine ignores
+shorter ones. Once it is set, approving or denying a review needs a reviewer
+secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine
+records the reviewer's name from that secret and ignores any `resolved_by` in
+the body. Give reviewer secrets to people, never to the agent.
+
+```bash
+REVIEWER_SECRET="$(openssl rand -hex 24)"
+LELU_REVIEWER_KEYS="alice:$REVIEWER_SECRET" API_KEY=lelu-dev-key ./lelu-engine
+```
+
+Approve a review with the `review_id` that `POST /v1/agent/authorize` returned:
+
+```bash
+curl -X POST "http://localhost:8089/v1/queue/$REVIEW_ID/approve" \
+  -H "Authorization: Bearer lelu-dev-key" \
+  -H "X-Lelu-Reviewer-Key: $REVIEWER_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"note":"Checked the refund amount."}'
+```
+
+Without the header the engine answers `403`. Use `/deny` in place of
+`/approve` to deny. `npx lelu-mcp start` generates a reviewer secret for you;
+see [the MCP server README](../../sdk/mcp#before-you-trust-human-review).
 
 ## Next
 

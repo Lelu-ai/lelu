@@ -23,9 +23,10 @@ export default function DocsSso() {
           SSO &amp; Authentication
         </h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Lelu supports three authentication modes for accessing the Platform API and UI: static API
-          keys for machine-to-machine calls, enterprise OIDC SSO for your team, and trusted-header
-          SSO for deployments behind a reverse proxy.
+          Your team can sign in to the dashboard with your identity provider over OpenID Connect.
+          The Platform API accepts three kinds of credential: static API keys for
+          machine-to-machine calls, OIDC bearer tokens, and trusted-header SSO for deployments
+          behind a reverse proxy. SAML and SCIM are not supported yet.
         </p>
       </div>
 
@@ -136,19 +137,90 @@ export default function DocsSso() {
           </div>
         </section>
 
+        {/* Dashboard sign-in with OIDC */}
+        <section id="dashboard-sso">
+          <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-2">
+            Dashboard sign-in with OIDC
+          </h2>
+          <p className="text-sm text-zinc-500 dark:text-zinc-500 font-mono mb-6">
+            Tested setups: Okta, Microsoft Entra ID, Google Workspace, Keycloak. Any OpenID Connect
+            provider with discovery should work.
+          </p>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-6">
+            Your team signs in to the dashboard with your identity provider. The dashboard uses the
+            authorization code flow with PKCE, checks the state and nonce, and verifies the ID token
+            against the provider&apos;s published keys. A user is identified by the issuer and the
+            token&apos;s <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">sub</code>,
+            and gets a role from a groups claim. Register this redirect URI with your provider:
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">.env (dashboard)</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 leading-relaxed overflow-x-auto">
+              {`# Redirect URI: <NEXT_PUBLIC_BASE_URL>/api/auth/sso/callback
+LELU_SSO_ISSUER=https://your-tenant.okta.com
+LELU_SSO_CLIENT_ID=0oa1example
+LELU_SSO_CLIENT_SECRET=...
+LELU_SSO_GROUPS_CLAIM=groups                 # or "roles" for app roles
+LELU_SSO_GROUP_ROLES=lelu-admins:admin,lelu-reviewers:reviewer
+LELU_SSO_DEFAULT_ROLE=member                 # "none" refuses users in no mapped group
+LELU_SSO_ALLOWED_DOMAINS=acme.com            # emails this IdP is authoritative for
+LELU_SSO_JIT=true                            # create accounts on first sign-in
+LELU_SSO_REQUIRED=false                      # true: password, Google and GitHub sign-in
+                                             # are refused for the allowed domains`}
+            </pre>
+          </div>
+          <ul className="list-disc list-inside space-y-2 text-sm text-zinc-600 dark:text-zinc-400 mb-6 ml-2">
+            <li>
+              Roles: <strong>admin</strong> (dashboard admin pages), <strong>reviewer</strong> and{" "}
+              <strong>member</strong>. The highest role among the user&apos;s groups wins, and a group
+              change at the provider takes effect at the next sign-in.
+            </li>
+            <li>
+              An existing account is linked when the provider vouches for the email: it sends{" "}
+              <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">email_verified</code>, or the
+              email is in <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_ALLOWED_DOMAINS</code>.
+            </li>
+            <li>
+              Set <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_IDP_LOGOUT=true</code>{" "}
+              to end the provider&apos;s session on logout too.
+            </li>
+            <li>
+              <strong>Not supported yet:</strong> SAML and SCIM provisioning. Users are created at
+              first sign-in, not pushed from your directory, and are not removed when they leave it.
+            </li>
+          </ul>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            Provider-by-provider setup is in{" "}
+            <a
+              className="underline"
+              href="https://github.com/lelu-ai/lelu/blob/main/docs/SSO.md"
+            >
+              docs/SSO.md
+            </a>
+            .
+          </p>
+        </section>
+
         {/* Mode 2: OIDC SSO */}
         <section id="oidc-sso">
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-2">
-            Mode 2 — OIDC SSO (Enterprise)
+            Mode 2 — OIDC bearer tokens for the Platform API
           </h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-500 font-mono mb-6">
             Supported: Okta, Azure AD, Auth0, Google Workspace, Keycloak, and any OIDC-compliant
             IdP.
           </p>
           <p className="text-zinc-600 dark:text-zinc-400 mb-8">
-            Enable OIDC SSO to let your team log in using your existing identity provider. Lelu acts
-            as an OIDC relying party — it validates access tokens on every request using the
-            provider&apos;s JWKS endpoint.
+            Scripts and services can call the Platform API with a token from your identity
+            provider instead of the API key. Lelu validates the token on every request using the
+            provider&apos;s JWKS endpoint and maps it to a role with the same{" "}
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_*</code>{" "}
+            settings as dashboard sign-in. With{" "}
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_GROUP_ROLES</code>{" "}
+            set, changing policies needs the admin role; without it, every valid token keeps full
+            access as before.
           </p>
 
           {/* Flow */}
@@ -222,9 +294,16 @@ export default function DocsSso() {
               <span className="text-xs text-zinc-500 font-mono">.env</span>
             </div>
             <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose overflow-x-auto">
-              {`# Okta\nOIDC_ISSUER_URL=https://your-tenant.okta.com\nOIDC_AUDIENCE=0oa1b2c3d4e5f6g7h8i9\n\n# Auth0\nOIDC_ISSUER_URL=https://your-tenant.auth0.com/\nOIDC_AUDIENCE=your-auth0-api-audience\n\n# Azure AD\nOIDC_ISSUER_URL=https://login.microsoftonline.com/TENANT_ID/v2.0\nOIDC_AUDIENCE=api://your-application-id`}
+              {`# Okta\nOIDC_ISSUER_URL=https://your-tenant.okta.com\nOIDC_AUDIENCE=0oa1b2c3d4e5f6g7h8i9\n\n# Auth0\nOIDC_ISSUER_URL=https://your-tenant.auth0.com/\nOIDC_AUDIENCE=your-auth0-api-audience\n\n# Azure AD\nOIDC_ISSUER_URL=https://login.microsoftonline.com/TENANT_ID/v2.0\nOIDC_AUDIENCE=api://your-application-id\n\n# Assign all SSO callers to a fixed tenant (defaults to "default")\nLELU_SSO_TENANT=default\n# Or derive each OIDC caller's tenant from a verified token claim; a missing claim is rejected\n# LELU_SSO_TENANT_CLAIM=org_id`}
             </pre>
           </div>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-6">
+            Set <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_TENANT</code> to assign
+            a fixed tenant to SSO callers (default <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">default</code>).
+            For OIDC, set <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_TENANT_CLAIM</code> to
+            read each caller&apos;s tenant from a verified token claim; a token without that claim is rejected.
+            Trusted-header callers always use the fixed <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_SSO_TENANT</code>.
+          </p>
 
           <h3 className="text-lg font-medium text-zinc-900 dark:text-white mb-4">
             3. Restart and test
@@ -296,13 +375,19 @@ export default function DocsSso() {
               only be injectable by your proxy, never by end users.
             </p>
           </div>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-6">
+            When <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">SSO_TRUSTED_HEADER</code> is set,
+            also configure at least one proxy check: a shared secret or the proxy&apos;s source IP/CIDR. With the secret,
+            configure your proxy to send it in <code className="px-1 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Proxy-Secret</code>;
+            secrets must be at least 16 characters. If both checks are configured, both must pass.
+          </p>
           <div className="space-y-4">
             <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
               <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
                 <span className="text-xs text-zinc-500 font-mono">.env</span>
               </div>
               <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose overflow-x-auto">
-                {`# The HTTP header your proxy injects\nSSO_TRUSTED_HEADER=X-Forwarded-Email\n\n# Optional: restrict to a specific email domain\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
+                {`# The HTTP header your proxy injects\nSSO_TRUSTED_HEADER=X-Forwarded-Email\n\n# Required: set a random secret (16+ characters); your proxy sends it as X-Lelu-Proxy-Secret\nSSO_TRUSTED_PROXY_SECRET=replace-with-a-random-secret\n# Or, alternatively/additionally, allow only requests from these proxy IPs/CIDRs\n# SSO_TRUSTED_PROXY_CIDRS=10.0.0.0/8\n\n# Fixed tenant for trusted-header callers (defaults to "default")\nLELU_SSO_TENANT=default\n# Optional: restrict to a specific email domain\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
               </pre>
             </div>
             <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
@@ -310,7 +395,7 @@ export default function DocsSso() {
                 <span className="text-xs text-zinc-500 font-mono">Example: Cloudflare Access</span>
               </div>
               <pre className="p-4 font-mono text-sm text-zinc-300 leading-loose overflow-x-auto">
-                {`SSO_TRUSTED_HEADER=Cf-Access-Authenticated-User-Email\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
+                {`SSO_TRUSTED_HEADER=Cf-Access-Authenticated-User-Email\n# Configure Cloudflare Access to send this custom origin header\nSSO_TRUSTED_PROXY_SECRET=replace-with-a-random-secret\nSSO_TRUSTED_EMAIL_DOMAIN=yourcompany.com`}
               </pre>
             </div>
           </div>

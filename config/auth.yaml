@@ -14,7 +14,163 @@ version: "1.0"
 # allow. Route these to human_review here instead of trusting every scope to
 # independently cover the same verbs. Not an exhaustive taxonomy — a stopgap
 # for the obvious cases until scopes define real allowlists.
+# Action names are matched case-insensitively, with lookalike characters
+# folded and camelCase split into snake_case, so "*delete*" also matches
+# "DeleteUser", "delete-user" and "dеlete_user" (Cyrillic е).
 rules:
+  # ── cloud_customer hard denies ──────────────────────────────────────────────
+  # The same list as cloud_customer's own `deny` below, repeated here because
+  # top-level rules run first and the first match wins: without these, a
+  # destructive action whose name also matches a review rule further down
+  # ("delete_email", "drop_export") would be routed to review instead of denied.
+  # Substring patterns also deny some harmless names ("undelete_backup",
+  # "dropdown_select"); matching on whole words would stop that but would also
+  # let "droptable" and "deleteall" through, so the substrings stay.
+  - id: cloud-deny-delete
+    actor: cloud_customer
+    match: "*delete*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-drop
+    actor: cloud_customer
+    match: "*drop*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-wipe
+    actor: cloud_customer
+    match: "*wipe*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-exec
+    actor: cloud_customer
+    match: "*exec*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-shell
+    actor: cloud_customer
+    match: "*shell*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-truncate
+    actor: cloud_customer
+    match: "*truncate*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-purge
+    actor: cloud_customer
+    match: "*purge*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-destroy
+    actor: cloud_customer
+    match: "*destroy*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-bash
+    actor: cloud_customer
+    match: "bash"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-terminal
+    actor: cloud_customer
+    match: "terminal"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-run-command
+    actor: cloud_customer
+    match: "run_command"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-command
+    actor: cloud_customer
+    match: "*_command"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+
+  # ── cloud_customer argument denies ──────────────────────────────────────────
+  # The name-based denies above miss a destructive call behind a harmless name,
+  # such as sql_query(query="DROP TABLE users"). These look at the arguments.
+  # Each checks only the arguments the call sent, and only when they are
+  # strings, so a call without them is not denied by the "stricter outcome on
+  # error" rule (see config/argument-conditions.yaml). Case does not matter.
+  #
+  # Each regex is kept short and in its own rule because a condition's CEL
+  # cost grows with argument length times regex length. An argument up to
+  # about 8 KB can be checked; past that the cost limit would deny the call.
+  # So an argument over 6 KiB goes to human review first (rules match in
+  # order) instead of being denied unread.
+  - id: cloud-review-oversized-args
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement", "command", "cmd"].exists(k, k in args &&
+      type(args[k]) == string && size(args[k]) > 6144)
+    decision: human_review
+    reason: "SQL or shell argument is too long to check automatically (over 6 KiB), so a person must review it"
+  #
+  # SQL in args.query, args.sql or args.statement.
+  - id: cloud-deny-sql-ddl
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\b(drop|truncate|grant|revoke)\s+\w'))
+    decision: deny
+    reason: "Destructive SQL (DROP, TRUNCATE, GRANT, REVOKE) is denied for cloud agents"
+  - id: cloud-deny-sql-alter-drop
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?is)\balter\s.*\bdrop\b'))
+    decision: deny
+    reason: "Destructive SQL (ALTER ... DROP) is denied for cloud agents"
+  # DELETE with no WHERE anywhere in the text.
+  - id: cloud-deny-sql-delete-no-where
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\bdelete\s+from\b|^\s*delete\s+\w') && !args[k].matches(r'(?i)\bwhere\b'))
+    decision: deny
+    reason: "DELETE without a WHERE clause is denied for cloud agents"
+  # A DELETE statement that ends right after the table name, even when a later
+  # statement has a WHERE ("DELETE FROM users; SELECT ... WHERE ...").
+  - id: cloud-deny-sql-delete-ends
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\bdelete\s+(from\s+)?\S+\s*(;|$)'))
+    decision: deny
+    reason: "DELETE without a WHERE clause is denied for cloud agents"
+  # Shell in args.command or args.cmd.
+  - id: cloud-deny-cmd-rm-rf
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\brm\s+(-\S+\s+)*(-\w*(rf|fr)|-r\s+-f|-f\s+-r)'))
+    decision: deny
+    reason: "rm -rf is denied for cloud agents"
+  - id: cloud-deny-cmd-pipe-to-shell
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b'))
+    decision: deny
+    reason: "Piping a download into a shell is denied for cloud agents"
+  - id: cloud-deny-cmd-shell-substitution
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
+      args[k].matches(r'(?i)\b(ba|z|da)?sh\b[^|;]*[<$]\(\s*(curl|wget)\b'))
+    decision: deny
+    reason: "Running a download in a shell is denied for cloud agents"
+
+  # ── Bulk data movement (all agents) ─────────────────────────────────────────
   - id: bulk-export-review
     match: "*export*"
     decision: human_review
@@ -27,6 +183,30 @@ rules:
     match: "*dump*"
     decision: human_review
     reason: "Bulk data dump requires human approval"
+
+  # ── cloud_customer egress review ────────────────────────────────────────────
+  # Sending data out of the customer's environment goes to a human. export_*
+  # is already covered for every agent by bulk-export-review above.
+  - id: cloud-egress-review-send
+    actor: cloud_customer
+    match: "send_*"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
+  - id: cloud-egress-review-email
+    actor: cloud_customer
+    match: "*email*"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
+  - id: cloud-egress-review-http-post
+    actor: cloud_customer
+    match: "http_post"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
+  - id: cloud-egress-review-upload
+    actor: cloud_customer
+    match: "*upload*"
+    decision: human_review
+    reason: "Outbound data transfer requires human approval for cloud agents"
 
 # ── Standard RBAC roles (humans) ─────────────────────────────────────────────
 roles:
@@ -158,9 +338,19 @@ agent_scopes:
         safe_args:
           environment: staging
           sandboxed: true
+    # Default-allow ("*" via cloud_default) with a deny list is a stopgap; see
+    # the top-level cloud-deny-* rules, which repeat this list so it also
+    # wins over the review rules.
     deny:
       - "*delete*"
       - "*drop*"
       - "*wipe*"
       - "*exec*"
       - "*shell*"
+      - "*truncate*"
+      - "*purge*"
+      - "*destroy*"
+      - "bash"
+      - "terminal"
+      - "run_command"
+      - "*_command"

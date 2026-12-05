@@ -13,10 +13,11 @@ repair an old SDK.
 
 | Component | Version | Where |
 |---|---|---|
-| Engine | 0.3.1 | tag `engine-v0.3.1` |
-| TypeScript SDK (`lelu-agent-auth`) | 0.1.1 (0.1.2 released on GitHub, npm publish pending) | npm |
-| Python SDK (`lelu-agent-auth-sdk`) | 0.4.43 | PyPI |
-| Go SDK | 0.1.9 | tag `go-sdk-v0.1.9` (the Go module proxy needs a `sdk/go/v0.1.9` tag to serve it) |
+| Engine | 0.4.1 | tag `engine-v0.4.1` |
+| MCP server (`lelu-mcp`) | 0.1.1 | npm (downloads the latest engine release) |
+| TypeScript SDK (`lelu-agent-auth`) | 0.3.1 | npm |
+| Python SDK (`lelu-agent-auth-sdk`) | 0.5.1 | PyPI |
+| Go SDK | 0.1.10 | tags `go-sdk-v0.1.10` and `sdk/go/v0.1.10` (the Go module proxy serves the second) |
 
 Engine 0.3.0 and 0.3.1 were checked on 2026-11-27 with Python 0.4.42 and
 TypeScript 0.1.0 and 0.1.1 on the published release binaries: all six agent
@@ -50,7 +51,7 @@ above, and avoid engine 0.3.0 with TypeScript 0.0.x.
 | Change | Affects | Detail |
 |---|---|---|
 | `auth.handler` needs `authenticate` | TypeScript 0.1.0 and later | The mounted handler refuses every route except `GET /ok` until you pass an `authenticate` option, and ignores `resolvedBy` in the request body. Code written for 0.0.x that mounts the handler without it stops working. |
-| An API key alone no longer selects the cloud | TypeScript (0.1.0), Python and Go (the release after 0.4.42 / 0.1.9) | Set `base_url` / `baseUrl` / `BaseURL` (or `LELU_BASE_URL`) to the engine you want. With nothing set, the SDK uses a running local `lelu-mcp` engine, else `http://localhost:8080`. |
+| An API key alone no longer selects the cloud | TypeScript (0.1.0), Python and Go (the first release after Python 0.5.1 / Go 0.1.10) | Set `base_url` / `baseUrl` / `BaseURL` (or `LELU_BASE_URL`) to the engine you want. With nothing set, the SDK uses a running local `lelu-mcp` engine, else `http://localhost:8080`. |
 | Redeem returns a refusal as a result | TypeScript SDK after 0.1.0 | `redeemReview()` returns `{ allowed: false, reason }` on a refused redemption instead of throwing; `reviewId` and `traceId` are mapped to camelCase. |
 
 ## Runtime requirements

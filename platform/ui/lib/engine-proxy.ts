@@ -16,6 +16,7 @@ export const CLOUD_ACTOR = "cloud_customer";
 
 const MAX_ACTION_LEN = 128;
 const MAX_SCOPE_LEN = 128;
+const MAX_SESSION_ID_LEN = 128;
 
 export type EngineAuthorizeBody = {
   actor: string;
@@ -27,6 +28,7 @@ export type EngineAuthorizeBody = {
   scope?: string;
   args?: Record<string, unknown>;
   resource?: Record<string, string>;
+  session_id?: string;
 };
 
 export type BuildResult = { ok: true; body: EngineAuthorizeBody } | { ok: false; error: string };
@@ -75,6 +77,23 @@ export function cleanConfidenceSignal(
     signal[key] = v[key];
   }
   return { ok: true, signal };
+}
+
+/**
+ * The session id forwarded to the engine for session taint tracking. The
+ * caller picks its own session ids, so the cloud prefixes them with the
+ * tenant: two customers using the same id (say "default") never share a
+ * session. Returns undefined when there is none, or an error for a bad value.
+ */
+export function namespacedSessionId(
+  v: unknown,
+  userId: string,
+): { ok: true; sessionId?: string } | { ok: false; error: string } {
+  if (v === undefined || v === null || v === "") return { ok: true };
+  if (typeof v !== "string" || v.length > MAX_SESSION_ID_LEN) {
+    return { ok: false, error: `'session_id' must be a string of ${MAX_SESSION_ID_LEN} characters or less.` };
+  }
+  return { ok: true, sessionId: `${userId}:${v}` };
 }
 
 /**
@@ -131,6 +150,11 @@ export function buildEngineAuthorizeBody(input: unknown, userId: string): BuildR
     }
     body.resource = r as Record<string, string>;
   }
+
+  // The SDKs send context.sessionId as top-level session_id.
+  const session = namespacedSessionId(input.session_id, userId);
+  if (!session.ok) return session;
+  if (session.sessionId) body.session_id = session.sessionId;
 
   return { ok: true, body };
 }

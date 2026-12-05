@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { resolveUserId } from "@/lib/request-auth";
 import { getPolicy, updatePolicy, deletePolicy } from "@/lib/policies";
 import { pushPolicyToEngine } from "@/lib/policy-sync";
+import { validateRules } from "@/lib/policy-yaml";
 
 export async function GET(
   _req: NextRequest,
@@ -32,11 +33,20 @@ export async function PUT(
 
   const { name, description, rules, isActive } = (body as Record<string, unknown>) ?? {};
 
+  if (typeof name === "string" && (!name.trim() || name.length > 64)) {
+    return NextResponse.json({ error: "Name must be 1-64 characters" }, { status: 400 });
+  }
+  let checkedRules: ReturnType<typeof validateRules> | null = null;
+  if (rules !== undefined) {
+    checkedRules = validateRules(rules);
+    if (!checkedRules.ok) return NextResponse.json({ error: checkedRules.error }, { status: 400 });
+  }
+
   try {
     const policy = await updatePolicy(id, userId, {
       ...(typeof name === "string" ? { name: name.trim() } : {}),
       ...(typeof description === "string" ? { description: description.trim() } : {}),
-      ...(Array.isArray(rules) ? { rules } : {}),
+      ...(checkedRules?.ok ? { rules: checkedRules.rules } : {}),
       ...(typeof isActive === "boolean" ? { isActive } : {}),
     });
     if (!policy) return NextResponse.json({ error: "Not found" }, { status: 404 });

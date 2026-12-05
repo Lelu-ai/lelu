@@ -198,6 +198,15 @@ class AgentContext(BaseModel):
     )
     acting_for: str | None = Field(default=None, description="User the agent acts on behalf of")
     scope: str | None = Field(default=None, description="Requested agent scope")
+    session_id: str | None = Field(
+        default=None,
+        max_length=256,
+        description=(
+            "Groups calls from one agent session. With a session_rules block in "
+            "the policy, egress after a sensitive read in the same session goes "
+            "to human review. Use one stable id per conversation or run."
+        ),
+    )
 
     @field_validator("confidence")
     @classmethod
@@ -368,6 +377,38 @@ class RevokeTokenResult(BaseModel):
 # ─── Human review queue (engine /v1/queue) ────────────────────────────────────
 
 
+class ExecutionReport(BaseModel):
+    """What happened when the agent ran a redeemed call."""
+
+    status: str  # succeeded | failed
+    output_hash: str | None = None
+    error: str | None = None
+    reported_at: datetime | None = None
+
+
+class StandingGrant(BaseModel):
+    """
+    A reviewer's standing approval, created by approving a review with
+    ``scope="same_call"`` or ``scope="action"``. Until it expires or is
+    revoked, matching calls that would otherwise go to human review are
+    allowed. It never overrides a deny.
+    """
+
+    id: str
+    tenant_id: str | None = None
+    actor: str
+    actor_verified: bool = False
+    action: str
+    scope: str  # same_call | action
+    fingerprint: str | None = None
+    review_id: str
+    granted_by: str
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+    revoked_by: str | None = None
+
+
 class ReviewItem(BaseModel):
     """A human-review queue item, as returned by the engine."""
 
@@ -379,11 +420,39 @@ class ReviewItem(BaseModel):
     confidence_score: float = 0.0
     reason: str = ""
     acting_for: str | None = None
+    #: The call arguments ``payload_fingerprint`` was computed over, so a
+    #: reviewer sees what an approval binds. Can be a preview
+    #: (``args_truncated``), redacted (``args_redacted``, under
+    #: LELU_AUDIT_PAYLOAD_MODE=redact or hash) or dropped after resolution
+    #: (``args_cleared``); the fingerprint always covers the full args.
+    args: dict[str, Any] | None = None
+    #: The call's scope, also bound by the fingerprint.
+    scope: str | None = None
+    #: True when ``args`` is a preview of arguments over 64 KiB of JSON.
+    args_truncated: bool = False
+    #: Size in bytes of the full arguments' JSON when ``args_truncated``.
+    args_bytes: int | None = None
+    #: True when values in ``args`` were replaced under a payload privacy mode.
+    args_redacted: bool = False
+    #: True when ``args`` was dropped after the item resolved (privacy mode).
+    args_cleared: bool = False
+    #: Hash binding the approval to actor, action, resource, args, acting_for and scope.
+    payload_fingerprint: str | None = None
+    #: The pinned MCP tool definition the fingerprint also binds: ``{"server", "name", "hash"}``.
+    mcp_tool: dict[str, str] | None = None
     enqueued_at: datetime | None = None
     status: str = "pending"
     resolved_at: datetime | None = None
     resolved_by: str | None = None
     resolution_note: str | None = None
+    #: Distinct reviewers the item needs (the rule's approvals_required). None means one.
+    approvals_required: int | None = None
+    #: Approvals recorded so far, one per reviewer: ``{"by", "at", "note"}``.
+    approvals: list[dict[str, Any]] | None = None
+    #: When a review.escalated event was sent for this item.
+    escalated_at: datetime | None = None
+    #: What the agent reported after running the redeemed call.
+    execution: ExecutionReport | None = None
 
     @property
     def pending(self) -> bool:

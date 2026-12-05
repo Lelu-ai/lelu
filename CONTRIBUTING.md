@@ -98,11 +98,15 @@ tests only run at release time today, so run them locally if you touch those.
 3. Add or update tests for any change in behaviour. Changes to authentication,
    authorization decisions, the audit chain or the enforcement hooks must come
    with tests.
-4. If users will notice the change, add a line under `## Unreleased` in that
-   component's `CHANGELOG.md`.
+4. Don't edit any `CHANGELOG.md`. The changelogs are written at release time
+   from the conventional-commit titles (by release-please for the engine and
+   the SDKs, and in the release commit for the plugin), so a hand-written
+   entry ends up duplicated. If users will notice the change, say so in the
+   pull request description; the release notes take it from there.
 5. Title the pull request as a conventional commit, with the part you changed
    as the scope, e.g. `fix(engine): …`, `feat(sdk-python): …`,
-   `docs(plugin): …`. Releases are cut from these titles.
+   `docs(plugin): …`. Releases and their changelogs are built from these
+   titles, so make the title say what changed for a user.
 6. Fill in the template: what changed, why, which issue it closes, and the
    commands you ran.
 

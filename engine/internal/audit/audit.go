@@ -37,6 +37,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -94,6 +95,37 @@ type Event struct {
 	ExternalEvidenceRef           string `json:"external_evidence_ref,omitempty"`
 	ExternalEvidenceReceiptDigest string `json:"external_evidence_receipt_digest,omitempty"`
 
+	// ─── Payload privacy (LELU_AUDIT_PAYLOAD_MODE) — see payload.go.
+	//
+	// PayloadMode is "redact" or "hash" when the writer rewrote this event to
+	// keep payload out of the log, and empty in full mode (so a full-mode log
+	// is unchanged from before modes existed). It is signed, so an auditor
+	// knows from the event itself what it can and cannot contain.
+	PayloadMode string `json:"payload_mode,omitempty"`
+	// PayloadHash (hash mode only) is the hex SHA-256 of the canonical JSON
+	// of the call's original args and resource (PayloadDigest). Distinct from
+	// InputHash, which covers the whole authorize request as received.
+	PayloadHash string `json:"payload_hash,omitempty"`
+	// PayloadKeys (hash mode only) lists the top-level payload keys, as
+	// "args.<key>" and "resource.<key>", sorted.
+	PayloadKeys []string `json:"payload_keys,omitempty"`
+
+	// Args, EngineResource and PayloadText are inputs to the payload policy
+	// and are never written: Log clears them before the event is queued.
+	//
+	// Args are the call's arguments. The log has never stored them; hash
+	// mode needs them for PayloadHash, and the redact and hash modes use them
+	// to find argument values echoed in Reason.
+	Args map[string]any `json:"-"`
+	// EngineResource marks a Resource the engine built itself (review,
+	// grant, delegation and MCP pin records) rather than copied from a
+	// caller's request. Hash mode keeps it: it is evidence about the engine,
+	// not the caller's payload.
+	EngineResource bool `json:"-"`
+	// PayloadText lists substrings of Reason that came from a person or a
+	// tool (a reviewer's note, a tool's error text). Hash mode removes them.
+	PayloadText []string `json:"-"`
+
 	// ─── Receipt fields (AARM R5/R6) — populated only when the Writer has a
 	// signer configured via SetSigner(); zero-valued otherwise, so an
 	// unsigned deployment's events are unchanged from before this field
@@ -121,15 +153,16 @@ type Event struct {
 
 // Writer is a buffered audit log writer.
 type Writer struct {
-	queue      chan Event
-	sink       io.Writer
-	batchSize  int
-	flushEvery time.Duration
+	queue       chan Event
+	sink        io.Writer
+	batchSize   int
+	flushEvery  time.Duration
 	blockOnFull bool
-	statePath  string
+	statePath   string
 	signWorkers int
-	wg         sync.WaitGroup
-	once       sync.Once
+	payload     PayloadPolicy
+	wg          sync.WaitGroup
+	once        sync.Once
 
 	// seq is the sequence high-water mark. Incremented in Log() before the
 	// queue send, so a number is burned even for an event that is then
@@ -145,6 +178,45 @@ type Writer struct {
 	signerMu sync.RWMutex
 	signer   *rsa.PrivateKey
 	keyID    string
+
+	// taps receive a copy of every event after it has reached the sink.
+	// See AddTap.
+	tapsMu sync.RWMutex
+	taps   []Tap
+}
+
+// Tap receives a copy of each audit event after the event has been written
+// to the Writer's sink, with its receipt fields (PrevHash, Signature, KeyID)
+// already set. Taps feed secondary destinations such as a SIEM.
+//
+// Offer is called on the Writer's flush goroutine, so it must not block: a
+// tap that cannot keep up must drop and count, never apply backpressure.
+// The sink stays the source of truth. A tap never changes what is written
+// there, never affects the receipt chain, and is never consulted by
+// BlockOnFull, which applies to the Writer's own queue only.
+type Tap interface {
+	Offer(Event)
+}
+
+// AddTap registers a tap. Safe to call while the Writer is running; events
+// written before the call are not replayed to it.
+func (w *Writer) AddTap(t Tap) {
+	if t == nil {
+		return
+	}
+	w.tapsMu.Lock()
+	w.taps = append(append([]Tap(nil), w.taps...), t)
+	w.tapsMu.Unlock()
+}
+
+// offerTaps hands e to every tap. Called only after e reached the sink.
+func (w *Writer) offerTaps(e Event) {
+	w.tapsMu.RLock()
+	taps := w.taps
+	w.tapsMu.RUnlock()
+	for _, t := range taps {
+		t.Offer(e)
+	}
 }
 
 // Config holds constructor options for Writer.
@@ -177,6 +249,11 @@ type Config struct {
 	// has to — each link depends on the previous); only the RSA signatures,
 	// which are independent once the digests are known, are parallelized.
 	SignWorkers int
+
+	// Payload selects how much of each call's payload is stored
+	// (LELU_AUDIT_PAYLOAD_MODE). The zero value is full mode. Applied in Log,
+	// before the event is chained and signed. See payload.go.
+	Payload PayloadPolicy
 }
 
 // chainState is the durable continuity record for a log. Small enough to
@@ -216,6 +293,7 @@ func New(cfg ...Config) *Writer {
 		blockOnFull: c.BlockOnFull,
 		statePath:   c.StatePath,
 		signWorkers: c.SignWorkers,
+		payload:     c.Payload,
 	}
 
 	seed := chainState{}
@@ -244,6 +322,11 @@ func New(cfg ...Config) *Writer {
 // next_seq, so it survives the process and is available to an auditor who
 // does not have the running writer.
 func (w *Writer) HighWater() uint64 { return w.seq.Load() }
+
+// PayloadPolicy returns the writer's payload policy, for code outside the
+// audit log that exports the same payloads (incident webhooks) and must apply
+// the same rules.
+func (w *Writer) PayloadPolicy() PayloadPolicy { return w.payload }
 
 // Dropped returns how many events were discarded because the queue was full.
 // Non-zero means the log is incomplete and any VerifyChain result over it
@@ -377,50 +460,59 @@ func DeriveKeyID(pub *rsa.PublicKey) (string, error) {
 // failure mode. Map fields (Resource) are safe here because encoding/json
 // sorts map keys, so the encoding is deterministic.
 type receiptCore struct {
-	PrevHash           string            `json:"prev_hash"`
-	Seq                uint64            `json:"seq"`
-	TenantID           string            `json:"tenant_id"`
-	TraceID            string            `json:"trace_id"`
-	Timestamp          time.Time         `json:"timestamp"`
-	Actor              string            `json:"actor"`
-	Action             string            `json:"action"`
-	Resource           map[string]string `json:"resource"`
-	ConfidenceScore    float64           `json:"confidence_score"`
-	ProviderSignalPresent bool           `json:"provider_signal_present"`
-	ActorVerified      bool              `json:"actor_verified"`
-	Decision           string            `json:"decision"`
-	Reason             string            `json:"reason"`
-	DowngradedScope    string            `json:"downgraded_scope"`
-	LatencyMS          float64           `json:"latency_ms"`
-	InputHash          string            `json:"input_hash"`
-	OutputHash         string            `json:"output_hash"`
-	PolicyDigest       string            `json:"policy_digest"`
-	ExternalEvidenceRef           string `json:"external_evidence_ref,omitempty"`
-	ExternalEvidenceReceiptDigest string `json:"external_evidence_receipt_digest,omitempty"`
+	PrevHash                      string            `json:"prev_hash"`
+	Seq                           uint64            `json:"seq"`
+	TenantID                      string            `json:"tenant_id"`
+	TraceID                       string            `json:"trace_id"`
+	Timestamp                     time.Time         `json:"timestamp"`
+	Actor                         string            `json:"actor"`
+	Action                        string            `json:"action"`
+	Resource                      map[string]string `json:"resource"`
+	ConfidenceScore               float64           `json:"confidence_score"`
+	ProviderSignalPresent         bool              `json:"provider_signal_present"`
+	ActorVerified                 bool              `json:"actor_verified"`
+	Decision                      string            `json:"decision"`
+	Reason                        string            `json:"reason"`
+	DowngradedScope               string            `json:"downgraded_scope"`
+	LatencyMS                     float64           `json:"latency_ms"`
+	InputHash                     string            `json:"input_hash"`
+	OutputHash                    string            `json:"output_hash"`
+	PolicyDigest                  string            `json:"policy_digest"`
+	ExternalEvidenceRef           string            `json:"external_evidence_ref,omitempty"`
+	ExternalEvidenceReceiptDigest string            `json:"external_evidence_receipt_digest,omitempty"`
+	// omitempty, like the two fields above, so events written before these
+	// fields existed (and every full-mode event) canonicalize exactly as
+	// they did when they were signed.
+	PayloadMode string   `json:"payload_mode,omitempty"`
+	PayloadHash string   `json:"payload_hash,omitempty"`
+	PayloadKeys []string `json:"payload_keys,omitempty"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 	return json.Marshal(receiptCore{
-		PrevHash:           prevHash,
-		Seq:                e.Seq,
-		TenantID:           e.TenantID,
-		TraceID:            e.TraceID,
-		Timestamp:          e.Timestamp,
-		Actor:              e.Actor,
-		Action:             e.Action,
-		Resource:           e.Resource,
-		ConfidenceScore:    e.ConfidenceScore,
-		ProviderSignalPresent: e.ProviderSignalPresent,
-		ActorVerified:      e.ActorVerified,
-		Decision:           e.Decision,
-		Reason:             e.Reason,
-		DowngradedScope:    e.DowngradedScope,
-		LatencyMS:          e.LatencyMS,
-		InputHash:          e.InputHash,
-		OutputHash:         e.OutputHash,
-		PolicyDigest:       e.PolicyDigest,
+		PrevHash:                      prevHash,
+		Seq:                           e.Seq,
+		TenantID:                      e.TenantID,
+		TraceID:                       e.TraceID,
+		Timestamp:                     e.Timestamp,
+		Actor:                         e.Actor,
+		Action:                        e.Action,
+		Resource:                      e.Resource,
+		ConfidenceScore:               e.ConfidenceScore,
+		ProviderSignalPresent:         e.ProviderSignalPresent,
+		ActorVerified:                 e.ActorVerified,
+		Decision:                      e.Decision,
+		Reason:                        e.Reason,
+		DowngradedScope:               e.DowngradedScope,
+		LatencyMS:                     e.LatencyMS,
+		InputHash:                     e.InputHash,
+		OutputHash:                    e.OutputHash,
+		PolicyDigest:                  e.PolicyDigest,
 		ExternalEvidenceRef:           e.ExternalEvidenceRef,
 		ExternalEvidenceReceiptDigest: e.ExternalEvidenceReceiptDigest,
+		PayloadMode:                   e.PayloadMode,
+		PayloadHash:                   e.PayloadHash,
+		PayloadKeys:                   e.PayloadKeys,
 	})
 }
 
@@ -493,6 +585,19 @@ type ChainReport struct {
 	// sequence high-water mark. Without it, truncation of the tail is
 	// undetectable and completeness cannot be certified at all.
 	HighWaterKnown bool `json:"high_water_known"`
+	// HeadMissing is how many sequence numbers are absent before the first
+	// event, when the log was verified as starting from genesis. Set only by
+	// VerifyLog.
+	HeadMissing uint64 `json:"head_missing,omitempty"`
+	// OutOfOrder lists events whose sequence number is not greater than the
+	// one before them: a reordered or duplicated record. Set only by
+	// VerifyLog.
+	OutOfOrder []SeqDisorder `json:"out_of_order,omitempty"`
+	// Failures lists every event that failed a link or signature check, up to
+	// maxReportedFailures; FailureCount is the full count. Set only by
+	// VerifyLog. FirstInvalidIndex always reflects the first of them.
+	Failures     []LinkFailure `json:"failures,omitempty"`
+	FailureCount int           `json:"failure_count,omitempty"`
 }
 
 // Complete reports whether this log can be certified whole: every link
@@ -508,6 +613,8 @@ type ChainReport struct {
 func (r ChainReport) Complete() bool {
 	return r.FirstInvalidIndex == -1 &&
 		r.Missing == 0 &&
+		r.HeadMissing == 0 &&
+		len(r.OutOfOrder) == 0 &&
 		r.Unnumbered == 0 &&
 		r.HighWaterKnown && r.Truncated == 0
 }
@@ -569,20 +676,25 @@ func VerifyChainReport(events []Event, pub *rsa.PublicKey, genesisPrevHash strin
 // is arithmetic, not cryptography, and an operator should be able to count
 // their losses without holding the verification key.
 func SeqGaps(events []Event) (gaps []SeqGap, missing uint64, unnumbered int) {
-	var prevSeq uint64
-	havePrev := false
+	// Gaps are computed over the set of numbers present, not over file order,
+	// so a reordered log reports its reordering (see VerifyLog) instead of a
+	// phantom loss. For a log in order this is identical to a linear scan.
+	seqs := make([]uint64, 0, len(events))
 	for _, e := range events {
 		if e.Seq == 0 {
 			unnumbered++
 			continue
 		}
-		if havePrev && e.Seq > prevSeq+1 {
-			n := e.Seq - prevSeq - 1
-			gaps = append(gaps, SeqGap{After: prevSeq, Before: e.Seq, Count: n})
+		seqs = append(seqs, e.Seq)
+	}
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+	for i := 1; i < len(seqs); i++ {
+		prev, cur := seqs[i-1], seqs[i]
+		if cur > prev+1 {
+			n := cur - prev - 1
+			gaps = append(gaps, SeqGap{After: prev, Before: cur, Count: n})
 			missing += n
 		}
-		prevSeq = e.Seq
-		havePrev = true
 	}
 	return gaps, missing, unnumbered
 }
@@ -649,7 +761,12 @@ func VerifyChain(events []Event, pub *rsa.PublicKey, genesisPrevHash string) int
 // When the queue is full the event is dropped and counted, unless
 // BlockOnFull is set, in which case Log blocks until there is room —
 // backpressure onto the hot path rather than a silent hole in the evidence.
+//
+// The payload policy is applied first, so the queued event is already what
+// will be stored: the chain and the signature cover exactly the stored bytes,
+// and raw arguments never sit in the queue.
 func (w *Writer) Log(e Event) {
+	e = w.payload.Apply(e)
 	if e.TraceID == "" {
 		e.TraceID = uuid.NewString()
 	}
@@ -719,6 +836,7 @@ func (w *Writer) emit(e Event) *emitErr {
 		w.writeErrs.Add(1)
 		return &emitErr{fatal: true, err: err}
 	}
+	w.offerTaps(e)
 	return nil
 }
 
@@ -908,20 +1026,50 @@ func (w *Writer) start(seedHash string) {
 // NewTraceID generates a fresh trace ID.
 func NewTraceID() string { return uuid.NewString() }
 
-// LogFromContext is a convenience wrapper that populates common fields.
-func (w *Writer) LogDecision(_ context.Context, tenantID, actor, action string, resource map[string]string, allowed bool, reason string, conf float64, latencyMS float64) {
-	decision := "denied"
-	if allowed {
-		decision = "allowed"
-	}
+// LogDecision logs an allow/deny decision on a caller's request. resource is
+// treated as the caller's payload.
+func (w *Writer) LogDecision(ctx context.Context, tenantID, actor, action string, resource map[string]string, allowed bool, reason string, conf float64, latencyMS float64) {
+	w.LogDecisionArgs(ctx, tenantID, actor, action, resource, nil, allowed, reason, conf, latencyMS)
+}
+
+// LogDecisionArgs is LogDecision for a call that carried arguments. The
+// arguments are not stored; the payload policy uses them (see Event.Args).
+func (w *Writer) LogDecisionArgs(_ context.Context, tenantID, actor, action string, resource map[string]string, args map[string]any, allowed bool, reason string, conf float64, latencyMS float64) {
 	w.Log(Event{
 		TenantID:        tenantID,
 		Actor:           actor,
 		Action:          action,
 		Resource:        resource,
+		Args:            args,
 		ConfidenceScore: conf,
-		Decision:        decision,
+		Decision:        decisionWord(allowed),
 		Reason:          reason,
 		LatencyMS:       latencyMS,
 	})
+}
+
+// LogEngineDecision logs a decision whose resource the engine built itself
+// (review, grant and delegation records), so the payload modes keep it.
+// payloadText lists substrings of reason written by a person or a tool, such
+// as a reviewer's note; hash mode removes them.
+func (w *Writer) LogEngineDecision(_ context.Context, tenantID, actor, action string, resource map[string]string, allowed bool, reason string, conf float64, latencyMS float64, payloadText ...string) {
+	w.Log(Event{
+		TenantID:        tenantID,
+		Actor:           actor,
+		Action:          action,
+		Resource:        resource,
+		EngineResource:  true,
+		PayloadText:     payloadText,
+		ConfidenceScore: conf,
+		Decision:        decisionWord(allowed),
+		Reason:          reason,
+		LatencyMS:       latencyMS,
+	})
+}
+
+func decisionWord(allowed bool) string {
+	if allowed {
+		return "allowed"
+	}
+	return "denied"
 }

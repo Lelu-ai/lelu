@@ -45,6 +45,12 @@ export const AgentContextSchema = z.object({
   actingFor: z.string().optional(),
   /** Requested agent scope */
   scope: z.string().optional(),
+  /**
+   * Groups calls from one agent session. With a `session_rules` block in the
+   * policy, egress after a sensitive read in the same session goes to human
+   * review. Use one stable id per conversation or run.
+   */
+  sessionId: z.string().max(256).optional(),
 });
 
 /** Primary authorization request — send this to lelu.authorize(). */
@@ -99,11 +105,15 @@ export interface AuthDecision {
   mode: "live" | "sandbox";
   keyId?: string;
   timestamp: string;
-  /** Convenience shorthand — true when decision === "allow" */
+  /**
+   * True only when decision === "allow": run the tool you asked for. False
+   * for "compute" (run `safeTool` instead), "human_review" and "deny".
+   */
   allowed: boolean;
   /**
-   * Present when decision === "compute".
-   * The safe alternative tool the agent should call instead.
+   * Present when decision === "compute", and only then.
+   * The safe alternative tool the agent should call instead. A compute
+   * decision from the engine with no safe tool is returned as "deny".
    */
   safeTool?: string;
   /**
@@ -625,11 +635,90 @@ export interface ReviewQueueItem {
   confidence_score: number;
   reason: string;
   acting_for?: string;
+  /**
+   * The call arguments the item's payload_fingerprint was computed over, so a
+   * reviewer sees what an approval binds. Can be a preview
+   * (`args_truncated`), redacted (`args_redacted`, under
+   * LELU_AUDIT_PAYLOAD_MODE=redact or hash) or dropped after resolution
+   * (`args_cleared`); the fingerprint always covers the full original args.
+   */
+  args?: Record<string, unknown>;
+  /** The call's scope, also bound by the fingerprint. */
+  scope?: string;
+  /** True when `args` is a preview of arguments over 64 KiB of JSON. */
+  args_truncated?: boolean;
+  /** Size in bytes of the full arguments' JSON when `args_truncated`. */
+  args_bytes?: number;
+  /** True when values in `args` were replaced under a payload privacy mode. */
+  args_redacted?: boolean;
+  /** True when `args` was dropped after the item resolved (privacy mode). */
+  args_cleared?: boolean;
+  /** Hash binding the approval to actor, action, resource, args, acting_for and scope. */
+  payload_fingerprint?: string;
+  /** The pinned MCP tool definition the fingerprint also binds, for MCP tool calls. */
+  mcp_tool?: { server: string; name: string; hash: string };
   enqueued_at: string;
   status: QueueItemStatus;
   resolved_at?: string;
   resolved_by?: string;
   resolution_note?: string;
+  /** Distinct reviewers the item needs (from the rule's approvals_required). Absent means one. */
+  approvals_required?: number;
+  /** Approvals recorded so far, one per reviewer. */
+  approvals?: Array<{ by: string; at: string; note?: string }>;
+  /** When a review.escalated event was sent for this item. */
+  escalated_at?: string;
+  /** What the agent reported after running the redeemed call. */
+  execution?: ExecutionReport;
+}
+
+/**
+ * What an approval covers. "once" (the default) approves this call only.
+ * "same_call" and "action" also create a standing grant for `ttlSeconds`:
+ * later calls with the same payload ("same_call") or the same actor and
+ * action with any arguments ("action") are allowed without a new review.
+ * Grants need an authenticated reviewer (LELU_REVIEWER_KEYS).
+ */
+export type ApprovalScope = "once" | "same_call" | "action";
+
+/** A reviewer's standing approval (engine GET /v1/grants). */
+export interface StandingGrant {
+  id: string;
+  tenant_id?: string;
+  actor: string;
+  actor_verified: boolean;
+  action: string;
+  scope: "same_call" | "action";
+  fingerprint?: string;
+  review_id: string;
+  granted_by: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at?: string;
+  revoked_by?: string;
+}
+
+/** Result of approving a review item. */
+export interface ApproveResult {
+  success: boolean;
+  resolved_by?: string;
+  reviewer_authenticated?: boolean;
+  /** "pending" when a quorum still needs more approvals. */
+  status?: "pending";
+  approvals?: number;
+  approvals_required?: number;
+  /** The standing grant created by a same_call or action approval. */
+  grant?: StandingGrant;
+  /** Set when the approval succeeded but its grant could not be stored. */
+  grant_error?: string;
+}
+
+/** What happened when the agent ran a redeemed call. */
+export interface ExecutionReport {
+  status: "succeeded" | "failed";
+  output_hash?: string;
+  error?: string;
+  reported_at?: string;
 }
 
 // ─── Output Scan ──────────────────────────────────────────────────────────────

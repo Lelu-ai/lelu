@@ -24,24 +24,68 @@ export default function DocsClaudeCodePlugin() {
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Install</h2>
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-4">
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
-              <span className="text-xs text-zinc-500 font-mono">Terminal</span>
+              <span className="text-xs text-zinc-500 font-mono">Inside Claude Code</span>
             </div>
-            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`git clone https://github.com/lelu-ai/lelu.git && cd lelu
-claude plugin marketplace add ./
-claude plugin install lelu@lelu
-./plugin-claude-code/install.sh`}</pre>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`/plugin marketplace add Lelu-ai/lelu
+/plugin install lelu@lelu`}</pre>
           </div>
           <p className="text-zinc-600 dark:text-zinc-400">
-            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">install.sh</code>{" "}
-            builds from source if you have Go, or downloads a prebuilt binary from{" "}
-            <a href="https://github.com/lelu-ai/lelu/releases" className="underline hover:text-zinc-900 dark:hover:text-white">GitHub Releases</a>{" "}
-            if you don&apos;t. No account, no cloud dependency — everything runs and stays on your machine.
+            On first use the plugin downloads its checker for your platform from 
+            <a href="https://github.com/lelu-ai/lelu/releases" className="underline hover:text-zinc-900 dark:hover:text-white">GitHub Releases</a> 
+            and checks it against the release checksums. No account, no cloud dependency — everything runs and stays on
+            your machine.
           </p>
           <p className="text-zinc-600 dark:text-zinc-400 mt-4">
             The plugin uses <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">$HOME/.lelu/claude-plugin</code>{" "}
             by default. Set <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_DATA_DIR</code>{" "}
             to choose another directory; <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_HOME</code>{" "}
             is supported as a compatibility alias.
+          </p>
+        </section>
+
+        <section>
+          <h2 id="session-taint" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Reading a secret, then sending data out</h2>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            After a session reads a sensitive file (an <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">.env</code> file, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.ssh</code>,
+            cloud credentials and other paths in the policy&apos;s sensitive paths), every outbound action in the same
+            session asks first: <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">curl</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">wget</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">scp</code>, 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">git push</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">WebFetch</code>, MCP tools and similar. The prompt names the earlier
+            read. It can&apos;t see what a program sends, so <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">python -c</code> with an HTTP library isn&apos;t
+            caught. Details in the 
+            <a href="https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code#reading-a-secret-then-sending-data-out" className="underline hover:text-zinc-900 dark:hover:text-white">plugin README</a>.
+          </p>
+        </section>
+
+        <section>
+          <h2 id="codex" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Codex CLI</h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            The same checks work with OpenAI&apos;s Codex CLI through its <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">PreToolUse</code> hook. Build the
+            checker from a checkout, then point Codex&apos;s hook at <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-hook --codex</code>:
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-4">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">~/.codex/hooks.json</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/lelu/plugin-claude-code/hooks/lelu-hook --codex",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}`}</pre>
+          </div>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            Codex can&apos;t pause to ask, so anything Lelu would ask about is blocked instead. Setup steps, the
+            trust step and the other differences are in the 
+            <a href="https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code#use-lelu-with-codex-cli" className="underline hover:text-zinc-900 dark:hover:text-white">plugin README</a>.
           </p>
         </section>
 

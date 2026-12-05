@@ -177,6 +177,7 @@ create_secret_if_missing() {
 create_secret_if_missing "lelu-jwt-signing-key"    "min 32 chars random string"
 create_secret_if_missing "lelu-api-key"            "Bearer token for engine API"
 create_secret_if_missing "lelu-platform-api-key"   "Bearer token for platform API"
+create_secret_if_missing "lelu-mcp-auth-token"     "Bearer token MCP clients send, min 16 chars"
 create_secret_if_missing "lelu-evidence-signing-key" "optional, leave blank to skip"
 
 # ── 8. Service accounts ───────────────────────────────────────────────────────

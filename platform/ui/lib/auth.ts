@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from
 import { cookies } from "next/headers";
 import { db, ensureSchema } from "./db";
 import { decideOAuthLink, OAUTH_EMAIL_UNVERIFIED } from "./oauth-link";
+import { decideSsoLink, type SsoIdentity, type SsoRole } from "./sso";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -248,6 +249,102 @@ export async function findOrCreateOAuthUser(
   return user;
 }
 
+// ── OpenID Connect SSO ────────────────────────────────────────────────────────
+
+export const SSO_EMAIL_UNTRUSTED = "SSO_EMAIL_UNTRUSTED";
+export const SSO_NOT_PROVISIONED = "SSO_NOT_PROVISIONED";
+
+/**
+ * Finds the user for an SSO sign-in, linking or creating as decideSsoLink
+ * (lib/sso.ts) allows, and records the identity's current email, role and
+ * groups. Throws SSO_EMAIL_UNTRUSTED or SSO_NOT_PROVISIONED when refused.
+ */
+export async function findOrCreateSsoUser(identity: SsoIdentity, opts: { jit: boolean }): Promise<User> {
+  await ensureSchema();
+  const sql = db();
+
+  const linked = await sql`
+    SELECT u.id, u.name, u.email, u.password_hash, u.email_verified, u.created_at
+    FROM lelu_sso_identities i
+    JOIN lelu_users u ON u.id = i.user_id
+    WHERE i.issuer = ${identity.issuer} AND i.subject = ${identity.subject}
+  `;
+  const existing = linked.length > 0 ? null : await findUserByEmail(identity.email);
+  const decision = decideSsoLink({
+    alreadyLinked: linked.length > 0,
+    emailTrusted: identity.emailTrusted,
+    existingUser: existing !== null,
+    jit: opts.jit,
+  });
+
+  let user: User;
+  switch (decision.kind) {
+    case "reject-untrusted-email":
+      throw new Error(SSO_EMAIL_UNTRUSTED);
+    case "reject-not-provisioned":
+      throw new Error(SSO_NOT_PROVISIONED);
+    case "use-linked": {
+      const r = linked[0];
+      user = {
+        id: r.id as string,
+        name: r.name as string,
+        email: r.email as string,
+        passwordHash: r.password_hash as string | null,
+        emailVerified: r.email_verified as boolean,
+        createdAt: r.created_at as string,
+      };
+      break;
+    }
+    case "link-existing": {
+      // The IdP vouches for this address, so the account's email is now proven.
+      if (!existing!.emailVerified) {
+        await sql`UPDATE lelu_users SET email_verified = TRUE WHERE id = ${existing!.id}`;
+      }
+      user = { ...existing!, emailVerified: true };
+      break;
+    }
+    case "create": {
+      user = {
+        id: randomBytes(16).toString("hex"),
+        name: identity.name.trim(),
+        email: identity.email,
+        passwordHash: null,
+        emailVerified: true,
+        createdAt: new Date().toISOString(),
+      };
+      await sql`
+        INSERT INTO lelu_users (id, name, email, password_hash, email_verified, created_at)
+        VALUES (${user.id}, ${user.name}, ${user.email}, ${user.passwordHash}, ${user.emailVerified}, NOW())
+      `;
+      break;
+    }
+  }
+
+  await sql`
+    INSERT INTO lelu_sso_identities (issuer, subject, user_id, email, role, groups, last_login_at)
+    VALUES (${identity.issuer}, ${identity.subject}, ${user.id}, ${identity.email}, ${identity.role},
+            ${sql.json(identity.groups)}, NOW())
+    ON CONFLICT (issuer, subject) DO UPDATE SET
+      email = EXCLUDED.email, role = EXCLUDED.role, groups = EXCLUDED.groups, last_login_at = NOW()
+  `;
+  return user;
+}
+
+/**
+ * The role the user's most recent SSO sign-in gave them, or null for a user
+ * who has never signed in through SSO. Group changes at the IdP take effect
+ * at the next sign-in.
+ */
+export async function getSsoRole(userId: string): Promise<SsoRole | null> {
+  await ensureSchema();
+  const sql = db();
+  const rows = await sql`
+    SELECT role FROM lelu_sso_identities WHERE user_id = ${userId}
+    ORDER BY last_login_at DESC LIMIT 1
+  `;
+  return rows.length > 0 ? (rows[0].role as SsoRole) : null;
+}
+
 export async function markEmailVerified(userId: string): Promise<void> {
   const sql = db();
   await sql`UPDATE lelu_users SET email_verified = TRUE WHERE id = ${userId}`;
@@ -436,9 +533,19 @@ export function isAdminEmail(email: string | undefined | null): boolean {
   return adminEmails().includes(email.toLowerCase().trim());
 }
 
-/** Returns the current session only if it belongs to an admin, else null. */
+/**
+ * Returns the current session only if it belongs to an admin, else null: an
+ * ADMIN_EMAILS address, or a user whose latest SSO sign-in mapped to the
+ * admin role (LELU_SSO_GROUP_ROLES).
+ */
 export async function getAdminUser(): Promise<SessionPayload | null> {
   const session = await getCurrentUser();
-  if (!session || !isAdminEmail(session.email)) return null;
-  return session;
+  if (!session) return null;
+  if (isAdminEmail(session.email)) return session;
+  try {
+    if ((await getSsoRole(session.userId)) === "admin") return session;
+  } catch (err) {
+    console.error("[auth] SSO role lookup failed", err);
+  }
+  return null;
 }

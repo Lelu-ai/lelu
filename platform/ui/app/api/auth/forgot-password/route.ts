@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findUserByEmail, createPasswordResetToken } from "@/lib/auth";
 import { sendPasswordResetEmail } from "@/lib/email";
+import { clientIp, emailByAddress, emailByIp, rateLimitedResponse } from "@/lib/rate-limit";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -12,6 +13,9 @@ const GENERIC_OK = {
 };
 
 export async function POST(req: NextRequest) {
+  const byIp = emailByIp.check(clientIp(req.headers));
+  if (!byIp.allowed) return rateLimitedResponse(byIp);
+
   let body: unknown;
   try {
     body = await req.json();
@@ -22,6 +26,12 @@ export async function POST(req: NextRequest) {
   const { email } = (body as Record<string, unknown>) ?? {};
   if (typeof email !== "string" || !EMAIL_RE.test(email.trim())) {
     return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
+  }
+
+  // Past the per-address limit the generic answer is still returned, so the
+  // limit can't be used to tell registered emails apart; no email is sent.
+  if (!emailByAddress.check(email.toLowerCase().trim()).allowed) {
+    return NextResponse.json(GENERIC_OK);
   }
 
   try {

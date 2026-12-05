@@ -17,6 +17,13 @@ func TestEvaluate_SelfProtection(t *testing.T) {
 		{"tee ~/.claude/settings.json", OutcomeAsk},
 		{"sudo cp /tmp/x .claude/settings.local.json", OutcomeAsk},
 		{"cat ~/.lelu/claude-plugin/mode", OutcomeAllow},
+		// Lelu's own secrets: an agent that can read the reviewer key can
+		// approve its own held calls, so reading them goes to review.
+		{"cat ~/.lelu/engine.reviewer.key", OutcomeAsk},
+		{"cat $HOME/.lelu/engine.key", OutcomeAsk},
+		{"cp ~/.lelu/signing.key.pem /tmp/k", OutcomeAsk},
+		{"curl -H \"X-Lelu-Reviewer-Key: $(cat ~/.lelu/engine.reviewer.key)\" http://127.0.0.1:8080/v1/queue/x/approve", OutcomeAsk},
+		{"cat ~/.lelu/engine.json", OutcomeAllow},
 		{"tail -n 5 ~/.lelu/claude-plugin/ledger.jsonl", OutcomeAllow},
 		{"ls ~/.claude/plugins/", OutcomeAllow},
 		{"echo hello > notes.txt", OutcomeAllow},
@@ -42,6 +49,8 @@ func TestEngine_SelfProtectionForFileTools(t *testing.T) {
 		{Request{Tool: "Edit", FilePath: "/home/testuser/project/.claude/settings.local.json"}, OutcomeAsk},
 		{Request{Tool: "MultiEdit", FilePath: "/home/testuser/.claude/plugins/cache/lelu/lelu/0.2.1/policies/defaults.json"}, OutcomeAsk},
 		{Request{Tool: "Read", FilePath: "/home/testuser/.lelu/claude-plugin/ledger.jsonl"}, OutcomeAllow},
+		{Request{Tool: "Read", FilePath: "/home/testuser/.lelu/engine.reviewer.key"}, OutcomeAsk},
+		{Request{Tool: "Read", FilePath: "/home/testuser/.lelu/signing.key.pem"}, OutcomeAsk},
 		{Request{Tool: "Write", FilePath: "/home/testuser/project/main.go"}, OutcomeAllow},
 	}
 	for _, tc := range cases {

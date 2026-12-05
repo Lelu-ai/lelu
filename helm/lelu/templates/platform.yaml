@@ -22,6 +22,8 @@ spec:
           env:
             - name: LISTEN_ADDR
               value: ":{{ .Values.platform.port }}"
+            - name: APP_ENV
+              value: {{ .Values.platform.env.APP_ENV | default "" | quote }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -36,10 +38,25 @@ spec:
               value: {{ .Values.platform.env.OIDC_ISSUER_URL | quote }}
             - name: OIDC_AUDIENCE
               value: {{ .Values.platform.env.OIDC_AUDIENCE | quote }}
+            - name: LELU_SSO_TENANT
+              value: {{ .Values.platform.env.LELU_SSO_TENANT | default "" | quote }}
+            - name: LELU_SSO_TENANT_CLAIM
+              value: {{ .Values.platform.env.LELU_SSO_TENANT_CLAIM | default "" | quote }}
+            # The trusted header is honored only with the proxy secret and/or
+            # from SSO_TRUSTED_PROXY_CIDRS; with neither the platform refuses
+            # to start.
             - name: SSO_TRUSTED_HEADER
               value: {{ .Values.platform.env.SSO_TRUSTED_HEADER | quote }}
             - name: SSO_TRUSTED_EMAIL_DOMAIN
               value: {{ .Values.platform.env.SSO_TRUSTED_EMAIL_DOMAIN | quote }}
+            - name: SSO_TRUSTED_PROXY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: platformTrustedProxySecret
+                  optional: true
+            - name: SSO_TRUSTED_PROXY_CIDRS
+              value: {{ .Values.platform.env.SSO_TRUSTED_PROXY_CIDRS | default "" | quote }}
             - name: EVIDENCE_SIGNING_KEY
               value: {{ .Values.platform.env.EVIDENCE_SIGNING_KEY | quote }}
           readinessProbe:

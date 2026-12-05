@@ -16,11 +16,16 @@ type LedgerEntry struct {
 	Command   string  `json:"command,omitempty"`
 	FilePath  string  `json:"file_path,omitempty"`
 	URL       string  `json:"url,omitempty"`
+	Path      string  `json:"path,omitempty"` // Grep, Glob: folder or file searched
+	Glob      string  `json:"glob,omitempty"` // Grep's glob, Glob's pattern
 	Cwd       string  `json:"cwd,omitempty"`
 	Outcome   Outcome `json:"outcome"`
 	Rule      string  `json:"rule,omitempty"`
 	Reason    string  `json:"reason,omitempty"`
 	Shadow    bool    `json:"shadow"`
+	// Taint is the sensitive path this call read, which taints its session
+	// (#151). RestoreTaint reads it back after a daemon restart.
+	Taint string `json:"taint,omitempty"`
 }
 
 // Ledger is an append-only JSONL audit trail. One process, one writer, so a

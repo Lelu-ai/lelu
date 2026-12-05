@@ -5,6 +5,8 @@
  * Usage:
  *   npx lelu-mcp start [options]
  *   npx lelu-mcp add [target] [options]
+ *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
+ *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
  * engine binary on first run (cached in ~/.lelu/bin), starts it locally with a
@@ -17,6 +19,9 @@
  *   --no-local            Never spawn a local engine; use http://localhost:8082
  *   --preset      <name>  Starter policy preset: general | coding-agent (default: general)
  *
+ * If the local engine can't start, lelu-mcp exits; it only uses another
+ * engine when asked to (--engine-url, LELU_ENGINE_URL or --no-local).
+ *
  * Environment variables:
  *   LELU_ENGINE_URL      Lelu Engine base URL (disables local mode)
  *   LELU_API_KEY         Lelu Engine API key
@@ -25,10 +30,17 @@
  *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
  *   LELU_POLICY_PATH     Policy file for the local engine (default ~/.lelu/policy.yaml)
  *   LELU_POLICY_PRESET   Starter policy preset: general | coding-agent
+ *   LELU_SCAN_OUTPUT     proxy: "off" disables output scanning (default on)
+ *   LELU_IMAGE_ALLOWLIST proxy: hosts images in server output may load from
+ *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY  Proxy for the engine download
  */
 
+import { runAdd } from "./add.js";
 import { runStdio, runHttp } from "./server.js";
-import { engineIsHealthy, startLocalEngine } from "./local-engine.js";
+import { describeUpstream, runProxy } from "./proxy.js";
+import { parseHostList } from "./sanitize.js";
+import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
+import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
 
@@ -50,6 +62,22 @@ function parseArgs(argv: string[]): Record<string, string> {
   return result;
 }
 
+/** Every value of a repeatable option (--header a --header b). */
+function flagValues(argv: string[], name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== `--${name}`) continue;
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith("--")) {
+      console.error(`--${name} needs a value`);
+      process.exit(1);
+    }
+    out.push(next);
+    i++;
+  }
+  return out;
+}
+
 function printHelp() {
   console.error(`
 lelu-mcp — Model Context Protocol server for Lelu
@@ -57,6 +85,8 @@ lelu-mcp — Model Context Protocol server for Lelu
 Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp add [target] [options]
+  npx lelu-mcp proxy [options] -- <mcp server command> [args...]
+  npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
@@ -68,19 +98,55 @@ Options:
   --timeout    <ms>     Request timeout in ms  (default: 10000)
   --transport  <mode>   Transport mode: stdio | http  (default: stdio)
   --port       <port>   HTTP port when --transport=http  (default: 3001)
-  --no-local            Never spawn a local engine; expect one on localhost:8082
+  --no-local            Never spawn a local engine; use the one on localhost:8082
   --preset     <name>   Starter policy preset: general | coding-agent  (default: general)
                         coding-agent allows edit/test/build, sends installs, pushes
                         and deploys to human review; written to ~/.lelu/policy.coding-agent.yaml
 
-Add command options:
-  --cursor             Print Cursor MCP config snippet
-  --claude             Print Claude Code command
-  --open-code          Print Open Code MCP config snippet
-  --manual             Print a generic mcpServers config snippet
-  --mode <mode>        Connection mode: sse | stdio (default: sse)
-  --url <url>          SSE endpoint URL (default: http://localhost:3001/sse)
-  --write              Write config to a local file for Cursor/Open Code
+If the local engine can't be started, lelu-mcp exits with the reason. It only
+talks to an engine elsewhere when you ask for one (--engine-url, LELU_ENGINE_URL
+or --no-local).
+
+Add command options (prints the config; notes on where it goes go to stderr):
+  --cursor             Cursor config (.cursor/mcp.json)
+  --claude             Claude Code command
+  --open-code          Open Code config (opencode.json)
+  --manual             Generic mcpServers config (default)
+  --mode <mode>        stdio | sse  (default: stdio — runs
+                       "npx -y lelu-mcp start --transport stdio --preset coding-agent")
+  --preset <name>      Preset for the stdio command (default: coding-agent)
+  --url <url>          SSE endpoint for --mode sse (default: http://localhost:3003/sse,
+                       the port Docker Compose publishes; the config includes an
+                       "Authorization: Bearer <MCP_AUTH_TOKEN>" header to fill in)
+  --write              Add the server to .cursor/mcp.json or ./opencode.json in the
+                       current directory, keeping the servers already there
+
+Proxy command (enforcing): wraps another MCP server and authorizes every
+tools/call with the engine before forwarding it. Denied calls never reach the
+server; human_review holds the call until a person resolves it; compute runs
+the redirect's tool instead. The engine options above apply. Give either
+"-- <command>" (the proxy starts the server) or --url (a remote server).
+  --url <url>             Remote MCP server (Streamable HTTP, or HTTP+SSE if that is
+                          all it speaks). Must be https:// except for localhost,
+                          127.0.0.1 and ::1
+  --header 'Name: value'  HTTP header sent to the remote server; repeatable. \${VAR}
+                          in the value is replaced with that environment variable,
+                          so secrets stay out of the config. Values are never logged
+  --allow-insecure-http   Allow a plain http:// --url to a host that isn't loopback
+  --server-name <name>    Name tool definitions are pinned under (default: the
+                          command, or the URL's origin and path for --url)
+  --actor <name>          Actor sent to the engine (default: mcp_proxy)
+  --confidence <0-1|none> Confidence reported for every call (default: 1). The
+                          proxy has no real confidence signal, so with 1 any
+                          confidence threshold in your policy never fires; none
+                          lets the engine's missing-signal mode decide
+  --review-timeout <ms>   How long to hold a call for human review (default: 300000)
+  --no-scan-output        Don't send tool output, resource and prompt text to the
+                          engine's injection scan (or LELU_SCAN_OUTPUT=off). Output
+                          is still wrapped in <untrusted_tool_output> and image-stripped
+  --allow-image-hosts <h> Comma-separated hosts that images in server output may
+                          load from (or LELU_IMAGE_ALLOWLIST; default: none, so
+                          every remote image is replaced with a placeholder)
 
 Tools exposed to the AI agent:
   lelu_agent_authorize   Authorize an agent action (confidence-aware)
@@ -97,136 +163,127 @@ Examples:
   # Start with a custom Engine URL and API key
   npx lelu-mcp start --engine-url http://lelu.internal:8082 --api-key sk_live_xxx
 
-  # Cursor / Claude Desktop config (settings.json or claude_desktop_config.json):
+  # Cursor / Claude Desktop config (.cursor/mcp.json or claude_desktop_config.json):
   # {
   #   "mcpServers": {
   #     "lelu": {
   #       "command": "npx",
-  #       "args": ["lelu-mcp", "start"],
-  #       "env": {
-  #         "LELU_ENGINE_URL": "http://localhost:8082",
-  #         "LELU_API_KEY": "your_key"
-  #       }
+  #       "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--preset", "coding-agent"]
   #     }
   #   }
   # }
+
+  # Put Lelu in front of another MCP server (every tool call is authorized)
+  npx lelu-mcp proxy --server-name filesystem --preset coding-agent -- \
+    npx -y @modelcontextprotocol/server-filesystem /path/to/project
+
+  # Put Lelu in front of a remote MCP server; the token comes from the environment
+  npx lelu-mcp proxy --url https://mcp.example.com/mcp \\
+    --header 'Authorization: Bearer \${EXAMPLE_TOKEN}'
 
   # Print client setup snippets
   npx lelu-mcp add --cursor
   npx lelu-mcp add --claude
   npx lelu-mcp add --open-code
 
-  # Write a Cursor config file in the current project
+  # Add lelu to the Cursor config of the project in the current directory
   npx lelu-mcp add --cursor --write
+
+  # Point Cursor at the Docker Compose HTTP/SSE server instead
+  npx lelu-mcp add --cursor --mode sse
 `);
-}
-
-type AddTarget = "cursor" | "claude" | "open-code" | "manual";
-
-function detectAddTarget(flags: Record<string, string>): AddTarget {
-  if (flags["cursor"] === "true") return "cursor";
-  if (flags["claude"] === "true") return "claude";
-  if (flags["open-code"] === "true") return "open-code";
-  if (flags["manual"] === "true") return "manual";
-  return "manual";
-}
-
-function buildMcpServerConfig(flags: Record<string, string>): Record<string, unknown> {
-  const mode = flags["mode"] ?? "sse";
-  const engineUrl = flags["engine-url"] ?? process.env["LELU_ENGINE_URL"];
-  const apiKey = flags["api-key"] ?? process.env["LELU_API_KEY"];
-  const sseUrl = flags["url"] ?? process.env["LELU_MCP_URL"] ?? "http://localhost:3001/sse";
-
-  if (mode === "stdio") {
-    // Only pin env vars the user explicitly provided — with no LELU_ENGINE_URL,
-    // lelu-mcp runs a local engine automatically (zero-config mode).
-    const env: Record<string, string> = {};
-    if (engineUrl) env["LELU_ENGINE_URL"] = engineUrl;
-    if (apiKey) env["LELU_API_KEY"] = apiKey;
-    return {
-      command: "npx",
-      args: ["-y", "lelu-mcp", "start", "--transport", "stdio"],
-      ...(Object.keys(env).length > 0 ? { env } : {}),
-    };
-  }
-
-  return { url: sseUrl };
-}
-
-async function runAdd(flags: Record<string, string>): Promise<void> {
-  const fs = await import("node:fs/promises");
-  const path = await import("node:path");
-
-  const mode = flags["mode"] ?? "sse";
-  if (mode !== "sse" && mode !== "stdio") {
-    console.error(`--mode must be 'sse' or 'stdio', got: ${mode}`);
-    process.exit(1);
-  }
-
-  const target = detectAddTarget(flags);
-  const mcpServerConfig = buildMcpServerConfig(flags);
-  const wrappedConfig = { mcpServers: { lelu: mcpServerConfig } };
-
-  if (target === "claude") {
-    const sseUrl = flags["url"] ?? process.env["LELU_MCP_URL"] ?? "http://localhost:3001/sse";
-    if (mode === "stdio") {
-      // Claude Code is a coding agent: the coding-agent preset allows the
-      // edit/test loop and sends installs, pushes and deploys to a human.
-      console.log("claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent");
-      return;
-    }
-    // The HTTP transport requires MCP_AUTH_TOKEN on the server side, so the
-    // client has to present it too. Without this header the server answers
-    // 401 — which is the point: this port fronts the engine's API key.
-    // "sse", not "http": the server speaks the legacy SSE transport
-    // (GET /sse + POST /messages), not streamable HTTP.
-    console.log(`claude mcp add --transport sse lelu ${sseUrl} --header "Authorization: Bearer $MCP_AUTH_TOKEN"`);
-    return;
-  }
-
-  const output = JSON.stringify(wrappedConfig, null, 2);
-  const shouldWrite = flags["write"] === "true";
-
-  if (!shouldWrite || target === "manual") {
-    console.log(output);
-    return;
-  }
-
-  const cwd = process.cwd();
-  const targetPath = target === "cursor"
-    ? path.join(cwd, ".cursor", "mcp.json")
-    : path.join(cwd, ".opencode", "mcp.json");
-
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  await fs.writeFile(targetPath, output + "\n", "utf8");
-  console.error(`[lelu-mcp] Wrote ${targetPath}`);
-  console.log(output);
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
+const MIN_NODE_MAJOR = 20;
+
 async function main() {
   const args    = process.argv.slice(2);
   const command = args[0];
+
+  // npx only warns about package.json "engines", in a block that is easy to
+  // miss among install output, so say it plainly. Older Node still runs for
+  // now, but its dependencies no longer support it.
+  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  if (nodeMajor < MIN_NODE_MAJOR) {
+    console.error(
+      `[lelu-mcp] WARNING: Node.js ${process.versions.node} is not supported; lelu-mcp needs Node.js ${MIN_NODE_MAJOR} or newer. ` +
+      `Things may break without notice. Upgrade from https://nodejs.org.`
+    );
+  }
 
   if (!command || command === "--help" || command === "-h") {
     printHelp();
     process.exit(command ? 0 : 1);
   }
 
-  if (command !== "start" && command !== "add") {
+  if (command !== "start" && command !== "add" && command !== "proxy") {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
 
-  const flags = parseArgs(args.slice(1));
+  // For proxy, everything after "--" is the upstream server's command line.
+  const dashDash = args.indexOf("--");
+  const upstreamArgv = command === "proxy" && dashDash >= 0 ? args.slice(dashDash + 1) : [];
+  const optionArgv = command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1);
+  const flags = parseArgs(optionArgv);
+
+  // The proxy's upstream: a command to start, or a remote server's URL.
+  // Checked before an engine is started, so a bad URL fails fast.
+  let upstream: UpstreamSpec | undefined;
+  let upstreamIdentity = "";
+  if (command === "proxy") {
+    const hasUrl = flags["url"] !== undefined;
+    const headerArgs = flagValues(optionArgv, "header");
+    if (hasUrl === (upstreamArgv.length > 0)) {
+      console.error(
+        `Usage: npx lelu-mcp proxy [options] -- <mcp server command> [args...]\n` +
+        `   or: npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]\n` +
+        `Give exactly one of --url and "-- <command>".`,
+      );
+      process.exit(1);
+    }
+    if (hasUrl) {
+      if (flags["url"] === "true") {
+        console.error("--url needs the remote MCP server's URL");
+        process.exit(1);
+      }
+      try {
+        const remote = resolveRemoteUpstream({
+          url: flags["url"]!,
+          headers: headerArgs,
+          allowInsecureHttp: flags["allow-insecure-http"] === "true",
+        });
+        upstream = remote.spec;
+        upstreamIdentity = remote.identity;
+      } catch (err) {
+        console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+        process.exit(1);
+      }
+    } else {
+      if (headerArgs.length || flags["allow-insecure-http"] !== undefined) {
+        console.error("--header and --allow-insecure-http only apply with --url");
+        process.exit(1);
+      }
+      const [upstreamCommand, ...upstreamArgs] = upstreamArgv as [string, ...string[]];
+      upstream = { kind: "stdio", command: upstreamCommand, args: upstreamArgs };
+      upstreamIdentity = upstreamCommand;
+    }
+  }
 
   if (command === "add") {
-    await runAdd(flags);
+    try {
+      await runAdd(flags);
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
     return;
   }
 
-  const explicitUrl = flags["engine-url"] ?? process.env["LELU_ENGINE_URL"];
+  // An empty LELU_ENGINE_URL counts as unset, not as a URL.
+  const explicitUrl = flags["engine-url"] || process.env["LELU_ENGINE_URL"] || undefined;
   let engineUrl     = explicitUrl ?? "http://localhost:8082";
   let apiKey       = flags["api-key"]    ?? process.env["LELU_API_KEY"];
   const timeoutMs  = flags["timeout"]    ? parseInt(flags["timeout"], 10) : 10_000;
@@ -247,27 +304,85 @@ async function main() {
 
   // Zero-config mode: no engine URL given → download (once) and run a local
   // engine with the starter policy. Everything stays on this machine.
+  let localEngine: LocalEngine | undefined;
   if (!explicitUrl && flags["no-local"] !== "true") {
     try {
-      const local = await startLocalEngine({ preset: flags["preset"] });
-      engineUrl = local.url;
+      localEngine = await startLocalEngine({ preset: flags["preset"] });
+      engineUrl = localEngine.url;
       // The launcher starts the engine with a generated per-install key —
       // use it unless the user supplied their own.
-      apiKey = apiKey ?? local.apiKey;
+      apiKey = apiKey ?? localEngine.apiKey;
     } catch (err) {
+      // No fallback to whatever happens to answer on localhost:8082: that
+      // would send authorization decisions to an engine the user never chose
+      // (with a policy and key they never set), noted only on stderr. Using
+      // another engine takes an explicit --engine-url / LELU_ENGINE_URL or
+      // --no-local. Exit so the MCP host shows the failure.
       console.error(`[lelu-mcp] Could not start a local engine: ${err instanceof Error ? err.message : err}`);
-      // Fall back only to an engine that is actually there. Serving MCP tools
-      // with nothing behind them looks healthy to the host while every
-      // authorize call fails, so exit instead and let the host show the error.
-      if (await engineIsHealthy(engineUrl)) {
-        console.error(`[lelu-mcp] Using the engine already running at ${engineUrl}.`);
-      } else {
-        console.error(
-          `[lelu-mcp] No engine is running at ${engineUrl} either, so there is nothing to authorize against. ` +
-          `Fix the error above, or pass --engine-url for an engine you run yourself.`
-        );
-        process.exit(1);
-      }
+      console.error(
+        `[lelu-mcp] Exiting. Fix the error above, or to use an engine you run yourself pass ` +
+        `--engine-url <url> --api-key <key> (or set LELU_ENGINE_URL / LELU_API_KEY).`
+      );
+      process.exit(1);
+    }
+  } else if (!explicitUrl && !(await engineIsHealthy(engineUrl))) {
+    // --no-local: the user asked for the engine on localhost:8082.
+    console.error(`[lelu-mcp] --no-local was given but no engine answers at ${engineUrl}/healthz; tool calls will fail until one does.`);
+  }
+
+  if (command === "proxy") {
+    const confFlag = flags["confidence"] ?? "1";
+    const confidence = confFlag === "none" ? undefined : Number(confFlag);
+    if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) {
+      console.error(`--confidence must be a number from 0 to 1, or none; got: ${confFlag}`);
+      process.exit(1);
+    }
+    const reviewTimeoutMs = flags["review-timeout"] ? parseInt(flags["review-timeout"], 10) : 300_000;
+    if (isNaN(reviewTimeoutMs) || reviewTimeoutMs < 1) {
+      console.error("--review-timeout must be a positive integer (milliseconds)");
+      process.exit(1);
+    }
+    const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
+    const scanOutputs = flags["no-scan-output"] !== "true" && !["off", "false", "0", "no"].includes(scanEnv);
+    if (flags["allow-image-hosts"] === "true") {
+      console.error("--allow-image-hosts needs a comma-separated list of hosts");
+      process.exit(1);
+    }
+    const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
+    // Pins are kept per server name: the command for stdio (unchanged), the
+    // normalized URL (origin + path) for a remote server.
+    const serverName = flags["server-name"] ?? upstreamIdentity;
+    const spec = upstream!;
+    console.error(`[lelu-mcp] Starting enforcing proxy`);
+    console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
+    console.error(`[lelu-mcp]   Upstream   : ${describeUpstream(spec)}`);
+    if (spec.kind === "http") {
+      // Header names only: values are usually credentials.
+      const names = Object.keys(spec.headers ?? {});
+      console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
+    }
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
+    try {
+      await runProxy({
+        engineUrl,
+        apiKey,
+        timeoutMs,
+        upstream: spec,
+        gate: {
+          actor: flags["actor"] ?? "mcp_proxy",
+          serverName,
+          ...(confidence !== undefined ? { confidence } : {}),
+          reviewTimeoutMs,
+          scanOutputs,
+          imageAllowlist,
+        },
+      });
+      localEngine?.stop();
+      process.exit(0);
+    } catch (err) {
+      console.error("[lelu-mcp] Proxy failed:", err instanceof Error ? err.message : err);
+      localEngine?.stop();
+      process.exit(1);
     }
   }
 
@@ -284,6 +399,11 @@ async function main() {
     } else {
       console.error(`[lelu-mcp] Listening on stdio…`);
       await runStdio({ engineUrl, apiKey, timeoutMs });
+      // The client closed stdin: nobody is left to serve. Stop the engine we
+      // spawned (if any) and exit rather than lingering until SIGTERM.
+      console.error(`[lelu-mcp] stdin closed by the client; shutting down.`);
+      localEngine?.stop();
+      process.exit(0);
     }
   } catch (err) {
     console.error("[lelu-mcp] Fatal error:", err);

@@ -1,0 +1,231 @@
+# Approvals: grants, quorums, escalation and execution receipts
+
+A `human_review` decision pauses an action until a person resolves it. This
+page covers what you can do beyond a single approve or deny.
+
+All of it is strongest with reviewer credentials. Set `LELU_REVIEWER_KEYS`
+(`name:secret`, comma separated, each secret at least 16 characters) and send
+the secret in `X-Lelu-Reviewer-Key` when you approve or deny. Standing grants
+and multi-reviewer approval refuse to work without it.
+
+## The lifecycle of a review
+
+```
+proposed ──► approved ──► redeemed ──► executed
+   │            │
+   └─► denied   └─► expired (no decision within 7 days)
+```
+
+1. **Proposed.** `POST /v1/agent/authorize` returns `human_review` and a
+   `review_id`. The engine stores a fingerprint of the call (actor, action,
+   resource, args, acting_for, scope).
+2. **Approved.** A reviewer calls `POST /v1/queue/{id}/approve`.
+3. **Redeemed.** The agent calls `POST /v1/queue/{id}/redeem` with the exact
+   call it is about to run. It must match the fingerprint, and an approval can
+   be redeemed once, within 15 minutes.
+4. **Executed.** The agent reports what happened with
+   `POST /v1/queue/{id}/executed`.
+
+Each step is written to the signed audit log.
+
+## What a reviewer sees
+
+`GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the
+approval is for: `actor`, `action`, `resource`, `acting_for`, `reason`, and
+the call's `args` and `scope`. The `payload_fingerprint` is a hash of exactly
+those fields (plus `tenant_id`, and `mcp_tool` for a call made through a
+pinned MCP tool), so what you see is what an approval binds: the agent can
+only redeem the approval with that call. Two calls that differ only in
+arguments, such as an email to one customer and an email to the whole
+customer list, are two items with different `args` and different
+fingerprints.
+
+```json
+{
+  "id": "4f1c…",
+  "actor": "mailer",
+  "action": "send_customer_email",
+  "resource": {"campaign": "renewals"},
+  "acting_for": "user_7",
+  "scope": "outbound",
+  "args": {"to": "pat@example.com", "subject": "Your renewal"},
+  "payload_fingerprint": "9b2e…",
+  "status": "pending"
+}
+```
+
+Two things can change the view, never the binding:
+
+- **Large arguments.** If the args are more than 64 KiB of JSON, the item
+  stores a preview: still valid JSON, with long strings cut, long arrays and
+  objects shortened, and each cut marked `[truncated …]`.
+  `args_truncated` is `true` and `args_bytes` is the size of the full args.
+  The fingerprint still covers the full args, so the item can be approved,
+  but you are approving something you have only partly seen. Every rendering
+  says so; ask the agent's owner for the full payload if the cut part
+  matters.
+- **Payload privacy.** With `LELU_AUDIT_PAYLOAD_MODE=redact` or `hash`, the
+  item's `args` are redacted before they are stored: values under keys on
+  `LELU_AUDIT_REDACT_KEYS` become `"[redacted]"`, and secret shapes (bearer
+  tokens, API keys, AWS key IDs, private keys, email addresses) become
+  `"[redacted:…]"`, with `args_redacted: true`. Everything else stays visible.
+  Once the item is approved, denied or expires, `args` are dropped
+  (`args_cleared: true`); the audit log keeps the call in its own mode. In
+  `full` mode the item keeps the args as sent. Note that a redacted value
+  looks the same on two items, so in these modes two calls that differ only
+  in a redacted value (two email addresses, for example) are not told apart
+  by their `args`; only by their fingerprints.
+
+Items enqueued before args were stored have no `args` field. A tool-definition
+review (MCP drift or typosquatting) has no call args; its `mcp_tool` names
+the definition being approved.
+
+### In Slack, Teams and PagerDuty
+
+The `authorization.review_required` and `review.escalated` incident events
+carry `review_id`, `scope` and `args` (`args_truncated` when the stored copy
+is a preview). Slack, Teams and PagerDuty messages show the args as compact
+JSON, cut to 1,500 characters with a note pointing at the full item
+(`GET /v1/queue/{id}`) when cut, and the Approve and Deny links go to the
+review. In `hash` mode the args are left out of the message and `args_note`
+says to open the item; in `redact` mode they are redacted as above.
+
+Everything in these messages that the agent controls (actor, action, scope,
+reason, args) is treated as untrusted. It is escaped for the target format,
+so it can't add Slack mentions, links or a fake code block, and characters a
+reader would not see are written out as `[U+XXXX]`: zero-width characters,
+bidi controls such as U+202E, Unicode tag characters (U+E0000–U+E007F) and
+other format or control characters. An address shown as
+`pat@example.com[U+200B]…` is not `pat@example.com`.
+
+## Standing grants: approve once, for a while
+
+Approving every call one by one doesn't scale. When you approve, you can also
+create a standing grant:
+
+```bash
+curl -X POST "$LELU/v1/queue/$REVIEW_ID/approve" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "X-Lelu-Reviewer-Key: $REVIEWER_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"note": "fine for this afternoon", "scope": "action", "ttl_seconds": 3600}'
+```
+
+| `scope` | What it covers |
+|---|---|
+| `once` (default) | This call only. No grant |
+| `same_call` | Later calls with the same fingerprint: same actor, action, resource, args, acting_for and scope |
+| `action` | Later calls by the same actor to the same action, with any arguments |
+
+While a grant is active, a call it covers that would otherwise come back
+`human_review` comes back allowed, with the reason
+`standing grant <id> by <reviewer> …`. That decision is in the audit log like
+any other, and so is the grant's creation and revocation.
+
+Rules:
+
+- A grant only replaces a review. It never turns a deny, a read-only
+  downgrade or a compute redirect into an allow.
+- `ttl_seconds` is required and capped by `LELU_MAX_GRANT_TTL` (default `24h`).
+- Creating a grant needs an authenticated reviewer. Without
+  `LELU_REVIEWER_KEYS` only `scope: once` is accepted.
+- A grant made for a token-verified agent (`X-Lelu-Agent-Token`) only covers
+  calls that present the token too. A grant for an unverified actor name covers
+  any caller that sends that name, just as the policy does.
+- Grants never change the policy file.
+
+**Reviews a grant can't cover.** Some reviews exist because something looks
+wrong with this call, not because the action needs a person in general. A
+grant can't be created from these reviews, and an existing grant doesn't
+apply to them:
+
+- an MCP tool check flagged the call: the tool's definition drifted from its
+  pin, the server name looks like a typosquat, the tool is annotated
+  destructive, or its description contains injected instructions
+- the actor is in a denial spike (behavioural anomaly)
+- the matched rule needs more than one reviewer (`approvals_required` > 1)
+
+Prompt injection in the request is already a deny, so it never reaches review.
+
+Manage grants:
+
+```bash
+curl "$LELU/v1/grants?active=true" -H "Authorization: Bearer $API_KEY"
+curl -X DELETE "$LELU/v1/grants/$GRANT_ID" -H "Authorization: Bearer $API_KEY"
+```
+
+Revoking only narrows what an agent can do, so any key for the account can
+revoke.
+
+## Several reviewers: `approvals_required`
+
+A rule can ask for more than one reviewer:
+
+```yaml
+rules:
+  - id: large-wires
+    match: "wire_*"
+    decision: human_review
+    approvals_required: 2
+    reason: Wires need two people
+```
+
+- The item is approved only when that many **different** reviewers have
+  approved. Each approval is recorded on the item (`approvals`) and in the audit
+  log. Until then, approve answers `"status": "pending"` and redeem refuses.
+- The same reviewer approving twice gets `409`.
+- One deny from anyone denies the item.
+- Without `LELU_REVIEWER_KEYS`, an item that needs more than one reviewer can't
+  be approved (`403`), because reviewer names would only be claims. It can
+  still be denied, and it expires after 7 days.
+- `approvals_required` must be between 1 and 10 and only applies to
+  `decision: human_review`; the policy is rejected otherwise.
+- The quorum holds even when the caller sends no confidence signal.
+
+## Escalation
+
+Set `LELU_REVIEW_ESCALATE_AFTER` (a duration such as `30m`) to raise a
+`review.escalated` incident event once for each review still pending after
+that long. It goes to the configured incident webhook (Slack, Teams,
+PagerDuty) and to the audit log. Reviews still expire after 7 days with no
+decision, which is the auto-deny.
+
+## Execution receipts
+
+After running a redeemed call, report the outcome:
+
+```bash
+curl -X POST "$LELU/v1/queue/$REVIEW_ID/executed" \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"status": "succeeded", "output_hash": "sha256:…"}'
+```
+
+- `status` is `succeeded` or `failed`. `output_hash` (up to 256 characters) is
+  whatever hash of the result you want on record, never the result itself.
+  `error` is kept up to 2000 characters.
+- Accepted once, only after a successful redeem (`409` otherwise), and only from
+  the account that owns the review.
+- The audit event names the review, the approvers, the redeemed fingerprint and
+  the outcome. The item's `execution` field holds the report.
+
+This is the agent's own report. It shows what the agent says happened; it
+doesn't prove it.
+
+SDKs: `reportExecution(review, { status, outputHash, error })` in TypeScript and
+`report_execution(review, status, output_hash=..., error=...)` in Python. Call
+it yourself after the action runs: `waitAndRedeem` returns before the action
+does, so it can't report for you.
+
+| | TypeScript | Python |
+|---|---|---|
+| Approve with a grant | `approveQueueItem(id, by, note, { reviewerKey, scope, ttlSeconds })` | `approve_review(id, by, note, reviewer_key=..., scope=..., ttl_seconds=...)` |
+| List grants | `listGrants({ activeOnly })` | `list_grants(active_only=...)` |
+| Revoke a grant | `revokeGrant(id)` | `revoke_grant(id)` |
+| Report execution | `reportExecution(review, report)` | `report_execution(review, status, ...)` |
+
+## Limits
+
+- Redis-backed queues use a short per-item lock for quorum votes; the Redis
+  paths are not covered by the test suite (no Redis in CI).
+- Grant lookup scans the stored grants on every review outcome. That is fine for
+  hundreds of grants, not for millions.

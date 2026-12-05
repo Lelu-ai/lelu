@@ -333,7 +333,7 @@ docker compose up -d`}
                 • <strong>Engine API:</strong> http://localhost:8083
               </div>
               <div>
-                • <strong>Platform API:</strong> http://localhost:9091
+                • <strong>Platform API:</strong> http://localhost:9091 (bound to 127.0.0.1; reachable only from this host)
               </div>
               <div>
                 • <strong>MCP Server:</strong> http://localhost:3003 (send <code>Authorization: Bearer $MCP_AUTH_TOKEN</code>)
@@ -367,8 +367,12 @@ docker compose up -d`}
               {`# Required: Generate secure keys
 JWT_SIGNING_KEY=your_jwt_signing_key_here
 API_KEY=your_api_key_here
-PLATFORM_API_KEY=your_platform_api_key_here
+# Replace with a random secret of at least 16 characters (e.g. openssl rand -hex 32)
+PLATFORM_API_KEY=replace-with-a-random-platform-secret
 POSTGRES_PASSWORD=your_secure_postgres_password
+
+# Single-tenant dashboard: docker-compose.yml defaults this to "default"
+LELU_DASHBOARD_TENANT=default
 
 # Optional: Incident webhooks
 INCIDENT_WEBHOOK_URL=https://hooks.slack.com/your-webhook

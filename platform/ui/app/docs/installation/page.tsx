@@ -23,7 +23,7 @@ export default function DocsInstallation() {
   const CopyBtn = ({ text, id }: { text: string; id: string }) => (
     <button
       onClick={() => copy(text, id)}
-      className="absolute top-3 right-3 p-1.5 rounded bg-[#F5F5F4] dark:bg-[#20222B] border border-[#E7E5E4] dark:border-[#20222B] hover:bg-[#E7E5E4] dark:hover:bg-[#20222B] transition-colors"
+      className="absolute top-3 right-3 p-1.5 rounded bg-zinc-100 dark:bg-[#20222B] border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-200 dark:hover:bg-[#20222B] transition-colors"
       title="Copy"
     >
       {copied === id ? (
@@ -31,7 +31,7 @@ export default function DocsInstallation() {
           <polyline points="20 6 9 17 4 12" />
         </svg>
       ) : (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[#737373]">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-zinc-600 dark:text-zinc-400">
           <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </svg>
@@ -45,61 +45,61 @@ export default function DocsInstallation() {
       <div className="mb-8">
         <h1
           id="installation"
-          className="text-[34px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white leading-tight mb-3"
+          className="text-[34px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white leading-tight mb-3"
         >
           Installation
         </h1>
-        <p className="text-[15px] text-[#737373] leading-relaxed">
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Install the SDK, point it at a Lelu engine with its API key, and start authorizing agent actions.
         </p>
       </div>
 
-      <hr className="border-[#E7E5E4] dark:border-[#20222B] mb-10" />
+      <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
 
       <div className="space-y-14">
         {/* Step 1 — Install */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               1
             </div>
             <h2
               id="install-sdk"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Install the SDK
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-              Add <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu-agent-auth</code> to your project:
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+              Add <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-agent-auth</code> to your project:
             </p>
 
             {/* Tabbed package manager */}
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-4 relative">
-              <div className="flex items-center gap-1 px-3 py-1.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-4 relative">
+              <div className="flex items-center gap-1 px-3 py-1.5 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
                 {(["npm", "pnpm", "yarn", "bun"] as const).map((t) => (
                   <button
                     key={t}
                     onClick={() => setPkgTab(t)}
                     className={`px-2.5 py-1 text-[12px] rounded transition-colors ${
                       pkgTab === t
-                        ? "bg-white dark:bg-[#0A0B10] text-[#0A0A0A] dark:text-white font-medium border border-[#E7E5E4] dark:border-[#20222B]"
-                        : "text-[#737373] hover:text-[#0A0A0A] dark:hover:text-white"
+                        ? "bg-white dark:bg-[#0A0B10] text-zinc-950 dark:text-white font-medium border border-zinc-200 dark:border-white/[0.08]"
+                        : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white"
                     }`}
                   >
                     {t}
                   </button>
                 ))}
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 overflow-x-auto">
                 {pkgCmd[pkgTab]}
               </pre>
               <CopyBtn text={pkgCmd[pkgTab]} id="pkg" />
             </div>
 
-            <p className="text-[14px] text-[#737373]">
-              Supports Node.js 18+. TypeScript types are included — no separate <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">@types</code> package needed.
+            <p className="text-[14px] text-zinc-600 dark:text-zinc-400">
+              Supports Node.js 18+. TypeScript types are included — no separate <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">@types</code> package needed.
             </p>
           </div>
         </section>
@@ -107,41 +107,41 @@ export default function DocsInstallation() {
         {/* Step 2 — API key */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               2
             </div>
             <h2
               id="get-api-key"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Get an API key
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-5">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-5">
               The SDK talks to a Lelu engine and authenticates with that engine&apos;s API key. A
-              self-hosted engine accepts the <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">API_KEY</code> it
+              self-hosted engine accepts the <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">API_KEY</code> it
               was started with (Docker Compose defaults it to{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu-dev-key</code>).
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-dev-key</code>).
               Keys created at{" "}
               <a
                 href="/api-key"
-                className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
+                className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
               >
                 lelu-ai.com/api-key
               </a>{" "}
               are for the hosted REST API shown in the Quickstart.
             </p>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-              Add the engine URL and key to your <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">.env</code> file:
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+              Add the engine URL and key to your <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.env</code> file:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5 relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">.env</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5 relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">.env</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 overflow-x-auto">
 {`# The engine you are running — 8083 is the Docker Compose host port
 LELU_BASE_URL=http://localhost:8083
 LELU_API_KEY=your_key_here`}
@@ -155,8 +155,8 @@ LELU_API_KEY=your_key_here`}
                 <line x1="12" y1="9" x2="12" y2="13" />
                 <line x1="12" y1="17" x2="12.01" y2="17" />
               </svg>
-              <p className="text-[14px] text-[#0A0A0A] dark:text-[#FAFAFA] leading-relaxed">
-                Never commit your API key to version control. Add <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">.env</code> to <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">.gitignore</code>.
+              <p className="text-[14px] text-zinc-950 dark:text-white leading-relaxed">
+                Never commit your API key to version control. Add <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.env</code> to <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.gitignore</code>.
               </p>
             </div>
           </div>
@@ -165,26 +165,26 @@ LELU_API_KEY=your_key_here`}
         {/* Step 3 — Configure client */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               3
             </div>
             <h2
               id="configure-client"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Configure the client
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               Create a shared client instance and import it wherever you need to authorize actions:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5 relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">lib/lelu.ts</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5 relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">lib/lelu.ts</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`import { createClient } from "lelu-agent-auth";
 
 export const lelu = createClient({
@@ -195,25 +195,25 @@ export const lelu = createClient({
               <CopyBtn text={`import { createClient } from "lelu-agent-auth";\n\nexport const lelu = createClient({\n  baseUrl: process.env.LELU_BASE_URL, // e.g. http://localhost:8083\n  apiKey: process.env.LELU_API_KEY,\n});`} id="client" />
             </div>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               Set the base URL explicitly: an API key does not select a cloud URL. If you leave{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">apiKey</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">apiKey</code>{" "}
               out, the client reads{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_API_KEY</code>{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_API_KEY</code>{" "}
               from the environment. Without a base URL it
-              connects to the engine <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">npx lelu-mcp start</code> is
-              running, or <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">http://localhost:8080</code>.
+              connects to the engine <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx lelu-mcp start</code> is
+              running, or <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">http://localhost:8080</code>.
             </p>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               Then use it anywhere in your app:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">TypeScript</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">TypeScript</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`import { lelu } from "@/lib/lelu";
 
 const decision = await lelu.agentAuthorize({
@@ -223,15 +223,17 @@ const decision = await lelu.agentAuthorize({
   context: { confidence: 0.85 },
 });
 
-if (decision.allowed) {
+if (decision.decision === "allow") {
   // proceed
-} else if (decision.requiresHumanReview) {
-  // queued for human approval
+} else if (decision.decision === "compute") {
+  // run decision.safeTool with decision.safeArgs, never the original action
+} else if (decision.decision === "human_review") {
+  // queued for human approval (decision.reviewId)
 } else {
   throw new Error(\`Denied: \${decision.reason}\`);
 }`}
               </pre>
-              <CopyBtn text={`import { lelu } from "@/lib/lelu";\n\nconst decision = await lelu.agentAuthorize({\n  actor: "billing-agent",\n  action: "refund:process",\n  resource: { orderId: "ord_123" },\n  context: { confidence: 0.85 },\n});\n\nif (decision.allowed) {\n  // proceed\n} else if (decision.requiresHumanReview) {\n  // queued for human approval\n} else {\n  throw new Error(\`Denied: \${decision.reason}\`);\n}`} id="usage" />
+              <CopyBtn text={`import { lelu } from "@/lib/lelu";\n\nconst decision = await lelu.agentAuthorize({\n  actor: "billing-agent",\n  action: "refund:process",\n  resource: { orderId: "ord_123" },\n  context: { confidence: 0.85 },\n});\n\nif (decision.decision === "allow") {\n  // proceed\n} else if (decision.decision === "compute") {\n  // run decision.safeTool with decision.safeArgs, never the original action\n} else if (decision.decision === "human_review") {\n  // queued for human approval (decision.reviewId)\n} else {\n  throw new Error(\`Denied: \${decision.reason}\`);\n}`} id="usage" />
             </div>
           </div>
         </section>
@@ -239,12 +241,12 @@ if (decision.allowed) {
         {/* Step 4 — Done */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center text-[13px] font-semibold text-[#0A0A0A] dark:text-white shrink-0 mt-0.5">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center text-[13px] font-semibold text-zinc-950 dark:text-white shrink-0 mt-0.5">
               4
             </div>
             <h2
               id="done"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Done
             </h2>
@@ -255,12 +257,12 @@ if (decision.allowed) {
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
-              <p className="text-[14px] text-[#0A0A0A] dark:text-[#FAFAFA] leading-relaxed">
+              <p className="text-[14px] text-zinc-950 dark:text-white leading-relaxed">
                 Your agent is connected to your Lelu engine. Every tool call it authorizes is checked against that engine&apos;s policy.
               </p>
             </div>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">Where to go next:</p>
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">Where to go next:</p>
             <ul className="space-y-2 text-[14px]">
               {[
                 { href: "/docs/quickstart", label: "Quickstart — authorize your first action →" },
@@ -271,7 +273,7 @@ if (decision.allowed) {
                 <li key={l.href}>
                   <a
                     href={l.href}
-                    className="text-[#0A0A0A] dark:text-white font-medium hover:underline underline-offset-2"
+                    className="text-zinc-950 dark:text-white font-medium hover:underline underline-offset-2"
                   >
                     {l.label}
                   </a>
@@ -284,8 +286,8 @@ if (decision.allowed) {
         {/* Self-hosting (advanced) */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center shrink-0 mt-0.5">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[#737373]">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-zinc-600 dark:text-zinc-400">
                 <path d="M20 7h-9" />
                 <path d="M14 17H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h9" />
                 <path d="M15 7v10" />
@@ -294,21 +296,21 @@ if (decision.allowed) {
             </div>
             <h2
               id="self-hosting"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               Self-hosting (advanced)
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-              If you need to run the engine on your own infrastructure, pass a <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">baseUrl</code> to the client or set the <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_BASE_URL</code> environment variable:
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+              If you need to run the engine on your own infrastructure, pass a <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">baseUrl</code> to the client or set the <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_BASE_URL</code> environment variable:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5 relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">TypeScript</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5 relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">TypeScript</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] leading-relaxed overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
 {`const lelu = createClient({
   baseUrl: "https://your-engine.example.com",
   apiKey: process.env.LELU_API_KEY,
@@ -317,63 +319,67 @@ if (decision.allowed) {
               <CopyBtn text={`const lelu = createClient({\n  baseUrl: "https://your-engine.example.com",\n  apiKey: process.env.LELU_API_KEY,\n});`} id="selfhost" />
             </div>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
-              Or set them in the environment. The TypeScript client reads{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_BASE_URL</code>{" "}
-              itself, but the key still has to be passed as{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">apiKey: process.env.LELU_API_KEY</code>{" "}
-              (as in step 3):
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+              Or set them in the environment. The TypeScript client reads both{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_BASE_URL</code>{" "}
+              and{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_API_KEY</code>{" "}
+              itself, so{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">createClient()</code>{" "}
+              with no arguments uses them; an{" "}
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">apiKey</code>{" "}
+              you pass takes precedence:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5 relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">.env</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5 relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">.env</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 overflow-x-auto">
 {`LELU_BASE_URL=https://your-engine.example.com
 LELU_API_KEY=your_key_here`}
               </pre>
               <CopyBtn text={`LELU_BASE_URL=https://your-engine.example.com\nLELU_API_KEY=your_key_here`} id="selfhost-env" />
             </div>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               To run the engine on your machine with no account and no Docker, install the
               static binary — it downloads from GitHub Releases into{" "}
-              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">~/.lelu/bin</code>:
+              <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/bin</code>:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm mb-5 relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">terminal</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-5 relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">terminal</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 overflow-x-auto">
 {`curl -sSL https://raw.githubusercontent.com/Lelu-ai/lelu/main/scripts/install.sh | sh`}
               </pre>
               <CopyBtn text={`curl -sSL https://raw.githubusercontent.com/Lelu-ai/lelu/main/scripts/install.sh | sh`} id="install-sh" />
             </div>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               Using an MCP host (Claude Code, Claude Desktop, Cursor)? Skip the install
-              entirely — <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">npx -y lelu-mcp start</code>{" "}
+              entirely — <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx -y lelu-mcp start</code>{" "}
               downloads and runs the engine for you. See the{" "}
               <a
                 href="/docs/integrations/mcp"
-                className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
+                className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
               >
                 MCP integration
               </a>
               .
             </p>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               To run the engine locally with Docker:
             </p>
 
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-sm relative">
-              <div className="px-4 py-2 bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                <span className="text-[12px] text-[#737373] font-mono">terminal</span>
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm relative">
+              <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">terminal</span>
               </div>
-              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-[#0A0A0A] dark:text-[#E4E4E7] overflow-x-auto">
+              <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 overflow-x-auto">
 {`git clone https://github.com/lelu-ai/lelu.git
 cd lelu
 docker-compose up -d engine`}
@@ -381,26 +387,26 @@ docker-compose up -d engine`}
               <CopyBtn text={`git clone https://github.com/lelu-ai/lelu.git\ncd lelu\ndocker-compose up -d engine`} id="docker" />
             </div>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mt-4">
-              Compose maps the engine to host port <strong className="text-[#0A0A0A] dark:text-white font-semibold">8083</strong>, so
-              use <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_BASE_URL=http://localhost:8083</code>{" "}
-              with the <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">API_KEY</code> you
-              started it with (<code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">lelu-dev-key</code> unless you set one).
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mt-4">
+              Compose maps the engine to host port <strong className="text-zinc-950 dark:text-white font-semibold">8083</strong>, so
+              use <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_BASE_URL=http://localhost:8083</code>{" "}
+              with the <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">API_KEY</code> you
+              started it with (<code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-dev-key</code> unless you set one).
               To put an MCP server over HTTP in front of it, see the{" "}
               <a
                 href="/docs/integrations/mcp#http-transport"
-                className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
+                className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
               >
                 MCP guide
               </a>{" "}
-              — that transport requires <code className="font-mono text-[13px] px-1.5 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">MCP_AUTH_TOKEN</code>.
+              — that transport requires <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">MCP_AUTH_TOKEN</code>.
             </p>
 
-            <p className="text-[15px] text-[#737373] leading-[1.65] mt-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mt-4">
               See the{" "}
               <a
                 href="/docs/guides/production"
-                className="text-[#0A0A0A] dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
+                className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity"
               >
                 production self-hosting guide
               </a>{" "}
@@ -412,8 +418,8 @@ docker-compose up -d engine`}
         {/* URL resolution table */}
         <section>
           <div className="flex gap-5 mb-5">
-            <div className="flex-none w-8 h-8 rounded-full border border-[#E7E5E4] dark:border-[#20222B] flex items-center justify-center shrink-0 mt-0.5">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[#737373]">
+            <div className="flex-none w-8 h-8 rounded-full border border-zinc-200 dark:border-white/[0.08] flex items-center justify-center shrink-0 mt-0.5">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-zinc-600 dark:text-zinc-400">
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="16" x2="12" y2="12" />
                 <line x1="12" y1="8" x2="12.01" y2="8" />
@@ -421,25 +427,25 @@ docker-compose up -d engine`}
             </div>
             <h2
               id="url-resolution"
-              className="text-[22px] font-bold tracking-[-0.02em] text-[#0A0A0A] dark:text-white pt-0.5"
+              className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white pt-0.5"
             >
               How URL resolution works
             </h2>
           </div>
           <div className="ml-[52px]">
-            <p className="text-[15px] text-[#737373] leading-[1.65] mb-4">
+            <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
               The TypeScript SDK resolves the engine URL in this order. An API key never selects
               the URL:
             </p>
-            <div className="rounded-lg overflow-hidden border border-[#E7E5E4] dark:border-[#20222B] text-[13px]">
+            <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-[13px]">
               <table className="w-full">
                 <thead>
-                  <tr className="bg-[#F5F5F4] dark:bg-[#0D0E13] border-b border-[#E7E5E4] dark:border-[#20222B]">
-                    <th className="text-left px-4 py-2.5 text-[#0A0A0A] dark:text-white font-semibold">Situation</th>
-                    <th className="text-left px-4 py-2.5 text-[#0A0A0A] dark:text-white font-semibold">Engine used</th>
+                  <tr className="bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+                    <th className="text-left px-4 py-2.5 text-zinc-950 dark:text-white font-semibold">Situation</th>
+                    <th className="text-left px-4 py-2.5 text-zinc-950 dark:text-white font-semibold">Engine used</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E7E5E4] dark:divide-[#20222B]">
+                <tbody className="divide-y divide-zinc-200 dark:divide-white/[0.06]">
                   {[
                     { sit: "baseUrl passed to createClient", eng: "That URL" },
                     { sit: "LELU_BASE_URL env var set", eng: "That URL" },
@@ -447,20 +453,20 @@ docker-compose up -d engine`}
                     { sit: "None of the above", eng: "http://localhost:8080" },
                   ].map((row) => (
                     <tr key={row.sit} className="bg-white dark:bg-[#0A0B10]">
-                      <td className="px-4 py-2.5 font-mono text-[12px] text-[#0A0A0A] dark:text-[#E4E4E7]">{row.sit}</td>
-                      <td className="px-4 py-2.5 text-[#737373]">{row.eng}</td>
+                      <td className="px-4 py-2.5 font-mono text-[12px] text-zinc-950 dark:text-zinc-200">{row.sit}</td>
+                      <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400">{row.eng}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className="text-[14px] text-[#737373] leading-[1.65] mt-4">
+            <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mt-4">
               The Python SDK resolves the same way: it reads{" "}
-              <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_BASE_URL</code> and{" "}
-              <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">LELU_API_KEY</code>, and with no base URL it connects to
-              the engine <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">npx lelu-mcp start</code> recorded on this machine, or else{" "}
-              <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">http://localhost:8080</code>. A key alone never sends requests to{" "}
-              <code className="font-mono text-[12px] px-1 py-0.5 bg-[#F5F5F4] dark:bg-[#0D0E13] border border-[#E7E5E4] dark:border-[#20222B] rounded">https://lelu-ai.com</code>.
+              <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_BASE_URL</code> and{" "}
+              <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_API_KEY</code>, and with no base URL it connects to
+              the engine <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx lelu-mcp start</code> recorded on this machine, or else{" "}
+              <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">http://localhost:8080</code>. A key alone never sends requests to{" "}
+              <code className="font-mono text-[12px] px-1 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">https://lelu-ai.com</code>.
               In either SDK, set the base URL and key of the engine you run explicitly.
             </p>
           </div>
@@ -468,10 +474,10 @@ docker-compose up -d engine`}
       </div>
 
       {/* Prev / Next */}
-      <div className="flex justify-between items-center pt-10 mt-14 border-t border-[#E7E5E4] dark:border-[#20222B]">
+      <div className="flex justify-between items-center pt-10 mt-14 border-t border-zinc-200 dark:border-white/[0.08]">
         <a
           href="/docs/quickstart"
-          className="flex items-center gap-2 text-[14px] font-medium text-[#0A0A0A] dark:text-white hover:opacity-70 transition-opacity"
+          className="flex items-center gap-2 text-[14px] font-medium text-zinc-950 dark:text-white hover:opacity-70 transition-opacity"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -480,7 +486,7 @@ docker-compose up -d engine`}
         </a>
         <a
           href="/docs/concepts/architecture"
-          className="flex items-center gap-2 text-[14px] font-medium text-[#0A0A0A] dark:text-white hover:opacity-70 transition-opacity"
+          className="flex items-center gap-2 text-[14px] font-medium text-zinc-950 dark:text-white hover:opacity-70 transition-opacity"
         >
           Architecture
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

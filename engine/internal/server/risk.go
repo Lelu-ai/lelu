@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
+	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 )
 
 type decisionOutcome int
@@ -429,7 +430,9 @@ func actionKeywordToken(action string, keywords []string) bool {
 }
 
 func actionCriticality(action string) float64 {
-	a := strings.ToLower(strings.TrimSpace(action))
+	// Normalized like policy matching, so "DeleteUser" and "dеlete_user"
+	// (Cyrillic е) are tokenized as delete + user.
+	a := evaluator.NormalizeName(strings.TrimSpace(action))
 
 	// disable/drop/shell/exec/sudo/root cover security-control-disabling and
 	// destructive-infrastructure actions (disable_mfa, drop_table,
@@ -454,6 +457,42 @@ func actionCriticality(action string) float64 {
 	}
 
 	return criticalityDefault
+}
+
+// readActionKeywords name actions that only observe state. They match the
+// low-criticality list in actionCriticality.
+var readActionKeywords = []string{"read", "view", "list", "search", "get", "fetch"}
+
+// writeActionKeywords are verbs that change state, send something, or run
+// code. They only matter for a name that also contains a read keyword, such as
+// get_and_delete or fetch_then_send: a name with no read keyword is already a
+// write. Nouns (email, issue, payment, post) are left out on purpose, so
+// read_email and get_issue stay reads.
+var writeActionKeywords = []string{
+	"delete", "approve", "refund", "transfer", "revoke", "grant", "disable", "drop",
+	"shell", "exec", "execute", "sudo", "run", "update", "write", "create", "modify",
+	"change", "send", "put", "patch", "set", "push", "deploy", "install", "insert",
+	"remove", "rm", "publish", "upload", "save", "edit", "rename", "move", "merge",
+	"cancel", "submit", "invite", "add", "assign", "close", "reset", "restart",
+	"stop", "kill", "purge", "truncate", "pay", "charge", "notify", "apply",
+	"enable", "start", "wipe", "destroy", "erase", "terminate",
+}
+
+// isReadOnlyAction reports whether an action name only reads. It is true when
+// the name contains a read keyword and no write keyword. Any other name,
+// including one with no recognised keyword, counts as a write, so a read_only
+// downgrade of an action Lelu cannot classify is a deny (#114).
+func isReadOnlyAction(action string) bool {
+	// Case and lookalike characters are folded, but camelCase is not split:
+	// "fetchAndWipe" stays one unrecognised token and so counts as a write.
+	a := evaluator.NormalizeNameNoSplit(strings.TrimSpace(action))
+	return actionKeywordToken(a, readActionKeywords) && !actionKeywordToken(a, writeActionKeywords)
+}
+
+// readOnlyWriteBlockedReason explains a read_only downgrade that stopped a
+// write, so the caller sees why allowed is false.
+func readOnlyWriteBlockedReason(action string) string {
+	return fmt.Sprintf("%q is not a read action, so it is denied", action)
 }
 
 func riskScore(criticality float64, confidenceScore float64, reliability float64, anomalyFactor float64) float64 {

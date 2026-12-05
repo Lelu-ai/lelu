@@ -55,6 +55,8 @@ from .models import (
     RegisterOAuthClientRequest,
     OAuthClient,
     ReviewItem,
+    StandingGrant,
+    ExecutionReport,
     ListReviewsResult,
     RedeemResult,
     ScanOutputResult,
@@ -471,6 +473,8 @@ class LeluClient:
                 body["acting_for"] = ctx.acting_for
             if ctx.scope:
                 body["scope"] = ctx.scope
+            if ctx.session_id:
+                body["session_id"] = ctx.session_id
         if req.args is not None:
             body["args"] = req.args
         if req.resource:
@@ -503,8 +507,26 @@ class LeluClient:
         """
         data = await self._post("/v1/agent/authorize", self._authorize_body(req))
 
-        # Derive the decision from the engine's boolean flags.
-        if data.get("compute"):
+        # Derive the decision from the engine's boolean flags. A compute
+        # decision with no safe tool has no safe alternative to run, so it is
+        # a deny rather than a redirect to nothing.
+        #
+        # Current engines send a compute decision as ``redirect: {tool, args}``
+        # with ``allowed: false``; older ones send ``compute: true``,
+        # ``safe_tool`` and ``safe_args`` with ``allowed: true``. Both mean
+        # "do not run the tool you asked for".
+        redirect = data.get("redirect")
+        if not isinstance(redirect, dict):
+            redirect = None
+        is_redirect = redirect is not None or bool(data.get("compute"))
+        raw_safe_tool = redirect.get("tool") if redirect is not None else data.get("safe_tool")
+        raw_safe_args = redirect.get("args") if redirect is not None else data.get("safe_args")
+        has_safe_tool = isinstance(raw_safe_tool, str) and raw_safe_tool.strip() != ""
+        reason = data.get("reason", "")
+        if is_redirect and not has_safe_tool:
+            decision = "deny"
+            reason = "compute decision without a safe tool" + (f": {reason}" if reason else "")
+        elif is_redirect:
             decision = "compute"
         elif data.get("requires_human_review"):
             decision = "human_review"
@@ -512,20 +534,23 @@ class LeluClient:
             decision = "allow"
         else:
             decision = "deny"
+        # Only a compute decision carries a safe tool to run; the engine can
+        # echo a rule's safe_tool on a deny or a review, which is not a redirect.
+        is_compute = decision == "compute"
 
         return AuthDecision(
             request_id=data.get("trace_id", ""),
             tool=req.tool,
             decision=decision,
-            reason=data.get("reason", ""),
+            reason=reason,
             rule="",
             policy_name=None,
             latency_ms=0.0,
             mode="live",
             key_id=None,
             timestamp=datetime.now(timezone.utc).isoformat(),
-            safe_tool=data.get("safe_tool"),
-            safe_args=data.get("safe_args"),
+            safe_tool=raw_safe_tool if is_compute else None,
+            safe_args=raw_safe_args if is_compute else None,
             input_hash=data.get("input_hash"),
             output_hash=data.get("output_hash"),
             policy_digest=data.get("policy_digest"),
@@ -626,6 +651,8 @@ class LeluClient:
         note: str = "",
         *,
         reviewer_key: str | None = None,
+        scope: str | None = None,
+        ttl_seconds: int | None = None,
     ) -> bool:
         """Approve a paused action; the waiting agent resumes.
 
@@ -633,13 +660,66 @@ class LeluClient:
         ``reviewer_key``: the engine then records the reviewer that key belongs
         to and ignores ``resolved_by``. Without it the engine refuses with "a
         valid reviewer credential is required".
+
+        ``scope`` is ``"once"`` (the default), ``"same_call"`` or ``"action"``.
+        The last two, with ``ttl_seconds``, also create a standing grant: later
+        calls with the same payload (``same_call``) or by the same actor to the
+        same action with any arguments (``action``) are allowed without a new
+        review until it expires. See :meth:`list_grants`.
+
+        For an item that needs several reviewers, this returns True when your
+        approval was recorded; the item stays pending until the last one.
         """
+        body: dict[str, Any] = {"resolved_by": resolved_by, "note": note}
+        if scope is not None:
+            body["scope"] = scope
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
         data = await self._post(
             f"/v1/queue/{review_id}/approve",
-            {"resolved_by": resolved_by, "note": note},
+            body,
             headers=_reviewer_headers(reviewer_key),
         )
         return bool(data.get("success"))
+
+    async def list_grants(self, *, active_only: bool = False) -> list[StandingGrant]:
+        """List standing grants. ``active_only`` hides expired and revoked ones."""
+        params = {"active": "true"} if active_only else None
+        resp = await self._client.get("/v1/grants", params=params)
+        await self._raise_for_status(resp)
+        return [StandingGrant(**g) for g in (resp.json().get("grants") or [])]
+
+    async def revoke_grant(self, grant_id: str) -> StandingGrant:
+        """Revoke a standing grant now."""
+        resp = await self._client.delete(f"/v1/grants/{grant_id}")
+        await self._raise_for_status(resp)
+        return StandingGrant(**resp.json()["grant"])
+
+    async def report_execution(
+        self,
+        review: str | AuthDecision,
+        status: str,
+        *,
+        output_hash: str | None = None,
+        error: str | None = None,
+    ) -> ExecutionReport:
+        """
+        Report what happened when you ran a call you redeemed, so the review's
+        record reads proposed → approved → redeemed → executed.
+
+        Call it once, after a successful :meth:`redeem_review` or
+        :meth:`wait_and_redeem` and after the action ran. ``status`` is
+        ``"succeeded"`` or ``"failed"``. ``output_hash`` is a hash of the result
+        you want on record, never the result itself.
+        """
+        review_id = self._review_id_of(review)
+        body: dict[str, Any] = {"status": status}
+        if output_hash is not None:
+            body["output_hash"] = output_hash
+        if error is not None:
+            body["error"] = error
+        data = await self._post(f"/v1/queue/{review_id}/executed", body)
+        return ExecutionReport(**data["execution"])
 
     async def deny_review(
         self,

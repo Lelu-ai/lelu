@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { classifyConfigResponse, type CheckoutConfig } from "@/lib/billing/checkout-state";
 import { OVERAGE_BLOCK, OVERAGE_USD_PER_BLOCK } from "@/lib/billing/plans";
 import { changePlan, waitForPlan } from "./paddle-client";
+import { DECISION_COLOR, ui } from "@/lib/ui";
 
 // Shows the user's plan and this month's usage. Free users get a link to the
 // plans; Starter users can move up to Growth in place; every paying user can
@@ -22,10 +23,8 @@ interface Usage {
   resetDate: string;
 }
 
-const BTN =
-  "px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-[#0A0A0A] dark:bg-white text-white dark:text-[#0A0A0A] hover:bg-zinc-800 dark:hover:bg-zinc-100 active:scale-95 transition-all disabled:opacity-60";
-const BTN_QUIET =
-  "px-4 py-2 text-xs sm:text-sm font-bold rounded-lg border border-zinc-300 dark:border-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/5 transition-all disabled:opacity-60";
+const BTN = ui.btnPrimary;
+const BTN_QUIET = ui.btnSecondary;
 
 export default function PlanCard() {
   const [usage, setUsage] = useState<Usage | null>(null);
@@ -88,37 +87,46 @@ export default function PlanCard() {
   const canMoveToGrowth = usage.plan === "starter" && !!billing?.priceIds.growth && billing.hasSubscription;
 
   return (
-    <div className="mb-8 sm:mb-10 p-4 sm:p-6 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white/40 dark:bg-black/40 backdrop-blur-xl shadow-sm">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className={`${ui.card} mb-6 p-5`}>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex-1">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="text-[10px] sm:text-xs font-bold uppercase tracking-widest text-zinc-500">Plan</span>
+          <div className="mb-2 flex items-center gap-2">
+            <span className="text-[13px] text-zinc-600 dark:text-zinc-400">Plan</span>
             <span
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider ${
-                isPaid ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" : "border-zinc-300 dark:border-white/15 text-zinc-500"
+              className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
+                isPaid
+                  ? "border-zinc-950 text-zinc-950 dark:border-white dark:text-white"
+                  : "border-zinc-300 text-zinc-600 dark:border-white/15 dark:text-zinc-400"
               }`}
             >
               {usage.planName}
             </span>
           </div>
-          <p className="text-sm text-zinc-700 dark:text-zinc-300">
-            {usage.authRequests.toLocaleString()} / {usage.authQuota.toLocaleString()} authorize calls included this month
-            <span className="text-zinc-400"> · resets {resets}</span>
+          <p className="text-[14px] text-zinc-700 dark:text-zinc-300">
+            <span className="font-medium tabular-nums text-zinc-950 dark:text-white">
+              {usage.authRequests.toLocaleString()}
+            </span>{" "}
+            / <span className="tabular-nums">{usage.authQuota.toLocaleString()}</span> authorize calls included this month
+            <span className="text-zinc-500"> · resets {resets}</span>
           </p>
-          <div className="mt-3 h-1.5 w-full max-w-md rounded-full bg-zinc-200 dark:bg-white/10 overflow-hidden">
+          <div className="mt-3 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.08]">
             <div
-              className={`h-full rounded-full ${usage.overageCalls > 0 ? "bg-sky-500" : pct >= 90 ? "bg-amber-500" : "bg-emerald-500"}`}
-              style={{ width: `${pct}%` }}
+              className="h-full rounded-full"
+              style={{
+                width: `${pct}%`,
+                background:
+                  usage.overageCalls > 0 ? DECISION_COLOR.compute : pct >= 90 ? DECISION_COLOR.human_review : DECISION_COLOR.allow,
+              }}
             />
           </div>
           {usage.overage && usage.overageCalls > 0 && (
-            <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
+            <p className="mt-2 text-[12px] text-zinc-600 dark:text-zinc-400">
               {usage.overageCalls.toLocaleString()} extra calls so far: ${usage.overageUsd.toFixed(2)} at $
               {OVERAGE_USD_PER_BLOCK.toFixed(2)} per {OVERAGE_BLOCK.toLocaleString()}, added to your next invoice. Your agents keep running.
             </p>
           )}
           {!usage.overage && pct >= 90 && (
-            <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+            <p className="mt-2 text-[12px]" style={{ color: DECISION_COLOR.human_review }}>
               Free stops at {usage.authQuota.toLocaleString()} calls. Starter never blocks your agents.
             </p>
           )}
@@ -143,7 +151,7 @@ export default function PlanCard() {
           </div>
         )}
       </div>
-      {message && <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{message}</p>}
+      {message && <p className="mt-3 text-[12px] text-zinc-600 dark:text-zinc-400">{message}</p>}
     </div>
   );
 }

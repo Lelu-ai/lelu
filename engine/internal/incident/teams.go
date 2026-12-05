@@ -25,25 +25,36 @@ func FormatTeams(event Event, engineURL string) map[string]any {
 		confidenceText = fmt.Sprintf("%.0f%%", event.ConfidenceUsed*100)
 	}
 
-	factSet := map[string]any{
-		"type": "FactSet",
-		"facts": []map[string]any{
-			{"title": "Agent", "value": event.Actor},
-			{"title": "Action", "value": event.Action},
-			{"title": "Confidence", "value": confidenceText},
-			{"title": "Decision", "value": event.Decision},
-			{"title": "Trace ID", "value": event.TraceID},
-		},
+	// FactSet values are rendered as Markdown, so only engine-generated
+	// values go in it. Everything the agent controls (or a reason that can
+	// quote it) goes in TextRuns, which Teams shows as plain text, with
+	// hidden characters made visible (render.go).
+	facts := []map[string]any{
+		{"title": "Confidence", "value": confidenceText},
+		{"title": "Decision", "value": event.Decision},
+		{"title": "Trace ID", "value": event.TraceID},
 	}
+	if event.ReviewID != "" {
+		facts = append(facts, map[string]any{"title": "Review ID", "value": event.ReviewID})
+	}
+
+	var runs []any
+	addRun := func(label, value string, mono bool) {
+		if len(runs) > 0 {
+			runs = append(runs, teamsRun("\n", false, false))
+		}
+		runs = append(runs, teamsRun(label+": ", true, false), teamsRun(value, false, mono))
+	}
+	addRun("Agent", event.Actor, true)
+	addRun("Action", event.Action, true)
 	if event.ActingFor != "" {
-		factSet["facts"] = append(factSet["facts"].([]map[string]any), map[string]any{
-			"title": "Acting For", "value": event.ActingFor,
-		})
+		addRun("Acting For", event.ActingFor, false)
+	}
+	if event.Scope != "" {
+		addRun("Scope", event.Scope, true)
 	}
 	if event.Reason != "" {
-		factSet["facts"] = append(factSet["facts"].([]map[string]any), map[string]any{
-			"title": "Reason", "value": event.Reason,
-		})
+		addRun("Reason", event.Reason, false)
 	}
 
 	body := []any{
@@ -54,7 +65,30 @@ func FormatTeams(event Event, engineURL string) map[string]any {
 			"color":  severityColor,
 			"text":   fmt.Sprintf("Lelu: %s", humanEventType(event.Type)),
 		},
-		factSet,
+		map[string]any{"type": "RichTextBlock", "inlines": runs},
+		map[string]any{"type": "FactSet", "facts": facts},
+	}
+	if event.Args != nil {
+		rendered, cut := RenderArgs(event.Args, MaxChatArgsChars)
+		body = append(body, map[string]any{
+			"type": "RichTextBlock",
+			"inlines": []any{
+				teamsRun("Arguments (what an approval binds):\n", true, false),
+				teamsRun(rendered, false, true),
+			},
+		})
+		if note := argsTruncationNote(event, cut, engineURL); note != "" {
+			body = append(body, map[string]any{
+				"type":    "RichTextBlock",
+				"inlines": []any{map[string]any{"type": "TextRun", "text": note, "weight": "Bolder", "color": "Attention"}},
+			})
+		}
+	}
+	if event.ArgsNote != "" {
+		body = append(body, map[string]any{
+			"type":    "RichTextBlock",
+			"inlines": []any{teamsRun(event.ArgsNote, false, false)},
+		})
 	}
 
 	card := map[string]any{
@@ -65,9 +99,9 @@ func FormatTeams(event Event, engineURL string) map[string]any {
 	}
 
 	// Add Approve / Deny action buttons for human-review events.
-	if event.RequiresHumanReview && engineURL != "" && event.TraceID != "" {
-		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.TraceID)
-		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.TraceID)
+	if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
+		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.queueRef())
+		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.queueRef())
 		card["actions"] = []map[string]any{
 			{
 				"type":  "Action.OpenUrl",

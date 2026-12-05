@@ -23,7 +23,7 @@ export const LeluMark = ({
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     aria-hidden="true"
-    className={cn("text-[#0A0A0A] dark:text-white", className)}
+    className={cn("text-zinc-950 dark:text-white", className)}
     style={flip ? { transform: "scaleX(-1)" } : undefined}
   >
     <rect x="0" y="0"  width="26" height="9" rx="4.5" fill="currentColor" />

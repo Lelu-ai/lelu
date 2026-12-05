@@ -30,7 +30,8 @@ def client() -> LeluClient:
 def _authorize_response(decision: str = "allow", reason: str = "ok", req_id: str = "req-1") -> dict:
     """Build the engine's /v1/agent/authorize response shape from a decision string."""
     return {
-        "allowed": decision == "allow",
+        # The engine sends allowed: true with compute: true.
+        "allowed": decision in ("allow", "compute"),
         "requires_human_review": decision == "human_review",
         "compute": decision == "compute",
         "reason": reason,
@@ -98,6 +99,81 @@ async def test_authorize_compute(client: LeluClient, httpx_mock: HTTPXMock) -> N
 
 
 @pytest.mark.asyncio
+async def test_authorize_reads_redirect_sent_with_allowed_false(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    # #115: current engines send redirect with allowed: false. The older
+    # fields still arrive for one release; the redirect wins.
+    response = _authorize_response(decision="deny", reason="redirected", req_id="t-redirect")
+    response["redirect"] = {"tool": "refund_sandbox", "args": {"amount": 0}}
+    response["compute"] = True
+    response["safe_tool"] = "stale_tool"
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=response,
+    )
+    dec = await client.authorize(AuthorizeRequest(tool="refund"))
+    assert dec.decision == "compute"
+    assert dec.computed is True
+    assert dec.allowed is False
+    assert dec.safe_tool == "refund_sandbox"
+    assert dec.safe_args == {"amount": 0}
+
+
+@pytest.mark.asyncio
+async def test_authorize_downgraded_write_is_deny(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    # #114: a read_only downgrade of a write comes back as allowed: false.
+    response = _authorize_response(decision="deny", reason="read_only", req_id="t-ro")
+    response["downgraded_scope"] = "read_only"
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=response,
+    )
+    dec = await client.authorize(AuthorizeRequest(tool="send_email"))
+    assert dec.decision == "deny"
+    assert dec.allowed is False
+    assert dec.downgraded_scope == "read_only"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("safe_tool", [None, "", "   "])
+async def test_authorize_compute_without_safe_tool_is_deny(
+    client: LeluClient, httpx_mock: HTTPXMock, safe_tool: str | None
+) -> None:
+    response = _authorize_response(decision="compute", reason="redirect rule matched", req_id="t-nosafe")
+    if safe_tool is not None:
+        response["safe_tool"] = safe_tool
+    response["safe_args"] = {"amount": 0}
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=response,
+    )
+    dec = await client.authorize(AuthorizeRequest(tool="refund"))
+    assert dec.decision == "deny"
+    assert dec.allowed is False
+    assert dec.computed is False
+    assert "compute decision without a safe tool" in dec.reason
+    assert "redirect rule matched" in dec.reason
+    assert dec.safe_tool is None
+    assert dec.safe_args is None
+
+
+@pytest.mark.asyncio
+async def test_authorize_deny_drops_echoed_safe_tool(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    response = _authorize_response(decision="deny", reason="denied", req_id="t-deny")
+    response["safe_tool"] = "refund_sandbox"
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=response,
+    )
+    dec = await client.authorize(AuthorizeRequest(tool="refund"))
+    assert dec.decision == "deny"
+    assert dec.safe_tool is None
+
+
+@pytest.mark.asyncio
 async def test_authorize_http_error(client: LeluClient, httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(status_code=500, json={"error": "internal server error"})
     with pytest.raises(AuthEngineError) as exc_info:
@@ -125,6 +201,20 @@ async def test_agent_authorize_full_confidence(client: LeluClient, httpx_mock: H
     assert dec.allowed is True
     assert dec.requires_human_review is False
     assert dec.confidence_used == pytest.approx(0.95)
+
+
+@pytest.mark.asyncio
+async def test_authorize_forwards_session_id(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    import json
+
+    httpx_mock.add_response(
+        method="POST",
+        url="http://localhost:8080/v1/agent/authorize",
+        json=_authorize_response(decision="allow", req_id="t-session"),
+    )
+    await client.authorize(AuthorizeRequest(tool="http_post", context=AgentContext(session_id="run-42")))
+    body = json.loads(httpx_mock.get_requests()[0].content)
+    assert body["session_id"] == "run-42"
 
 
 @pytest.mark.asyncio

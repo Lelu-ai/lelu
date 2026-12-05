@@ -17,6 +17,8 @@ const engineHeaders = {
 
 export interface AuditEvent {
   id: number;
+  /** The tenant the event belongs to; the platform sends it on every event. */
+  tenant_id?: string;
   trace_id: string;
   timestamp: string;
   actor: string;
@@ -122,13 +124,25 @@ export async function listAuditEvents(params?: {
   return [];
 }
 
-export async function getTrace(traceId: string): Promise<TraceResponse> {
-  const res = await fetch(`${PLATFORM_URL}/api/v1/audit/trace/${traceId}`, {
-    headers,
-    next: { revalidate: 0 },
+/**
+ * One trace's events, for one tenant only. The tenant is sent to the platform
+ * (X-Tenant-ID), and every returned event is checked against it as well, so
+ * another tenant's events are never returned even by a platform that ignores
+ * the header. Returns null when the trace has no events for this tenant.
+ */
+export async function getTrace(traceId: string, tenantId: string): Promise<TraceResponse | null> {
+  if (!tenantId) return null;
+  const res = await fetch(`${PLATFORM_URL}/api/v1/audit/trace/${encodeURIComponent(traceId)}`, {
+    headers: { ...headers, "X-Tenant-ID": tenantId },
+    cache: "no-store",
   });
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Trace fetch failed: ${res.status}`);
-  return res.json();
+  const body = (await res.json()) as Partial<TraceResponse> | null;
+  const events = Array.isArray(body?.events) ? body.events : [];
+  const own = events.filter((e) => e && e.tenant_id === tenantId);
+  if (own.length === 0) return null;
+  return { trace_id: traceId, events: own };
 }
 
 // ─── Policies ─────────────────────────────────────────────────────────────────

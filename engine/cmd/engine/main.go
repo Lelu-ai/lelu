@@ -11,9 +11,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
-	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -67,8 +67,6 @@ func main() {
 	allowUnverifiedConfidence := envOr("CONFIDENCE_ALLOW_UNVERIFIED", "false") == "true"
 	missingConfidenceMode := server.ParseMissingConfidenceMode(envOr("CONFIDENCE_MISSING_MODE", "deny"))
 	enforcementMode := server.ParseEnforcementMode(envOr("LELU_MODE", "enforce"))
-	incidentWebhookURL := envOr("INCIDENT_WEBHOOK_URL", "")
-	incidentTimeoutMS := parseIntOr(envOr("INCIDENT_WEBHOOK_TIMEOUT_MS", "2000"), 2000)
 	otelEnabled := envOr("OTEL_ENABLED", "false") == "true"
 	otelEndpoint := envOr("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317")
 	otelSampleRate := parseFloatOr(envOr("OTEL_SAMPLE_RATE", "1.0"), 1.0)
@@ -143,7 +141,7 @@ func main() {
 
 	// ── OpenTelemetry (Phase 2) ──────────────────────────────────────────────
 	tp, err := telemetry.InitProvider(telemetry.Config{
-		Enabled:      otelEnabled,
+		Enabled:        otelEnabled,
 		OTLPEndpoint:   otelEndpoint,
 		SampleRate:     otelSampleRate,
 		ServiceVersion: server.Version,
@@ -255,10 +253,22 @@ func main() {
 		auditWriter.AddTap(ex)
 		log.Printf("audit: exporting to SIEM (%s)", ex.Name())
 	}
-	incidentNotifier := incident.New(incident.Config{
-		WebhookURL: incidentWebhookURL,
-		Timeout:    time.Duration(incidentTimeoutMS) * time.Millisecond,
-	})
+	// All INCIDENT_WEBHOOK_* settings, including the Slack, Teams and
+	// PagerDuty formats, come from the environment through ConfigFromEnv.
+	incidentCfg := incident.ConfigFromEnv()
+	incidentNotifier := incident.New(incidentCfg)
+	if incidentCfg.WebhookURL != "" {
+		format := "json"
+		switch {
+		case incidentCfg.SlackMode:
+			format = "slack"
+		case incidentCfg.TeamsMode:
+			format = "teams"
+		case incidentCfg.PagerDutyMode:
+			format = "pagerduty"
+		}
+		log.Printf("incident webhook: enabled (format %s)", format)
+	}
 
 	// ── Human review queue (Phase 2) ──────────────────────────────────────────
 	var reviewQueue *queue.Queue

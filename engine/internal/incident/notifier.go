@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -95,29 +96,36 @@ func New(cfg Config) *Notifier {
 	}
 }
 
-// NewFromEnv constructs a Notifier reading all config from environment variables:
+// ConfigFromEnv reads the notifier configuration from environment variables:
 //   - INCIDENT_WEBHOOK_URL
-//   - INCIDENT_WEBHOOK_TIMEOUT_MS   (default 2000)
+//   - INCIDENT_WEBHOOK_TIMEOUT_MS   (default 2000; non-positive or invalid uses the default)
 //   - INCIDENT_WEBHOOK_SLACK_MODE   ("true" / "1" to enable)
 //   - INCIDENT_WEBHOOK_TEAMS_MODE   ("true" / "1" to enable)
 //   - INCIDENT_WEBHOOK_PAGERDUTY_MODE   ("true" / "1" to enable)
 //   - PAGERDUTY_ROUTING_KEY         (required for PagerDuty mode)
 //   - LELU_ENGINE_PUBLIC_URL        (required for action button URLs)
-func NewFromEnv() *Notifier {
+//
+// The engine builds its notifier from this, so every setting documented here
+// takes effect; it previously passed only the URL and timeout.
+func ConfigFromEnv() Config {
 	timeout := 2 * time.Second
-	slackMode := envBool("INCIDENT_WEBHOOK_SLACK_MODE")
-	teamsMode := envBool("INCIDENT_WEBHOOK_TEAMS_MODE")
-	pagerDutyMode := envBool("INCIDENT_WEBHOOK_PAGERDUTY_MODE")
-	engineURL := os.Getenv("LELU_ENGINE_PUBLIC_URL")
-	return New(Config{
+	if ms, err := strconv.Atoi(strings.TrimSpace(os.Getenv("INCIDENT_WEBHOOK_TIMEOUT_MS"))); err == nil && ms > 0 {
+		timeout = time.Duration(ms) * time.Millisecond
+	}
+	return Config{
 		WebhookURL:          os.Getenv("INCIDENT_WEBHOOK_URL"),
 		Timeout:             timeout,
-		SlackMode:           slackMode,
-		TeamsMode:           teamsMode,
-		PagerDutyMode:       pagerDutyMode,
+		SlackMode:           envBool("INCIDENT_WEBHOOK_SLACK_MODE"),
+		TeamsMode:           envBool("INCIDENT_WEBHOOK_TEAMS_MODE"),
+		PagerDutyMode:       envBool("INCIDENT_WEBHOOK_PAGERDUTY_MODE"),
 		PagerDutyRoutingKey: os.Getenv("PAGERDUTY_ROUTING_KEY"),
-		EnginePublicURL:     engineURL,
-	})
+		EnginePublicURL:     os.Getenv("LELU_ENGINE_PUBLIC_URL"),
+	}
+}
+
+// NewFromEnv constructs a Notifier from ConfigFromEnv.
+func NewFromEnv() *Notifier {
+	return New(ConfigFromEnv())
 }
 
 func envBool(key string) bool {

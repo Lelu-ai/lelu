@@ -68,6 +68,7 @@ func newReviewArgsEnv(t *testing.T, payloadMode string) *reviewArgsEnv {
 	t.Cleanup(aw.Close)
 	eval := evaluator.New()
 	require.NoError(t, eval.LoadPolicyBytes([]byte(reviewArgsPolicy)))
+	t.Setenv("LELU_REVIEWER_KEYS", "alice:review-args-reviewer-secret")
 	h, err := New(eval, tokens.New(tokens.Config{SigningKey: "k"}), confidence.New(), aw,
 		queue.NewInMemory(), reviewArgsKey, ConfidenceConfig{AllowUnverifiedConfidence: true},
 		EnforcementModeEnforce, incident.New(incident.Config{WebhookURL: hook.URL}), nil, nil, nil, nil)
@@ -88,6 +89,9 @@ func (e *reviewArgsEnv) call(method, path string, body any) (int, map[string]any
 	req, err := http.NewRequest(method, e.srv.URL+path, rd)
 	require.NoError(e.t, err)
 	req.Header.Set("Authorization", "Bearer "+reviewArgsKey)
+	if strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/deny") {
+		req.Header.Set("X-Lelu-Reviewer-Key", "review-args-reviewer-secret")
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(e.t, err)

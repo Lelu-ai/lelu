@@ -149,7 +149,9 @@ type Handler struct {
 	// reviewers is the separate credential class that identifies a human
 	// resolving a review. nil when LELU_REVIEWER_KEYS is unset, which leaves
 	// reviewer identity self-asserted — see handleQueueResolve.
-	reviewers *reviewerRegistry
+	reviewers  *reviewerRegistry
+	credStore  *CredentialStore
+	strictAuth bool
 	// advertiseAS gates the /.well-known/ authorization-server documents.
 	// Off unless LELU_ADVERTISE_AUTH_SERVER=true.
 	advertiseAS bool
@@ -641,6 +643,12 @@ func (h *Handler) SetNHIInventory(inv *nhi.Inventory) {
 	h.nhiInventory = inv
 }
 
+// SetCredentialStore attaches role-separated credentials and strict-auth mode.
+func (h *Handler) SetCredentialStore(store *CredentialStore, strict bool) {
+	h.credStore = store
+	h.strictAuth = strict
+}
+
 // Shutdown gracefully shuts down the handler and its components
 func (h *Handler) Shutdown() {
 	if h.reputationMgr != nil {
@@ -648,8 +656,13 @@ func (h *Handler) Shutdown() {
 	}
 }
 
-// RegisterRoutes attaches all engine endpoints to mux.
+// RegisterRoutes attaches all engine endpoints to mux, wrapped in the
+// central default-deny route authorization policy.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	h.registerRoutesOn(&policyMux{handler: h, inner: mux})
+}
+
+func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	mux.HandleFunc("POST /v1/authorize", h.handleAuthorize)
 	mux.HandleFunc("POST /v1/agent/authorize", h.handleAgentAuthorize)
 	mux.HandleFunc("POST /v1/agent/delegate", h.handleAgentDelegate) // multi-agent delegation
@@ -746,7 +759,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 	// Feature 2: MCP OAuth 2.1 endpoints (public — clients use their own auth)
 	if h.mcpAuth != nil {
-		h.mcpAuth.RegisterRoutes(mux)
+		h.mcpAuth.RegisterRoutesOn(mux)
 	}
 
 	// Feature 3: NHI Discovery + ISPM (requires API key)
@@ -1654,6 +1667,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			reputationActor = req.Actor
 		}
 		item := reviewItemFor(req)
+		if p, ok := principalFromContext(r.Context()); ok && p.Class == ClassAgent {
+			item.CredentialName = p.CredentialName
+		}
 		item.ConfidenceScore = confidenceScore
 		item.Reason = finalReason
 		item.ReputationActor = reputationActor
@@ -2134,6 +2150,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
 		item := reviewItemFor(req)
+		if p, ok := principalFromContext(ctx); ok && p.Class == ClassAgent {
+			item.CredentialName = p.CredentialName
+		}
 		item.Reason = reason
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
@@ -2711,7 +2730,26 @@ func (h *Handler) queueItemForCaller(w http.ResponseWriter, r *http.Request, id 
 		writeError(w, http.StatusNotFound, err.Error())
 		return nil, false
 	}
-	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, item.TenantID) {
+	principal, ok := principalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("queue: item %q not found", id))
+		return nil, false
+	}
+	if principal.Class == ClassAgent {
+		if item.CredentialName != "" && principal.CredentialName != item.CredentialName {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("queue: item %q not found", id))
+			return nil, false
+		}
+		if item.CredentialName == "" && principal.CredentialName != "" && h.strictAuth {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("queue: item %q not found", id))
+			return nil, false
+		}
+		return item, true
+	}
+	if principal.Class == ClassReviewer {
+		return item, true
+	}
+	if !principalMayActAs(principal, item.TenantID) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("queue: item %q not found", id))
 		return nil, false
 	}
@@ -2782,7 +2820,19 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	var resolvedBy string
 	reviewerAuthenticated := false
 
-	if h.reviewers != nil {
+	if principal, ok := principalFromContext(r.Context()); ok && principal.Class == ClassReviewer {
+		resolvedBy = principal.CredentialName
+		reviewerAuthenticated = true
+	} else if h.credStore != nil && len(h.credStore.ReviewerNames()) > 0 {
+		name, ok := h.credStore.ResolveReviewer(strings.TrimSpace(r.Header.Get(reviewerHeader)))
+		if !ok {
+			writeError(w, http.StatusForbidden,
+				"a valid reviewer credential is required to resolve a human_review item")
+			return
+		}
+		resolvedBy = name
+		reviewerAuthenticated = true
+	} else if h.reviewers != nil {
 		name, ok := h.reviewerFromRequest(r)
 		if !ok {
 			writeError(w, http.StatusForbidden,
@@ -3159,7 +3209,7 @@ func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
 	// could overwrite the global policy for every tenant on the engine. See
 	// Nate Howard's review.
 	principal, ok := principalFromContext(r.Context())
-	if !ok || !principal.IsStaticAdminKey {
+	if !ok || principal.EffectiveClass() != ClassAdmin {
 		writeError(w, http.StatusForbidden, "policy mutation requires the admin API key")
 		return
 	}
@@ -3215,7 +3265,7 @@ func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.audit.Log(audit.Event{
-		Actor:     apiKeyPrefix(r),
+		Actor:     principal.AuditActor(),
 		Action:    "policy:update",
 		Decision:  "allowed",
 		Reason:    fmt.Sprintf("replaced %s → %s", shortDigest(prev), shortDigest(h.eval.PolicyDigest())),
@@ -3476,11 +3526,14 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		}
 
 		// Fail closed when no authentication is configured. The unauthenticated
-		// path is only allowed when the operator explicitly opts in via
-		// LELU_DEV_INSECURE, so a missing/misspelled ENV can never silently
-		// leave the engine open.
-		if h.apiKey == "" && h.keyVerify == nil {
-			if strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
+		// path is only allowed when LELU_STRICT_AUTH is false and the operator
+		// explicitly opts in via LELU_DEV_INSECURE.
+		hasAnyAuth := (h.credStore != nil && (len(h.credStore.AgentNames()) > 0 || len(h.credStore.ReviewerNames()) > 0 || h.credStore.HasAdmin())) ||
+			(!h.strictAuth && h.apiKey != "") ||
+			h.keyVerify != nil
+
+		if !hasAnyAuth {
+			if !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
 				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}))
 				next.ServeHTTP(w, r)
 				return
@@ -3491,9 +3544,51 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		}
 
 		authHeader := r.Header.Get("Authorization")
+		bearerToken, hasBearer := strings.CutPrefix(authHeader, "Bearer ")
+		bearerToken = strings.TrimSpace(bearerToken)
 
-		// Operator-configured static key (self-hosted deployments).
-		if h.apiKey != "" {
+		// X-Lelu-Reviewer-Key header: accepted standalone on any reviewer route,
+		// and also accepted alongside a Bearer token on /approve or /deny so
+		// existing SDK callers (approveQueueItem({ reviewerKey })) keep working.
+		if revKey := strings.TrimSpace(r.Header.Get(reviewerHeader)); revKey != "" {
+			isResolveRoute := strings.HasSuffix(r.URL.Path, "/approve") || strings.HasSuffix(r.URL.Path, "/deny")
+			if !hasBearer || isResolveRoute {
+				if h.credStore != nil {
+					if name, ok := h.credStore.ResolveReviewer(revKey); ok {
+						r = r.WithContext(withPrincipal(r.Context(), Principal{
+							Class:          ClassReviewer,
+							CredentialName: name,
+							CredentialID:   credentialID("reviewer", revKey),
+						}))
+						next.ServeHTTP(w, r)
+						return
+					}
+				}
+				if h.reviewers != nil {
+					if name, ok := h.reviewers.resolve(revKey); ok {
+						r = r.WithContext(withPrincipal(r.Context(), Principal{
+							Class:          ClassReviewer,
+							CredentialName: name,
+							CredentialID:   credentialID("reviewer", revKey),
+						}))
+						next.ServeHTTP(w, r)
+						return
+					}
+				}
+			}
+		}
+
+		// Role-separated credentials (agent, reviewer, admin).
+		if h.credStore != nil && hasBearer && bearerToken != "" {
+			if p, ok := h.credStore.Resolve(bearerToken); ok {
+				r = r.WithContext(withPrincipal(r.Context(), p))
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+
+		// Legacy static API_KEY (disabled when LELU_STRICT_AUTH=true).
+		if !h.strictAuth && h.apiKey != "" {
 			expected := "Bearer " + h.apiKey
 			// Constant-time comparison to avoid leaking the key via response timing.
 			if subtle.ConstantTimeCompare([]byte(authHeader), []byte(expected)) == 1 {
@@ -3504,17 +3599,15 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		}
 
 		// Account-bound keys (lelu_sk_…) resolved against the platform key store.
-		if h.keyVerify != nil {
-			if token, ok := strings.CutPrefix(authHeader, "Bearer "); ok && strings.HasPrefix(token, "lelu_sk_") {
-				if userID, valid := h.keyVerify.verify(r.Context(), token); valid {
-					r = r.WithContext(withPrincipal(r.Context(), Principal{UserID: userID, CredentialID: credentialID("key", token)}))
-					next.ServeHTTP(w, r)
-					return
-				}
+		if h.keyVerify != nil && hasBearer && strings.HasPrefix(bearerToken, "lelu_sk_") {
+			if userID, valid := h.keyVerify.verify(r.Context(), bearerToken); valid {
+				r = r.WithContext(withPrincipal(r.Context(), Principal{UserID: userID, CredentialID: credentialID("key", bearerToken)}))
+				next.ServeHTTP(w, r)
+				return
 			}
 		}
 
-		writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing API key")
+		writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
 	})
 }
 

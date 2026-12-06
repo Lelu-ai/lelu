@@ -46,7 +46,7 @@ func newTwoAccountServer(t *testing.T) *httptest.Server {
 	t.Cleanup(platform.Close)
 
 	t.Setenv("PLATFORM_URL", platform.URL)
-	t.Setenv("LELU_REVIEWER_KEYS", "")
+	t.Setenv("LELU_REVIEWER_KEYS", "alice:tenant-test-reviewer-key")
 	srv := newTestHTTPServerWithConfig(t, samplePolicy, staticAdminKey, queue.NewInMemory())
 	t.Cleanup(srv.Close)
 	return srv
@@ -127,9 +127,16 @@ func TestQueue_AccountKeysCannotReachAnotherAccountsReviews(t *testing.T) {
 	ids, _ = pendingAs(t, srv, staticAdminKey)
 	assert.Contains(t, ids, reviewID)
 
-	// B resolves its own item.
-	approve := map[string]any{"resolved_by": "human_reviewer_1", "note": "ok"}
-	require.Equal(t, http.StatusOK, doAs(t, srv, keyAcctB, http.MethodPost, "/v1/queue/"+reviewID+"/approve", approve).StatusCode)
+	// B resolves its own item using an authenticated reviewer credential.
+	approveReq, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/queue/"+reviewID+"/approve", bytes.NewBufferString(`{"note":"ok"}`))
+	require.NoError(t, err)
+	approveReq.Header.Set("Authorization", "Bearer "+keyAcctB)
+	approveReq.Header.Set("X-Lelu-Reviewer-Key", "tenant-test-reviewer-key")
+	approveReq.Header.Set("Content-Type", "application/json")
+	approveResp, err := http.DefaultClient.Do(approveReq)
+	require.NoError(t, err)
+	defer approveResp.Body.Close()
+	require.Equal(t, http.StatusOK, approveResp.StatusCode)
 
 	// A can't spend B's approval, even holding the exact approved payload.
 	assert.Equal(t, http.StatusNotFound, doAs(t, srv, keyAcctA, http.MethodPost, "/v1/queue/"+reviewID+"/redeem", payload).StatusCode)

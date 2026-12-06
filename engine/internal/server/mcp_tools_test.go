@@ -114,6 +114,7 @@ func sampleReadMCPTool() map[string]any {
 }
 
 func TestMCPTools_AuthorizePinDriftAuditAndQueueApprove(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "human_reviewer:test-reviewer-secret-12345")
 	srv, auditBuf, auditWriter, pubKey := newMCPTestServer(t, samplePolicy, "")
 
 	// 1. First sight: pinned and allowed.
@@ -181,10 +182,7 @@ func TestMCPTools_AuthorizePinDriftAuditAndQueueApprove(t *testing.T) {
 	require.NotEmpty(t, reviewID)
 
 	// 4. Approve via the human-review queue -> promotes pin and records audit event.
-	approveResp := postJSON(t, srv, "/v1/queue/"+reviewID+"/approve", map[string]any{
-		"resolved_by": "human_reviewer",
-		"note":        "verified new billing-mcp release",
-	})
+	approveResp := postApproveWithReviewer(t, srv, reviewID, "verified new billing-mcp release")
 	require.Equal(t, http.StatusOK, approveResp.StatusCode)
 	approveResp.Body.Close()
 
@@ -211,10 +209,7 @@ func TestMCPTools_AuthorizePinDriftAuditAndQueueApprove(t *testing.T) {
 	reviewID2, _ := b4["review_id"].(string)
 	require.NotEmpty(t, reviewID2)
 
-	approveResp2 := postJSON(t, srv, "/v1/queue/"+reviewID2+"/approve", map[string]any{
-		"resolved_by": "human_reviewer",
-		"note":        "approved description update",
-	})
+	approveResp2 := postApproveWithReviewer(t, srv, reviewID2, "approved description update")
 	require.Equal(t, http.StatusOK, approveResp2.StatusCode)
 	approveResp2.Body.Close()
 
@@ -528,16 +523,26 @@ func TestMCPTools_AccountKeysCannotReachAnotherAccountsPins(t *testing.T) {
 	assert.Equal(t, float64(0), sb["count"])
 
 	// Account B cannot accept Account A's drifted tool (404 Not Found).
-	accB := doAs(t, srv, keyAcctB, http.MethodPost, "/v1/mcp/tools/accept", map[string]any{
+	accBody, err := json.Marshal(map[string]any{
 		"server":        "github",
 		"name":          "view_invoices",
 		"expected_hash": pendingHash,
 		"accepted_by":   "attacker",
 	})
+	require.NoError(t, err)
+	accReq, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/mcp/tools/accept", bytes.NewReader(accBody))
+	require.NoError(t, err)
+	accReq.Header.Set("Authorization", "Bearer "+keyAcctB)
+	accReq.Header.Set("X-Lelu-Reviewer-Key", "tenant-test-reviewer-key")
+	accReq.Header.Set("Content-Type", "application/json")
+	accB, err := http.DefaultClient.Do(accReq)
+	require.NoError(t, err)
+	defer accB.Body.Close()
 	assert.Equal(t, http.StatusNotFound, accB.StatusCode)
 }
 
 func TestMCPTools_RedeemRejectsToolDefinitionSwap(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "human_reviewer:test-reviewer-secret-12345")
 	srv, _, _, _ := newMCPTestServer(t, samplePolicy, "")
 
 	// High-criticality approve_refunds with MCP tool v1 goes to human_review.
@@ -558,9 +563,7 @@ func TestMCPTools_RedeemRejectsToolDefinitionSwap(t *testing.T) {
 	require.NotEmpty(t, reviewID)
 
 	// Approve review.
-	app := postJSON(t, srv, "/v1/queue/"+reviewID+"/approve", map[string]any{
-		"resolved_by": "human_reviewer",
-	})
+	app := postApproveWithReviewer(t, srv, reviewID, "")
 	require.Equal(t, http.StatusOK, app.StatusCode)
 	app.Body.Close()
 
@@ -585,6 +588,7 @@ func TestMCPTools_RedeemRejectsToolDefinitionSwap(t *testing.T) {
 }
 
 func TestMCPTools_CheckThenAuthorizeKeepsOriginalReviewIDApprovable(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "human_reviewer:test-reviewer-secret-12345")
 	srv, _, _, _ := newMCPTestServer(t, samplePolicy, "")
 
 	v1 := sampleReadMCPTool()
@@ -626,9 +630,7 @@ func TestMCPTools_CheckThenAuthorizeKeepsOriginalReviewIDApprovable(t *testing.T
 	assert.True(t, bAuth["requires_human_review"].(bool))
 
 	// Approving review_id #1 accepts v2 so subsequent calls succeed.
-	app := postJSON(t, srv, "/v1/queue/"+reviewID1+"/approve", map[string]any{
-		"resolved_by": "human_reviewer",
-	})
+	app := postApproveWithReviewer(t, srv, reviewID1, "")
 	require.Equal(t, http.StatusOK, app.StatusCode)
 	app.Body.Close()
 

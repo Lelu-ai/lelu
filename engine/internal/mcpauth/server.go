@@ -123,10 +123,21 @@ func New(cfg Config) (*Server, error) {
 	}, nil
 }
 
+// RouteRegistrar is the minimal subset of *http.ServeMux needed to register
+// MCP OAuth endpoints, allowing the engine to wrap or enumerate routes.
+type RouteRegistrar interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // RegisterRoutes attaches all MCP OAuth endpoints to mux.
 // The caller must ensure that the /.well-known/* and /oauth/* paths are
 // excluded from any API-key middleware before calling this.
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
+	s.RegisterRoutesOn(mux)
+}
+
+// RegisterRoutesOn attaches all MCP OAuth endpoints to any RouteRegistrar.
+func (s *Server) RegisterRoutesOn(mux RouteRegistrar) {
 	mux.HandleFunc("POST /oauth/clients", s.handleRegisterClient)
 	mux.HandleFunc("DELETE /oauth/clients/{id}", s.handleRevokeClient)
 	mux.HandleFunc("GET /oauth/authorize", s.handleAuthorize)

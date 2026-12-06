@@ -6,6 +6,27 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 )
 
+// CredentialClass identifies the role-separated credential class of a Principal.
+// Each class is mutually exclusive; unknown or empty classes fail closed when
+// strict role authorization is active.
+type CredentialClass string
+
+const (
+	ClassAgent    CredentialClass = "agent"
+	ClassReviewer CredentialClass = "reviewer"
+	ClassAdmin    CredentialClass = "admin"
+)
+
+// Valid reports whether c is one of the three known credential classes.
+func (c CredentialClass) Valid() bool {
+	switch c {
+	case ClassAgent, ClassReviewer, ClassAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Principal is the identity authMiddleware actually resolved for this
 // request, set once a credential has verified — so handlers derive
 // tenant/user scope from something the request can't just claim in its own
@@ -14,6 +35,13 @@ import (
 // tenant_id/user_id/actor straight from the body instead, so a valid key
 // from any account could act as any tenant. See Nate Howard's review.
 type Principal struct {
+	// Class is the role-separated credential class (agent, reviewer, admin).
+	// Empty only on legacy single-key or platform principals.
+	Class CredentialClass
+	// CredentialName is the non-secret name of the credential (e.g. "alice"
+	// for a reviewer key, "billing-bot" for an agent key, or "admin").
+	// Safe to record in audit logs; never holds secret material.
+	CredentialName string
 	// UserID is the account that owns the verified lelu_sk_ key. Empty when
 	// IsStaticAdminKey is true — there's no per-account identity to resolve
 	// for the single shared operator key.
@@ -31,6 +59,44 @@ type Principal struct {
 	// hosted cloud every tenant shares one engine key, so it never stands
 	// alone in a key: the tenant is always part of it too.
 	CredentialID string
+}
+
+// EffectiveClass returns the Principal's CredentialClass, mapping legacy
+// principals (IsStaticAdminKey -> ClassAdmin, platform UserID -> ClassAgent)
+// when Class is not explicitly set. Returns "" if the principal has an unknown
+// class or no valid identity.
+func (p Principal) EffectiveClass() CredentialClass {
+	if p.Class.Valid() {
+		return p.Class
+	}
+	if p.Class != "" {
+		return ""
+	}
+	if p.IsStaticAdminKey {
+		return ClassAdmin
+	}
+	if p.UserID != "" {
+		return ClassAgent
+	}
+	return ""
+}
+
+// AuditActor returns a non-secret actor identifier suitable for audit logs.
+func (p Principal) AuditActor() string {
+	class := p.EffectiveClass()
+	if p.CredentialName != "" {
+		if class != "" {
+			return string(class) + ":" + p.CredentialName
+		}
+		return p.CredentialName
+	}
+	if p.UserID != "" {
+		return "user:" + p.UserID
+	}
+	if p.IsStaticAdminKey {
+		return "admin:static"
+	}
+	return "unknown"
 }
 
 // credentialID hashes a credential for Principal.CredentialID. The raw key

@@ -164,6 +164,12 @@ export interface LocalEngineSecrets {
    * server or returned by any tool.
    */
   reviewerKey: string;
+  /**
+   * Admin secret. The engine gets it as LELU_ADMIN_KEY, kept in LELU_HOME
+   * (0600) for the human operator. Never passed to the MCP server or returned
+   * by any tool.
+   */
+  adminKey: string;
 }
 
 /** Name the engine records as resolved_by for the generated reviewer key. */
@@ -174,6 +180,11 @@ export function reviewerKeyPath(home = leluHome()): string {
   return path.join(home, "engine.reviewer.key");
 }
 
+/** File in LELU_HOME that holds the generated admin secret. */
+export function adminKeyPath(home = leluHome()): string {
+  return path.join(home, "engine.admin.key");
+}
+
 /**
  * The engine requires an API key even locally, and without JWT_SIGNING_KEY it
  * signs tokens with a published default that anyone can forge tokens with
@@ -182,14 +193,15 @@ export function reviewerKeyPath(home = leluHome()): string {
  */
 export async function ensureLocalSecrets(home = leluHome()): Promise<LocalEngineSecrets> {
   const random = () => randomBytes(32).toString("base64url");
-  const [apiKey, signingKey, vaultKey, reviewerKey] = await Promise.all([
+  const [apiKey, signingKey, vaultKey, reviewerKey, adminKey] = await Promise.all([
     ensureLocalSecret(path.join(home, "engine.key"), () => `lelu_local_${randomBytes(24).toString("base64url")}`),
     ensureLocalSecret(path.join(home, "engine.jwt.key"), random),
     ensureLocalSecret(path.join(home, "engine.vault.key"), random),
     // The engine ignores reviewer secrets under 16 characters; this is 43+.
     ensureLocalSecret(reviewerKeyPath(home), () => `lelu_review_${random()}`),
+    ensureLocalSecret(adminKeyPath(home), () => `lelu_admin_${random()}`),
   ]);
-  return { apiKey, signingKey, vaultKey, reviewerKey };
+  return { apiKey, signingKey, vaultKey, reviewerKey, adminKey };
 }
 
 // ─── Starter policies ─────────────────────────────────────────────────────────
@@ -1120,13 +1132,15 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
       // before the spread, so a JWT_SIGNING_KEY / VAULT_KEY you set wins.
       JWT_SIGNING_KEY: secrets.signingKey,
       VAULT_KEY: secrets.vaultKey,
-      // Only the human holds this, so the agent's API key alone cannot
-      // resolve a review. Before the spread: a LELU_REVIEWER_KEYS you set wins.
+      // Only the human holds these, so the agent's credential alone cannot
+      // resolve reviews or modify policies. Before the spread: env vars win.
       LELU_REVIEWER_KEYS: `${LOCAL_REVIEWER_NAME}:${secrets.reviewerKey}`,
+      LELU_ADMIN_KEY: secrets.adminKey,
+      LELU_STRICT_AUTH: "true",
       ...process.env,
       LISTEN_ADDR: `127.0.0.1:${port}`,
       POLICY_PATH: policyPath,
-      API_KEY: apiKey,
+      LELU_AGENT_KEYS: `local:${apiKey}`,
       DATABASE_PATH: path.join(home, "lelu.db"),
       LELU_RSA_KEY_PATH: path.join(home, "signing.key.pem"),
     },

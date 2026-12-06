@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
@@ -104,6 +104,79 @@ describe("lelu-mcp start with the local engine", () => {
     // The key line shows the end of the key in use: the generated local key.
     const localKey = fs.readFileSync(path.join(dir, "engine.key"), "utf8").trim();
     expect(res.stderr).toContain(`API key    : ***${localKey.slice(-4)}`);
+  }, 60_000);
+});
+
+describe("lelu-mcp shutdown waits for the engine's last audit events", () => {
+  const EVENTS = 2000;
+  // Like the real engine: on SIGTERM it drains its audit buffer to stdout,
+  // here over about half a second, and only then exits.
+  function drainingEngineBinary(): string {
+    const bin = path.join(dir, "draining-engine");
+    fs.writeFileSync(
+      bin,
+      `#!${process.execPath}\n` +
+        `const [host, port] = process.env.LISTEN_ADDR.split(":");\n` +
+        `const srv = require("http").createServer((req, res) => {\n` +
+        `  res.writeHead(200, { "Content-Type": "application/json" });\n` +
+        `  res.end(JSON.stringify({ status: "ok", version: "test" }));\n` +
+        `}).listen(Number(port), host);\n` +
+        `process.on("SIGINT", () => {});\n` +
+        `process.on("SIGTERM", () => {\n` +
+        `  srv.close();\n` +
+        `  let i = 0;\n` +
+        `  const step = () => {\n` +
+        `    for (let n = 0; n < 200 && i < ${EVENTS}; n++, i++) process.stdout.write(JSON.stringify({ seq: i + 1 }) + "\\n");\n` +
+        `    if (i < ${EVENTS}) setTimeout(step, 50); else process.exit(0);\n` +
+        `  };\n` +
+        `  setTimeout(step, 50);\n` +
+        `});\n`,
+      { mode: 0o755 },
+    );
+    return bin;
+  }
+
+  function relayedSeqs(stderr: string): number[] {
+    return stderr.split("\n")
+      .filter((l) => l.startsWith("[engine] {"))
+      .map((l) => (JSON.parse(l.slice("[engine] ".length)) as { seq: number }).seq);
+  }
+
+  it("relays every event when the client closes stdin", async () => {
+    const res = await runCli(["start"], { LELU_HOME: dir, LELU_ENGINE_BINARY: drainingEngineBinary() });
+    expect(res.code).toBe(0);
+    const seqs = relayedSeqs(res.stderr);
+    expect(seqs).toHaveLength(EVENTS);
+    expect(seqs[EVENTS - 1]).toBe(EVENTS);
+  }, 60_000);
+
+  it("relays every event when lelu-mcp gets SIGTERM", async () => {
+    const base = { ...process.env };
+    delete base["LELU_ENGINE_URL"];
+    delete base["LELU_API_KEY"];
+    const child = spawn(viteNode, ["--root", pkgDir, path.join(pkgDir, "src", "cli.ts"), "start"], {
+      cwd: pkgDir,
+      env: { ...base, LELU_HOME: dir, LELU_ENGINE_BINARY: drainingEngineBinary() },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stderr = "";
+    const closed = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(code)));
+    await new Promise<void>((resolve) => {
+      child.stderr.on("data", (c: Buffer) => {
+        stderr += c;
+        if (stderr.includes("Listening on stdio")) resolve();
+      });
+    });
+    // Signal the CLI process itself, not the vite-node wrapper.
+    const runtime = JSON.parse(fs.readFileSync(path.join(dir, "engine.json"), "utf8")) as { pid: number };
+    expect(runtime.pid).toBeGreaterThan(0);
+    const cliPid = Number(execSync(`ps -o ppid= -p ${runtime.pid}`).toString().trim());
+    process.kill(cliPid, "SIGTERM");
+    const code = await closed;
+    expect(code).toBe(143);
+    const seqs = relayedSeqs(stderr);
+    expect(seqs).toHaveLength(EVENTS);
+    expect(seqs[EVENTS - 1]).toBe(EVENTS);
   }, 60_000);
 });
 

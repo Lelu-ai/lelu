@@ -104,9 +104,22 @@ export interface LocalEngine {
   apiKey: string;
   /** Engine version as reported by /healthz (or the cached release), if known. */
   version?: string;
-  /** Terminates the engine child process. */
+  /** Sends the engine SIGTERM without waiting for it. Use on a hard exit only. */
   stop: () => void;
+  /**
+   * Stops the engine and resolves once it has exited and every line it wrote
+   * has been relayed, so audit events it drains on shutdown are not lost.
+   * After `timeoutMs` the engine is killed and the promise resolves anyway.
+   */
+  stopAndWait: (timeoutMs?: number) => Promise<void>;
 }
+
+/**
+ * How long lelu-mcp waits for the engine to exit on shutdown. The engine
+ * allows itself 15s to finish in-flight requests before it flushes the audit
+ * buffer, so this leaves room for that flush.
+ */
+export const ENGINE_STOP_TIMEOUT_MS = 20_000;
 
 /**
  * Reads the secret stored in `file`, or generates one with `make` and stores
@@ -1143,6 +1156,13 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
     } catch { /* already gone or unreadable */ }
   };
 
+  // "close" fires after the process exits and its stdout and stderr have
+  // ended, so by then the relays above have emitted every line.
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    child.once("error", () => resolve());
+  });
+
   let stopped = false;
   const stop = () => {
     if (stopped) return;
@@ -1150,9 +1170,38 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
     removeRuntimeFile();
     try { child.kill("SIGTERM"); } catch { /* already gone */ }
   };
+
+  // Exiting right after SIGTERM loses the end of the audit log: the engine
+  // drains its buffer to stdout on shutdown, and nobody would be reading it.
+  const stopAndWait = async (timeoutMs = ENGINE_STOP_TIMEOUT_MS) => {
+    stop();
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = await Promise.race([
+      closed.then(() => false),
+      new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), timeoutMs); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (timedOut) {
+      console.error(
+        `[lelu-mcp] Engine did not exit within ${Math.round(timeoutMs / 1000)}s; killing it. ` +
+          `Audit events it had not written yet are lost.`,
+      );
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+  };
+
+  // Last resort on a hard exit: the engine still gets SIGTERM.
   process.on("exit", stop);
-  process.on("SIGINT", () => { stop(); process.exit(130); });
-  process.on("SIGTERM", () => { stop(); process.exit(143); });
+  // On a signal, wait for the engine to finish writing before exiting. A
+  // second signal exits at once.
+  let exiting = false;
+  const onSignal = (code: number) => {
+    if (exiting) process.exit(code);
+    exiting = true;
+    void stopAndWait().finally(() => process.exit(code));
+  };
+  process.on("SIGINT", () => onSignal(130));
+  process.on("SIGTERM", () => onSignal(143));
 
   let reported: string | undefined;
   try {
@@ -1178,5 +1227,5 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
   } else {
     console.error(`[lelu-mcp]   Reviewer key  : ${reviewerKeyPath(home)} (send in X-Lelu-Reviewer-Key to approve or deny reviews; do not give it to the agent)`);
   }
-  return { url, apiKey, version, stop };
+  return { url, apiKey, version, stop, stopAndWait };
 }

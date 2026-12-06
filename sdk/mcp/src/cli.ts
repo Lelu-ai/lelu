@@ -389,11 +389,11 @@ async function main() {
           imageAllowlist,
         },
       });
-      localEngine?.stop();
+      await localEngine?.stopAndWait();
       process.exit(0);
     } catch (err) {
       console.error("[lelu-mcp] Proxy failed:", err instanceof Error ? err.message : err);
-      localEngine?.stop();
+      await localEngine?.stopAndWait();
       process.exit(1);
     }
   }
@@ -414,7 +414,8 @@ async function main() {
       // The client closed stdin: nobody is left to serve. Stop the engine we
       // spawned (if any) and exit rather than lingering until SIGTERM.
       console.error(`[lelu-mcp] stdin closed by the client; shutting down.`);
-      localEngine?.stop();
+      // Wait for the engine to write out its remaining audit events first.
+      await localEngine?.stopAndWait();
       process.exit(0);
     }
   } catch (err) {

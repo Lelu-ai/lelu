@@ -23,9 +23,9 @@ export default function DocsAuditTrail() {
         />
         <Note kind="warning">
           <p>
-            Under heavy load the engine drops audit events rather than slow down decisions, unless you set{" "}
-            <C>LELU_AUDIT_BLOCK_ON_FULL=true</C>. Turn it on wherever the log is evidence. <C>/healthz</C> reports how
-            many events were dropped.
+            Under heavy load the engine slows decisions down rather than drop audit events. Setting{" "}
+            <C>LELU_AUDIT_BLOCK_ON_FULL=false</C> drops events instead; only do that where the log is telemetry, not
+            evidence. <C>/healthz</C> reports how many events were dropped.
           </p>
         </Note>
       </Section>

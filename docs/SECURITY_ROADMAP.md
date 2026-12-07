@@ -64,7 +64,7 @@ without trusting the engine that wrote it.
 - [#117](https://github.com/Lelu-ai/lelu/issues/117): record failed
   authentication, rate-limit rejections, token mints, agent registry and vault
   events
-- Decide whether `LELU_AUDIT_BLOCK_ON_FULL` should default to `true`
+- Done: `LELU_AUDIT_BLOCK_ON_FULL` defaults to `true` ([#241](https://github.com/Lelu-ai/lelu/issues/241))
 
 ### 3. A stronger enforcement path
 

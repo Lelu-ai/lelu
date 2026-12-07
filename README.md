@@ -61,7 +61,7 @@ Read this before you depend on Lelu. Each limit has a tracking issue.
 - **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`).
 - **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml); on `main`, not yet in a tagged engine release).
 - **The injection screen is a speed bump**: English phrase and heuristic checks, easy to evade with paraphrase, encodings or other languages. Only clear-cut hits are denied; weaker ones go to human review. Don't treat it as a security boundary.
-- **Audit events can be dropped under load** unless you set `LELU_AUDIT_BLOCK_ON_FULL=true`.
+- **Audit writes apply backpressure under load.** Decisions wait for their audit event to be queued rather than go unrecorded. `LELU_AUDIT_BLOCK_ON_FULL=false` trades that for throughput and drops events when the queue is full.
 - **Single process.** The engine keeps state in SQLite and memory; don't run more than one replica.
 - **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
 

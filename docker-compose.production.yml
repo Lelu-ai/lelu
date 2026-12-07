@@ -60,7 +60,7 @@ services:
       LELU_AUDIT_STATE_PATH: "/var/lib/lelu/audit-chain.json"
       # Set true to make the engine apply backpressure rather than drop audit
       # events when the writer is saturated.
-      LELU_AUDIT_BLOCK_ON_FULL: "${LELU_AUDIT_BLOCK_ON_FULL:-false}"
+      LELU_AUDIT_BLOCK_ON_FULL: "${LELU_AUDIT_BLOCK_ON_FULL:-true}"
       # Publishing OAuth authorization-server metadata tells third-party MCP
       # resource servers to trust tokens this engine signs. Off unless you
       # mean it.

@@ -271,7 +271,7 @@ is treated as payload like any other call.
   was stored outside the attacker's reach.
 - `--no-signatures` proves only that no sequence numbers are missing. Anyone
   with write access to the file can edit events without detection.
-- `LELU_AUDIT_BLOCK_ON_FULL=false` (the current default) lets the engine drop
+- `LELU_AUDIT_BLOCK_ON_FULL=false` (the default is `true`) lets the engine drop
   events under load. Dropped events show up as gaps: the verifier reports
   them, but it cannot recover them.
 

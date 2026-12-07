@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.2](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.1...lelu-mcp-v0.1.2) (2026-12-07)
+
+
+### Features
+
+* **mcp:** provision separate admin/reviewer/agent keys and scope MCP to agent credential ([1cf3811](https://github.com/Lelu-ai/lelu/commit/1cf3811d02a842a502ec868923335400f74f2e74))
+
+
+### Bug Fixes
+
+* **mcp:** use the local engine's key and explain non-JSON engine responses ([f312f53](https://github.com/Lelu-ai/lelu/commit/f312f53e1be0236a38ad61db0db2beebd175bbf8))
+* **mcp:** wait for the engine's last audit events before exiting ([8c506e7](https://github.com/Lelu-ai/lelu/commit/8c506e77a8ab2cbeeefdd8b319448c52dbed302d))
+* **security:** implement role-separated credentials and authorization ([#127](https://github.com/Lelu-ai/lelu/issues/127)) ([0501531](https://github.com/Lelu-ai/lelu/commit/050153149dcc4e872377d0a4274f6d11339b72b9))
+
 ## [0.1.1](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.0...lelu-mcp-v0.1.1) (2026-12-05)
 
 

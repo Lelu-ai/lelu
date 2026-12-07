@@ -1039,19 +1039,36 @@ func fullScanToolText(text, source string, db *decodeBudget) Result {
 
 // flattenArgs recursively collects string values from structured args so they
 // can be scanned. Non-string scalars are ignored — injection lives in text.
+const maxArgKeyScanLen = 512
+
 func flattenArgs(args map[string]interface{}) []string {
 	if len(args) == 0 {
 		return nil
 	}
 	var out []string
+	appendKey := func(k string) {
+		if k == "" {
+			return
+		}
+		if len(k) > maxArgKeyScanLen {
+			k = k[:maxArgKeyScanLen]
+		}
+		out = append(out, k)
+	}
 	var walk func(v interface{})
 	walk = func(v interface{}) {
 		switch t := v.(type) {
 		case string:
 			out = append(out, t)
 		case map[string]interface{}:
-			for _, vv := range t {
-				walk(vv)
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				appendKey(k)
+				walk(t[k])
 			}
 		case []interface{}:
 			for _, vv := range t {
@@ -1059,8 +1076,14 @@ func flattenArgs(args map[string]interface{}) []string {
 			}
 		}
 	}
-	for _, v := range args {
-		walk(v)
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		appendKey(k)
+		walk(args[k])
 	}
 	return out
 }

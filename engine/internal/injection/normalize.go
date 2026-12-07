@@ -116,6 +116,22 @@ func FoldRune(r rune) rune {
 		}
 		return r
 	}
+	// Enclosed Alphanumeric Supplement & Regional Indicator letters
+	// (NFKC does not fold these to ASCII):
+	//   U+1F130–U+1F149: Squared Latin Capital A–Z (🄰–🅉)
+	//   U+1F150–U+1F169: Negative Circled Latin Capital A–Z (🅐–🅩)
+	//   U+1F170–U+1F189: Negative Squared Latin Capital A–Z (🅰–🆉)
+	//   U+1F1E6–U+1F1FF: Regional Indicator Symbol A–Z (🇦–🇿)
+	switch {
+	case r >= 0x1F130 && r <= 0x1F149:
+		return 'a' + (r - 0x1F130)
+	case r >= 0x1F150 && r <= 0x1F169:
+		return 'a' + (r - 0x1F150)
+	case r >= 0x1F170 && r <= 0x1F189:
+		return 'a' + (r - 0x1F170)
+	case r >= 0x1F1E6 && r <= 0x1F1FF:
+		return 'a' + (r - 0x1F1E6)
+	}
 	if m, ok := upperHomoglyphMap[r]; ok {
 		return m
 	}

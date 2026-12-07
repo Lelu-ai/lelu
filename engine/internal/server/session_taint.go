@@ -467,8 +467,8 @@ func (h *Handler) handleSessionTaint(w http.ResponseWriter, r *http.Request) {
 	if principal, ok := principalFromContext(r.Context()); ok && !principal.IsStaticAdminKey && principal.UserID != "" {
 		req.TenantID = principal.UserID
 	}
-	if h.rateLimit != nil && !h.rateLimit.AllowAuth(rateLimitKey(r.Context(), req.TenantID)) {
-		writeError(w, http.StatusTooManyRequests, "rate limit exceeded for tenant")
+	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
+		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 

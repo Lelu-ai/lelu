@@ -79,6 +79,31 @@ func (l *Limiter) AllowMint(tenantID string) bool {
 	return l.getBucket(tenantID, "mint", limits.TokenMintsPerMinute).allow()
 }
 
+// AuthRetryAfter is how long the tenant must wait before AllowAuth can pass
+// again. It is 0 when the limiter is off or a call would pass now.
+func (l *Limiter) AuthRetryAfter(tenantID string) time.Duration {
+	if l == nil {
+		return 0
+	}
+	limits := l.limitsFor(tenantID)
+	if limits.AuthChecksPerMinute <= 0 {
+		return 0
+	}
+	return l.getBucket(tenantID, "auth", limits.AuthChecksPerMinute).retryAfter()
+}
+
+// MintRetryAfter is AuthRetryAfter for token mints.
+func (l *Limiter) MintRetryAfter(tenantID string) time.Duration {
+	if l == nil {
+		return 0
+	}
+	limits := l.limitsFor(tenantID)
+	if limits.TokenMintsPerMinute <= 0 {
+		return 0
+	}
+	return l.getBucket(tenantID, "mint", limits.TokenMintsPerMinute).retryAfter()
+}
+
 func (l *Limiter) limitsFor(tenantID string) TenantLimits {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -137,6 +162,18 @@ func (b *bucket) allow() bool {
 	}
 	b.tokens--
 	return true
+}
+
+// retryAfter is the time until the bucket holds one whole token. It does not
+// consume or refill anything.
+func (b *bucket) retryAfter() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	tokens := b.tokens + float64(time.Since(b.lastFill).Nanoseconds())*b.refill
+	if tokens >= 1 || b.refill <= 0 {
+		return 0
+	}
+	return time.Duration((1 - tokens) / b.refill)
 }
 
 // AnonymousLimits describes stricter limits for anonymous beta keys

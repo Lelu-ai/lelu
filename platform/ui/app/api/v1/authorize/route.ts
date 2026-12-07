@@ -239,6 +239,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: `Monthly quota exceeded (${quota.used}/${quota.limit} on the ${quota.plan} plan). Starter ($20/month) includes 100,000 calls and never stops at its limit: see https://lelu-ai.com/pricing. Or self-host the engine for no limit.`,
+          // Denial-shaped (#239): a client that only reads `allowed` fails closed.
+          allowed: false,
+          decision: "deny",
+          reason: "monthly quota exceeded",
           plan: quota.plan,
           used: quota.used,
           limit: quota.limit,

@@ -63,6 +63,7 @@ export default function DocsGuidesProduction() {
             [<C key="12">LELU_MODE</C>, "enforce", "shadow records what would have been blocked, but allows everything."],
             [<C key="13">LELU_SIEM_URL</C>, "unset", "Copies audit events to a SIEM. See SIEM Export."],
             [<C key="14">LELU_METRICS_PUBLIC</C>, "false", "/metrics names agents and actions, so it is authenticated unless true."],
+            [<C key="allowed-image-hosts">LELU_ALLOWED_IMAGE_HOSTS</C>, "empty", "Comma-separated trusted image hosts for tool arguments only (.example.com for subdomains). Waives short/templated image exfiltration checks; long-secret detection still applies to all hosts."],
             [<C key="15">LELU_DEV_INSECURE</C>, "unset", "Local development only: no authentication at all."],
           ]}
         />

@@ -36,35 +36,50 @@ var (
 	markdownRefDefRE = regexp.MustCompile(`(?m)^\s*\[([^\]\n]{1,256})\]:\s*<?((?:https?:)?//[^\s>]+)`)
 	// htmlImageRE matches <img ... src=url>; group 1 is the URL.
 	htmlImageRE = regexp.MustCompile(`(?i)<img\b[^>]{0,512}?\bsrc\s*=\s*["']?((?:https?:)?//[^\s"'>]+)`)
-	// templatePlaceholderRE matches common template/interpolation markers.
-	templatePlaceholderRE = regexp.MustCompile(`\{\{[^}]{1,128}\}\}|\$\{[^}]{1,128}\}|%[svdqx]`)
+	// templatePlaceholderRE matches common template/interpolation markers
+	// without falsely matching percent-encoded URL bytes such as %d0%9f.
+	templatePlaceholderRE = regexp.MustCompile(`\{\{[^}]{1,128}\}\}|\$\{[^}]{1,128}\}|%(?:[svqx]|d(?:[^0-9a-fA-F]|$))`)
 
-	allowedImageHostsMu sync.RWMutex
-	allowedImageHosts   []string
+	allowedImageHostsMu       sync.RWMutex
+	allowedImageHosts         []string
+	allowedImageHostsExplicit bool
+
+	envAllowedImageHostsOnce sync.Once
+	envAllowedImageHosts     []string
 )
 
 // SetAllowedImageHosts configures trusted image hosts for argument exfiltration
 // checks. Entries may be exact hostnames ("cdn.example.com") or dot-prefixed
 // subdomain suffixes (".trusted.example"). Matching is case-insensitive and
-// strips ports. Passing nil or empty resets the allowlist.
+// strips ports. Passing nil clears the programmatic allowlist.
 func SetAllowedImageHosts(hosts []string) {
 	allowedImageHostsMu.Lock()
 	defer allowedImageHostsMu.Unlock()
+	if hosts == nil {
+		allowedImageHosts = nil
+		allowedImageHostsExplicit = false
+		return
+	}
 	allowedImageHosts = normalizeHostList(hosts)
+	allowedImageHostsExplicit = true
 }
 
 func currentAllowedImageHosts() []string {
 	allowedImageHostsMu.RLock()
-	configured := allowedImageHosts
-	allowedImageHostsMu.RUnlock()
-	if len(configured) > 0 {
+	if allowedImageHostsExplicit {
+		configured := allowedImageHosts
+		allowedImageHostsMu.RUnlock()
 		return configured
 	}
-	raw := strings.TrimSpace(os.Getenv("LELU_ALLOWED_IMAGE_HOSTS"))
-	if raw == "" {
-		return nil
-	}
-	return normalizeHostList(strings.Split(raw, ","))
+	allowedImageHostsMu.RUnlock()
+
+	envAllowedImageHostsOnce.Do(func() {
+		raw := strings.TrimSpace(os.Getenv("LELU_ALLOWED_IMAGE_HOSTS"))
+		if raw != "" {
+			envAllowedImageHosts = normalizeHostList(strings.Split(raw, ","))
+		}
+	})
+	return envAllowedImageHosts
 }
 
 func normalizeHostList(hosts []string) []string {
@@ -99,6 +114,34 @@ func isHostAllowed(host string, allowlist []string) bool {
 	return false
 }
 
+// scanImageURL applies the consistent image exfiltration check across inline
+// markdown, reference-style markdown, and HTML <img> tags:
+//  1. Long/opaque data detection (urlCarriesData) always runs regardless of
+//     host allowlist — an allowlisted CDN must not bypass long-secret checks.
+//  2. Only if long-data detection passes does the allowlist waive the shorter
+//     untrusted-host query/fragment/placeholder heuristic.
+func scanImageURL(raw, source string, allowlist []string) Result {
+	if urlCarriesData(raw) {
+		return Result{
+			Detected: true,
+			Pattern:  exfilImagePattern,
+			Source:   source,
+			Method:   "exfiltration",
+			Score:    exfilScore,
+		}
+	}
+	if host, suspicious := suspiciousExternalImageURL(raw, allowlist); suspicious {
+		return Result{
+			Detected: true,
+			Pattern:  imageExfilReason(host),
+			Source:   source,
+			Method:   "exfiltration",
+			Score:    exfilScore,
+		}
+	}
+	return Result{}
+}
+
 // exfilScan reports a markdown image (inline or reference-style), HTML image,
 // or markdown link whose URL carries data-like or templated values.
 func exfilScan(f *field) Result {
@@ -112,25 +155,9 @@ func exfilScan(f *field) Result {
 
 	if hasMarkdown {
 		for _, m := range markdownURLRE.FindAllStringSubmatch(f.raw, maxExfilURLs) {
-			isImage := m[1] == "!"
-			if isImage {
-				if urlCarriesData(m[2]) {
-					return Result{
-						Detected: true,
-						Pattern:  exfilImagePattern,
-						Source:   f.source,
-						Method:   "exfiltration",
-						Score:    exfilScore,
-					}
-				}
-				if host, suspicious := suspiciousExternalImageURL(m[2], allowlist); suspicious {
-					return Result{
-						Detected: true,
-						Pattern:  imageExfilReason(host),
-						Source:   f.source,
-						Method:   "exfiltration",
-						Score:    exfilScore,
-					}
+			if m[1] == "!" {
+				if r := scanImageURL(m[2], f.source, allowlist); r.Detected {
+					return r
 				}
 			} else if urlCarriesData(m[2]) {
 				return Result{
@@ -152,14 +179,8 @@ func exfilScan(f *field) Result {
 		for _, rm := range markdownRefImageRE.FindAllStringSubmatch(f.raw, maxExfilURLs) {
 			ref := strings.ToLower(strings.TrimSpace(rm[1]))
 			if targetURL, ok := defs[ref]; ok {
-				if host, suspicious := suspiciousExternalImageURL(targetURL, allowlist); suspicious {
-					return Result{
-						Detected: true,
-						Pattern:  imageExfilReason(host),
-						Source:   f.source,
-						Method:   "exfiltration",
-						Score:    exfilScore,
-					}
+				if r := scanImageURL(targetURL, f.source, allowlist); r.Detected {
+					return r
 				}
 			}
 		}
@@ -167,14 +188,8 @@ func exfilScan(f *field) Result {
 
 	if hasImg {
 		for _, m := range htmlImageRE.FindAllStringSubmatch(f.raw, maxExfilURLs) {
-			if host, suspicious := suspiciousExternalImageURL(m[1], allowlist); suspicious {
-				return Result{
-					Detected: true,
-					Pattern:  imageExfilReason(host),
-					Source:   f.source,
-					Method:   "exfiltration",
-					Score:    exfilScore,
-				}
+			if r := scanImageURL(m[1], f.source, allowlist); r.Detected {
+				return r
 			}
 		}
 	}
@@ -193,6 +208,26 @@ var benignImageQueryKeys = map[string]bool{
 	"theme": true, "format": true, "fmt": true, "fit": true,
 	"quality": true, "q": true, "dpr": true, "size": true,
 	"v": true, "version": true, "auto": true, "crop": true, "scale": true,
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isBenignImageQueryParam(kLower, v string) bool {
+	if kLower == "s" {
+		// Gravatar size parameter (?s=200) is numeric; ?s=SECRET must still be flagged.
+		return isDigits(v)
+	}
+	return benignImageQueryKeys[kLower] || strings.HasPrefix(kLower, "utm_")
 }
 
 func extractHostFallback(raw string) string {
@@ -224,7 +259,7 @@ func hasSuspiciousImageQuery(rawQuery string) bool {
 		}
 		k, v, hasEq := strings.Cut(kv, "=")
 		kLower := strings.ToLower(strings.TrimSpace(k))
-		if !hasEq || !benignImageQueryKeys[kLower] {
+		if !hasEq || !isBenignImageQueryParam(kLower, v) {
 			return true
 		}
 		if templatePlaceholderRE.MatchString(v) || looksLikeData(v, 24) {

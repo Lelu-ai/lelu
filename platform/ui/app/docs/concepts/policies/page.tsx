@@ -138,7 +138,10 @@ agent_scopes:
             whatever the action is called.
           </p>
           <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
-            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource).</li>
+            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource), plus{" "}
+              <code className={CODE}>code_tool</code>, <code className={CODE}>code_args</code> and{" "}
+              <code className={CODE}>code_args_size</code>: every string argument that may hold SQL or shell, at any depth,
+              with SQL comments removed and whitespace collapsed.</li>
             <li>A condition that doesn&apos;t compile, isn&apos;t a boolean, or is over 2048 characters is rejected when the policy loads.</li>
             <li>If a condition can&apos;t be evaluated, the stricter outcome wins: deny and human_review rules apply, allow rules don&apos;t, compute rules deny. Write <code className={CODE}>has(args.x)</code> where a missing argument should count as false.</li>
           </ul>

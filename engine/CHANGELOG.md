@@ -16,6 +16,39 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.2](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.1...engine-v0.4.2) (2026-12-07)
+
+
+### Features
+
+* **auth:** add Principal.Class, central route authorization table, and route enumeration test ([8b933b9](https://github.com/Lelu-ai/lelu/commit/8b933b9112b0626f7c77fc5580e17193b7f8e00f))
+* **auth:** add role-separated credential configuration and dev provisioning ([9dde31b](https://github.com/Lelu-ai/lelu/commit/9dde31b5c00a99b666229ca983456391466d9977))
+
+
+### Bug Fixes
+
+* **api:** validate authorize request fields ([#240](https://github.com/Lelu-ai/lelu/issues/240)) ([885894f](https://github.com/Lelu-ai/lelu/commit/885894f1303c4b195647d3ff7f19deb1c26f1de3))
+* **api:** validate authorize request fields ([#240](https://github.com/Lelu-ai/lelu/issues/240)) ([8f52c03](https://github.com/Lelu-ai/lelu/commit/8f52c03d0854316603acf6381a0055f084aef402))
+* **auth:** use constant-time collision check and writable dev credential fallback ([b94cc7a](https://github.com/Lelu-ai/lelu/commit/b94cc7ae1cc2b6504b7b971bacd7fc5263355d2c))
+* **engine:** answer a rate-limited call with a denial and Retry-After ([0c77c11](https://github.com/Lelu-ai/lelu/commit/0c77c11b9e5f1e4d171568076db58953b29e52b3)), closes [#239](https://github.com/Lelu-ai/lelu/issues/239)
+* **engine:** apply the Slack, Teams and PagerDuty webhook settings ([752c5b8](https://github.com/Lelu-ai/lelu/commit/752c5b859130582e84672b1edc24f6485868975a))
+* **engine:** block on a full audit buffer by default ([633ee48](https://github.com/Lelu-ai/lelu/commit/633ee480d5f48a4d0b5b4b383c9d683bc13e49fb)), closes [#241](https://github.com/Lelu-ai/lelu/issues/241)
+* **injection:** scan argument keys and fold enclosed alphanumerics ([#248](https://github.com/Lelu-ai/lelu/issues/248)) ([14fc7e5](https://github.com/Lelu-ai/lelu/commit/14fc7e550370badef7d1db5988c0e86ced42eb3a))
+* **injection:** scan argument keys and fold enclosed alphanumerics ([#248](https://github.com/Lelu-ai/lelu/issues/248)) ([1c57381](https://github.com/Lelu-ai/lelu/commit/1c57381f5a3327e851e2e91383a54f78fc2ab41d))
+* **policy:** check SQL and shell in every argument, and review non-read-only code calls ([cd92a2f](https://github.com/Lelu-ai/lelu/commit/cd92a2f0042977a3619f4ba0d21eb3b7aad68bde)), closes [#246](https://github.com/Lelu-ai/lelu/issues/246)
+* **security:** bind agent rate limits to credential ID, scope agent token mint/revoke, and consolidate reviewer store ([10c2dde](https://github.com/Lelu-ai/lelu/commit/10c2dde27c37e1c740143c6059a83ec03ea45d2c))
+* **security:** enforce role-separated auth, review ownership, and block unauthenticated once approvals ([b716ab8](https://github.com/Lelu-ai/lelu/commit/b716ab8331f06585a3d6528f4ddc99e6d0afaed6))
+* **security:** implement role-separated credentials and authorization ([#127](https://github.com/Lelu-ai/lelu/issues/127)) ([0501531](https://github.com/Lelu-ai/lelu/commit/050153149dcc4e872377d0a4274f6d11339b72b9))
+* SQL/shell argument rules, denial-shaped 429, audit backpressure by default ([fd2d56b](https://github.com/Lelu-ai/lelu/commit/fd2d56b3190c31d4be28d297a1c4ccc0895fd651))
+* **sqlite:** maintain WAL checkpoint size ([#243](https://github.com/Lelu-ai/lelu/issues/243)) ([67025c5](https://github.com/Lelu-ai/lelu/commit/67025c58c8c432baf91526d70ba65abea9436eb4))
+* **sqlite:** maintain WAL checkpoint size ([#243](https://github.com/Lelu-ai/lelu/issues/243)) ([c35e99a](https://github.com/Lelu-ai/lelu/commit/c35e99aa2249eefe2e6412b53b4bebeca94ea8d3))
+
+
+### Documentation
+
+* **policy:** clarify Rego replaces YAML configuration ([#242](https://github.com/Lelu-ai/lelu/issues/242)) ([4ca4c0f](https://github.com/Lelu-ai/lelu/commit/4ca4c0f7ae923e708d9c7eeb037cfc7083ed7a7b))
+* **policy:** clarify Rego replaces YAML configuration ([#242](https://github.com/Lelu-ai/lelu/issues/242)) ([b7e3585](https://github.com/Lelu-ai/lelu/commit/b7e3585bc789953ff48d7da8702744e81e0a721d))
+
 ## [0.4.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.0...engine-v0.4.1) (2026-12-05)
 
 

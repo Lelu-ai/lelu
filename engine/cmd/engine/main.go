@@ -148,23 +148,8 @@ func main() {
 
 	// ── Bootstrap components ─────────────────────────────────────────────────
 	eval := evaluator.New()
-	if _, err := os.Stat(policyPath); err == nil {
-		if err := eval.LoadPolicy(policyPath); err != nil {
-			log.Fatalf("failed to load policy from %s: %v", policyPath, err)
-		}
-		log.Printf("policy loaded from %s", policyPath)
-		for _, warning := range eval.PolicyWarnings() {
-			log.Printf("policy warning: %s", warning)
-		}
-	} else {
-		log.Printf("no policy file at %s — starting with empty policy", policyPath)
-	}
-
-	if regoPolicyPath != "" {
-		if err := eval.LoadRegoPolicy(regoPolicyPath, regoPolicyQuery); err != nil {
-			log.Fatalf("failed to load rego policy from %s: %v", regoPolicyPath, err)
-		}
-		log.Printf("rego policy loaded from %s (query: %s)", regoPolicyPath, regoPolicyQuery)
+	if err := loadStartupPolicies(eval, policyPath, regoPolicyPath, regoPolicyQuery, log.Printf); err != nil {
+		log.Fatal(err)
 	}
 
 	// ── Operational fallback modes (Phase 2) ─────────────────────────────────

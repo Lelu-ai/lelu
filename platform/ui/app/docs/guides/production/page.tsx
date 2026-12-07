@@ -51,7 +51,7 @@ export default function DocsGuidesProduction() {
             [<C key="strict-auth">LELU_STRICT_AUTH</C>, "false", "true enforces role separation and disables legacy API_KEY fallback."],
             [<C key="legacy-api-key">API_KEY</C>, "none", "Legacy single static key (deprecated; disabled when LELU_STRICT_AUTH=true; cannot approve reviews without LELU_REVIEWER_KEYS)."],
             [<C key="dashboard-tenant">LELU_DASHBOARD_TENANT</C>, "user ID", "Tenant for all signed-in dashboard users on a single-tenant self-host. Source docker-compose.yml passes default; other compose files must pass it to the UI."],
-            [<C key="3">POLICY_PATH</C>, "/etc/lelu/auth.yaml", "The YAML policy file. REGO_POLICY_PATH loads Rego instead."],
+            [<C key="3">POLICY_PATH</C>, "/etc/lelu/auth.yaml", "The YAML policy file. Setting REGO_POLICY_PATH replaces YAML evaluation entirely (it does not layer on top of YAML; the engine logs a warning naming the ignored YAML file when both are configured)."],
             [<C key="4">DATABASE_PATH</C>, "/var/lib/lelu/lelu.db", "The engine's SQLite database."],
             [<C key="5">REDIS_ADDR</C>, "unset", "Optional Redis for the review queue (a redis:// URL)."],
             [<C key="6">LELU_AUDIT_BLOCK_ON_FULL</C>, "true", "false drops audit events under load instead of waiting."],

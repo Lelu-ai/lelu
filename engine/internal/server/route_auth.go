@@ -62,9 +62,9 @@ var routePolicies = map[string]RoutePolicy{
 	"PUT /v1/policy":           {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"POST /v1/policy/validate": {AllowedClasses: []CredentialClass{ClassAdmin}},
 
-	// ── Token minting & revocation (admin only) ──────────────────────────────
-	"POST /v1/tokens/mint":        {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"DELETE /v1/tokens/{tokenID}": {AllowedClasses: []CredentialClass{ClassAdmin}},
+	// ── Token minting & revocation (agent for scoped self-tokens, or admin) ──
+	"POST /v1/tokens/mint":        {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
+	"DELETE /v1/tokens/{tokenID}": {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
 
 	// ── OAuth Token Vault (admin only) ───────────────────────────────────────
 	"POST /v1/vault/store":        {AllowedClasses: []CredentialClass{ClassAdmin}},

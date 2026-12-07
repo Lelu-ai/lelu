@@ -152,6 +152,11 @@ type Handler struct {
 	reviewers  *reviewerRegistry
 	credStore  *CredentialStore
 	strictAuth bool
+
+	// tokenOwners maps minted JIT token IDs to the CredentialID of the agent
+	// that minted them, so an agent can only revoke its own tokens.
+	tokenOwnersMu sync.Mutex
+	tokenOwners   map[string]string
 	// advertiseAS gates the /.well-known/ authorization-server documents.
 	// Off unless LELU_ADVERTISE_AUTH_SERVER=true.
 	advertiseAS bool
@@ -518,11 +523,12 @@ func New(
 		log.Printf("WARNING: advertising as an OAuth authorization server (/.well-known/oauth-authorization-server). Any resource server that trusts this issuer will accept tokens minted by any holder of a Lelu credential, bounded only by the client's registered scope. There is no resource-owner consent step.")
 	}
 
-	reviewers := newReviewerRegistryFromEnv()
-	if reviewers != nil {
-		log.Printf("human review: reviewer credentials configured for %s — resolver identity is taken from the credential", strings.Join(reviewers.names(), ", "))
+	var credStore *CredentialStore
+	if entries, rErr := parseNamedCredentialList("LELU_REVIEWER_KEYS", os.Getenv("LELU_REVIEWER_KEYS")); rErr == nil && len(entries) > 0 {
+		credStore = NewCredentialStore(&CredentialConfig{Reviewers: entries})
+		log.Printf("human review: reviewer credentials configured for %s — resolver identity is taken from the credential", strings.Join(credStore.ReviewerNames(), ", "))
 	} else {
-		log.Printf("WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset) — an agent holding an API key can resolve the reviews it triggered. resolved_by is a self-asserted claim, not an authenticated identity.")
+		log.Printf("WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset) — human review approvals will be refused until LELU_REVIEWER_KEYS is configured.")
 	}
 
 	keyVerify := newKeyVerifierFromEnv()
@@ -572,7 +578,8 @@ func New(
 		queue:          q,
 		apiKey:         apiKey,
 		keyVerify:      keyVerify,
-		reviewers:      reviewers,
+		credStore:      credStore,
+		tokenOwners:    make(map[string]string),
 		advertiseAS:    advertiseAS,
 		metricsPublic:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
 		legacyCompute:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
@@ -2502,11 +2509,23 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	principal, hasPrincipal := principalFromContext(r.Context())
+	if hasPrincipal && principal.Class == ClassAgent {
+		if errMsg := validateAgentMintRequest(req); errMsg != "" {
+			writeError(w, http.StatusForbidden, errMsg)
+			return
+		}
+	}
+
 	ttl := time.Duration(req.TTLSeconds) * time.Second
 	result, err := h.tokenSvc.MintAgentToken(r.Context(), req.Scope, req.ActingFor, ttl)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if hasPrincipal && principal.Class == ClassAgent && principal.CredentialID != "" {
+		h.recordTokenOwner(result.TokenID, principal.CredentialID)
 	}
 
 	writeJSON(w, http.StatusOK, mintTokenResponse{
@@ -2516,6 +2535,51 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// validateAgentMintRequest ensures an agent credential can only mint
+// short-lived, non-privileged scopes for itself.
+func validateAgentMintRequest(req mintTokenRequest) string {
+	scope := strings.TrimSpace(req.Scope)
+	if scope == "" {
+		return "forbidden: agent token mint requires an explicit non-empty scope"
+	}
+	if req.TTLSeconds > 3600 {
+		return "forbidden: agent token ttl_seconds cannot exceed 3600"
+	}
+	for _, tok := range strings.Fields(scope) {
+		lower := strings.ToLower(tok)
+		if lower == "*" ||
+			lower == "admin" || strings.HasPrefix(lower, "admin:") ||
+			lower == "reviewer" || strings.HasPrefix(lower, "reviewer:") ||
+			lower == "policy" || strings.HasPrefix(lower, "policy:") ||
+			lower == "vault" || strings.HasPrefix(lower, "vault:") {
+			return fmt.Sprintf("forbidden: agent credentials cannot mint privileged scope %q", tok)
+		}
+	}
+	return ""
+}
+
+const maxTrackedTokenOwners = 10_000
+
+func (h *Handler) recordTokenOwner(tokenID, credentialID string) {
+	h.tokenOwnersMu.Lock()
+	defer h.tokenOwnersMu.Unlock()
+	if h.tokenOwners == nil || len(h.tokenOwners) >= maxTrackedTokenOwners {
+		h.tokenOwners = make(map[string]string)
+	}
+	h.tokenOwners[tokenID] = credentialID
+}
+
+func (h *Handler) checkAndDeleteTokenOwner(tokenID, credentialID string) bool {
+	h.tokenOwnersMu.Lock()
+	defer h.tokenOwnersMu.Unlock()
+	owner, ok := h.tokenOwners[tokenID]
+	if !ok || owner != credentialID {
+		return false
+	}
+	delete(h.tokenOwners, tokenID)
+	return true
+}
+
 // ─── Revoke Token ─────────────────────────────────────────────────────────────
 
 func (h *Handler) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
@@ -2523,6 +2587,12 @@ func (h *Handler) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 	if tokenID == "" {
 		writeError(w, http.StatusBadRequest, "missing token_id")
 		return
+	}
+	if principal, ok := principalFromContext(r.Context()); ok && principal.Class == ClassAgent {
+		if principal.CredentialID == "" || !h.checkAndDeleteTokenOwner(tokenID, principal.CredentialID) {
+			writeError(w, http.StatusForbidden, "forbidden: agent credentials can only revoke tokens they minted")
+			return
+		}
 	}
 	if err := h.tokenSvc.RevokeToken(r.Context(), tokenID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -2740,6 +2810,9 @@ func (h *Handler) queueItemForCaller(w http.ResponseWriter, r *http.Request, id 
 			writeError(w, http.StatusNotFound, fmt.Sprintf("queue: item %q not found", id))
 			return nil, false
 		}
+		// In non-strict mode, legacy reviews enqueued under API_KEY have no
+		// CredentialName. Allowing access here preserves migration compatibility
+		// while redeem still enforces the bound payload effectFingerprint.
 		if item.CredentialName == "" && principal.CredentialName != "" && h.strictAuth {
 			writeError(w, http.StatusNotFound, fmt.Sprintf("queue: item %q not found", id))
 			return nil, false
@@ -2823,20 +2896,11 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	if principal, ok := principalFromContext(r.Context()); ok && principal.Class == ClassReviewer {
 		resolvedBy = principal.CredentialName
 		reviewerAuthenticated = true
-	} else if h.credStore != nil && len(h.credStore.ReviewerNames()) > 0 {
-		name, ok := h.credStore.ResolveReviewer(strings.TrimSpace(r.Header.Get(reviewerHeader)))
-		if !ok {
-			writeError(w, http.StatusForbidden,
-				"a valid reviewer credential is required to resolve a human_review item")
-			return
-		}
-		resolvedBy = name
-		reviewerAuthenticated = true
-	} else if h.reviewers != nil {
+	} else if h.hasReviewerCredentials() {
 		name, ok := h.reviewerFromRequest(r)
 		if !ok {
 			writeError(w, http.StatusForbidden,
-				"a valid reviewer credential ("+reviewerHeader+") is required to resolve a human_review item")
+				"a valid reviewer credential ("+reviewerHeader+" or Bearer token) is required to resolve a human_review item")
 			return
 		}
 		// Identity from the credential, never from the body. The body value
@@ -3380,8 +3444,8 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	deps["mcp_tool_pinning"] = map[string]any{"configured": h.mcpTools != nil}
 	deps["human_review"] = map[string]any{
 		"configured":             h.queue != nil,
-		"reviewer_credentials":   h.reviewers != nil,
-		"authenticated_reviewer": h.reviewers != nil,
+		"reviewer_credentials":   h.hasReviewerCredentials(),
+		"authenticated_reviewer": h.hasReviewerCredentials(),
 	}
 	deps["auth_mode"] = map[string]any{
 		"platform_keys": h.keyVerify != nil,
@@ -3525,24 +3589,6 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Fail closed when no authentication is configured. The unauthenticated
-		// path is only allowed when LELU_STRICT_AUTH is false and the operator
-		// explicitly opts in via LELU_DEV_INSECURE.
-		hasAnyAuth := (h.credStore != nil && (len(h.credStore.AgentNames()) > 0 || len(h.credStore.ReviewerNames()) > 0 || h.credStore.HasAdmin())) ||
-			(!h.strictAuth && h.apiKey != "") ||
-			h.keyVerify != nil
-
-		if !hasAnyAuth {
-			if !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
-				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}))
-				next.ServeHTTP(w, r)
-				return
-			}
-			writeError(w, http.StatusInternalServerError,
-				"server misconfigured: API key is required (set LELU_DEV_INSECURE=true for local dev)")
-			return
-		}
-
 		authHeader := r.Header.Get("Authorization")
 		bearerToken, hasBearer := strings.CutPrefix(authHeader, "Bearer ")
 		bearerToken = strings.TrimSpace(bearerToken)
@@ -3553,29 +3599,46 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		if revKey := strings.TrimSpace(r.Header.Get(reviewerHeader)); revKey != "" {
 			isResolveRoute := strings.HasSuffix(r.URL.Path, "/approve") || strings.HasSuffix(r.URL.Path, "/deny")
 			if !hasBearer || isResolveRoute {
-				if h.credStore != nil {
-					if name, ok := h.credStore.ResolveReviewer(revKey); ok {
-						r = r.WithContext(withPrincipal(r.Context(), Principal{
-							Class:          ClassReviewer,
-							CredentialName: name,
-							CredentialID:   credentialID("reviewer", revKey),
-						}))
-						next.ServeHTTP(w, r)
-						return
-					}
-				}
-				if h.reviewers != nil {
-					if name, ok := h.reviewers.resolve(revKey); ok {
-						r = r.WithContext(withPrincipal(r.Context(), Principal{
-							Class:          ClassReviewer,
-							CredentialName: name,
-							CredentialID:   credentialID("reviewer", revKey),
-						}))
-						next.ServeHTTP(w, r)
-						return
-					}
+				if name, ok := h.reviewerFromRequest(r); ok {
+					r = r.WithContext(withPrincipal(r.Context(), Principal{
+						Class:          ClassReviewer,
+						CredentialName: name,
+						CredentialID:   credentialID("reviewer", revKey),
+					}))
+					next.ServeHTTP(w, r)
+					return
 				}
 			}
+		}
+
+		// Fail closed when no primary authentication is configured. The
+		// unauthenticated dev bypass is only allowed when LELU_STRICT_AUTH is
+		// false and the operator explicitly opts in via LELU_DEV_INSECURE.
+		hasPrimaryAuth := (h.credStore != nil && (len(h.credStore.AgentNames()) > 0 || h.credStore.HasAdmin())) ||
+			(!h.strictAuth && h.apiKey != "") ||
+			h.keyVerify != nil
+
+		if !hasPrimaryAuth {
+			if !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
+				r = r.WithContext(withPrincipal(r.Context(), Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}))
+				next.ServeHTTP(w, r)
+				return
+			}
+			// If only reviewer credentials are configured (no agent/admin/API_KEY),
+			// allow Bearer reviewer keys to reach reviewer routes; everything else
+			// fails closed.
+			if h.credStore != nil && len(h.credStore.ReviewerNames()) > 0 && hasBearer && bearerToken != "" {
+				if p, ok := h.credStore.Resolve(bearerToken); ok {
+					r = r.WithContext(withPrincipal(r.Context(), p))
+					next.ServeHTTP(w, r)
+					return
+				}
+				writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
+				return
+			}
+			writeError(w, http.StatusInternalServerError,
+				"server misconfigured: API key is required (set LELU_DEV_INSECURE=true for local dev)")
+			return
 		}
 
 		// Role-separated credentials (agent, reviewer, admin).

@@ -159,6 +159,9 @@ func rateLimitKey(ctx context.Context, tenantID string) string {
 		if p.UserID != "" {
 			return p.UserID
 		}
+		if p.CredentialID != "" {
+			return "credential:" + p.CredentialID
+		}
 	}
 	return tenantID
 }

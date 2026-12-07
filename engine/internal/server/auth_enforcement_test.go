@@ -12,6 +12,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
+	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/tokens"
 )
 
@@ -93,7 +94,11 @@ func TestStrictAuth_FullRouteMatrix(t *testing.T) {
 
 		t.Run(pattern, func(t *testing.T) {
 			for roleName, secret := range creds {
-				req := httptest.NewRequest(method, path, bytes.NewBufferString(`{}`))
+				body := `{}`
+				if pattern == "POST /v1/tokens/mint" {
+					body = `{"scope":"read:invoices","ttl_seconds":60}`
+				}
+				req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 				if secret != "" {
 					req.Header.Set("Authorization", "Bearer "+secret)
 				}
@@ -127,6 +132,10 @@ func TestStrictAuth_FullRouteMatrix(t *testing.T) {
 					}
 					if strings.Contains(rec.Body.String(), secret) {
 						t.Errorf("response leaked secret for %s", roleName)
+					}
+				} else if pattern == "DELETE /v1/tokens/{tokenID}" && roleName == "agent" {
+					if rec.Code != http.StatusForbidden {
+						t.Errorf("%s with unowned token for agent: got %d, want 403", pattern, rec.Code)
 					}
 				} else if rec.Code == http.StatusUnauthorized || rec.Code == http.StatusForbidden {
 					t.Errorf("%s with authorized %s: unexpectedly got %d (%s)", pattern, roleName, rec.Code, rec.Body.String())
@@ -418,5 +427,136 @@ func TestStrictAuth_UnknownRouteAndMethodMismatch(t *testing.T) {
 	handler.ServeHTTP(rec3, r3)
 	if rec3.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("method mismatch on /v1/policy: expected 405, got %d", rec3.Code)
+	}
+}
+
+func TestStrictAuth_AgentRateLimitIgnoresTenantID(t *testing.T) {
+	eval := evaluator.New()
+	if err := eval.LoadPolicyBytes([]byte(testAuthPolicy)); err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	tokSvc := tokens.New(tokens.Config{SigningKey: "test-signing-key-at-least-32-chars!!"})
+	rl := ratelimit.New(ratelimit.Config{
+		Defaults: ratelimit.TenantLimits{
+			AuthChecksPerMinute: 2,
+			TokenMintsPerMinute: 2,
+		},
+	})
+	h, err := New(eval, tokSvc, confidence.New(), audit.New(audit.Config{Sink: &bytes.Buffer{}}), queue.NewInMemory(), "", ConfidenceConfig{}, EnforcementModeEnforce, nil, rl, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	h.SetCredentialStore(NewCredentialStore(&CredentialConfig{
+		Agents: []CredentialEntry{
+			{Name: "agent-a", Secret: "agent-a-secret-123456"},
+			{Name: "agent-b", Secret: "agent-b-secret-123456"},
+		},
+		Reviewers: []CredentialEntry{{Name: "alice", Secret: "reviewer-alice-secret-1"}},
+		AdminKey:  "admin-secret-1234567890",
+	}), true)
+	handler := NewHTTPServer(":0", h).Handler
+
+	// 1. Authorize rate limit: rotating tenant_id with the same agent key must hit 429.
+	for i, tid := range []string{"tenant-A", "tenant-B", "tenant-C"} {
+		body := `{"tenant_id":"` + tid + `","actor":"invoice_bot","action":"view_invoices","confidence_signal":{"provider":"openai","token_logprobs":[-0.01,-0.01]}}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer agent-a-secret-123456")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i < 2 && rec.Code != http.StatusOK {
+			t.Fatalf("auth request %d (%s): expected 200, got %d", i, tid, rec.Code)
+		}
+		if i == 2 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("auth request %d (%s): expected 429 (tenant_id bypass blocked), got %d", i, tid, rec.Code)
+		}
+	}
+
+	// Separate agent credential gets its own independent budget.
+	reqB := httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", bytes.NewBufferString(`{"tenant_id":"tenant-C","actor":"invoice_bot","action":"view_invoices","confidence_signal":{"provider":"openai","token_logprobs":[-0.01,-0.01]}}`))
+	reqB.Header.Set("Authorization", "Bearer agent-b-secret-123456")
+	recB := httptest.NewRecorder()
+	handler.ServeHTTP(recB, reqB)
+	if recB.Code != http.StatusOK {
+		t.Fatalf("independent agent-b should not share agent-a budget: got %d", recB.Code)
+	}
+
+	// 2. Token mint rate limit: rotating tenant_id with the same agent key must hit 429.
+	for i, tid := range []string{"tenant-X", "tenant-Y", "tenant-Z"} {
+		body := `{"tenant_id":"` + tid + `","scope":"read:invoices","ttl_seconds":60}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/tokens/mint", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer agent-a-secret-123456")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if i < 2 && rec.Code != http.StatusOK {
+			t.Fatalf("mint request %d (%s): expected 200, got %d (%s)", i, tid, rec.Code, rec.Body.String())
+		}
+		if i == 2 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("mint request %d (%s): expected 429, got %d", i, tid, rec.Code)
+		}
+	}
+}
+
+func TestStrictAuth_AgentTokenMintAndRevokeOwnership(t *testing.T) {
+	_, handler := newStrictTestServer(t)
+
+	// 1. Agent A mints a scoped short-lived token.
+	rMint := httptest.NewRequest(http.MethodPost, "/v1/tokens/mint", bytes.NewBufferString(`{"scope":"read:invoices","ttl_seconds":60}`))
+	rMint.Header.Set("Authorization", "Bearer agent-a-secret-123456")
+	recMint := httptest.NewRecorder()
+	handler.ServeHTTP(recMint, rMint)
+	if recMint.Code != http.StatusOK {
+		t.Fatalf("agent-a mint: expected 200, got %d (%s)", recMint.Code, recMint.Body.String())
+	}
+	var minted struct {
+		TokenID string `json:"token_id"`
+	}
+	_ = json.Unmarshal(recMint.Body.Bytes(), &minted)
+	if minted.TokenID == "" {
+		t.Fatalf("expected token_id in response")
+	}
+
+	// 2. Agent A cannot mint privileged scopes or excessive TTL.
+	for _, bad := range []string{
+		`{"scope":"*","ttl_seconds":60}`,
+		`{"scope":"admin:all","ttl_seconds":60}`,
+		`{"scope":"reviewer:approve","ttl_seconds":60}`,
+		`{"scope":"policy:write","ttl_seconds":60}`,
+		`{"scope":"vault:read","ttl_seconds":60}`,
+		`{"scope":"read:invoices","ttl_seconds":7200}`,
+	} {
+		rBad := httptest.NewRequest(http.MethodPost, "/v1/tokens/mint", bytes.NewBufferString(bad))
+		rBad.Header.Set("Authorization", "Bearer agent-a-secret-123456")
+		recBad := httptest.NewRecorder()
+		handler.ServeHTTP(recBad, rBad)
+		if recBad.Code != http.StatusForbidden {
+			t.Fatalf("agent mint %s: expected 403, got %d", bad, recBad.Code)
+		}
+	}
+
+	// 3. Agent B cannot revoke Agent A's token.
+	rRevB := httptest.NewRequest(http.MethodDelete, "/v1/tokens/"+minted.TokenID, nil)
+	rRevB.Header.Set("Authorization", "Bearer agent-b-secret-123456")
+	recRevB := httptest.NewRecorder()
+	handler.ServeHTTP(recRevB, rRevB)
+	if recRevB.Code != http.StatusForbidden {
+		t.Fatalf("agent-b revoking agent-a token: expected 403, got %d", recRevB.Code)
+	}
+
+	// 4. Agent A can revoke its own token.
+	rRevA := httptest.NewRequest(http.MethodDelete, "/v1/tokens/"+minted.TokenID, nil)
+	rRevA.Header.Set("Authorization", "Bearer agent-a-secret-123456")
+	recRevA := httptest.NewRecorder()
+	handler.ServeHTTP(recRevA, rRevA)
+	if recRevA.Code != http.StatusOK {
+		t.Fatalf("agent-a revoking own token: expected 200, got %d (%s)", recRevA.Code, recRevA.Body.String())
+	}
+
+	// 5. Admin can mint privileged scopes and revoke tokens.
+	rAdminMint := httptest.NewRequest(http.MethodPost, "/v1/tokens/mint", bytes.NewBufferString(`{"scope":"admin:ops","ttl_seconds":60}`))
+	rAdminMint.Header.Set("Authorization", "Bearer admin-secret-1234567890")
+	recAdminMint := httptest.NewRecorder()
+	handler.ServeHTTP(recAdminMint, rAdminMint)
+	if recAdminMint.Code != http.StatusOK {
+		t.Fatalf("admin mint: expected 200, got %d", recAdminMint.Code)
 	}
 }

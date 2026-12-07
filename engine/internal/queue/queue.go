@@ -92,6 +92,7 @@ var ErrAlreadyRedeemed = errors.New("queue: approval has already been redeemed")
 type ReviewRequest struct {
 	ID              string            `json:"id"`
 	TenantID        string            `json:"tenant_id,omitempty"`
+	CredentialName  string            `json:"credential_name,omitempty"`
 	Actor           string            `json:"actor"`
 	Action          string            `json:"action"`
 	Resource        map[string]string `json:"resource,omitempty"`

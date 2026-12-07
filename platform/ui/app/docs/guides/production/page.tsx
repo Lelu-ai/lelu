@@ -17,8 +17,8 @@ export default function DocsGuidesProduction() {
       <Section title="Pre-launch checklist">
         <List
           items={[
-            <>Set <C>LELU_REVIEWER_KEYS</C> (<C>name:secret</C> pairs, secrets of 16+ characters). Without it, whoever holds the API key, including the agent, can approve its own reviews.</>,
-            <>Keep the admin API key away from the agent. In the default single-key mode the agent&apos;s key can also change the policy.</>,
+            <>Configure role-separated credentials: <C>LELU_AGENT_KEYS</C> (<C>name:secret</C>), <C>LELU_REVIEWER_KEYS</C> (<C>name:secret</C>), <C>LELU_ADMIN_KEY</C>, and <C>LELU_STRICT_AUTH=true</C>. Secrets must be at least 16 characters (shorter keys stop startup) and unique across classes. Approvals always require a reviewer key — <C>API_KEY</C>-only engines refuse approvals with 403, and admin keys do not inherit reviewer permissions.</>,
+            <>Keep <C>LELU_ADMIN_KEY</C> and <C>LELU_REVIEWER_KEYS</C> away from agents and MCP processes. Local <C>lelu-mcp start</C> provisions separate keys and gives the MCP server only the agent key.</>,
             <>Set <C>JWT_SIGNING_KEY</C> and <C>VAULT_KEY</C> to random values. The defaults are public.</>,
             <>Give the engine a writable, persistent <C>/var/lib/lelu</C> (or <C>DATABASE_PATH</C>): it holds the SQLite database, the audit signing key and the audit chain state (<C>LELU_AUDIT_STATE_PATH</C>).</>,
             <>Leave <C>LELU_AUDIT_BLOCK_ON_FULL</C> at its default (<C>true</C>) where the audit log is evidence. Setting it to <C>false</C> drops events under load.</>,
@@ -45,8 +45,11 @@ export default function DocsGuidesProduction() {
         <Table
           head={["Variable", "Default", "What it decides"]}
           rows={[
-            [<C key="1">API_KEY</C>, "none", "The engine's static key. Callers send it as a Bearer token."],
-            [<C key="2">LELU_REVIEWER_KEYS</C>, "unset", "Who can approve or deny a review (X-Lelu-Reviewer-Key header)."],
+            [<C key="1">LELU_AGENT_KEYS</C>, "unset", "Named agent credentials (name:secret, 16+ chars) for authorize, taint/scan, own review read/redeem, and scoped JIT token mint/revoke."],
+            [<C key="2">LELU_REVIEWER_KEYS</C>, "unset", "Named reviewer credentials (name:secret, 16+ chars; shorter keys stop startup). Required for all review approvals (Bearer token or X-Lelu-Reviewer-Key)."],
+            [<C key="admin-key">LELU_ADMIN_KEY</C>, "unset", "Admin credential (16+ chars) for policy, vault, agent registry, analytics, and NHI. Does not grant reviewer approval rights."],
+            [<C key="strict-auth">LELU_STRICT_AUTH</C>, "false", "true enforces role separation and disables legacy API_KEY fallback."],
+            [<C key="legacy-api-key">API_KEY</C>, "none", "Legacy single static key (deprecated; disabled when LELU_STRICT_AUTH=true; cannot approve reviews without LELU_REVIEWER_KEYS)."],
             [<C key="dashboard-tenant">LELU_DASHBOARD_TENANT</C>, "user ID", "Tenant for all signed-in dashboard users on a single-tenant self-host. Source docker-compose.yml passes default; other compose files must pass it to the UI."],
             [<C key="3">POLICY_PATH</C>, "/etc/lelu/auth.yaml", "The YAML policy file. REGO_POLICY_PATH loads Rego instead."],
             [<C key="4">DATABASE_PATH</C>, "/var/lib/lelu/lelu.db", "The engine's SQLite database."],

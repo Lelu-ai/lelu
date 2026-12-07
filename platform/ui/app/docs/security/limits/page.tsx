@@ -23,7 +23,7 @@ export default function DocsSecurityLimits() {
         <List
           items={[
             <><strong>It advises; it does not enforce on its own.</strong> Lelu returns a decision, and something on the agent&apos;s side must obey it. <A href="/docs/integrations/mcp#proxy">lelu-mcp proxy</A>, the <A href="/docs/integrations/claude-code-plugin">Claude Code and Codex hooks</A> and a gateway integration put that step outside the model. An MCP tool the model may choose to call does not.</>,
-            <><strong>One API key does everything by default.</strong> Set <C>LELU_REVIEWER_KEYS</C> so only a reviewer can approve, and keep the admin key away from the agent. Without it, the agent that triggered a review can approve it.</>,
+            <><strong>Separate credentials in production.</strong> Set <C>LELU_AGENT_KEYS</C>, <C>LELU_REVIEWER_KEYS</C> (16+ chars), <C>LELU_ADMIN_KEY</C>, and <C>LELU_STRICT_AUTH=true</C>. Approvals always require a reviewer key (<C>API_KEY</C>-only engines refuse approvals with 403), and admin keys do not inherit reviewer permissions.</>,
             <><strong>Actor names are self-asserted</strong> unless the caller presents a workload token (<C>X-Lelu-Agent-Token</C>). A policy keyed on the name alone protects nothing against a caller that lies about it.</>,
             <><strong>YAML roles and deny lists match action names, not arguments.</strong> Put argument checks in a rule&apos;s <A href="/docs/concepts/policies#conditions">when: condition</A> (CEL) or in Rego.</>,
             <><strong>The prompt-injection screen is a speed bump:</strong> a short list of English phrases, easy to evade with paraphrases, other languages or encodings.</>,

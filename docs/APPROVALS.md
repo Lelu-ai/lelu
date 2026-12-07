@@ -127,8 +127,10 @@ Rules:
 - A grant only replaces a review. It never turns a deny, a read-only
   downgrade or a compute redirect into an allow.
 - `ttl_seconds` is required and capped by `LELU_MAX_GRANT_TTL` (default `24h`).
-- Creating a grant needs an authenticated reviewer. Without
-  `LELU_REVIEWER_KEYS` only `scope: once` is accepted.
+- Creating a grant — and approving any review, including `scope: once` —
+  requires an authenticated reviewer (`LELU_REVIEWER_KEYS`, minimum 16-character
+  secrets; shorter entries fail startup). Engines with only `API_KEY` refuse
+  approvals with `403`.
 - A grant made for a token-verified agent (`X-Lelu-Agent-Token`) only covers
   calls that present the token too. A grant for an unverified actor name covers
   any caller that sends that name, just as the policy does.
@@ -175,9 +177,8 @@ rules:
   log. Until then, approve answers `"status": "pending"` and redeem refuses.
 - The same reviewer approving twice gets `409`.
 - One deny from anyone denies the item.
-- Without `LELU_REVIEWER_KEYS`, an item that needs more than one reviewer can't
-  be approved (`403`), because reviewer names would only be claims. It can
-  still be denied, and it expires after 7 days.
+- Without `LELU_REVIEWER_KEYS`, no review (single or multi-reviewer) can be
+  approved (`403`). It can still be denied, and it expires after 7 days.
 - `approvals_required` must be between 1 and 10 and only applies to
   `decision: human_review`; the policy is rejected otherwise.
 - The quorum holds even when the caller sends no confidence signal.

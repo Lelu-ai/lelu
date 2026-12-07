@@ -552,7 +552,7 @@ func (h *Handler) handleMCPToolAccept(w http.ResponseWriter, r *http.Request) {
 
 	var acceptedBy string
 	reviewerAuthenticated := false
-	if h.reviewers != nil {
+	if h.hasReviewerCredentials() {
 		name, ok := h.reviewerFromRequest(r)
 		if !ok {
 			writeError(w, http.StatusForbidden,

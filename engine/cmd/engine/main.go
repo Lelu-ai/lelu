@@ -95,18 +95,54 @@ func main() {
 		log.Printf("WARNING: JWT_SIGNING_KEY is the published default. Tokens signed with it can be forged by anyone, and — unless VAULT_KEY is set — the OAuth token vault is encrypted under it too. Set JWT_SIGNING_KEY and VAULT_KEY to random values before storing real credentials.")
 	}
 
+	credCfg, err := server.ParseCredentialConfig(os.Getenv, isProductionEnv())
+	if err != nil {
+		log.Fatalf("invalid credential configuration: %v", err)
+	}
+	if !isProductionEnv() && !credCfg.HasAnyAuth() && !credCfg.DevInsecure {
+		explicitStateDir := envOr("LELU_STATE_DIR", "")
+		genCfg, usedDir, generated, gErr := server.LoadOrGenerateDevCredentialsWithFallback(explicitStateDir, rsaKeyPath)
+		if gErr != nil {
+			if explicitStateDir != "" {
+				log.Fatalf("dev credential provisioning in %s: %v", explicitStateDir, gErr)
+			}
+			log.Printf("WARNING: could not auto-generate dev credentials (%v) — starting without credentials (requests will fail closed until credentials or LELU_DEV_INSECURE=true are configured)", gErr)
+		} else {
+			credCfg.Agents = genCfg.Agents
+			credCfg.Reviewers = genCfg.Reviewers
+			credCfg.AdminKey = genCfg.AdminKey
+			action := "loaded"
+			if generated {
+				action = "generated"
+			}
+			log.Printf("dev credentials %s in %s/credentials.json (agents=%v, reviewers=%v, admin_fp=%s)",
+				action, usedDir,
+				func() []string {
+					out := make([]string, len(credCfg.Agents))
+					for i, a := range credCfg.Agents {
+						out[i] = a.Name
+					}
+					return out
+				}(),
+				func() []string {
+					out := make([]string, len(credCfg.Reviewers))
+					for i, r := range credCfg.Reviewers {
+						out[i] = r.Name
+					}
+					return out
+				}(),
+				server.CredentialFingerprint(credCfg.AdminKey),
+			)
+		}
+	}
+	credStore := server.NewCredentialStore(credCfg)
+	if !credCfg.StrictAuth && credCfg.LegacyAPIKey != "" && !credCfg.HasRoleKeys() {
+		log.Printf("SECURITY WARNING: running in legacy single-key API_KEY mode. Migrate to LELU_AGENT_KEYS, LELU_REVIEWER_KEYS, LELU_ADMIN_KEY and set LELU_STRICT_AUTH=true.")
+	}
+
 	if isProductionEnv() {
 		if signingKey == "" || signingKey == "change-me-in-production" {
 			log.Fatal("JWT_SIGNING_KEY must be explicitly set to a strong secret in production")
-		}
-		if apiKey == "change-me-in-production" {
-			log.Fatal("API_KEY must be explicitly set in production")
-		}
-		// Either a static API_KEY or platform key verification (PLATFORM_URL,
-		// which lets the engine accept account-bound lelu_sk_ keys) must be
-		// configured — otherwise no caller could ever authenticate.
-		if apiKey == "" && envOr("PLATFORM_URL", "") == "" {
-			log.Fatal("API_KEY or PLATFORM_URL must be explicitly set in production")
 		}
 	}
 
@@ -399,6 +435,7 @@ func main() {
 		log.Fatalf("server init: %v", err)
 	}
 	h.SetPolicyPath(policyPath)
+	h.SetCredentialStore(credStore, credCfg.StrictAuth)
 	// Publish the receipt verification key regardless of whether the identity
 	// registry came up. Signing receipts against a key nobody can fetch makes
 	// the receipts worthless, and the registry needs a database that the

@@ -61,12 +61,16 @@ const (
 // vote is recorded. It returns a message and HTTP status when the request
 // must be refused, or status 0 to go ahead.
 func checkApproval(item *queue.ReviewRequest, req resolveRequest, reviewerAuthenticated bool) (string, int) {
-	// A quorum counts people. Without reviewer credentials a name is a claim,
-	// and one caller could approve N times under N names, so the item stays
-	// unapprovable (it can still be denied) until LELU_REVIEWER_KEYS is set.
-	if item.ApprovalsRequired > 1 && !reviewerAuthenticated {
-		return fmt.Sprintf("this item needs approvals from %d different authenticated reviewers; set LELU_REVIEWER_KEYS and approve with %s",
-			item.ApprovalsRequired, reviewerHeader), http.StatusForbidden
+	// Every approval — including a single "once" approval — requires an
+	// authenticated reviewer credential. Without reviewer credentials, a
+	// caller holding an agent API key could approve its own review under
+	// any claimed name (issue #127).
+	if !reviewerAuthenticated {
+		if item.ApprovalsRequired > 1 {
+			return fmt.Sprintf("this item needs approvals from %d different authenticated reviewers; set LELU_REVIEWER_KEYS and approve with %s",
+				item.ApprovalsRequired, reviewerHeader), http.StatusForbidden
+		}
+		return "an authenticated reviewer credential is required to approve a human_review item; set LELU_REVIEWER_KEYS and authenticate with a reviewer key (" + reviewerHeader + " or Bearer token)", http.StatusForbidden
 	}
 
 	scope := strings.TrimSpace(req.Scope)

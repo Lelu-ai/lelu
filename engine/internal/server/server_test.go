@@ -137,6 +137,28 @@ func postJSON(t *testing.T, srv *httptest.Server, path string, body any) *http.R
 	return resp
 }
 
+func postJSONWithReviewer(t *testing.T, srv *httptest.Server, path string, body any, reviewerKey string) *http.Response {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader(b))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	if reviewerKey != "" {
+		req.Header.Set("X-Lelu-Reviewer-Key", reviewerKey)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	return resp
+}
+
+func postApproveWithReviewer(t *testing.T, srv *httptest.Server, reviewID, note string) *http.Response {
+	t.Helper()
+	return postJSONWithReviewer(t, srv, "/v1/queue/"+reviewID+"/approve", map[string]any{
+		"resolved_by": "human_reviewer",
+		"note":        note,
+	}, "test-reviewer-secret-12345")
+}
+
 // ── /healthz ──────────────────────────────────────────────────────────────────
 
 func TestHealth(t *testing.T) {
@@ -519,6 +541,7 @@ func TestAgentDelegate_Denied(t *testing.T) {
 }
 
 func TestQueueApproveDenyFlows(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "reviewer_1:test-reviewer-secret-12345")
 	q := queue.NewInMemory()
 	srv := newTestHTTPServerWithConfig(t, samplePolicy, "", q)
 	defer srv.Close()
@@ -529,16 +552,13 @@ func TestQueueApproveDenyFlows(t *testing.T) {
 	denyID, err := q.Enqueue(context.Background(), "t1", "bot", "act", nil, 0.5, "r", "u", "")
 	require.NoError(t, err)
 
-	approveResp := postJSON(t, srv, "/v1/queue/"+approveID+"/approve", map[string]any{
-		"resolved_by": "reviewer_1",
-		"note":        "looks good",
-	})
+	approveResp := postApproveWithReviewer(t, srv, approveID, "looks good")
 	assert.Equal(t, http.StatusOK, approveResp.StatusCode)
 
-	denyResp := postJSON(t, srv, "/v1/queue/"+denyID+"/deny", map[string]any{
+	denyResp := postJSONWithReviewer(t, srv, "/v1/queue/"+denyID+"/deny", map[string]any{
 		"resolved_by": "reviewer_2",
 		"note":        "too risky",
-	})
+	}, "test-reviewer-secret-12345")
 	assert.Equal(t, http.StatusOK, denyResp.StatusCode)
 }
 
@@ -562,6 +582,7 @@ func TestQueueApprove_RejectsActorResolvingItsOwnItem(t *testing.T) {
 }
 
 func TestQueueApprove_AllowsADifferentResolver(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "human_reviewer_1:test-reviewer-secret-12345")
 	q := queue.NewInMemory()
 	srv := newTestHTTPServerWithConfig(t, samplePolicy, "", q)
 	defer srv.Close()
@@ -569,10 +590,7 @@ func TestQueueApprove_AllowsADifferentResolver(t *testing.T) {
 	id, err := q.Enqueue(context.Background(), "t1", "invoice_bot", "act", nil, 0.5, "r", "u", "")
 	require.NoError(t, err)
 
-	resp := postJSON(t, srv, "/v1/queue/"+id+"/approve", map[string]any{
-		"resolved_by": "human_reviewer_1",
-		"note":        "checked, looks fine",
-	})
+	resp := postApproveWithReviewer(t, srv, id, "checked, looks fine")
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
@@ -584,6 +602,7 @@ func TestQueueApprove_AllowsADifferentResolver(t *testing.T) {
 // review ID is approved" and starts meaning "this exact effect is approved."
 
 func TestRedeem_EndToEnd_ApprovedPayloadSucceedsMutatedPayloadFails(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "human_reviewer_1:test-reviewer-secret-12345")
 	q := queue.NewInMemory()
 	srv := newTestHTTPServerWithConfig(t, samplePolicy, "", q)
 	defer srv.Close()
@@ -610,10 +629,7 @@ func TestRedeem_EndToEnd_ApprovedPayloadSucceedsMutatedPayloadFails(t *testing.T
 	require.NotEmpty(t, reviewID, "human_review must carry a review_id to redeem against")
 
 	// A human approves that specific request.
-	approveResp := postJSON(t, srv, "/v1/queue/"+reviewID+"/approve", map[string]any{
-		"resolved_by": "human_reviewer_1",
-		"note":        "approved a $100 refund on INV-1",
-	})
+	approveResp := postApproveWithReviewer(t, srv, reviewID, "approved a $100 refund on INV-1")
 	require.Equal(t, http.StatusOK, approveResp.StatusCode)
 
 	// Redeeming with the payload that was actually approved succeeds.
@@ -647,6 +663,7 @@ func TestRedeem_EndToEnd_ApprovedPayloadSucceedsMutatedPayloadFails(t *testing.T
 // recomputes its confidence between approval and execution has not changed
 // the effect, and must not be treated as if it had.
 func TestRedeem_ConfidenceChangeDoesNotBreakRedemption(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "human_reviewer_1:test-reviewer-secret-12345")
 	q := queue.NewInMemory()
 	srv := newTestHTTPServerWithConfig(t, samplePolicy, "", q)
 	defer srv.Close()
@@ -668,9 +685,7 @@ func TestRedeem_ConfidenceChangeDoesNotBreakRedemption(t *testing.T) {
 	reviewID, _ := auth["review_id"].(string)
 	require.NotEmpty(t, reviewID)
 
-	require.Equal(t, http.StatusOK, postJSON(t, srv, "/v1/queue/"+reviewID+"/approve", map[string]any{
-		"resolved_by": "human_reviewer_1",
-	}).StatusCode)
+	require.Equal(t, http.StatusOK, postApproveWithReviewer(t, srv, reviewID, "").StatusCode)
 
 	// Same effect, different confidence numbers.
 	resp := postJSON(t, srv, "/v1/queue/"+reviewID+"/redeem", map[string]any{

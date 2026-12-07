@@ -18,7 +18,7 @@ export default function DocsApprovals() {
               "Lelu evaluates the request against the policy, the confidence gate and the risk gate.",
               "If the result is human review, the response has requires_human_review: true and a review_id (decision.reviewId in the SDKs). The requestId is only a trace ID: queue lookups use the review ID.",
               "Your agent waits on the review. waitAndRedeem() long-polls GET /v1/queue/{review_id}/wait until a reviewer decides.",
-              "A reviewer approves or denies in the dashboard or with POST /v1/queue/{review_id}/approve or /deny. When the engine sets LELU_REVIEWER_KEYS, the reviewer's key is required and the engine records its owner as the reviewer.",
+              "A reviewer approves or denies in the dashboard or with POST /v1/queue/{review_id}/approve or /deny. Approvals always require an authenticated reviewer credential from LELU_REVIEWER_KEYS (16+ character secrets, sent as Bearer token or X-Lelu-Reviewer-Key); API_KEY-only deployments refuse approvals with 403, and admin keys do not inherit reviewer permissions.",
               "On approval, the agent redeems it against the exact request it is about to run. An approval is bound to that request, single use, and expires after 15 minutes.",
             ].map((step, i) => (
               <li key={i} className="flex gap-3">

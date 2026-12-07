@@ -183,7 +183,8 @@ func TestApprove_ScopeValidation(t *testing.T) {
 		want     int
 		contains string
 	}{
-		{"grant without reviewer keys", "", map[string]any{"scope": "action", "ttl_seconds": 60, "resolved_by": "human"}, "", http.StatusBadRequest, "authenticated reviewer"},
+		{"grant without reviewer keys", "", map[string]any{"scope": "action", "ttl_seconds": 60, "resolved_by": "human"}, "", http.StatusForbidden, "authenticated reviewer"},
+		{"once without reviewer keys", "", map[string]any{"scope": "once", "resolved_by": "human"}, "", http.StatusForbidden, "authenticated reviewer"},
 		{"ttl over the cap", "alice:" + aliceKey, map[string]any{"scope": "action", "ttl_seconds": 7200}, aliceKey, http.StatusBadRequest, "maximum"},
 		{"no ttl", "alice:" + aliceKey, map[string]any{"scope": "action"}, aliceKey, http.StatusBadRequest, "ttl_seconds"},
 		{"unknown scope", "alice:" + aliceKey, map[string]any{"scope": "forever", "ttl_seconds": 60}, aliceKey, http.StatusBadRequest, "not one of"},

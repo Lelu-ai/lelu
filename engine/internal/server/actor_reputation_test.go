@@ -318,9 +318,10 @@ func TestReviewVerdictReputation(t *testing.T) {
 		agentID, token := newAgent(t)
 		h.reviewers = nil // LELU_REVIEWER_KEYS unset: resolved_by is a claim
 		defer func() { h.reviewers = authenticated }()
-		resolveAs(t, h, riskReview(t, token, "a").ID, true, "")
+		// Deny still works without reviewer keys, but is not counted toward reputation.
+		resolveAs(t, h, riskReview(t, token, "a").ID, false, "")
 		count, _ := reputationOf(t, h, agentID)
-		assert.Equal(t, int64(0), count, "an agent could approve its own item under another name")
+		assert.Equal(t, int64(0), count, "an unauthenticated resolution must not affect reputation")
 	})
 
 	t.Run("unverified actor is not counted", func(t *testing.T) {

@@ -110,7 +110,20 @@ func (r *reviewerRegistry) names() []string {
 	return out
 }
 
-// reviewerFromRequest authenticates the reviewer credential on a request.
+// reviewerFromRequest authenticates the reviewer credential on a request,
+// preferring CredentialStore (the single source of truth) and falling back to
+// h.reviewers only when tests inject it directly.
 func (h *Handler) reviewerFromRequest(r *http.Request) (string, bool) {
-	return h.reviewers.resolve(strings.TrimSpace(r.Header.Get(reviewerHeader)))
+	presented := strings.TrimSpace(r.Header.Get(reviewerHeader))
+	if h.credStore != nil && len(h.credStore.ReviewerNames()) > 0 {
+		return h.credStore.ResolveReviewer(presented)
+	}
+	return h.reviewers.resolve(presented)
+}
+
+func (h *Handler) hasReviewerCredentials() bool {
+	if h.credStore != nil && len(h.credStore.ReviewerNames()) > 0 {
+		return true
+	}
+	return h.reviewers != nil
 }

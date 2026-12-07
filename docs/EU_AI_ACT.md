@@ -44,7 +44,7 @@ months unless other law says otherwise (Articles 19 and 26).
 
 | What the article is after | What Lelu gives you | What you still have to do |
 |---|---|---|
-| Automatic recording of events | Every authorization decision, human review vote and verdict, standing grant, redemption, execution receipt, policy update and MCP tool check is written to the audit log automatically, with time, actor, action, decision, reason, policy digest and a hash of the request ([AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md)). | Route the engine's audit output to durable storage. Set `LELU_AUDIT_BLOCK_ON_FULL=true`: by default events are dropped under load (drops are visible as sequence gaps, but they are still lost). |
+| Automatic recording of events | Every authorization decision, human review vote and verdict, standing grant, redemption, execution receipt, policy update and MCP tool check is written to the audit log automatically, with time, actor, action, decision, reason, policy digest and a hash of the request ([AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md)). | Route the engine's audit output to durable storage. Keep `LELU_AUDIT_BLOCK_ON_FULL` at its default, `true`: with `false`, events are dropped under load (drops are visible as sequence gaps, but they are still lost). |
 | Logs that can be trusted later | Each event is signed (RS256) and hash-chained with a sequence number. `lelu-cli audit verify` detects edited, removed, reordered and (with the high-water mark) truncated events. | Keep the JWKS key id and the chain state file (`audit-chain.json`) somewhere the engine cannot rewrite. |
 | Identifying risky situations | Denials, human reviews, injection blocks, MCP drift and typosquat flags, session-taint reviews and denial spikes are all distinct, searchable events. | Decide what you monitor and how. |
 | Monitoring and post-market review | `lelu-cli audit evidence` builds a bundle from the log: verification result, counts, every review with its reviewers, grants, redemptions, execution receipts, policy versions ([EVIDENCE.md](EVIDENCE.md)). `lelu-cli policy replay` shows how a policy change would have decided past traffic ([POLICY_REPLAY.md](POLICY_REPLAY.md)). | Retain logs for the period the Act and other law require; Lelu does not manage retention. |
@@ -92,7 +92,7 @@ identification systems, a decision must be verified by at least two people.
    that matters (plugin hook, `lelu-mcp proxy`, gateway).
 2. Set `LELU_REVIEWER_KEYS`, and give reviewer secrets to people, never to the
    agent.
-3. Set `LELU_AUDIT_BLOCK_ON_FULL=true` and send the engine's audit output
+3. Keep `LELU_AUDIT_BLOCK_ON_FULL=true` (the default) and send the engine's audit output
    straight to durable storage.
 4. Keep `audit-chain.json` and the JWKS key id outside the engine's reach.
 5. Run `lelu-cli audit verify` on a schedule, and `lelu-cli audit evidence`

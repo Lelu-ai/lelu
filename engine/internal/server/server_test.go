@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -854,6 +855,20 @@ func TestRateLimit_AuthEndpoint(t *testing.T) {
 	// Third should be rate limited.
 	resp := postJSON(t, srv, "/v1/authorize", body)
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+	// #239: a 429 reads as a denial, so a client that only checks "allowed"
+	// fails closed, and it says when to retry.
+	retry, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	require.NoError(t, err, "Retry-After must be whole seconds")
+	assert.GreaterOrEqual(t, retry, 1)
+	var got map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&got))
+	assert.Equal(t, false, got["allowed"])
+	assert.Equal(t, "deny", got["decision"])
+	assert.Equal(t, true, got["rate_limited"])
+	assert.EqualValues(t, retry, got["retry_after"])
+	assert.Contains(t, got["reason"], "rate limit exceeded")
+	assert.Equal(t, "rate limit exceeded for tenant", got["error"])
 }
 
 // Issue #113: with a single static API key, callers can rotate the

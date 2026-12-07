@@ -790,8 +790,8 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		req.TenantID = principal.UserID
 	}
 
-	if h.rateLimit != nil && !h.rateLimit.AllowAuth(rateLimitKey(r.Context(), req.TenantID)) {
-		writeError(w, http.StatusTooManyRequests, "rate limit exceeded for tenant")
+	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
+		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 
@@ -1853,8 +1853,8 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if h.rateLimit != nil && !h.rateLimit.AllowAuth(rateLimitKey(r.Context(), req.TenantID)) {
-		writeError(w, http.StatusTooManyRequests, "rate limit exceeded for tenant")
+	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
+		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 
@@ -2478,8 +2478,8 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 
 	}
 
-	if h.rateLimit != nil && !h.rateLimit.AllowMint(rateLimitKey(r.Context(), req.TenantID)) {
-		writeError(w, http.StatusTooManyRequests, "rate limit exceeded for tenant")
+	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowMint(key) {
+		writeRateLimited(w, h.rateLimit.MintRetryAfter(key))
 		return
 	}
 
@@ -3552,6 +3552,39 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, errorResponse{Error: msg})
+}
+
+// rateLimitedResponse is the 429 body. It has the same shape as a denial
+// (allowed:false, decision:"deny", reason) so a client that only reads
+// "allowed" fails closed without special handling (#239). "error" is kept for
+// clients that already match on it.
+type rateLimitedResponse struct {
+	Allowed           bool   `json:"allowed"`
+	Decision          string `json:"decision"`
+	Reason            string `json:"reason"`
+	RateLimited       bool   `json:"rate_limited"`
+	RetryAfterSeconds int    `json:"retry_after"`
+	Error             string `json:"error"`
+}
+
+const rateLimitedMessage = "rate limit exceeded for tenant"
+
+// writeRateLimited answers a rate-limited call with 429, a Retry-After header
+// (whole seconds, at least 1) and a denial-shaped body.
+func writeRateLimited(w http.ResponseWriter, retry time.Duration) {
+	secs := int((retry + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, rateLimitedResponse{
+		Allowed:           false,
+		Decision:          "deny",
+		Reason:            fmt.Sprintf("%s; retry after %ds", rateLimitedMessage, secs),
+		RateLimited:       true,
+		RetryAfterSeconds: secs,
+		Error:             rateLimitedMessage,
+	})
 }
 
 func ms(start time.Time) float64 {

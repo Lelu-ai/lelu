@@ -69,9 +69,11 @@ export default function DocsApiAuthorize() {
             <span className="font-mono">outputHash</span>. Errors return a JSON{" "}
             <span className="font-mono">error</span> and no <span className="font-mono">decision</span>: 400 for a bad
             request (including one the engine rejects), 401 for a missing or revoked key, 429 when the plan&apos;s quota is
-            used up or the engine is rate-limiting your account (with <span className="font-mono">Retry-After</span> when
-            the engine sends one), and 502 or 503 when the engine can&apos;t answer. Treat any response without <span className="font-mono">decision: &quot;allow&quot;</span>{" "}
-            as not allowed.
+            used up or the engine is rate-limiting your account, and 502 or 503 when the engine can&apos;t answer. Treat any response without <span className="font-mono">decision: &quot;allow&quot;</span>{" "}
+            as not allowed. A 429 also carries <span className="font-mono">allowed: false</span> and{" "}
+            <span className="font-mono">decision: &quot;deny&quot;</span>, so a client that reads only{" "}
+            <span className="font-mono">allowed</span> fails closed; the engine&apos;s 429 adds{" "}
+            <span className="font-mono">rate_limited: true</span> and a <span className="font-mono">Retry-After</span> header.
           </p>
 
           <div className="space-y-6">

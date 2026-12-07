@@ -90,39 +90,43 @@ rules:
   # ── cloud_customer argument denies ──────────────────────────────────────────
   # The name-based denies above miss a destructive call behind a harmless name,
   # such as sql_query(query="DROP TABLE users"). These look at the arguments.
-  # Each checks only the arguments the call sent, and only when they are
-  # strings, so a call without them is not denied by the "stricter outcome on
-  # error" rule (see config/argument-conditions.yaml). Case does not matter.
   #
-  # Each regex is kept short and in its own rule because a condition's CEL
-  # cost grows with argument length times regex length. An argument up to
-  # about 8 KB can be checked; past that the cost limit would deny the call.
-  # So an argument over 6 KiB goes to human review first (rules match in
-  # order) instead of being denied unread.
+  # They read code_args, which the engine fills with every string argument
+  # that may hold SQL or shell, at any depth: all string arguments of a tool
+  # whose name looks like SQL or shell (code_tool: sql_query, run, db_exec,
+  # ...), and on any tool, strings under a key that names code (query, sql,
+  # statement, command, cmd, script, ...: so q, sql_text, params.query and
+  # query=[...] are all seen). SQL comments are removed and whitespace
+  # collapsed first, so "DROP/**/TABLE" reads "DROP TABLE". Case does not
+  # matter.
+  #
+  # A deny list always has gaps, so on a code_tool anything that is not
+  # clearly read-only also goes to human review (cloud-review-code-not-read-only
+  # below). The denies here are the fast path for the obvious cases.
+  #
+  # A condition's CEL cost grows with argument length times regex length, so
+  # code arguments over 6 KiB in total go to human review first (rules match
+  # in order) instead of being denied unread.
   - id: cloud-review-oversized-args
     actor: cloud_customer
     match: "*"
-    when: >-
-      ["query", "sql", "statement", "command", "cmd"].exists(k, k in args &&
-      type(args[k]) == string && size(args[k]) > 6144)
+    when: code_args_size > 6144
     decision: human_review
-    reason: "SQL or shell argument is too long to check automatically (over 6 KiB), so a person must review it"
+    reason: "SQL or shell arguments are too long to check automatically (over 6 KiB), so a person must review them"
   #
-  # SQL in args.query, args.sql or args.statement.
+  # SQL.
   - id: cloud-deny-sql-ddl
     actor: cloud_customer
     match: "*"
     when: >-
-      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?i)\b(drop|truncate|grant|revoke)\s+\w'))
+      code_args.exists(s, s.matches(r'(?i)\b(drop|truncate|grant|revoke)\s+\w'))
     decision: deny
     reason: "Destructive SQL (DROP, TRUNCATE, GRANT, REVOKE) is denied for cloud agents"
   - id: cloud-deny-sql-alter-drop
     actor: cloud_customer
     match: "*"
     when: >-
-      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?is)\balter\s.*\bdrop\b'))
+      code_args.exists(s, s.matches(r'(?i)\balter\s.*\bdrop\b'))
     decision: deny
     reason: "Destructive SQL (ALTER ... DROP) is denied for cloud agents"
   # DELETE with no WHERE anywhere in the text.
@@ -130,8 +134,7 @@ rules:
     actor: cloud_customer
     match: "*"
     when: >-
-      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?i)\bdelete\s+from\b|^\s*delete\s+\w') && !args[k].matches(r'(?i)\bwhere\b'))
+      code_args.exists(s, s.matches(r'(?i)\bdelete\s+from\b|^delete\s+\w') && !s.matches(r'(?i)\bwhere\b'))
     decision: deny
     reason: "DELETE without a WHERE clause is denied for cloud agents"
   # A DELETE statement that ends right after the table name, even when a later
@@ -140,35 +143,72 @@ rules:
     actor: cloud_customer
     match: "*"
     when: >-
-      ["query", "sql", "statement"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?i)\bdelete\s+(from\s+)?\S+\s*(;|$)'))
+      code_args.exists(s, s.matches(r'(?i)\bdelete\s+(from\s+)?\S+\s*(;|$)'))
     decision: deny
     reason: "DELETE without a WHERE clause is denied for cloud agents"
-  # Shell in args.command or args.cmd.
+  # UPDATE or DELETE whose WHERE is always true (WHERE 1=1, WHERE true, OR 1=1).
+  - id: cloud-deny-sql-always-true-where
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_args.exists(s, s.matches(r'(?i)\b(delete|update)\s') &&
+      s.matches(r"(?i)\b(where|or)\s+\(?\s*((1\s*=\s*1|0\s*=\s*0|true)\b|'1'\s*=\s*'1')"))
+    decision: deny
+    reason: "UPDATE or DELETE with an always-true WHERE clause is denied for cloud agents"
+  #
+  # Shell.
+  # rm with any recursive flag: -r, -R, -rf, -fr, -Rf, --recursive.
   - id: cloud-deny-cmd-rm-rf
     actor: cloud_customer
     match: "*"
     when: >-
-      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?i)\brm\s+(-\S+\s+)*(-\w*(rf|fr)|-r\s+-f|-f\s+-r)'))
+      code_args.exists(s, s.matches(r'(?i)\brm(\s[^;|&]*)?\s(--recursive|-[a-z]*r[a-z]*)\b'))
     decision: deny
-    reason: "rm -rf is denied for cloud agents"
+    reason: "Recursive rm is denied for cloud agents"
+  - id: cloud-deny-cmd-find-delete
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_args.exists(s, s.matches(r'(?i)\bfind\s') &&
+      s.matches(r'(?i)\bfind(\s[^;|&]*)?\s-(delete|(exec|execdir|ok)\s+rm)\b'))
+    decision: deny
+    reason: "find -delete or find -exec rm is denied for cloud agents"
   - id: cloud-deny-cmd-pipe-to-shell
     actor: cloud_customer
     match: "*"
     when: >-
-      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?i)\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b'))
+      code_args.exists(s, s.matches(r'(?i)\b(curl|wget)\b') &&
+      s.matches(r'(?i)\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?((ba|z|da|k|fi)?sh|python[0-9.]*|perl|ruby|node|php)\b'))
     decision: deny
-    reason: "Piping a download into a shell is denied for cloud agents"
+    reason: "Piping a download into a shell or interpreter is denied for cloud agents"
   - id: cloud-deny-cmd-shell-substitution
     actor: cloud_customer
     match: "*"
     when: >-
-      ["command", "cmd"].exists(k, k in args && type(args[k]) == string &&
-      args[k].matches(r'(?i)\b(ba|z|da)?sh\b[^|;]*[<$]\(\s*(curl|wget)\b'))
+      code_args.exists(s, s.matches(r'(?i)\b(curl|wget)\b') &&
+      s.matches(r'(?i)\b((ba|z|da|k|fi)?sh|python[0-9.]*|perl|ruby|node|php)\b[^|;]*[<$]\(\s*(curl|wget)\b'))
     decision: deny
-    reason: "Running a download in a shell is denied for cloud agents"
+    reason: "Running a download in a shell or interpreter is denied for cloud agents"
+  #
+  # Allowlist for tools that run SQL or shell. On a code_tool, every argument
+  # with more than one word must be a single read-only SQL statement (SELECT,
+  # SHOW, EXPLAIN, DESCRIBE, VALUES, without INTO) or a single read-only shell
+  # command (ls, cat, grep, ... with no ; | & > < ` or $( and no find -exec or
+  # -delete). Anything else goes to human review. One-word arguments
+  # (database names, table names, ids) are not checked. These checks cost
+  # more than the denies above, so code arguments over 3 KiB in total go to
+  # review without them.
+  - id: cloud-review-code-not-read-only
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_tool && (code_args_size > 3072 || code_args.exists(s, s.contains(" ") &&
+      !(s.matches(r'(?i)^\(?(select|show|explain|desc(ribe)?|values)\b') && !s.matches(r';\s*\S') && !s.matches(r'(?i)\binto\b')) &&
+      !(["ls", "cat", "head", "tail", "grep", "egrep", "rg", "wc", "pwd", "echo", "date", "whoami", "stat", "file", "du", "df", "find", "which", "uname", "id", "hostname", "sort", "uniq", "cut", "jq"].exists(c, s.startsWith(c + " ")) &&
+      !s.matches('[;&|<>`$]') &&
+      (!s.startsWith("find ") || !s.matches(r'\s-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b')))))
+    decision: human_review
+    reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
 
   # ── Bulk data movement (all agents) ─────────────────────────────────────────
   - id: bulk-export-review

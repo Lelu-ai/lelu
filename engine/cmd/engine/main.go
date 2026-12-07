@@ -208,9 +208,10 @@ func main() {
 	auditStatePath := envOr("LELU_AUDIT_STATE_PATH", filepath.Join(filepath.Dir(dbPath), "audit-chain.json"))
 	// LELU_AUDIT_BLOCK_ON_FULL trades hot-path latency for the guarantee that a
 	// decision is never returned to a caller without its audit event being
-	// queued. Default off preserves existing latency behaviour; operators who
-	// treat the log as evidence rather than telemetry should turn it on.
-	auditBlockOnFull := strings.EqualFold(strings.TrimSpace(envOr("LELU_AUDIT_BLOCK_ON_FULL", "false")), "true")
+	// queued. It defaults to on: the log is evidence, and dropping events under
+	// load is a silent fail-open (#241). Only an explicit "false" opts into
+	// drop-on-full for deployments that treat the log as telemetry.
+	auditBlockOnFull := !strings.EqualFold(strings.TrimSpace(envOr("LELU_AUDIT_BLOCK_ON_FULL", "true")), "false")
 	// LELU_AUDIT_PAYLOAD_MODE keeps tool-call payloads out of the audit log
 	// (and the SIEM export and incident webhooks fed from the same rules).
 	// An unknown value is fatal: starting in full mode when the operator
@@ -239,7 +240,7 @@ func main() {
 	if auditBlockOnFull {
 		log.Printf("audit: backpressure enabled — decisions block rather than go unrecorded")
 	} else {
-		log.Printf("audit: drop-on-full (set LELU_AUDIT_BLOCK_ON_FULL=true to apply backpressure instead)")
+		log.Printf("audit: WARNING drop-on-full (LELU_AUDIT_BLOCK_ON_FULL=false) — events are dropped when the queue is full; dropped events show as seq gaps")
 	}
 	// SIEM exporters are taps: they get each event after it reached the
 	// primary sink, and they drop rather than block, so a slow or failing

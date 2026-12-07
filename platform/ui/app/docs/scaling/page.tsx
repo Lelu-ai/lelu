@@ -67,8 +67,8 @@ volumes:
       <Section title="Performance">
         <P>
           Authorization is evaluated in process, so latency is low, but we don&apos;t publish a latency or throughput
-          figure for self-hosted engines. Measure it on your own hardware and policy. Remember that{" "}
-          <C>LELU_AUDIT_BLOCK_ON_FULL=true</C>, which stops audit events being dropped under load, trades some
+          figure for self-hosted engines. Measure it on your own hardware and policy. By default{" "}
+          <C>LELU_AUDIT_BLOCK_ON_FULL=true</C> stops audit events being dropped under load, which trades some
           throughput for a complete log.
         </P>
       </Section>

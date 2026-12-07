@@ -29,6 +29,10 @@ import (
 //	                               confidence (double) and resource
 //	                               (map(string, string))
 //
+// and three the engine derives from action and args to find SQL and shell
+// wherever it was sent (see codeargs.go): code_tool (bool), code_args
+// (list(string)) and code_args_size (int).
+//
 // Expressions are compiled when the policy loads, and a policy with an
 // expression that does not compile, does not return a bool, or is longer than
 // maxWhenLength is rejected.
@@ -62,6 +66,9 @@ func whenEnv() (*cel.Env, error) {
 		cel.Variable("actor", cel.StringType),
 		cel.Variable("args", cel.MapType(cel.StringType, cel.DynType)),
 		cel.Variable("context", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("code_tool", cel.BoolType),
+		cel.Variable("code_args", cel.ListType(cel.StringType)),
+		cel.Variable("code_args_size", cel.IntType),
 	)
 }
 
@@ -97,17 +104,27 @@ func compileWhen(env *cel.Env, src string) (*whenCondition, error) {
 
 // whenInput is what a condition is evaluated against.
 type whenInput struct {
-	action  string
-	actor   string
-	args    map[string]interface{}
-	context map[string]interface{}
+	action       string
+	actor        string
+	args         map[string]interface{}
+	context      map[string]interface{}
+	codeTool     bool
+	codeArgs     []string
+	codeArgsSize int64
 }
 
+// agentWhenInput builds the condition input once per request; the rule loop
+// reuses it, since gathering code_args walks every argument.
 func agentWhenInput(req AgentAuthRequest) whenInput {
+	codeTool := isCodeTool(req.Action)
+	code, size := codeArgs(codeTool, req.Args)
 	return whenInput{
-		action: req.Action,
-		actor:  req.Actor,
-		args:   req.Args,
+		action:       req.Action,
+		actor:        req.Actor,
+		args:         req.Args,
+		codeTool:     codeTool,
+		codeArgs:     code,
+		codeArgsSize: size,
 		context: map[string]interface{}{
 			"tenant_id":  req.TenantID,
 			"acting_for": req.ActingFor,
@@ -120,8 +137,9 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 
 func humanWhenInput(req AuthRequest) whenInput {
 	return whenInput{
-		action: req.Action,
-		actor:  req.UserID,
+		action:   req.Action,
+		actor:    req.UserID,
+		codeArgs: []string{},
 		context: map[string]interface{}{
 			"tenant_id": req.TenantID,
 			"resource":  stringMap(req.Resource),
@@ -145,10 +163,13 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		args = map[string]interface{}{}
 	}
 	out, _, err := w.program.ContextEval(ctx, map[string]interface{}{
-		"action":  in.action,
-		"actor":   in.actor,
-		"args":    args,
-		"context": in.context,
+		"action":         in.action,
+		"actor":          in.actor,
+		"args":           args,
+		"context":        in.context,
+		"code_tool":      in.codeTool,
+		"code_args":      codeArgsOrEmpty(in.codeArgs),
+		"code_args_size": in.codeArgsSize,
 	})
 	if err != nil {
 		return false, err
@@ -158,6 +179,13 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		return false, fmt.Errorf("when returned %s, not a bool", out.Type())
 	}
 	return b, nil
+}
+
+func codeArgsOrEmpty(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }
 
 // whenOutcome says what a rule's condition means for that rule.

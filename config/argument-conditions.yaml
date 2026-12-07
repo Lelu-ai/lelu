@@ -9,6 +9,19 @@
 #   args     the call's arguments, from the request's "args" object
 #   context  tenant_id, acting_for, scope, confidence, and resource (a map)
 #
+# and three the engine derives to find SQL or shell wherever it was sent:
+#
+#   code_tool       true when the action's name looks like it runs SQL or
+#                   shell (sql_query, run, db_exec, ...)
+#   code_args       every string argument, at any depth, that may hold SQL or
+#                   shell (all of them on a code_tool; otherwise those under a
+#                   key such as query, sql, statement, command, cmd or
+#                   script), with SQL comments removed and whitespace
+#                   collapsed
+#   code_args_size  total length of code_args
+#
+# For example: code_args.exists(s, s.matches(r'(?i)\bdrop\s+table\b'))
+#
 # If a condition cannot be evaluated (a missing argument, a wrong type, or
 # too much work), the stricter outcome wins: a deny or human_review rule
 # applies, an allow rule does not, and a compute rule denies. Use

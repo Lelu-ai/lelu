@@ -337,11 +337,12 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 	act := newActionName(req.Action)
 
 	// Top-level rules first (same as agent path).
+	whenIn := humanWhenInput(req)
 	for _, rule := range p.Rules {
 		if !p.match(rule.Match, act) {
 			continue
 		}
-		outcome, whenErr := checkWhen(ctx, rule, humanWhenInput(req))
+		outcome, whenErr := checkWhen(ctx, rule, whenIn)
 		if outcome == whenSkip {
 			continue
 		}
@@ -401,6 +402,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	// bypassed by an allow rule; this only short-circuits role/scope logic.
 	// The action is normalized once; patterns were normalized at load.
 	act := newActionName(req.Action)
+	whenIn := agentWhenInput(req)
 
 	for _, rule := range p.Rules {
 		if !p.match(rule.Match, act) {
@@ -411,7 +413,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		if rule.Actor != "" && !matchGlob(rule.Actor, req.Actor) {
 			continue
 		}
-		outcome, whenErr := checkWhen(ctx, rule, agentWhenInput(req))
+		outcome, whenErr := checkWhen(ctx, rule, whenIn)
 		if outcome == whenSkip {
 			continue
 		}

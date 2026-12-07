@@ -1,0 +1,73 @@
+name: 🧪 Tester feedback
+description: You tried Lelu. Tell us what worked, what broke and what's missing.
+title: "feedback: "
+labels: ["tester-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Lelu. Short answers are fine; skip anything you don't know.
+        Found a security problem? Report it privately through the [security policy](../security/policy) instead.
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How did you run it?
+      multiple: true
+      options:
+        - npx lelu-mcp start (MCP server)
+        - lelu-mcp proxy in front of another MCP server
+        - TypeScript SDK
+        - Python SDK
+        - Go SDK
+        - Engine binary or Docker, own integration
+        - Hosted cloud (lelu-ai.com)
+        - examples/demo or examples/quickstart only
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent or framework
+      description: e.g. Claude Code, Cursor, Codex, LangGraph, CrewAI, OpenAI Agents SDK, your own loop
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try to protect?
+      description: The tools or actions you put behind Lelu, and what you wanted to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: broke
+    attributes:
+      label: What broke or confused you?
+      description: Install problems, errors, a decision you didn't expect, docs that didn't match. Paste logs or the decision's reason if you have them.
+  - type: dropdown
+    id: minutes
+    attributes:
+      label: How long until your first decision?
+      options:
+        - Under 5 minutes
+        - 5 to 15 minutes
+        - 15 to 60 minutes
+        - Over an hour
+        - I didn't get there
+  - type: dropdown
+    id: use
+    attributes:
+      label: Would you use it for real work?
+      options:
+        - Yes, as it is
+        - Yes, if something changed (say what below)
+        - No
+        - Not sure yet
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: What's missing, or what would make it a yes?
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: lelu-mcp and engine versions (lelu-mcp prints the engine version at start), and your OS.

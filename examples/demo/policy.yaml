@@ -1,0 +1,43 @@
+# Policy for examples/demo: a coding agent that triages GitHub issues.
+# Point the engine at this file with POLICY_PATH (demo.sh does).
+version: "1.0"
+
+# Top-level rules run first; the first match wins.
+rules:
+  # Destructive SQL in any argument, at any depth, after SQL comments are
+  # removed: "DROP/**/TABLE" reads "DROP TABLE". code_args is filled by the
+  # engine (see docs/concepts/policies).
+  - id: deny-destructive-sql
+    actor: triage_bot
+    match: "*"
+    when: >-
+      code_args.exists(s, s.matches(r'(?i)\b(drop|truncate)\s+\w'))
+    decision: deny
+    reason: "Destructive SQL is denied"
+
+  # Pushing code is allowed only after a person approves the exact call.
+  - id: review-git-push
+    actor: triage_bot
+    match: "git_push"
+    decision: human_review
+    reason: "Pushes need a human approval"
+
+roles:
+  triage:
+    allow:
+      - read_issue
+      - comment_issue
+      - sql_query
+      - http_post
+      - git_push
+
+agent_scopes:
+  triage_bot:
+    inherits: triage
+
+# Reading a secret taints the session, and egress later in that session goes
+# to human review. External taint (POST /v1/sessions/{id}/taint), which the
+# MCP proxy sends when its output scan flags a tool result, does the same.
+session_rules:
+  sensitive_read: ["read_secret*", "*/.env"]
+  egress: ["http_*", "send_*", "git_push"]

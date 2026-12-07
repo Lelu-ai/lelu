@@ -202,7 +202,7 @@ func main() {
 			log.Printf("warning: could not create database directory: %v", err)
 		}
 
-		db, err = sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_synchronous=NORMAL&_cache_size=10000")
+		db, err = sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_synchronous=NORMAL&_cache_size=10000&_busy_timeout=5000")
 		if err != nil {
 			log.Printf("warning: could not open database: %v", err)
 			db = nil
@@ -467,6 +467,8 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	stopWAL := startWALCheckpointer(ctx, db, defaultWALCheckpointEvery)
+
 	if cpURL != "" {
 		worker := syncer.New(syncer.Config{
 			ControlPlaneURL: cpURL,
@@ -517,6 +519,7 @@ func main() {
 		log.Printf("WARNING: audit log is incomplete for this process lifetime: %d events dropped (queue full), %d failed to write. Sequence gaps in the log identify them.", dropped, werrs)
 	}
 	if db != nil {
+		stopWAL()
 		db.Close()
 	}
 	log.Println("bye")
@@ -528,6 +531,9 @@ func initDatabase(db *sql.DB) error {
 	pragmas := []string{
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA synchronous=NORMAL",
+		"PRAGMA busy_timeout=5000",
+		"PRAGMA wal_autocheckpoint=1000",
+		fmt.Sprintf("PRAGMA journal_size_limit=%d", defaultWALJournalSizeLimit),
 		"PRAGMA cache_size=10000",
 		"PRAGMA temp_store=memory",
 		"PRAGMA mmap_size=268435456", // 256MB

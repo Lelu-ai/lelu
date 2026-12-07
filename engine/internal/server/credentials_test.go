@@ -163,3 +163,30 @@ func TestCredentialStore_Resolve(t *testing.T) {
 		t.Fatal("expected unknown secret to fail")
 	}
 }
+
+func TestLoadOrGenerateDevCredentialsWithFallback_UnwritableDefaultDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+	// /dev/null is not a directory, so /dev/null/signing.key.pem forces the
+	// default RSA key directory to fail and exercise the user-writable fallback.
+	cfg1, dir1, gen1, err := LoadOrGenerateDevCredentialsWithFallback("", "/dev/null/signing.key.pem")
+	if err != nil {
+		t.Fatalf("expected fallback to succeed, got error: %v", err)
+	}
+	if !gen1 {
+		t.Fatal("expected generated=true on first boot")
+	}
+	if !strings.HasPrefix(dir1, home) {
+		t.Fatalf("expected fallback dir under %s, got %s", home, dir1)
+	}
+
+	cfg2, dir2, gen2, err := LoadOrGenerateDevCredentialsWithFallback("", "/dev/null/signing.key.pem")
+	if err != nil {
+		t.Fatalf("second boot fallback failed: %v", err)
+	}
+	if gen2 || dir2 != dir1 || cfg2.AdminKey != cfg1.AdminKey {
+		t.Fatalf("expected identical persisted credentials on second boot")
+	}
+}

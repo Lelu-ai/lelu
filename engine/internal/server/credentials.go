@@ -279,39 +279,69 @@ func parseNamedCredentialList(envName, raw string) ([]CredentialEntry, error) {
 }
 
 func validateNoSecretCollisions(cfg *CredentialConfig) error {
-	seen := make(map[string]string)
-	register := func(label, secret string) error {
-		if secret == "" {
-			return nil
+	type labeledSecret struct {
+		label  string
+		secret string
+	}
+	var all []labeledSecret
+	add := func(label, secret string) {
+		if secret != "" {
+			all = append(all, labeledSecret{label: label, secret: secret})
 		}
-		sum := sha256.Sum256([]byte(secret))
-		digest := hex.EncodeToString(sum[:])
-		if prev, exists := seen[digest]; exists {
-			return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", prev, label)
-		}
-		seen[digest] = label
-		return nil
 	}
 
 	for _, a := range cfg.Agents {
-		if err := register("agent:"+a.Name, a.Secret); err != nil {
-			return err
-		}
+		add("agent:"+a.Name, a.Secret)
 	}
 	for _, r := range cfg.Reviewers {
-		if err := register("reviewer:"+r.Name, r.Secret); err != nil {
-			return err
-		}
+		add("reviewer:"+r.Name, r.Secret)
 	}
-	if err := register("admin", cfg.AdminKey); err != nil {
-		return err
+	add("admin", cfg.AdminKey)
+	if cfg.HasRoleKeys() {
+		add("legacy:API_KEY", cfg.LegacyAPIKey)
 	}
-	if cfg.HasRoleKeys() && cfg.LegacyAPIKey != "" {
-		if err := register("legacy:API_KEY", cfg.LegacyAPIKey); err != nil {
-			return err
+
+	for i := 0; i < len(all); i++ {
+		for j := i + 1; j < len(all); j++ {
+			if subtle.ConstantTimeCompare([]byte(all[i].secret), []byte(all[j].secret)) == 1 {
+				return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", all[i].label, all[j].label)
+			}
 		}
 	}
 	return nil
+}
+
+// LoadOrGenerateDevCredentialsWithFallback loads or generates dev credentials.
+// If explicitStateDir is set, only that directory is used. Otherwise it tries
+// filepath.Dir(rsaKeyPath) first, and if that directory is not writable (e.g.
+// /var/lib/lelu for a non-root developer), falls back to a user-writable config
+// directory (os.UserConfigDir()/lelu, then ~/.lelu).
+func LoadOrGenerateDevCredentialsWithFallback(explicitStateDir, rsaKeyPath string) (*CredentialConfig, string, bool, error) {
+	if explicitStateDir != "" {
+		cfg, gen, err := LoadOrGenerateDevCredentials(explicitStateDir)
+		return cfg, explicitStateDir, gen, err
+	}
+
+	var candidates []string
+	if dir := filepath.Dir(rsaKeyPath); dir != "" && dir != "." {
+		candidates = append(candidates, dir)
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+		candidates = append(candidates, filepath.Join(cfgDir, "lelu"))
+	}
+	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
+		candidates = append(candidates, filepath.Join(homeDir, ".lelu"))
+	}
+
+	var lastErr error
+	for _, dir := range candidates {
+		cfg, gen, err := LoadOrGenerateDevCredentials(dir)
+		if err == nil {
+			return cfg, dir, gen, nil
+		}
+		lastErr = err
+	}
+	return nil, "", false, lastErr
 }
 
 // LoadOrGenerateDevCredentials loads persisted dev credentials from

@@ -100,39 +100,40 @@ func main() {
 		log.Fatalf("invalid credential configuration: %v", err)
 	}
 	if !isProductionEnv() && !credCfg.HasAnyAuth() && !credCfg.DevInsecure {
-		stateDir := envOr("LELU_STATE_DIR", filepath.Dir(rsaKeyPath))
-		if stateDir == "" || stateDir == "." {
-			stateDir = "/var/lib/lelu"
-		}
-		genCfg, generated, gErr := server.LoadOrGenerateDevCredentials(stateDir)
+		explicitStateDir := envOr("LELU_STATE_DIR", "")
+		genCfg, usedDir, generated, gErr := server.LoadOrGenerateDevCredentialsWithFallback(explicitStateDir, rsaKeyPath)
 		if gErr != nil {
-			log.Fatalf("dev credential provisioning: %v", gErr)
+			if explicitStateDir != "" {
+				log.Fatalf("dev credential provisioning in %s: %v", explicitStateDir, gErr)
+			}
+			log.Printf("WARNING: could not auto-generate dev credentials (%v) — starting without credentials (requests will fail closed until credentials or LELU_DEV_INSECURE=true are configured)", gErr)
+		} else {
+			credCfg.Agents = genCfg.Agents
+			credCfg.Reviewers = genCfg.Reviewers
+			credCfg.AdminKey = genCfg.AdminKey
+			action := "loaded"
+			if generated {
+				action = "generated"
+			}
+			log.Printf("dev credentials %s in %s/credentials.json (agents=%v, reviewers=%v, admin_fp=%s)",
+				action, usedDir,
+				func() []string {
+					out := make([]string, len(credCfg.Agents))
+					for i, a := range credCfg.Agents {
+						out[i] = a.Name
+					}
+					return out
+				}(),
+				func() []string {
+					out := make([]string, len(credCfg.Reviewers))
+					for i, r := range credCfg.Reviewers {
+						out[i] = r.Name
+					}
+					return out
+				}(),
+				server.CredentialFingerprint(credCfg.AdminKey),
+			)
 		}
-		credCfg.Agents = genCfg.Agents
-		credCfg.Reviewers = genCfg.Reviewers
-		credCfg.AdminKey = genCfg.AdminKey
-		action := "loaded"
-		if generated {
-			action = "generated"
-		}
-		log.Printf("dev credentials %s in %s/credentials.json (agents=%v, reviewers=%v, admin_fp=%s)",
-			action, stateDir,
-			func() []string {
-				out := make([]string, len(credCfg.Agents))
-				for i, a := range credCfg.Agents {
-					out[i] = a.Name
-				}
-				return out
-			}(),
-			func() []string {
-				out := make([]string, len(credCfg.Reviewers))
-				for i, r := range credCfg.Reviewers {
-					out[i] = r.Name
-				}
-				return out
-			}(),
-			server.CredentialFingerprint(credCfg.AdminKey),
-		)
 	}
 	credStore := server.NewCredentialStore(credCfg)
 	if !credCfg.StrictAuth && credCfg.LegacyAPIKey != "" && !credCfg.HasRoleKeys() {

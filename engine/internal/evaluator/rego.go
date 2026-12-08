@@ -98,16 +98,16 @@ func (r *regoPolicy) evaluate(ctx context.Context, input map[string]any) (*Decis
 		return nil, fmt.Errorf("evaluator: rego eval failed: %w", err)
 	}
 	if len(results) == 0 || len(results[0].Expressions) == 0 {
-		return &Decision{Allowed: false, Reason: "rego policy returned no decision"}, nil
+		return &Decision{Allowed: false, Reason: "rego policy returned no decision", MatchedRule: "default"}, nil
 	}
 
 	value := results[0].Expressions[0].Value
 	switch v := value.(type) {
 	case bool:
 		if v {
-			return &Decision{Allowed: true, Reason: "allowed by rego policy"}, nil
+			return &Decision{Allowed: true, Reason: "allowed by rego policy", MatchedRule: "rego"}, nil
 		}
-		return &Decision{Allowed: false, Reason: "denied by rego policy"}, nil
+		return &Decision{Allowed: false, Reason: "denied by rego policy", MatchedRule: "rego"}, nil
 	case map[string]any:
 		return decisionFromMap(v), nil
 	default:
@@ -199,6 +199,11 @@ func decisionFromMap(v map[string]any) *Decision {
 	}
 	if conf, ok := v["confidence_used"].(float64); ok {
 		dec.ConfidenceUsed = conf
+	}
+	if mr, ok := v["matched_rule"].(string); ok && mr != "" {
+		dec.MatchedRule = mr
+	} else {
+		dec.MatchedRule = "rego"
 	}
 	if dec.Reason == "" {
 		if dec.Allowed {

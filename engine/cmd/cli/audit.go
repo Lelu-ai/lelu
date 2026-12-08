@@ -311,6 +311,24 @@ var reasonText = map[string]string{
 func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, noSigs bool) {
 	fmt.Fprintf(w, "Audit log: %s\n", file)
 	fmt.Fprintf(w, "Events:    %d\n", rep.Events)
+	var withPath, providerSig, selfRep, missingSig int
+	for _, ev := range p.events {
+		if ev.DecisionPath != nil {
+			withPath++
+			switch ev.DecisionPath.ConfidenceSource {
+			case "provider_signal":
+				providerSig++
+			case "self_reported":
+				selfRep++
+			case "missing":
+				missingSig++
+			}
+		}
+	}
+	if withPath > 0 {
+		fmt.Fprintf(w, "Decision paths: %d recorded (provider_signal=%d, self_reported=%d, missing=%d)\n",
+			withPath, providerSig, selfRep, missingSig)
+	}
 	if noSigs {
 		fmt.Fprintln(w, "Signatures: NOT CHECKED (--no-signatures): edits cannot be detected")
 	} else if rep.FailureCount == 0 {

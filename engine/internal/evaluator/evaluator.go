@@ -66,6 +66,11 @@ type Decision struct {
 	SafeArgs map[string]interface{} `json:"safe_args,omitempty"`
 	// PolicyDigest is the SHA-256 of the policy bytes active at evaluation time.
 	PolicyDigest string `json:"policy_digest,omitempty"`
+	// ExplicitAllow is true when a top-level rule with decision: allow made
+	// this decision, as opposed to a role's allow list. The engine uses it to
+	// allow such actions when an agent omits confidence in development mode
+	// (#273). Not part of the API.
+	ExplicitAllow bool `json:"-"`
 	// ApprovalsRequired is the number of distinct reviewers a human_review
 	// decision needs, from the matched rule. 0 means one.
 	ApprovalsRequired int `json:"approvals_required,omitempty"`
@@ -437,7 +442,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		}
 		switch rule.Decision {
 		case "allow":
-			return &Decision{Allowed: true, Reason: reason, PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: true, Reason: reason, PolicyDigest: e.policyDigest, ExplicitAllow: true}, nil
 		case "deny":
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "human_review":

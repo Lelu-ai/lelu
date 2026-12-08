@@ -2097,7 +2097,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason, policyApprovals := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
 		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
@@ -2118,8 +2118,25 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if h.confCfg.MissingSignalMode != MissingConfidenceReview {
 		missingSignalHint += ", or set CONFIDENCE_MISSING_MODE=review on the engine during development"
 	}
+	// When the engine accepts self-reported confidence anyway (development
+	// and lelu-mcp), an agent could send 0.99 and be allowed; sending
+	// nothing shouldn't be worse than that for an action a policy rule
+	// explicitly allows and that isn't high-risk. Otherwise the first session
+	// of a client that leaves confidence out sends every read to review
+	// (#273). High-criticality actions, MCP tool warnings, the injection
+	// screen and session taint still apply below.
+	explicitAllowWithoutSignal := h.confCfg.MissingSignalMode == MissingConfidenceReview &&
+		h.confCfg.AllowUnverifiedConfidence &&
+		policyExplicitAllow &&
+		actionCriticality(req.Action) < criticalityHigh
+
 	switch h.confCfg.MissingSignalMode {
 	case MissingConfidenceReview:
+		if explicitAllowWithoutSignal {
+			allowed = true
+			reason = policyReason + " (no confidence signal was supplied; allowed because a policy rule explicitly allows this action)"
+			break
+		}
 		reason = "no confidence signal detected; routed to human review" + missingSignalHint
 		if policyReview {
 			// The policy would have asked for a human anyway; say why, so a
@@ -2144,7 +2161,11 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
 	}
-	if mcpOut == outcomeReview {
+	if allowed && mcpOut != outcomeAllow {
+		allowed = false
+		requiresReview = mcpOut != outcomeDeny
+		reason = mcpReason + " (no confidence signal was supplied)"
+	} else if mcpOut == outcomeReview {
 		if downgradedScope != "" {
 			downgradedScope = ""
 			requiresReview = true
@@ -2154,15 +2175,31 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
-	// Same standing-grant rule as the main path. The workload token is not
-	// checked on this path, so only grants made for an unverified actor match.
+	// Session taint, as on the main path: egress from a tainted session goes
+	// to review, and a sensitive read that may happen taints the session.
+	taintEscalated := false
+	if allowed || requiresReview {
+		cur := outcomeAllow
+		if requiresReview {
+			cur = outcomeReview
+		}
+		if o, tr, escalated := h.applySessionTaint(ctx, req, req.actorVerified, cur, reason, time.Now()); escalated {
+			taintEscalated = true
+			allowed = false
+			requiresReview = o == outcomeReview
+			reason = tr
+		}
+	}
+
+	// Same standing-grant rule as the main path. A tainted egress is never
+	// covered by a standing grant.
 	approvalsRequired := 0
 	if policyReview {
 		approvalsRequired = policyApprovals
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
 	if requiresReview && grantEligible {
-		if g := h.matchStandingGrant(ctx, req, false); g != nil {
+		if g := h.matchStandingGrant(ctx, req, req.actorVerified); g != nil {
 			requiresReview = false
 			allowed = true
 			reason = grantReason(g)
@@ -2203,6 +2240,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		ReviewID:              reviewID,
 		ConfidenceUsed:        0,
 		ProviderSignalPresent: false,
+		ActorVerified:         req.actorVerified,
 	}
 	attachMCPFields(&resp, mcpRes)
 	return resp
@@ -2213,9 +2251,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool) {
 	if h.eval == nil {
-		return false, false, "", 0
+		return false, false, "", 0, false
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:    req.TenantID,
@@ -2229,15 +2267,16 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		PolicyScope: req.policyScope,
 	})
 	if err != nil || dec == nil {
-		return false, false, "", 0
+		return false, false, "", 0, false
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason, dec.ApprovalsRequired
+		return false, true, dec.Reason, dec.ApprovalsRequired, false
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason, 0
+		return true, false, dec.Reason, 0, false
 	}
-	return false, false, "", 0
+	// A compute redirect is not a plain allow, so it doesn't count here.
+	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute
 }
 
 func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeResponse {

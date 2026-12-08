@@ -171,7 +171,8 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         "Self-reported confidence (0–1) that this action is correct. Dev-mode only: honored when " +
         "the engine runs with CONFIDENCE_ALLOW_UNVERIFIED=true (the zero-config local default). " +
         "Production engines require a submitted provider signal instead; when omitted, the engine's " +
-        "CONFIDENCE_MISSING_MODE decides (local default: route to human review)."
+        "CONFIDENCE_MISSING_MODE decides (local default: an action a policy allow rule names is allowed " +
+        "unless it is high-risk; anything else goes to human review)."
       ),
     },
     async ({ actor, action, resource, actingFor, scope, confidence }) => {

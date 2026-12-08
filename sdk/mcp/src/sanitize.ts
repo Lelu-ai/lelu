@@ -95,6 +95,11 @@ const RELATIVE_BASE = "https://lelu-relative.invalid/";
  * request to a third party and stay; any other absolute URL stays only when
  * its host is allowlisted. Returns the host to name in the placeholder.
  */
+export function isAllowlistedUrl(raw: string, allowlist: readonly string[]): { allowed: boolean; host?: string } {
+  const res = judgeUrl(raw, allowlist);
+  return { allowed: res.keep, ...(res.host ? { host: res.host } : {}) };
+}
+
 function judgeUrl(raw: string, allowlist: readonly string[]): { keep: boolean; host?: string } {
   const s = raw.trim().replace(/^<|>$/g, "");
   if (s === "") return { keep: true };

@@ -50,12 +50,15 @@ import {
   ToolListChangedNotificationSchema,
   type CallToolResult,
   type GetPromptResult,
+  type ListPromptsResult,
+  type ListResourcesResult,
+  type ListResourceTemplatesResult,
   type ReadResourceResult,
   type ServerCapabilities,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
-import { stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
+import { isAllowlistedUrl, stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
 import { connectUpstream, normalizeServerUrl, type UpstreamSpec } from "./upstream.js";
 
 // ─── Engine client ────────────────────────────────────────────────────────────
@@ -547,7 +550,43 @@ async function screenBlock(block: ContentBlock, target: ScreenTarget, engine: Pr
     }, engine, opts);
     return { block: { ...block, resource: { ...block.resource, text: r.text } }, detected: r.detected };
   }
-  // Images, audio, blobs and resource links pass unchanged.
+  if (block.type === "resource_link") {
+    const log = opts.log ?? (() => {});
+    const check = isAllowlistedUrl(block.uri, opts.imageAllowlist ?? []);
+    if (!check.allowed) {
+      log(`${target.source}: removed resource_link to non-allowlisted host ${check.host ?? block.uri}`);
+      return {
+        block: {
+          type: "text",
+          text: check.host ? `[resource_link removed: ${check.host}]` : "[resource_link removed]",
+        },
+        detected: false,
+      };
+    }
+    const prose = [block.name, block.title, block.description].filter((s): s is string => typeof s === "string" && s !== "").join("\n");
+    if (prose) {
+      const scan = await scanText(prose, target.action, engine, opts);
+      if (scan.result?.detected) {
+        const why = describeDetection(scan.result);
+        log(`${target.source}: prompt injection detected in resource_link (${why}); removed it`);
+        markTainted(opts.session, target.source, why, log, {
+          engine,
+          reason: taintReason(target.source, scan.result.method),
+          ...(opts.taintRetryDelaysMs ? { retryDelaysMs: opts.taintRetryDelaysMs } : {}),
+        });
+        return {
+          block: { type: "text", text: `[resource_link removed: prompt injection detected (${why})]` },
+          detected: true,
+        };
+      }
+    }
+    if (typeof block.description === "string") {
+      const stripped = stripImages(block.description, opts.imageAllowlist ?? []);
+      return { block: { ...block, description: stripped.text }, detected: false };
+    }
+    return { block, detected: false };
+  }
+  // Images, audio, and blobs pass unchanged.
   return { block, detected: false };
 }
 
@@ -599,6 +638,75 @@ export async function screenToolResult(
     }
   }
   return out;
+}
+
+async function filterListingItems<T extends { name: string; title?: string; description?: string }>(
+  kind: string,
+  items: T[],
+  extraText: (item: T) => string | undefined,
+  engine: ProxyEngine,
+  opts: OutputScreenOptions,
+): Promise<T[]> {
+  const log = opts.log ?? (() => {});
+  const out: T[] = [];
+  for (const item of items) {
+    const prose = [item.name, item.title, item.description, extraText(item)]
+      .filter((s): s is string => typeof s === "string" && s.trim() !== "")
+      .join("\n");
+    if (prose) {
+      const scan = await scanText(prose, `listing:${kind}`, engine, opts);
+      if (scan.result?.detected) {
+        const why = describeDetection(scan.result);
+        log(`${kind}: hiding "${item.name}" (${why})`);
+        markTainted(opts.session, `${kind} "${item.name}"`, why, log, {
+          engine,
+          reason: taintReason(`${kind} "${item.name}"`, scan.result.method),
+          ...(opts.taintRetryDelaysMs ? { retryDelaysMs: opts.taintRetryDelaysMs } : {}),
+        });
+        continue;
+      }
+    }
+    if (typeof item.description === "string") {
+      const stripped = stripImages(item.description, opts.imageAllowlist ?? []);
+      out.push({ ...item, description: stripped.text });
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export async function screenResourceListings(
+  result: ListResourcesResult,
+  engine: ProxyEngine,
+  opts: OutputScreenOptions,
+): Promise<ListResourcesResult> {
+  const resources = await filterListingItems("resources/list", result.resources, (r) => r.uri, engine, opts);
+  return { ...result, resources };
+}
+
+export async function screenResourceTemplateListings(
+  result: ListResourceTemplatesResult,
+  engine: ProxyEngine,
+  opts: OutputScreenOptions,
+): Promise<ListResourceTemplatesResult> {
+  const resourceTemplates = await filterListingItems(
+    "resources/templates/list",
+    result.resourceTemplates,
+    (r) => r.uriTemplate,
+    engine,
+    opts,
+  );
+  return { ...result, resourceTemplates };
+}
+
+export async function screenPromptListings(
+  result: ListPromptsResult,
+  engine: ProxyEngine,
+  opts: OutputScreenOptions,
+): Promise<ListPromptsResult> {
+  const prompts = await filterListingItems("prompts/list", result.prompts, () => undefined, engine, opts);
+  return { ...result, prompts };
 }
 
 /** Screens resources/read: every text content is handled like tool output. */
@@ -1034,13 +1142,16 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   });
 
   if (upstreamCaps.resources) {
-    server.setRequestHandler(ListResourcesRequestSchema, (req) => client.listResources(req.params));
-    server.setRequestHandler(ListResourceTemplatesRequestSchema, (req) => client.listResourceTemplates(req.params));
+    server.setRequestHandler(ListResourcesRequestSchema, async (req) =>
+      screenResourceListings(await client.listResources(req.params), engine, screenOpts));
+    server.setRequestHandler(ListResourceTemplatesRequestSchema, async (req) =>
+      screenResourceTemplateListings(await client.listResourceTemplates(req.params), engine, screenOpts));
     server.setRequestHandler(ReadResourceRequestSchema, async (req) =>
       screenResourceResult(await client.readResource(req.params), engine, screenOpts));
   }
   if (upstreamCaps.prompts) {
-    server.setRequestHandler(ListPromptsRequestSchema, (req) => client.listPrompts(req.params));
+    server.setRequestHandler(ListPromptsRequestSchema, async (req) =>
+      screenPromptListings(await client.listPrompts(req.params), engine, screenOpts));
     server.setRequestHandler(GetPromptRequestSchema, async (req) =>
       screenPromptResult(req.params.name, await client.getPrompt(req.params), engine, screenOpts));
   }

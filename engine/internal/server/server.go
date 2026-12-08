@@ -696,6 +696,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 
 	// MCP tool definition pinning, description injection scan, and typosquat guard (#147)
 	mux.HandleFunc("POST /v1/mcp/tools/check", h.handleMCPToolCheck)
+	mux.HandleFunc("POST /v1/mcp/tools/visible", h.handleMCPToolsVisible)
 	mux.HandleFunc("GET /v1/mcp/tools", h.handleMCPToolList)
 	mux.HandleFunc("POST /v1/mcp/tools/accept", h.handleMCPToolAccept)
 	mux.HandleFunc("POST /v1/mcp/servers/trust", h.handleMCPServerTrust)

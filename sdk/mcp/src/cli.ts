@@ -51,6 +51,11 @@ function parseArgs(argv: string[]): Record<string, string> {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg?.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq !== -1) {
+        result[arg.slice(2, eq)] = arg.slice(eq + 1);
+        continue;
+      }
       const key = arg.slice(2);
       const next = argv[i + 1];
       if (next && !next.startsWith("--")) {
@@ -363,6 +368,9 @@ async function main() {
     const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
     // Pins are kept per server name: the command for stdio (unchanged), the
     // normalized URL (origin + path) for a remote server.
+    const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
+    const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
+    const filterTools = !["off", "false", "0", "no"].includes(filterToolsFlag) && !["off", "false", "0", "no"].includes(filterToolsEnv);
     const serverName = flags["server-name"] ?? upstreamIdentity;
     const spec = upstream!;
     console.error(`[lelu-mcp] Starting enforcing proxy`);
@@ -373,13 +381,14 @@ async function main() {
       const names = Object.keys(spec.headers ?? {});
       console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
     }
-    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
     try {
       await runProxy({
         engineUrl,
         apiKey,
         timeoutMs,
         upstream: spec,
+        filterTools,
         gate: {
           actor: flags["actor"] ?? "mcp_proxy",
           serverName,

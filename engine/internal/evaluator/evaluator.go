@@ -322,6 +322,67 @@ func ruleReason(rule PatternRule, whenErr error) string {
 	return reason
 }
 
+// IsAlwaysDenied reports whether an action will always be denied for actor
+// regardless of arguments, confidence, or human review. Rules with a `when:`
+// condition, `human_review`/`compute`/`allow` rules, and Rego policies return
+// false so tools whose outcome depends on runtime context stay listed.
+func (e *Evaluator) IsAlwaysDenied(actor, action string) (denied bool, reason string, policyDigest string) {
+	e.mu.RLock()
+	p := e.policy
+	rp := e.rego
+	digest := e.policyDigest
+	e.mu.RUnlock()
+
+	if rp != nil || p == nil {
+		return false, "", digest
+	}
+
+	act := newActionName(action)
+	for _, rule := range p.Rules {
+		if !p.match(rule.Match, act) {
+			continue
+		}
+		if rule.Actor != "" && !matchGlob(rule.Actor, actor) {
+			continue
+		}
+		if rule.When != "" {
+			return false, "", digest
+		}
+		if rule.Decision == "deny" {
+			return true, ruleReason(rule, nil), digest
+		}
+		return false, "", digest
+	}
+
+	scope, ok := p.AgentScopes[actor]
+	if !ok {
+		return true, fmt.Sprintf("unknown agent scope %q", actor), digest
+	}
+	for _, d := range scope.Deny {
+		if p.match(d, act) {
+			return true, fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", action, actor, d), digest
+		}
+	}
+	for _, cr := range scope.Compute {
+		if p.match(cr.Action, act) {
+			return false, "", digest
+		}
+	}
+	if scope.Inherits == "" {
+		return true, fmt.Sprintf("agent scope %q has no `inherits` role, so no action is allowed", actor), digest
+	}
+	role, found := p.Roles[scope.Inherits]
+	if !found {
+		return true, fmt.Sprintf("inherited role %q not found", scope.Inherits), digest
+	}
+	for _, a := range role.Allow {
+		if p.match(a, act) {
+			return false, "", digest
+		}
+	}
+	return true, fmt.Sprintf("action %q not in inherited role %q", action, scope.Inherits), digest
+}
+
 // Evaluate checks a human auth request against the loaded policy.
 func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, error) {
 	e.mu.RLock()

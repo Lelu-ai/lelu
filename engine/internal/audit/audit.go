@@ -164,6 +164,14 @@ type Writer struct {
 	wg          sync.WaitGroup
 	once        sync.Once
 
+	// Where the chain was picked up at startup (see ChainStart).
+	startSeq  uint64
+	startHash string
+
+	// midLine is set when a write to the sink stopped part-way through a
+	// line. Touched only by the writer goroutine (see writeLine).
+	midLine bool
+
 	// seq is the sequence high-water mark. Incremented in Log() before the
 	// queue send, so a number is burned even for an event that is then
 	// dropped — that burned number is the gap a verifier counts.
@@ -303,8 +311,24 @@ func New(cfg ...Config) *Writer {
 		}
 	}
 	w.seq.Store(seed.NextSeq)
+	w.startSeq, w.startHash = seed.NextSeq, seed.ChainHash
 	w.start(seed.ChainHash)
 	return w
+}
+
+// ChainStart reports where this writer picked the chain up when it started:
+// the hash its first event links to and the sequence number that event gets.
+// A writer with no persisted state starts a new chain: prevHash is empty and
+// firstSeq is 1. prevHash is also empty, with firstSeq above 1, when the
+// events written so far were unsigned: there is a sequence to continue and no
+// hash to link to.
+//
+// An operator needs prevHash to verify a log that begins part-way through a
+// chain, for example a file that LELU_AUDIT_LOG_PATH was pointed at after the
+// engine had already been running: it is the value for
+// `lelu-cli audit verify --genesis-prev-hash`.
+func (w *Writer) ChainStart() (prevHash string, firstSeq uint64) {
+	return w.startHash, w.startSeq + 1
 }
 
 // HighWater returns the highest sequence number assigned so far — that is,
@@ -832,11 +856,38 @@ func (w *Writer) emit(e Event) *emitErr {
 		return &emitErr{fatal: false, err: err}
 	}
 	b = append(b, '\n')
-	if _, err := w.sink.Write(b); err != nil {
+	if err := w.writeLine(b); err != nil {
 		w.writeErrs.Add(1)
 		return &emitErr{fatal: true, err: err}
 	}
 	w.offerTaps(e)
+	return nil
+}
+
+// writeLine writes one complete line to the sink. Every write to the sink
+// goes through it.
+//
+// If the previous write stopped part-way through a line (a full disk, for
+// example), the sink now ends with a fragment that has no newline. Writing the
+// next line straight after it would join the two, and a verifier would lose
+// the good event along with the cut one. So the fragment is closed with a
+// newline first, and the next line starts on its own.
+//
+// Called only from the writer goroutine.
+func (w *Writer) writeLine(b []byte) error {
+	if w.midLine {
+		if _, err := w.sink.Write([]byte{'\n'}); err != nil {
+			return err
+		}
+		w.midLine = false
+	}
+	n, err := w.sink.Write(b)
+	if err != nil {
+		if n > 0 && n < len(b) {
+			w.midLine = true
+		}
+		return err
+	}
 	return nil
 }
 
@@ -954,7 +1005,7 @@ func (w *Writer) start(seedHash string) {
 					// Cannot chain past an event we cannot canonicalize;
 					// abandon the rest of the batch and count it. The seq
 					// gap makes the loss visible to a verifier.
-					fmt.Fprintf(w.sink, `{"error":"audit canonicalize failed","seq":%d,"trace_id":%q,"detail":%q}`+"\n", e.Seq, e.TraceID, err.Error())
+					_ = w.writeLine([]byte(fmt.Sprintf(`{"error":"audit canonicalize failed","seq":%d,"trace_id":%q,"detail":%q}`+"\n", e.Seq, e.TraceID, err.Error())))
 					w.writeErrs.Add(uint64(len(buf) - i))
 					break
 				}
@@ -985,8 +1036,8 @@ func (w *Writer) start(seedHash string) {
 					// it — permanently. Stopping here leaves a countable
 					// seq gap instead, and the next batch chains cleanly
 					// from the last event that really was written.
-					fmt.Fprintf(w.sink, `{"error":"audit sign failed","seq":%d,"trace_id":%q,"detail":%q}`+"\n",
-						prepared[i].Seq, prepared[i].TraceID, sigErrs[i].Error())
+					_ = w.writeLine([]byte(fmt.Sprintf(`{"error":"audit sign failed","seq":%d,"trace_id":%q,"detail":%q}`+"\n",
+						prepared[i].Seq, prepared[i].TraceID, sigErrs[i].Error())))
 					w.writeErrs.Add(uint64(len(prepared) - i))
 					return
 				}

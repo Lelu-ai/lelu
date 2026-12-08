@@ -63,7 +63,10 @@ type Event struct {
 	Actor           string            `json:"actor"`
 	Action          string            `json:"action"`
 	Resource        map[string]string `json:"resource,omitempty"`
-	ConfidenceScore float64           `json:"confidence_score,omitempty"`
+	ConfidenceScore      float64 `json:"confidence_score,omitempty"`
+	RawConfidence        float64 `json:"raw_confidence,omitempty"`
+	CalibratedConfidence float64 `json:"calibrated_confidence,omitempty"`
+	TrustTier            string  `json:"trust_tier,omitempty"`
 	// ProviderSignalPresent is true only when ConfidenceScore came from a
 	// caller-submitted provider signal rather than the self-reported
 	// fallback — not a claim that the signal was confirmed against the
@@ -469,6 +472,9 @@ type receiptCore struct {
 	Action                        string            `json:"action"`
 	Resource                      map[string]string `json:"resource"`
 	ConfidenceScore               float64           `json:"confidence_score"`
+	RawConfidence                 float64           `json:"raw_confidence,omitempty"`
+	CalibratedConfidence          float64           `json:"calibrated_confidence,omitempty"`
+	TrustTier                     string            `json:"trust_tier,omitempty"`
 	ProviderSignalPresent         bool              `json:"provider_signal_present"`
 	ActorVerified                 bool              `json:"actor_verified"`
 	Decision                      string            `json:"decision"`
@@ -499,6 +505,9 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		Action:                        e.Action,
 		Resource:                      e.Resource,
 		ConfidenceScore:               e.ConfidenceScore,
+		RawConfidence:                 e.RawConfidence,
+		CalibratedConfidence:          e.CalibratedConfidence,
+		TrustTier:                     e.TrustTier,
 		ProviderSignalPresent:         e.ProviderSignalPresent,
 		ActorVerified:                 e.ActorVerified,
 		Decision:                      e.Decision,

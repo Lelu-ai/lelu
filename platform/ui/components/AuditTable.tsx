@@ -52,6 +52,11 @@ export function AuditTable({ events }: { events: AuditEvent[] }) {
                   <span className="min-w-[32px] font-mono text-[12px] tabular-nums text-zinc-500">
                     {(e.confidence_score * 100).toFixed(0)}%
                   </span>
+                  {e.trust_tier && (
+                    <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300">
+                      {e.trust_tier}
+                    </span>
+                  )}
                 </div>
               </td>
               <td className="px-4 py-3 text-[13px] text-zinc-500">{new Date(e.created_at).toLocaleString()}</td>

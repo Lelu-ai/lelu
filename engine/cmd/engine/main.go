@@ -556,6 +556,23 @@ func initDatabase(db *sql.DB) error {
 		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	
+	CREATE TABLE IF NOT EXISTS agent_confidence_calibration (
+		agent_id TEXT NOT NULL,
+		bucket INTEGER NOT NULL,
+		total_count INTEGER NOT NULL DEFAULT 0,
+		approved_count INTEGER NOT NULL DEFAULT 0,
+		confidence_sum REAL NOT NULL DEFAULT 0.0,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (agent_id, bucket)
+	);
+
+	CREATE TABLE IF NOT EXISTS agent_trust_tiers (
+		agent_id TEXT PRIMARY KEY,
+		trust_tier TEXT NOT NULL DEFAULT 'supervised',
+		last_upgrade_at TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	
 	CREATE TABLE IF NOT EXISTS behavioral_baselines (
 		agent_id TEXT PRIMARY KEY,
 		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

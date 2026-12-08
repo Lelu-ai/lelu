@@ -925,8 +925,11 @@ type agentAuthorizeResponse struct {
 	// caller needs this to poll GET /v1/queue/{id}, long-poll
 	// /v1/queue/{id}/wait, or resolve it via approve/deny. Without it, a
 	// human_review decision is unaddressable: nothing to poll or resolve.
-	ReviewID       string  `json:"review_id,omitempty"`
-	ConfidenceUsed float64 `json:"confidence_used"`
+	ReviewID             string   `json:"review_id,omitempty"`
+	ConfidenceUsed       float64  `json:"confidence_used"`
+	RawConfidence        *float64 `json:"raw_confidence,omitempty"`
+	CalibratedConfidence *float64 `json:"calibrated_confidence,omitempty"`
+	TrustTier            string   `json:"trust_tier,omitempty"`
 	// ProviderSignalPresent is true only when ConfidenceUsed came from a
 	// caller-submitted confidence_signal (confidence.ExtractScore) rather
 	// than the AllowUnverifiedConfidence self-reported fallback or a missing
@@ -1201,6 +1204,9 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 		return false, nil
 	}
 	injectionAttemptsTotal.Inc()
+	if req.actorVerified && h.reputationMgr != nil {
+		_ = h.reputationMgr.DemoteTrustTier(r.Context(), req.Actor, "prompt_injection")
+	}
 
 	if !hit.HighConfidence() {
 		reason := injectionReviewReason(hit)
@@ -1460,7 +1466,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// score continues to flow to analytics and the review queue so calibrator
 	// feedback trains on raw confidences, not already-calibrated ones.
 	confStart := time.Now()
+	trustTier := observability.TrustTierSupervised
+	if actorVerified && h.reputationMgr != nil {
+		trustTier = h.reputationMgr.GetTrustTier(ctx, req.Actor)
+	}
 	calibratedScore := h.confCalibrator.Calibrate(confidenceScore)
+	if h.reputationMgr != nil {
+		if adj, applied := h.reputationMgr.CalibrateConfidence(ctx, req.Actor, calibratedScore, actorVerified); applied {
+			calibratedScore = adj
+		}
+	}
 	confDec, err := h.confGate.Evaluate(r.Context(), calibratedScore, nil)
 	confLatency := ms(confStart)
 	if err != nil {
@@ -1475,11 +1490,12 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Actor:       req.Actor,
 		Action:      req.Action,
 		Resource:    req.Resource,
-		Confidence:  confidenceScore,
+		Confidence:  calibratedScore,
 		ActingFor:   req.ActingFor,
 		Scope:       req.Scope,
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
+		TrustTier:   trustTier,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -1727,6 +1743,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		respAllowed = h.legacyCompute
 	}
 
+	rawConfCopy := confidenceScore
+	calConfCopy := calibratedScore
 	resp := agentAuthorizeResponse{
 		Allowed:               respAllowed,
 		Redirect:              redirect,
@@ -1736,7 +1754,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		EffectiveScope:        effectiveScope,
 		RequiresHumanReview:   requiresReview,
 		ReviewID:              reviewID,
-		ConfidenceUsed:        confidenceScore,
+		ConfidenceUsed:        calibratedScore,
+		RawConfidence:         &rawConfCopy,
+		CalibratedConfidence:  &calConfCopy,
+		TrustTier:             trustTier,
 		ProviderSignalPresent: providerSignalPresent,
 		ActorVerified:         actorVerified,
 		RiskScore:             riskDec.Score,
@@ -1766,7 +1787,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Action:                        req.Action,
 		Resource:                      req.Resource,
 		Args:                          req.Args,
-		ConfidenceScore:               confidenceScore,
+		ConfidenceScore:               calibratedScore,
+		RawConfidence:                 confidenceScore,
+		CalibratedConfidence:          calibratedScore,
+		TrustTier:                     trustTier,
 		ProviderSignalPresent:         providerSignalPresent,
 		ActorVerified:                 actorVerified,
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),

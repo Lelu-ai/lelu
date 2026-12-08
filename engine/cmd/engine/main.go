@@ -139,6 +139,11 @@ func main() {
 	if !credCfg.StrictAuth && credCfg.LegacyAPIKey != "" && !credCfg.HasRoleKeys() {
 		log.Printf("SECURITY WARNING: running in legacy single-key API_KEY mode. Migrate to LELU_AGENT_KEYS, LELU_REVIEWER_KEYS, LELU_ADMIN_KEY and set LELU_STRICT_AUTH=true.")
 	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_REQUIRE_VERIFIED_ACTOR")), "true") {
+		log.Printf("actor binding: required — agent requests need an agent token, or an agent key named after the actor (LELU_REQUIRE_VERIFIED_ACTOR=true)")
+	} else if len(credCfg.Agents) > 0 {
+		log.Printf("actor binding: optional — an actor that matches its agent key's name is verified; others are accepted unverified. Set LELU_REQUIRE_VERIFIED_ACTOR=true to reject them")
+	}
 
 	if isProductionEnv() {
 		if signingKey == "" || signingKey == "change-me-in-production" {

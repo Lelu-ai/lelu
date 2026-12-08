@@ -49,6 +49,7 @@ export default function DocsGuidesProduction() {
             [<C key="2">LELU_REVIEWER_KEYS</C>, "unset", "Named reviewer credentials (name:secret, 16+ chars; shorter keys stop startup). Required for all review approvals (Bearer token or X-Lelu-Reviewer-Key)."],
             [<C key="admin-key">LELU_ADMIN_KEY</C>, "unset", "Admin credential (16+ chars) for policy, vault, agent registry, analytics, and NHI. Does not grant reviewer approval rights."],
             [<C key="strict-auth">LELU_STRICT_AUTH</C>, "false", "true enforces role separation and disables legacy API_KEY fallback."],
+            [<C key="require-verified-actor">LELU_REQUIRE_VERIFIED_ACTOR</C>, "false", "true rejects agent requests whose actor isn't proven by an agent token or by an agent key named after the actor."],
             [<C key="legacy-api-key">API_KEY</C>, "none", "Legacy single static key (deprecated; disabled when LELU_STRICT_AUTH=true; cannot approve reviews without LELU_REVIEWER_KEYS)."],
             [<C key="dashboard-tenant">LELU_DASHBOARD_TENANT</C>, "user ID", "Tenant for all signed-in dashboard users on a single-tenant self-host. Source docker-compose.yml passes default; other compose files must pass it to the UI."],
             [<C key="3">POLICY_PATH</C>, "/etc/lelu/auth.yaml", "The YAML policy file. Setting REGO_POLICY_PATH replaces YAML evaluation entirely (it does not layer on top of YAML; the engine logs a warning naming the ignored YAML file when both are configured)."],

@@ -229,12 +229,15 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 # Edit this file, then restart lelu-mcp to apply changes.
 # Rules are evaluated top to bottom; the first match on the action wins, so
 # keep deny/review rules above allow rules. Matching is on the action name the
-# agent supplies — list the synonyms you care about.
+# agent supplies — list the synonyms you care about. A rule's "when:" can also
+# look at the call's arguments (see review-secret-path).
 # Globs: "read_*" (prefix), "*_prod" (suffix), "*delete*" (contains), "*" (all)
 # Decisions: allow | deny | human_review | compute
 #
 # Omitting the confidence value never loosens a deny: an action this policy
-# denies stays denied. Other actions without confidence go to human review.
+# denies stays denied, and one it reviews is still reviewed. An action an
+# allow rule below names is allowed unless it is high-risk; other actions
+# without confidence go to human review.
 # ─────────────────────────────────────────────────────────────────────────────
 
 rules:
@@ -267,6 +270,11 @@ const EXEC_RULES =
   ].map(([id, m]) => rule(id!, m!, "deny", EXEC)).join("");
 
 const SECRETS = "Actions that touch secrets, credentials or env files need human sign-off.";
+// Files that hold secrets: .env files, shell and package-manager credential
+// files, private keys, the SSH/cloud/GPG/kube config directories, and Lelu's
+// own key directory.
+export const SECRET_PATH_RE =
+  String.raw`(?i)((^|[/\\~])(\.env(\.[\w.-]+)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(ya?ml|json|toml))$|(^|[/\\~])\.(ssh|aws|gnupg|kube|docker|lelu)([/\\]|$)|\.(pem|key|p12|pfx|jks|keystore)$)`;
 const SECRET_RULES =
   `\n  # ── Secrets: checked before the allow prefixes, so "read_secrets" and ───\n` +
   `  #    "get_aws_credentials" are not allowed by "read_*" / "get_*" ──────────\n` +
@@ -275,7 +283,23 @@ const SECRET_RULES =
     ["review-password", "*password*"], ["review-env-file", "*env_file*"],
     ["review-dotenv", "*dotenv*"], ["review-private-key", "*private_key*"],
     ["review-api-key", "*api_key*"], ["review-ssh-key", "*ssh_key*"],
-  ].map(([id, m]) => rule(id!, m!, "human_review", SECRETS)).join("");
+  ].map(([id, m]) => rule(id!, m!, "human_review", SECRETS)).join("") +
+  // The rules above look at the action name, so read_file(path=".env") would
+  // reach "read_*" and be allowed. This one looks at the file the call names:
+  // path-like arguments, and the resource the lelu_* tools send. A value over
+  // 1 KiB goes to review without the pattern check: no real path is that
+  // long, padding ("./././…/.env") would otherwise hide one, and checking it
+  // could go over the condition's cost limit.
+  `  - id: review-secret-path
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k,
+        (k in ["id", "path", "file", "file_path", "filepath", "filename", "target", "source", "src", "dest", "destination", "uri", "url"])
+        && type(m[k]) == string
+        && (size(string(m[k])) > 1024 || string(m[k]).matches(${JSON.stringify(SECRET_PATH_RE)}))))
+    decision: human_review
+    reason: "${SECRETS}"
+`;
 
 const OUTBOUND_RULES = `
   # ── Money and outbound communication need a human ─────────────────────────

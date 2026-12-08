@@ -222,6 +222,9 @@ func policyPatterns(p *Policy) [][2]string {
 	for i, s := range p.SessionRules.Egress {
 		add(fmt.Sprintf("session_rules.egress[%d]", i), s)
 	}
+	for i, c := range p.Criticality {
+		add(fmt.Sprintf("criticality[%d].match", i), c.Match)
+	}
 	return out
 }
 

@@ -66,6 +66,7 @@ func whenEnv() (*cel.Env, error) {
 		cel.Variable("actor", cel.StringType),
 		cel.Variable("args", cel.MapType(cel.StringType, cel.DynType)),
 		cel.Variable("context", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("justification", cel.StringType),
 		cel.Variable("code_tool", cel.BoolType),
 		cel.Variable("code_args", cel.ListType(cel.StringType)),
 		cel.Variable("code_args_size", cel.IntType),
@@ -106,9 +107,10 @@ func compileWhen(env *cel.Env, src string) (*whenCondition, error) {
 type whenInput struct {
 	action       string
 	actor        string
-	args         map[string]interface{}
-	context      map[string]interface{}
-	codeTool     bool
+	args          map[string]interface{}
+	context       map[string]interface{}
+	justification string
+	codeTool      bool
 	codeArgs     []string
 	codeArgsSize int64
 }
@@ -119,10 +121,11 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 	codeTool := isCodeTool(req.Action)
 	code, size := codeArgs(codeTool, req.Args)
 	return whenInput{
-		action:       req.Action,
-		actor:        req.Actor,
-		args:         req.Args,
-		codeTool:     codeTool,
+		action:        req.Action,
+		actor:         req.Actor,
+		args:          req.Args,
+		justification: req.Justification,
+		codeTool:      codeTool,
 		codeArgs:     code,
 		codeArgsSize: size,
 		context: map[string]interface{}{
@@ -167,6 +170,7 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		"actor":          in.actor,
 		"args":           args,
 		"context":        in.context,
+		"justification":  in.justification,
 		"code_tool":      in.codeTool,
 		"code_args":      codeArgsOrEmpty(in.codeArgs),
 		"code_args_size": in.codeArgsSize,

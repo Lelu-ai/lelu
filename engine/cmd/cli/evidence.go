@@ -226,7 +226,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	var decisionsCSV bytes.Buffer
 	dw := csv.NewWriter(&decisionsCSV)
 	_ = dw.Write([]string{"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
-		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id"})
+		"decision", "reason", "justification", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id"})
 
 	for _, e := range p.events {
 		if !inWindow(e.Timestamp, o) {
@@ -236,7 +236,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 		counts.Events++
 		counts.ByKind[kind]++
 		_ = dw.Write([]string{strconv.FormatUint(e.Seq, 10), ts(e.Timestamp), kind, e.TenantID, e.Actor,
-			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason,
+			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason, e.Justification,
 			strconv.FormatFloat(e.ConfidenceScore, 'f', -1, 64), strconv.FormatBool(e.ProviderSignalPresent),
 			e.PolicyDigest, e.InputHash, e.TraceID})
 

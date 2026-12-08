@@ -38,6 +38,19 @@ type AgentAuthRequest struct {
 	// Args are structured call arguments forwarded verbatim to Rego as input.args,
 	// enabling policies like: deny { input.args.amount > 10000 }.
 	Args map[string]interface{} `json:"args,omitempty"`
+	// PolicyScope, when set, is the agent_scopes name the policy is evaluated
+	// under instead of Actor. The engine sets it for a verified agent whose
+	// registry entry names a scope (metadata.policy_scope), so Actor can stay
+	// the agent's registry ID in audit, taint and reputation (#128).
+	PolicyScope string `json:"policy_scope,omitempty"`
+}
+
+// policyActor is the name rules and agent_scopes are matched against.
+func (r AgentAuthRequest) policyActor() string {
+	if r.PolicyScope != "" {
+		return r.PolicyScope
+	}
+	return r.Actor
 }
 
 // Decision is the output of the policy evaluation.
@@ -403,6 +416,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	// The action is normalized once; patterns were normalized at load.
 	act := newActionName(req.Action)
 	whenIn := agentWhenInput(req)
+	scopeName := req.policyActor()
 
 	for _, rule := range p.Rules {
 		if !p.match(rule.Match, act) {
@@ -410,7 +424,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		}
 		// Actor is a scope name, looked up exactly in agent_scopes, so it is
 		// matched literally rather than normalized.
-		if rule.Actor != "" && !matchGlob(rule.Actor, req.Actor) {
+		if rule.Actor != "" && !matchGlob(rule.Actor, scopeName) {
 			continue
 		}
 		outcome, whenErr := checkWhen(ctx, rule, whenIn)
@@ -433,15 +447,15 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		}
 	}
 
-	scope, ok := p.AgentScopes[req.Actor]
+	scope, ok := p.AgentScopes[scopeName]
 	if !ok {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("unknown agent scope %q", req.Actor), PolicyDigest: e.policyDigest}, nil
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("unknown agent scope %q", scopeName), PolicyDigest: e.policyDigest}, nil
 	}
 
 	// Hard deny overrides — wildcard-aware.
 	for _, denied := range scope.Deny {
 		if p.match(denied, act) {
-			return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", req.Action, req.Actor, denied), PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", req.Action, scopeName, denied), PolicyDigest: e.policyDigest}, nil
 		}
 	}
 
@@ -495,7 +509,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	// list at all, so it permits nothing: only deny lists would otherwise
 	// constrain it, which turned "list what is forbidden" into default-allow.
 	if scope.Inherits == "" {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("agent scope %q has no `inherits` role, so no action is allowed", req.Actor), PolicyDigest: e.policyDigest}, nil
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("agent scope %q has no `inherits` role, so no action is allowed", scopeName), PolicyDigest: e.policyDigest}, nil
 	}
 	role, found := p.Roles[scope.Inherits]
 	if !found {
@@ -520,7 +534,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 			for _, c := range scope.Constraints {
 				if c.MaxRefundAmount != nil && amount > *c.MaxRefundAmount {
 					dec.RequiresHumanReview = true
-					dec.Reason = fmt.Sprintf("refund amount %.2f exceeds the limit of %.2f for agent %q; human approval required", amount, *c.MaxRefundAmount, req.Actor)
+					dec.Reason = fmt.Sprintf("refund amount %.2f exceeds the limit of %.2f for agent %q; human approval required", amount, *c.MaxRefundAmount, scopeName)
 					break
 				}
 			}

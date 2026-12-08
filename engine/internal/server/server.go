@@ -152,6 +152,9 @@ type Handler struct {
 	reviewers  *reviewerRegistry
 	credStore  *CredentialStore
 	strictAuth bool
+	// requireVerifiedActor rejects agent requests whose actor isn't proven
+	// by an agent token or a named agent key (LELU_REQUIRE_VERIFIED_ACTOR).
+	requireVerifiedActor bool
 
 	// tokenOwners maps minted JIT token IDs to the CredentialID of the agent
 	// that minted them, so an agent can only revoke its own tokens.
@@ -568,30 +571,31 @@ func New(
 	}
 
 	h := &Handler{
-		eval:           eval,
-		tokenSvc:       tokenSvc,
-		confGate:       confGate,
-		confCalibrator: confidence.NewGateCalibrator(),
-		riskModel:      newRiskModel(riskCfg),
-		actorStat:      newActorStats(),
-		audit:          auditWriter,
-		queue:          q,
-		apiKey:         apiKey,
-		keyVerify:      keyVerify,
-		credStore:      credStore,
-		tokenOwners:    make(map[string]string),
-		advertiseAS:    advertiseAS,
-		metricsPublic:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
-		legacyCompute:  strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
-		sessionTaint:   newSessionTaintStore(),
-		confCfg:        confCfg.withDefaults(),
-		mode:           mode,
-		shadow:         newShadowStats(),
-		incident:       incidentNotifier,
-		anomaly:        newAnomalyTracker(5, 60*time.Second),
-		rateLimit:      rl,
-		fallback:       fb,
-		tracer:         tracer,
+		requireVerifiedActor: requireVerifiedActorFromEnv(),
+		eval:                 eval,
+		tokenSvc:             tokenSvc,
+		confGate:             confGate,
+		confCalibrator:       confidence.NewGateCalibrator(),
+		riskModel:            newRiskModel(riskCfg),
+		actorStat:            newActorStats(),
+		audit:                auditWriter,
+		queue:                q,
+		apiKey:               apiKey,
+		keyVerify:            keyVerify,
+		credStore:            credStore,
+		tokenOwners:          make(map[string]string),
+		advertiseAS:          advertiseAS,
+		metricsPublic:        strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
+		legacyCompute:        strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
+		sessionTaint:         newSessionTaintStore(),
+		confCfg:              confCfg.withDefaults(),
+		mode:                 mode,
+		shadow:               newShadowStats(),
+		incident:             incidentNotifier,
+		anomaly:              newAnomalyTracker(5, 60*time.Second),
+		rateLimit:            rl,
+		fallback:             fb,
+		tracer:               tracer,
 
 		// Phase 1: Enhanced Observability
 		agentTracer:    agentTracer,
@@ -893,6 +897,14 @@ type agentAuthorizeRequest struct {
 	// policy pipeline, which then requires human review at least. Never
 	// decoded from the request body.
 	injectionReview *injection.Result
+
+	// Set by resolveAgentActor (actor_binding.go); never decoded from the
+	// request body. actorVerified: a signed agent token or a named agent key
+	// proves the actor. policyScope: the agent_scopes name from the verified
+	// agent's registry entry, if any.
+	identityResolved bool
+	actorVerified    bool
+	policyScope      string
 }
 
 type agentAuthorizeResponse struct {
@@ -1370,16 +1382,14 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// present but invalid fails closed rather than silently falling back to
 	// the unverified claim — falling back would let an attacker probe for a
 	// working token for free, with a wrong guess costing nothing.
-	actorVerified := false
-	if tok := r.Header.Get("X-Lelu-Agent-Token"); tok != "" && h.identityReg != nil {
-		va, err := h.identityReg.VerifyToken(ctx, tok)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, fmt.Sprintf("agent token: %v", err))
-			return agentDecisionResult{}, true
-		}
-		req.Actor = va.AgentID
-		actorVerified = true
+	// resolveAgentActor (actor_binding.go) also accepts a named agent key as
+	// proof, and enforces LELU_REQUIRE_VERIFIED_ACTOR. handleAgentAuthorize
+	// has normally run it already; it runs here too for direct callers.
+	if status, msg := h.resolveAgentActor(ctx, r, &req); status != 0 {
+		writeError(w, status, msg)
+		return agentDecisionResult{}, true
 	}
+	actorVerified := req.actorVerified
 
 	// Same tenant override as handleAgentAuthorize — repeated here (not just
 	// there) so this function stays correct on its own for callers that
@@ -1461,14 +1471,15 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// 2. Policy evaluator with timing
 	policyStart := time.Now()
 	evalDec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:   req.TenantID,
-		Actor:      req.Actor,
-		Action:     req.Action,
-		Resource:   req.Resource,
-		Confidence: confidenceScore,
-		ActingFor:  req.ActingFor,
-		Scope:      req.Scope,
-		Args:       req.Args,
+		TenantID:    req.TenantID,
+		Actor:       req.Actor,
+		Action:      req.Action,
+		Resource:    req.Resource,
+		Confidence:  confidenceScore,
+		ActingFor:   req.ActingFor,
+		Scope:       req.Scope,
+		Args:        req.Args,
+		PolicyScope: req.policyScope,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -1847,6 +1858,13 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 		req.TenantID = principal.UserID
 	}
 
+	// Resolve who the actor is before anything records it, so the shadow
+	// and injection checks below attribute to the verified actor too (#128).
+	if status, msg := h.resolveAgentActor(r.Context(), r, &req); status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+
 	// Start enhanced OpenTelemetry span with AI agent semantic conventions
 	var span trace.Span
 	ctx := r.Context()
@@ -2200,14 +2218,15 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		return false, false, "", 0
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:   req.TenantID,
-		Actor:      req.Actor,
-		Action:     req.Action,
-		Resource:   req.Resource,
-		Confidence: 1.0,
-		ActingFor:  req.ActingFor,
-		Scope:      req.Scope,
-		Args:       req.Args,
+		TenantID:    req.TenantID,
+		Actor:       req.Actor,
+		Action:      req.Action,
+		Resource:    req.Resource,
+		Confidence:  1.0,
+		ActingFor:   req.ActingFor,
+		Scope:       req.Scope,
+		Args:        req.Args,
+		PolicyScope: req.policyScope,
 	})
 	if err != nil || dec == nil {
 		return false, false, "", 0

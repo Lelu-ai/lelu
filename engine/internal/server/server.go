@@ -733,6 +733,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	// OAuth Token Vault
 	mux.HandleFunc("POST /v1/vault/store", h.handleVaultStore)
 	mux.HandleFunc("GET /v1/vault/token", h.handleVaultGetToken)
+	mux.HandleFunc("POST /v1/vault/inject", h.handleVaultInject)
 	mux.HandleFunc("DELETE /v1/vault/credential", h.handleVaultRevoke)
 	mux.HandleFunc("GET /v1/vault/list", h.handleVaultList)
 	mux.HandleFunc("GET /v1/vault/providers", h.handleVaultProviders)
@@ -2735,6 +2736,17 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if r.URL.Query().Get("format") == "handle" {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"agent_id":          entry.AgentID,
+			"user_id":           entry.UserID,
+			"provider":          entry.Provider,
+			"credential_handle": fmt.Sprintf("vault_handle:%s:%s:%s", entry.Provider, entry.AgentID, entry.UserID),
+			"scopes":            entry.Scopes,
+			"expires_at":        nullTime(entry.ExpiresAt),
+		})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"agent_id":     entry.AgentID,
 		"user_id":      entry.UserID,
@@ -2743,6 +2755,66 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 		"scopes":       entry.Scopes,
 		"expires_at":   nullTime(entry.ExpiresAt),
 		"refreshed":    entry.Refreshed,
+	})
+}
+
+type vaultInjectRequest struct {
+	AgentID  string `json:"agent_id"`
+	UserID   string `json:"user_id"`
+	Provider string `json:"provider"`
+	Server   string `json:"server,omitempty"`
+	TraceID  string `json:"trace_id,omitempty"`
+}
+
+// handleVaultInject resolves a stored credential for execution-time injection
+// by the MCP proxy (ClassAdmin only) and writes an audit record naming which
+// credential was used, never its secret value.
+func (h *Handler) handleVaultInject(w http.ResponseWriter, r *http.Request) {
+	if h.vaultSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "vault not configured")
+		return
+	}
+	var req vaultInjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.AgentID == "" || req.UserID == "" || req.Provider == "" {
+		writeError(w, http.StatusBadRequest, "agent_id, user_id, and provider are required")
+		return
+	}
+	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, req.UserID) {
+		writeError(w, http.StatusForbidden, "cannot inject vault credentials for a different user_id")
+		return
+	}
+	entry, err := h.vaultSvc.Get(r.Context(), req.AgentID, req.UserID, req.Provider)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if h.audit != nil {
+		res := map[string]string{
+			"provider": req.Provider,
+			"user_id":  req.UserID,
+		}
+		if req.Server != "" {
+			res["server"] = req.Server
+		}
+		h.audit.Log(audit.Event{
+			TenantID: req.UserID,
+			TraceID:  req.TraceID,
+			Actor:    req.AgentID,
+			Action:   "vault:inject",
+			Resource: res,
+			Decision: "allowed",
+			Reason:   fmt.Sprintf("injected %s credential for upstream execution", req.Provider),
+		})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"provider":     entry.Provider,
+		"access_token": entry.AccessToken,
+		"expires_at":   nullTime(entry.ExpiresAt),
 	})
 }
 

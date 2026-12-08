@@ -38,7 +38,7 @@
 
 import { runAdd } from "./add.js";
 import { runStdio, runHttp } from "./server.js";
-import { describeUpstream, runProxy } from "./proxy.js";
+import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
 import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
@@ -363,6 +363,15 @@ async function main() {
     const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
     // Pins are kept per server name: the command for stdio (unchanged), the
     // normalized URL (origin + path) for a remote server.
+    const injectSpecsRaw = flagValues(optionArgv, "inject-credential");
+    let injectCredentials: InjectCredentialSpec[] = [];
+    try {
+      injectCredentials = injectSpecsRaw.map(parseInjectCredentialSpec);
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    const proxyApiKey = flags["proxy-api-key"] ?? process.env["LELU_PROXY_API_KEY"];
     const serverName = flags["server-name"] ?? upstreamIdentity;
     const spec = upstream!;
     console.error(`[lelu-mcp] Starting enforcing proxy`);
@@ -378,6 +387,7 @@ async function main() {
       await runProxy({
         engineUrl,
         apiKey,
+        ...(proxyApiKey ? { proxyApiKey } : {}),
         timeoutMs,
         upstream: spec,
         gate: {
@@ -387,6 +397,8 @@ async function main() {
           reviewTimeoutMs,
           scanOutputs,
           imageAllowlist,
+          ...(injectCredentials.length > 0 ? { injectCredentials } : {}),
+          ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),
         },
       });
       await localEngine?.stopAndWait();

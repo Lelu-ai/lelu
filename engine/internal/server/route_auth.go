@@ -69,6 +69,7 @@ var routePolicies = map[string]RoutePolicy{
 	// ── OAuth Token Vault (admin only) ───────────────────────────────────────
 	"POST /v1/vault/store":        {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/vault/token":         {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"POST /v1/vault/inject":       {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"DELETE /v1/vault/credential": {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/vault/list":          {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/vault/providers":     {AllowedClasses: []CredentialClass{ClassAdmin}},

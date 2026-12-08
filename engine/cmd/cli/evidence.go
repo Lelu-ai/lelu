@@ -226,7 +226,8 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	var decisionsCSV bytes.Buffer
 	dw := csv.NewWriter(&decisionsCSV)
 	_ = dw.Write([]string{"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
-		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id"})
+		"decision", "reason", "confidence", "provider_signal_present", "matched_rule", "confidence_source",
+		"missing_signal_mode", "checks", "policy_digest", "input_hash", "trace_id"})
 
 	for _, e := range p.events {
 		if !inWindow(e.Timestamp, o) {
@@ -235,9 +236,17 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 		kind := classifyEvent(e)
 		counts.Events++
 		counts.ByKind[kind]++
+		var matchedRule, confSource, missingMode, checksStr string
+		if e.DecisionPath != nil {
+			matchedRule = e.DecisionPath.MatchedRule
+			confSource = e.DecisionPath.ConfidenceSource
+			missingMode = e.DecisionPath.MissingSignalMode
+			checksStr = strings.Join(e.DecisionPath.Checks, ";")
+		}
 		_ = dw.Write([]string{strconv.FormatUint(e.Seq, 10), ts(e.Timestamp), kind, e.TenantID, e.Actor,
 			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason,
 			strconv.FormatFloat(e.ConfidenceScore, 'f', -1, 64), strconv.FormatBool(e.ProviderSignalPresent),
+			matchedRule, confSource, missingMode, checksStr,
 			e.PolicyDigest, e.InputHash, e.TraceID})
 
 		switch kind {

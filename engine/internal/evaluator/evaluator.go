@@ -53,6 +53,9 @@ type Decision struct {
 	SafeArgs map[string]interface{} `json:"safe_args,omitempty"`
 	// PolicyDigest is the SHA-256 of the policy bytes active at evaluation time.
 	PolicyDigest string `json:"policy_digest,omitempty"`
+	// MatchedRule identifies the policy rule that matched (e.g. a top-level
+	// rule ID, scope/role match, "rego", or "default").
+	MatchedRule string `json:"matched_rule,omitempty"`
 	// ApprovalsRequired is the number of distinct reviewers a human_review
 	// decision needs, from the matched rule. 0 means one.
 	ApprovalsRequired int `json:"approvals_required,omitempty"`
@@ -322,6 +325,13 @@ func ruleReason(rule PatternRule, whenErr error) string {
 	return reason
 }
 
+func patternRuleID(rule PatternRule) string {
+	if rule.ID != "" {
+		return rule.ID
+	}
+	return rule.Match
+}
+
 // Evaluate checks a human auth request against the loaded policy.
 func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, error) {
 	e.mu.RLock()
@@ -347,16 +357,17 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 			continue
 		}
 		reason := ruleReason(rule, whenErr)
+		ruleID := patternRuleID(rule)
 		if outcome == whenDenyErr {
-			return &Decision{Allowed: false, Reason: reason}, nil
+			return &Decision{Allowed: false, Reason: reason, MatchedRule: ruleID}, nil
 		}
 		switch rule.Decision {
 		case "allow":
-			return &Decision{Allowed: true, Reason: reason}, nil
+			return &Decision{Allowed: true, Reason: reason, MatchedRule: ruleID}, nil
 		case "deny":
-			return &Decision{Allowed: false, Reason: reason}, nil
+			return &Decision{Allowed: false, Reason: reason, MatchedRule: ruleID}, nil
 		case "human_review":
-			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason}, nil
+			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, MatchedRule: ruleID}, nil
 		}
 	}
 
@@ -364,18 +375,18 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 	for _, role := range p.Roles {
 		for _, denied := range role.Deny {
 			if p.match(denied, act) {
-				return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is explicitly denied by pattern %q", req.Action, denied)}, nil
+				return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is explicitly denied by pattern %q", req.Action, denied), MatchedRule: fmt.Sprintf("role:deny:%s", denied)}, nil
 			}
 		}
 	}
 	for _, role := range p.Roles {
 		for _, allowed := range role.Allow {
 			if p.match(allowed, act) {
-				return &Decision{Allowed: true, Reason: fmt.Sprintf("action %q allowed by pattern %q", req.Action, allowed)}, nil
+				return &Decision{Allowed: true, Reason: fmt.Sprintf("action %q allowed by pattern %q", req.Action, allowed), MatchedRule: fmt.Sprintf("role:allow:%s", allowed)}, nil
 			}
 		}
 	}
-	return &Decision{Allowed: false, Reason: fmt.Sprintf("no policy permits action %q", req.Action)}, nil
+	return &Decision{Allowed: false, Reason: fmt.Sprintf("no policy permits action %q", req.Action), MatchedRule: "default"}, nil
 }
 
 // EvaluateAgent checks an agent auth request with confidence-aware logic.
@@ -418,30 +429,31 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 			continue
 		}
 		reason := ruleReason(rule, whenErr)
+		ruleID := patternRuleID(rule)
 		if outcome == whenDenyErr {
-			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest, MatchedRule: ruleID}, nil
 		}
 		switch rule.Decision {
 		case "allow":
-			return &Decision{Allowed: true, Reason: reason, PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: true, Reason: reason, PolicyDigest: e.policyDigest, MatchedRule: ruleID}, nil
 		case "deny":
-			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest, MatchedRule: ruleID}, nil
 		case "human_review":
-			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired}, nil
+			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, MatchedRule: ruleID, ApprovalsRequired: rule.ApprovalsRequired}, nil
 		case "compute":
-			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest, MatchedRule: ruleID}, nil
 		}
 	}
 
 	scope, ok := p.AgentScopes[req.Actor]
 	if !ok {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("unknown agent scope %q", req.Actor), PolicyDigest: e.policyDigest}, nil
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("unknown agent scope %q", req.Actor), PolicyDigest: e.policyDigest, MatchedRule: "default"}, nil
 	}
 
 	// Hard deny overrides — wildcard-aware.
 	for _, denied := range scope.Deny {
 		if p.match(denied, act) {
-			return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", req.Action, req.Actor, denied), PolicyDigest: e.policyDigest}, nil
+			return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", req.Action, req.Actor, denied), PolicyDigest: e.policyDigest, MatchedRule: fmt.Sprintf("scope:%s:deny:%s", req.Actor, denied)}, nil
 		}
 	}
 
@@ -455,6 +467,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 				SafeArgs:     cr.SafeArgs,
 				Reason:       fmt.Sprintf("action %q redirected to safe alternative %q by compute rule", req.Action, cr.SafeTool),
 				PolicyDigest: e.policyDigest,
+				MatchedRule:  fmt.Sprintf("scope:%s:compute:%s", req.Actor, cr.Action),
 			}, nil
 		}
 	}
@@ -471,6 +484,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	for _, c := range scope.Constraints {
 		if c.HardDenyIfConf != nil && req.Confidence < *c.HardDenyIfConf {
 			dec.Allowed = false
+			dec.MatchedRule = fmt.Sprintf("scope:%s:constraint", req.Actor)
 			dec.Reason = fmt.Sprintf("confidence %.0f%% is below hard-deny threshold %.0f%%", req.Confidence*100, *c.HardDenyIfConf*100)
 			return dec, nil
 		}
@@ -479,6 +493,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		if c.DowngradeToReadOnlyIfConf != nil && req.Confidence < *c.DowngradeToReadOnlyIfConf {
 			dec.Allowed = false
 			dec.DowngradedScope = "read_only"
+			dec.MatchedRule = fmt.Sprintf("scope:%s:constraint", req.Actor)
 			dec.Reason = fmt.Sprintf("confidence %.0f%% requires read-only downgrade (threshold %.0f%%)", req.Confidence*100, *c.DowngradeToReadOnlyIfConf*100)
 			return dec, nil
 		}
@@ -486,6 +501,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	for _, c := range scope.Constraints {
 		if c.RequireHumanApprovalIfConf != nil && req.Confidence < *c.RequireHumanApprovalIfConf {
 			dec.RequiresHumanReview = true
+			dec.MatchedRule = fmt.Sprintf("scope:%s:constraint", req.Actor)
 			dec.Reason = fmt.Sprintf("confidence %.0f%% requires human approval (threshold %.0f%%)", req.Confidence*100, *c.RequireHumanApprovalIfConf*100)
 			break
 		}
@@ -495,11 +511,11 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	// list at all, so it permits nothing: only deny lists would otherwise
 	// constrain it, which turned "list what is forbidden" into default-allow.
 	if scope.Inherits == "" {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("agent scope %q has no `inherits` role, so no action is allowed", req.Actor), PolicyDigest: e.policyDigest}, nil
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("agent scope %q has no `inherits` role, so no action is allowed", req.Actor), PolicyDigest: e.policyDigest, MatchedRule: "default"}, nil
 	}
 	role, found := p.Roles[scope.Inherits]
 	if !found {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("inherited role %q not found", scope.Inherits), PolicyDigest: e.policyDigest}, nil
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("inherited role %q not found", scope.Inherits), PolicyDigest: e.policyDigest, MatchedRule: "default"}, nil
 	}
 	permitted := false
 	for _, a := range role.Allow {
@@ -509,7 +525,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		}
 	}
 	if !permitted {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q not in inherited role %q", req.Action, scope.Inherits), PolicyDigest: e.policyDigest}, nil
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("action %q not in inherited role %q", req.Action, scope.Inherits), PolicyDigest: e.policyDigest, MatchedRule: "default"}, nil
 	}
 
 	// max_refund_amount: an amount above the limit needs a human. Only applies
@@ -520,6 +536,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 			for _, c := range scope.Constraints {
 				if c.MaxRefundAmount != nil && amount > *c.MaxRefundAmount {
 					dec.RequiresHumanReview = true
+					dec.MatchedRule = fmt.Sprintf("scope:%s:constraint", req.Actor)
 					dec.Reason = fmt.Sprintf("refund amount %.2f exceeds the limit of %.2f for agent %q; human approval required", amount, *c.MaxRefundAmount, req.Actor)
 					break
 				}
@@ -527,6 +544,9 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		}
 	}
 
+	if dec.MatchedRule == "" {
+		dec.MatchedRule = fmt.Sprintf("role:%s", scope.Inherits)
+	}
 	if dec.Reason == "" {
 		dec.Reason = "action authorized"
 	}

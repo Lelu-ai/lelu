@@ -827,7 +827,29 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	traceID := audit.NewTraceID()
-	h.audit.LogDecision(r.Context(), req.TenantID, req.UserID, req.Action, req.Resource, dec.Allowed, dec.Reason, 0, ms(start))
+	var checks []string
+	if dec.MatchedRule != "" && dec.MatchedRule != "default" {
+		checks = append(checks, "rule:"+dec.MatchedRule)
+	}
+	humanDecision := "denied"
+	if dec.Allowed {
+		humanDecision = "allowed"
+	}
+	h.audit.Log(audit.Event{
+		TenantID:     req.TenantID,
+		TraceID:      traceID,
+		Actor:        req.UserID,
+		Action:       req.Action,
+		Resource:     req.Resource,
+		Decision:     humanDecision,
+		Reason:       dec.Reason,
+		LatencyMS:    ms(start),
+		PolicyDigest: h.eval.PolicyDigest(),
+		DecisionPath: &audit.DecisionPath{
+			MatchedRule: dec.MatchedRule,
+			Checks:      checks,
+		},
+	})
 
 	authDecisionsTotal.WithLabelValues("human", fmt.Sprintf("%t", dec.Allowed)).Inc()
 
@@ -1524,8 +1546,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 
 	finalOutcome := outcomeAllow
 	finalReason := evalDec.Reason
+	var checks []string
 
 	if oc := confidenceOutcome(confDec); oc != outcomeAllow {
+		checks = append(checks, "confidence:"+oc.String())
 		merged := moreRestrictive(finalOutcome, oc)
 		if merged != finalOutcome {
 			finalOutcome = merged
@@ -1533,13 +1557,25 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 	}
 	if oe := evaluatorOutcome(evalDec.Allowed, evalDec.RequiresHumanReview, evalDec.DowngradedScope); oe != outcomeAllow {
+		if evalDec.MatchedRule != "" && evalDec.MatchedRule != "default" {
+			checks = append(checks, "rule:"+evalDec.MatchedRule)
+		} else {
+			checks = append(checks, "policy:"+oe.String())
+		}
 		merged := moreRestrictive(finalOutcome, oe)
 		if merged != finalOutcome {
 			finalOutcome = merged
 			finalReason = evalDec.Reason
 		}
+	} else if evalDec.Compute {
+		if evalDec.MatchedRule != "" && evalDec.MatchedRule != "default" {
+			checks = append(checks, "rule:"+evalDec.MatchedRule)
+		} else {
+			checks = append(checks, "policy:compute")
+		}
 	}
 	if or := riskDec.Outcome; or != outcomeAllow {
+		checks = append(checks, "risk:"+or.String())
 		merged := moreRestrictive(finalOutcome, or)
 		if merged != finalOutcome {
 			finalOutcome = merged
@@ -1552,6 +1588,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	mcpEscalated := false
 	mcpOut, mcpReason := mcpOutcome(mcpRes)
 	if mcpOut != outcomeAllow {
+		checks = append(checks, "mcp:"+mcpOut.String())
 		merged := moreRestrictive(finalOutcome, mcpOut)
 		if merged != finalOutcome {
 			finalOutcome = merged
@@ -1570,11 +1607,13 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		finalOutcome, finalReason = o, reason
 		mcpEscalated = true
 		taintEscalated = true
+		checks = append(checks, "taint:review")
 	}
 	// A low-confidence prompt-injection hit (see checkPromptInjection) needs
 	// a human. Like the MCP layer it is about the request's content, not the
 	// agent's own confidence, so the verdict doesn't count toward reputation.
 	if req.injectionReview != nil {
+		checks = append(checks, "injection:review")
 		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
 			finalOutcome = merged
 			finalReason = injectionReviewReason(*req.injectionReview)
@@ -1594,6 +1633,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
 			finalReason = grantReason(g)
+			checks = append(checks, "grant:allow")
 		}
 	}
 
@@ -1615,6 +1655,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			allowed = true
 		} else {
 			finalReason += "; " + readOnlyWriteBlockedReason(req.Action)
+			checks = append(checks, "read_only:write_blocked")
 		}
 	case outcomeReview:
 		requiresReview = true
@@ -1748,6 +1789,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// Audit log with full forensic fields. External evidence is represented
 	// only by its reference and digest, never by the complete provider payload.
 	evidenceRef, evidenceReceiptDigest := externalEvidenceAuditRefs(req.Args)
+	confSource := "self_reported"
+	if providerSignalPresent {
+		confSource = "provider_signal"
+	}
 	h.audit.Log(audit.Event{
 		TenantID:                      req.TenantID,
 		TraceID:                       traceID,
@@ -1767,6 +1812,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		PolicyDigest:                  evalDec.PolicyDigest,
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
+		DecisionPath: &audit.DecisionPath{
+			MatchedRule:      evalDec.MatchedRule,
+			ConfidenceSource: confSource,
+			Checks:           checks,
+		},
 	})
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.
@@ -2079,9 +2129,32 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason, policyApprovals := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyApprovals, matchedRule, policyDigest := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
-		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
+		var checks []string
+		if matchedRule != "" && matchedRule != "default" {
+			checks = append(checks, "rule:"+matchedRule)
+		} else {
+			checks = append(checks, "policy:deny")
+		}
+		h.audit.Log(audit.Event{
+			TenantID:     req.TenantID,
+			TraceID:      traceID,
+			Actor:        req.Actor,
+			Action:       req.Action,
+			Resource:     req.Resource,
+			Args:         req.Args,
+			Decision:     "denied",
+			Reason:       policyReason,
+			LatencyMS:    ms(start),
+			PolicyDigest: policyDigest,
+			DecisionPath: &audit.DecisionPath{
+				MatchedRule:       matchedRule,
+				ConfidenceSource:  "missing",
+				MissingSignalMode: string(h.confCfg.MissingSignalMode),
+				Checks:            checks,
+			},
+		})
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
 		resp := agentAuthorizeResponse{
 			Allowed:               false,
@@ -2089,6 +2162,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			TraceID:               traceID,
 			ConfidenceUsed:        0,
 			ProviderSignalPresent: false,
+			PolicyDigest:          policyDigest,
 		}
 		attachMCPFields(&resp, mcpRes)
 		return resp
@@ -2119,6 +2193,20 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		reason = "no confidence signal detected; request denied" + missingSignalHint
 	}
 
+	var checks []string
+	if h.confCfg.MissingSignalMode != "" {
+		checks = append(checks, "missing_signal:"+string(h.confCfg.MissingSignalMode))
+	} else {
+		checks = append(checks, "missing_signal:deny")
+	}
+	if policyReview {
+		if matchedRule != "" && matchedRule != "default" {
+			checks = append(checks, "rule:"+matchedRule)
+		} else {
+			checks = append(checks, "policy:review")
+		}
+	}
+
 	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
 	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
 	mcpOut, mcpReason := mcpOutcome(mcpRes)
@@ -2127,6 +2215,11 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
 	}
 	if mcpOut == outcomeReview {
+		if req.injectionReview != nil {
+			checks = append(checks, "injection:review")
+		} else {
+			checks = append(checks, "mcp:review")
+		}
 		if downgradedScope != "" {
 			downgradedScope = ""
 			requiresReview = true
@@ -2148,10 +2241,29 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			requiresReview = false
 			allowed = true
 			reason = grantReason(g)
+			checks = append(checks, "grant:allow")
 		}
 	}
 
-	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
+	h.audit.Log(audit.Event{
+		TenantID:        req.TenantID,
+		TraceID:         traceID,
+		Actor:           req.Actor,
+		Action:          req.Action,
+		Resource:        req.Resource,
+		Args:            req.Args,
+		Decision:        decisionStringFull(allowed, requiresReview, false),
+		Reason:          reason,
+		DowngradedScope: downgradedScope,
+		LatencyMS:       ms(start),
+		PolicyDigest:    policyDigest,
+		DecisionPath: &audit.DecisionPath{
+			MatchedRule:       matchedRule,
+			ConfidenceSource:  "missing",
+			MissingSignalMode: string(h.confCfg.MissingSignalMode),
+			Checks:            checks,
+		},
+	})
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	var reviewID string
@@ -2195,9 +2307,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, matchedRule, policyDigest string) {
 	if h.eval == nil {
-		return false, false, "", 0
+		return false, false, "", 0, "", ""
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:   req.TenantID,
@@ -2210,15 +2322,15 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		Args:       req.Args,
 	})
 	if err != nil || dec == nil {
-		return false, false, "", 0
+		return false, false, "", 0, "", h.eval.PolicyDigest()
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason, dec.ApprovalsRequired
+		return false, true, dec.Reason, dec.ApprovalsRequired, dec.MatchedRule, dec.PolicyDigest
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason, 0
+		return true, false, dec.Reason, 0, dec.MatchedRule, dec.PolicyDigest
 	}
-	return false, false, "", 0
+	return false, false, "", 0, dec.MatchedRule, dec.PolicyDigest
 }
 
 func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeResponse {

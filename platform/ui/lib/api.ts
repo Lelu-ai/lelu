@@ -15,6 +15,13 @@ const engineHeaders = {
   Authorization: `Bearer ${ENGINE_API_KEY}`,
 };
 
+export interface DecisionPath {
+  matched_rule?: string;
+  confidence_source?: "provider_signal" | "self_reported" | "missing" | string;
+  missing_signal_mode?: string;
+  checks?: string[];
+}
+
 export interface AuditEvent {
   id: number;
   /** The tenant the event belongs to; the platform sends it on every event. */
@@ -28,6 +35,7 @@ export interface AuditEvent {
   decision: "allowed" | "denied" | "human_review" | "compute";
   reason?: string;
   downgraded_scope?: string;
+  decision_path?: DecisionPath;
   latency_ms: number;
   engine_version?: string;
   policy_version?: string;

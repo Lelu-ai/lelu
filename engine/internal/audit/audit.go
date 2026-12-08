@@ -47,6 +47,16 @@ import (
 
 // ─── Event ────────────────────────────────────────────────────────────────────
 
+// DecisionPath records how an authorization decision was reached so an
+// auditor can distinguish e.g. an allow backed by a provider signal from one
+// produced by a missing-signal fallback or standing grant.
+type DecisionPath struct {
+	MatchedRule       string   `json:"matched_rule,omitempty"`
+	ConfidenceSource  string   `json:"confidence_source,omitempty"`
+	MissingSignalMode string   `json:"missing_signal_mode,omitempty"`
+	Checks            []string `json:"checks,omitempty"`
+}
+
 // Event represents a single immutable audit record.
 type Event struct {
 	// Seq is a per-log monotonic sequence number assigned in Log(), before
@@ -92,8 +102,9 @@ type Event struct {
 	// compact correlation fields from an optional provider-neutral external
 	// evidence signal. The complete provider response stays outside Lelu's
 	// ordinary audit record.
-	ExternalEvidenceRef           string `json:"external_evidence_ref,omitempty"`
-	ExternalEvidenceReceiptDigest string `json:"external_evidence_receipt_digest,omitempty"`
+	ExternalEvidenceRef           string        `json:"external_evidence_ref,omitempty"`
+	ExternalEvidenceReceiptDigest string        `json:"external_evidence_receipt_digest,omitempty"`
+	DecisionPath                  *DecisionPath `json:"decision_path,omitempty"`
 
 	// ─── Payload privacy (LELU_AUDIT_PAYLOAD_MODE) — see payload.go.
 	//
@@ -478,8 +489,9 @@ type receiptCore struct {
 	InputHash                     string            `json:"input_hash"`
 	OutputHash                    string            `json:"output_hash"`
 	PolicyDigest                  string            `json:"policy_digest"`
-	ExternalEvidenceRef           string            `json:"external_evidence_ref,omitempty"`
-	ExternalEvidenceReceiptDigest string            `json:"external_evidence_receipt_digest,omitempty"`
+	ExternalEvidenceRef           string        `json:"external_evidence_ref,omitempty"`
+	ExternalEvidenceReceiptDigest string        `json:"external_evidence_receipt_digest,omitempty"`
+	DecisionPath                  *DecisionPath `json:"decision_path,omitempty"`
 	// omitempty, like the two fields above, so events written before these
 	// fields existed (and every full-mode event) canonicalize exactly as
 	// they did when they were signed.
@@ -510,6 +522,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		PolicyDigest:                  e.PolicyDigest,
 		ExternalEvidenceRef:           e.ExternalEvidenceRef,
 		ExternalEvidenceReceiptDigest: e.ExternalEvidenceReceiptDigest,
+		DecisionPath:                  e.DecisionPath,
 		PayloadMode:                   e.PayloadMode,
 		PayloadHash:                   e.PayloadHash,
 		PayloadKeys:                   e.PayloadKeys,

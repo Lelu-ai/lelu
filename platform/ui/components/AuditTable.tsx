@@ -20,6 +20,7 @@ export function AuditTable({ events }: { events: AuditEvent[] }) {
             <th className={TH}>Actor</th>
             <th className={TH}>Action</th>
             <th className={TH}>Decision</th>
+            <th className={TH}>Decision Path</th>
             <th className={TH}>Confidence</th>
             <th className={TH}>Time</th>
           </tr>
@@ -40,6 +41,34 @@ export function AuditTable({ events }: { events: AuditEvent[] }) {
               <td className="px-4 py-3 font-mono text-[13px] text-zinc-700 dark:text-zinc-300">{e.action}</td>
               <td className="px-4 py-3">
                 <Badge decision={e.decision} />
+              </td>
+              <td className="px-4 py-3 font-mono text-[12px] text-zinc-600 dark:text-zinc-400">
+                {e.decision_path ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {e.decision_path.matched_rule && (
+                      <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-800 dark:bg-white/[0.06] dark:text-zinc-200">
+                        {e.decision_path.matched_rule}
+                      </span>
+                    )}
+                    {e.decision_path.confidence_source && (
+                      <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-600 dark:bg-white/[0.04] dark:text-zinc-400">
+                        {e.decision_path.confidence_source === "missing" && e.decision_path.missing_signal_mode
+                          ? `missing:${e.decision_path.missing_signal_mode}`
+                          : e.decision_path.confidence_source}
+                      </span>
+                    )}
+                    {e.decision_path.checks?.map((chk) => (
+                      <span
+                        key={chk}
+                        className="rounded border border-zinc-200 px-1.5 py-0.5 text-[11px] text-zinc-600 dark:border-white/[0.08] dark:text-zinc-400"
+                      >
+                        {chk}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-zinc-400 dark:text-zinc-600">—</span>
+                )}
               </td>
               <td className="px-4 py-3">
                 <div className="flex items-center gap-3">

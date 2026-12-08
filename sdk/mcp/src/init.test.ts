@@ -27,103 +27,182 @@ afterEach(async () => {
 });
 
 describe("lelu-mcp init & doctor", () => {
-  it("discovers, plans, writes idempotently, and undoes across Claude Code, Cursor, Codex, OpenCode, and VS Code", async () => {
+  it("preserves disabled/cwd/extra fields, handles Claude projects scope, real OpenCode, Gemini httpUrl, skips unknown, and unwraps cleanly on undo", async () => {
     const { homeDir, cwd, appData } = await makeTempEnv();
 
-    // 1. Claude Code project .mcp.json (stdio + remote URL with ${TOKEN})
-    const claudeProj = path.join(cwd, ".mcp.json");
-    const claudeOrig = JSON.stringify(
-      {
-        mcpServers: {
-          filesystem: { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "."] },
-          github: { url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer ${GITHUB_TOKEN}" } },
+    // 1. Claude Code ~/.claude.json with top-level + projects[cwd].mcpServers + extra user settings
+    const claudeUser = path.join(homeDir, ".claude.json");
+    await fsp.writeFile(
+      claudeUser,
+      JSON.stringify(
+        {
+          theme: "dark",
+          projects: {
+            [cwd]: {
+              allowedTools: ["Read"],
+              mcpServers: {
+                local_db: { command: "node", args: ["db.js"], cwd: "/srv/app", disabled: true },
+              },
+            },
+          },
         },
-      },
-      null,
-      2,
+        null,
+        2,
+      ),
+      { encoding: "utf8", mode: 0o600 },
     );
-    await fsp.writeFile(claudeProj, claudeOrig, "utf8");
 
-    // 2. Cursor project .cursor/mcp.json
-    const cursorProj = path.join(cwd, ".cursor", "mcp.json");
-    await fsp.mkdir(path.dirname(cursorProj), { recursive: true });
+    // 2. Claude Code project .mcp.json (stdio + remote URL with ${TOKEN})
+    const claudeProj = path.join(cwd, ".mcp.json");
     await fsp.writeFile(
-      cursorProj,
-      JSON.stringify({ mcpServers: { db: { command: "node", args: ["db-mcp.js"], env: { DB_URL: "postgres://..." } } } }),
+      claudeProj,
+      JSON.stringify(
+        {
+          mcpServers: {
+            filesystem: { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "."] },
+            github: { url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer ${GITHUB_TOKEN}" } },
+          },
+        },
+        null,
+        2,
+      ),
       "utf8",
     );
 
-    // 3. Codex CLI ~/.codex/config.toml
-    const codexToml = path.join(homeDir, ".codex", "config.toml");
-    await fsp.mkdir(path.dirname(codexToml), { recursive: true });
+    // 3. Gemini CLI .gemini/settings.json with httpUrl and an unrecognized entry
+    const geminiProj = path.join(cwd, ".gemini", "settings.json");
+    await fsp.mkdir(path.dirname(geminiProj), { recursive: true });
     await fsp.writeFile(
-      codexToml,
-      `[mcp_servers.fs]\ncommand = "npx"\nargs = ["-y", "server-fs"]\n`,
+      geminiProj,
+      JSON.stringify({
+        mcpServers: {
+          streamable: { httpUrl: "https://mcp.example.com/stream", timeout: 5000 },
+          broken_shape: { description: "no command or url" },
+        },
+      }),
       "utf8",
     );
 
-    // 4. OpenCode opencode.json
+    // 4. Real OpenCode opencode.json (`mcp.<name>` directly, local + remote)
     const openCodeProj = path.join(cwd, "opencode.json");
     await fsp.writeFile(
       openCodeProj,
-      JSON.stringify({ mcp: { servers: { local_tool: { type: "local", command: ["node", "tool.js"] } } } }),
+      JSON.stringify({
+        mcp: {
+          fs: { type: "local", command: ["npx", "fs-mcp"], enabled: true },
+          api: { type: "remote", url: "https://api.example.com/mcp", headers: { "X-Api-Key": "${KEY}" } },
+        },
+      }),
       "utf8",
     );
 
-    // 5. VS Code .vscode/mcp.json
+    // 5. VS Code .vscode/mcp.json with remote type: "http" + envFile
     const vscodeProj = path.join(cwd, ".vscode", "mcp.json");
     await fsp.mkdir(path.dirname(vscodeProj), { recursive: true });
     await fsp.writeFile(
       vscodeProj,
-      JSON.stringify({ servers: { search: { command: "uvx", args: ["mcp-search"] } } }),
+      JSON.stringify({
+        servers: {
+          remote_vs: { type: "http", url: "https://vs.example.com/mcp", envFile: "${workspaceFolder}/.env" },
+        },
+      }),
+      "utf8",
+    );
+
+    // 6. Codex CLI ~/.codex/config.toml
+    const codexToml = path.join(homeDir, ".codex", "config.toml");
+    await fsp.mkdir(path.dirname(codexToml), { recursive: true });
+    await fsp.writeFile(
+      codexToml,
+      `[mcp_servers.fs]\ncommand = "npx"\nargs = ["-y", "server-fs"]\nenabled = true\n`,
       "utf8",
     );
 
     const discovered = discoverAgentConfigs({ cwd, homeDir, appData, platform: "linux" });
-    expect(discovered.length).toBe(5);
+    expect(discovered.length).toBe(6);
 
-    // Dry run: must not modify files.
-    const dry = await planAndApplyInit({ cwd, homeDir, appData, platform: "linux", write: false });
-    expect(dry.writtenFiles.length).toBe(0);
-    expect(dry.plans.every((p) => p.needsWrite)).toBe(true);
-    expect(await fsp.readFile(claudeProj, "utf8")).toBe(claudeOrig);
-
-    // Doctor before --write: 0 enforced, 6 unenforced.
-    const docBefore = await runDoctor({ cwd, homeDir, appData, platform: "linux", engineUrl: "http://127.0.0.1:1" });
-    expect(docBefore.enforced).toBe(0);
-    expect(docBefore.unenforced).toBe(6);
+    // Invalid preset must throw.
+    await expect(
+      planAndApplyInit({ cwd, homeDir, appData, platform: "linux", preset: "typo" }),
+    ).rejects.toThrow(/Unknown policy preset/);
 
     // Apply --write.
     const applied = await planAndApplyInit({ cwd, homeDir, appData, platform: "linux", write: true });
-    expect(applied.writtenFiles.length).toBe(5);
-    expect(applied.backupFiles.length).toBe(5);
+    expect(applied.writtenFiles.length).toBe(6);
 
-    const claudeAfter = JSON.parse(await fsp.readFile(claudeProj, "utf8"));
-    expect(claudeAfter.mcpServers.filesystem.command).toBe("npx");
-    expect(claudeAfter.mcpServers.filesystem.args).toContain("lelu-mcp");
-    expect(claudeAfter.mcpServers.filesystem.args).toContain("proxy");
-    expect(claudeAfter.mcpServers.github.args).toContain("--url");
-    expect(claudeAfter.mcpServers.github.args).toContain("https://api.githubcopilot.com/mcp/");
-    expect(claudeAfter.mcpServers.github.args).toContain("Authorization: Bearer ${GITHUB_TOKEN}");
+    // Check Claude projects[cwd] preserved disabled + cwd.
+    const claudeUserAfter = JSON.parse(await fsp.readFile(claudeUser, "utf8"));
+    const localDb = claudeUserAfter.projects[cwd].mcpServers.local_db;
+    expect(localDb.disabled).toBe(true);
+    expect(localDb.cwd).toBe("/srv/app");
+    expect(localDb.args).toContain("lelu-mcp");
+    expect(localDb.env?.LELU_API_KEY).toBeUndefined();
 
-    const codexAfter = await fsp.readFile(codexToml, "utf8");
-    expect(codexAfter).toContain("lelu-mcp");
-    expect(codexAfter).toContain("proxy");
+    // Backup mode check on POSIX.
+    if (process.platform !== "win32") {
+      const backupStat = await fsp.stat(claudeUser + ".lelu-backup");
+      expect(backupStat.mode & 0o777).toBe(0o600);
+    }
 
-    // Second --write must be completely idempotent.
+    // Check project .mcp.json has no LELU_API_KEY leaked.
+    const claudeProjRaw = await fsp.readFile(claudeProj, "utf8");
+    expect(claudeProjRaw).not.toContain("LELU_API_KEY");
+
+    // Check Gemini httpUrl wrapped and unrecognized entry left untouched.
+    const geminiAfter = JSON.parse(await fsp.readFile(geminiProj, "utf8"));
+    expect(geminiAfter.mcpServers.streamable.args).toContain("--url");
+    expect(geminiAfter.mcpServers.streamable.args).toContain("https://mcp.example.com/stream");
+    expect(geminiAfter.mcpServers.streamable.timeout).toBe(5000);
+    expect(geminiAfter.mcpServers.broken_shape).toEqual({ description: "no command or url" });
+
+    // Check OpenCode real format (`mcp.<name>`) preserved `enabled: true` and wrapped `api`.
+    const openCodeAfter = JSON.parse(await fsp.readFile(openCodeProj, "utf8"));
+    expect(openCodeAfter.mcp.fs.type).toBe("local");
+    expect(openCodeAfter.mcp.fs.enabled).toBe(true);
+    expect(openCodeAfter.mcp.fs.command).toContain("lelu-mcp");
+    expect(openCodeAfter.mcp.api.type).toBe("local");
+    expect(openCodeAfter.mcp.api.command).toContain("--url");
+    expect(openCodeAfter.mcp.api.url).toBeUndefined();
+
+    // Check VS Code remote server switched type to "stdio" and kept envFile.
+    const vscodeAfter = JSON.parse(await fsp.readFile(vscodeProj, "utf8"));
+    expect(vscodeAfter.servers.remote_vs.type).toBe("stdio");
+    expect(vscodeAfter.servers.remote_vs.envFile).toBe("${workspaceFolder}/.env");
+    expect(vscodeAfter.servers.remote_vs.url).toBeUndefined();
+
+    // Second --write is idempotent.
     const second = await planAndApplyInit({ cwd, homeDir, appData, platform: "linux", write: true });
     expect(second.writtenFiles.length).toBe(0);
-    expect(second.plans.every((p) => !p.needsWrite)).toBe(true);
 
-    // Doctor after --write: 6 enforced, 0 unenforced.
-    const docAfter = await runDoctor({ cwd, homeDir, appData, platform: "linux", engineUrl: "http://127.0.0.1:1" });
-    expect(docAfter.enforced).toBe(6);
-    expect(docAfter.unenforced).toBe(0);
+    // Doctor without explicit LELU_ENGINE_URL omits engineReachable (auto-start mode).
+    const doc = await runDoctor({ cwd, homeDir, appData, platform: "linux" });
+    expect(doc.enforced).toBe(8);
+    expect(doc.unenforced).toBe(0);
+    expect(doc.engineReachable).toBeUndefined();
 
-    // --undo restores original files and removes backups.
+    // Simulate Claude Code updating ~/.claude.json after init --write.
+    claudeUserAfter.numStartups = 42;
+    await fsp.writeFile(claudeUser, JSON.stringify(claudeUserAfter, null, 2), "utf8");
+
+    // --undo unwraps only wrapped entries, preserving numStartups: 42 and keeping backup.
     const undone = await planAndApplyInit({ cwd, homeDir, appData, platform: "linux", undo: true });
-    expect(undone.restoredFiles.length).toBe(5);
-    expect(await fsp.readFile(claudeProj, "utf8")).toBe(claudeOrig);
-    expect(fs.existsSync(claudeProj + ".lelu-backup")).toBe(false);
+    expect(undone.restoredFiles.length).toBe(6);
+
+    const claudeUndone = JSON.parse(await fsp.readFile(claudeUser, "utf8"));
+    expect(claudeUndone.numStartups).toBe(42);
+    expect(claudeUndone.projects[cwd].mcpServers.local_db).toEqual({
+      command: "node",
+      args: ["db.js"],
+      cwd: "/srv/app",
+      disabled: true,
+    });
+    expect(fs.existsSync(claudeUser + ".lelu-backup")).toBe(true);
+
+    const openCodeUndone = JSON.parse(await fsp.readFile(openCodeProj, "utf8"));
+    expect(openCodeUndone.mcp.api).toEqual({
+      type: "remote",
+      url: "https://api.example.com/mcp",
+      headers: { "X-Api-Key": "${KEY}" },
+    });
   });
 });

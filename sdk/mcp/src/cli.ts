@@ -240,7 +240,7 @@ async function main() {
       await runInit({
         preset: flags["preset"],
         engineUrl: flags["engine-url"] ?? process.env["LELU_ENGINE_URL"],
-        apiKey: flags["api-key"] ?? process.env["LELU_API_KEY"],
+        hasApiKey: Boolean(flags["api-key"] ?? process.env["LELU_API_KEY"]),
         write: flags["write"] === "true",
         undo: flags["undo"] === "true",
       });

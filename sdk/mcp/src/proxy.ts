@@ -137,6 +137,7 @@ export interface ProxyEngineDecision {
   safe_tool?: string;
   safe_args?: Record<string, unknown>;
   shadow_mode?: boolean;
+  policy_digest?: string;
 }
 
 export interface ReviewState {
@@ -440,6 +441,8 @@ export interface GateOptions extends OutputScreenOptions {
   reviewTimeoutMs: number;
   /** Called about every wait slice while a call is held for review. */
   onWaiting?: (reviewId: string, elapsedMs: number) => void;
+  /** Called with the engine's policy_digest on each authorize response. */
+  onPolicyDigest?: (digest: string) => void;
 }
 
 function blocked(tool: string, reason: string, traceId?: string): CallToolResult {
@@ -752,7 +755,7 @@ interface Verdict {
  * is invoked so the proxy can emit notifications/tools/list_changed.
  */
 export class PolicyToolFilter {
-  private cache = new Map<string, { policyDigest: string; visible: Set<string>; hidden: Array<{ name: string; reason: string }> }>();
+  private cache = new Map<string, { policyDigest: string; visible: Set<string>; hidden: Array<{ name: string; reason: string }>; at: number }>();
   private lastDigest = "";
   private loggedHidden = new Map<string, string>();
 
@@ -763,6 +766,9 @@ export class PolicyToolFilter {
       serverName: string;
       log?: (msg: string) => void;
       onPolicyChanged?: () => void;
+      /** Re-check cached entries after this many ms even if no call saw a new digest. Default 2 minutes. */
+      maxCacheAgeMs?: number;
+      now?: () => number;
     },
   ) {}
 
@@ -782,27 +788,36 @@ export class PolicyToolFilter {
     if (tools.length === 0 || !this.engine.visibleTools) {
       return { visible: tools, hidden: [] };
     }
+    const now = (this.opts.now ?? Date.now)();
+    const maxAgeMs = this.opts.maxCacheAgeMs ?? 120_000;
     const key = tools.map((t) => t.name).join("\0");
     const cached = this.cache.get(key);
-    if (cached && cached.policyDigest === this.lastDigest && this.lastDigest !== "") {
+    if (cached && cached.policyDigest === this.lastDigest && this.lastDigest !== "" && now - cached.at < maxAgeMs) {
       return {
         visible: tools.filter((t) => cached.visible.has(t.name)),
         hidden: cached.hidden,
       };
     }
 
-    const res = await this.engine.visibleTools(
-      this.opts.actor,
-      this.opts.serverName,
-      tools.map((t) => t.name),
-    );
+    const log = this.opts.log ?? (() => {});
+    let res: VisibleToolsResult;
+    try {
+      res = await this.engine.visibleTools(
+        this.opts.actor,
+        this.opts.serverName,
+        tools.map((t) => t.name),
+      );
+    } catch (err) {
+      log(`tools/list: policy filter unavailable (${err instanceof Error ? err.message : err}); showing all tools`);
+      return { visible: tools, hidden: [] };
+    }
+
     this.observePolicyDigest(res.policy_digest);
     const visibleSet = new Set(res.visible);
     const hidden = res.hidden ?? [];
     if (res.policy_digest) {
-      this.cache.set(key, { policyDigest: res.policy_digest, visible: visibleSet, hidden });
+      this.cache.set(key, { policyDigest: res.policy_digest, visible: visibleSet, hidden, at: now });
     }
-    const log = this.opts.log ?? (() => {});
     for (const h of hidden) {
       if (this.loggedHidden.get(h.name) !== h.reason) {
         this.loggedHidden.set(h.name, h.reason);
@@ -914,6 +929,9 @@ export async function gateToolCall(
   } catch (err) {
     log(`authorize ${name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
     return blocked(name, "the Lelu engine could not be reached, so the call was not made");
+  }
+  if (d.policy_digest) {
+    opts.onPolicyDigest?.(d.policy_digest);
   }
 
   if (d.requires_human_review) {
@@ -1109,7 +1127,7 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     serverName: gate.serverName,
     log,
     onPolicyChanged: () => {
-      void server.notification({ method: "notifications/tools/list_changed" }).catch(() => {});
+      void server.sendToolListChanged().catch(() => {});
     },
   });
   server.setRequestHandler(ListToolsRequestSchema, async (req) => {
@@ -1129,6 +1147,7 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     return gateToolCall(req.params.name, req.params.arguments, engine, upstream, {
       ...gate,
       log,
+      onPolicyDigest: (digest) => policyFilter?.observePolicyDigest(digest),
       // Progress while held for review, so hosts that reset their request
       // timeout on progress don't give up on a call a person is looking at.
       onWaiting: (reviewId, elapsedMs) => {

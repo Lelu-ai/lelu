@@ -179,6 +179,34 @@ agent_scopes:
           </p>
         </section>
 
+        <section id="criticality">
+          <h2 className={H2}>Action criticality: criticality</h2>
+          <p className={PARA}>
+            The risk model rates each action low, medium or high. By default it guesses from words in the name, so{" "}
+            <code className={CODE}>get_transfer_status</code> is rated high (because of &quot;transfer&quot;) and a
+            destructive tool with a bland name like <code className={CODE}>sync_accounts</code> gets the medium
+            default. A top-level <code className={CODE}>criticality</code> block sets the level yourself. The first
+            matching entry wins; <code className={CODE}>match</code> uses the same patterns as a rule, and{" "}
+            <code className={CODE}>server</code> limits an entry to tools from one MCP server.
+          </p>
+          <Snippet file="policy.yaml">{`criticality:
+  - match: "get_transfer_status"   # exact name
+    level: low
+  - match: "billing_*"             # pattern
+    level: high
+  - match: "*"                     # every tool from one MCP server
+    server: "stripe"
+    level: high`}</Snippet>
+          <p className={`${PARA} mt-3`}>
+            Without a matching entry, an MCP tool marked <code className={CODE}>destructiveHint: true</code> is rated
+            high. <code className={CODE}>readOnlyHint</code> never lowers a rating, because the MCP server sets it.
+            After that the keyword guess applies. Each decision reports{" "}
+            <code className={CODE}>risk_criticality_source</code>: <code className={CODE}>policy</code>,{" "}
+            <code className={CODE}>annotation</code>, <code className={CODE}>keyword</code> or{" "}
+            <code className={CODE}>default</code>.
+          </p>
+        </section>
+
         <section>
           <h2 className={H2}>The input a Rego policy sees</h2>
           <div className="rounded-lg border border-zinc-200 dark:border-white/[0.08] overflow-hidden">

@@ -939,9 +939,12 @@ type agentAuthorizeResponse struct {
 	// fabricated numbers shaped like a real signal for OpenAI/Bedrock and
 	// this will be true. Was named ConfidenceVerified until Nate Howard's
 	// review pointed out that name claimed more than the check establishes.
-	ProviderSignalPresent        bool    `json:"provider_signal_present"`
-	RiskScore                    float64 `json:"risk_score,omitempty"`
-	RiskCriticality              float64 `json:"risk_criticality,omitempty"`
+	ProviderSignalPresent bool    `json:"provider_signal_present"`
+	RiskScore             float64 `json:"risk_score,omitempty"`
+	RiskCriticality       float64 `json:"risk_criticality,omitempty"`
+	// RiskCriticalitySource says where risk_criticality came from: policy,
+	// annotation, keyword or default (#251).
+	RiskCriticalitySource        string  `json:"risk_criticality_source,omitempty"`
 	RiskReliability              float64 `json:"risk_reliability,omitempty"`
 	RiskAnomalyFactor            float64 `json:"risk_anomaly_factor,omitempty"`
 	ShadowMode                   bool    `json:"shadow_mode,omitempty"`
@@ -1528,7 +1531,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	const anomalyFactorDivisor = 10.0
 	const anomalyFactorCap = 0.5
 	anomalyFactor := 1.0 + minFloat(float64(anomalyCount)/anomalyFactorDivisor, anomalyFactorCap)
-	riskDec := h.riskModel.evaluate(req.Action, confidenceScore, reliability, anomalyFactor)
+	criticality, criticalitySource := h.criticalityFor(req)
+	riskDec := h.riskModel.evaluateCriticality(criticality, criticalitySource, confidenceScore, reliability, anomalyFactor)
 	riskLatency := ms(riskStart)
 
 	// Record risk score metrics
@@ -1742,6 +1746,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ActorVerified:         actorVerified,
 		RiskScore:             riskDec.Score,
 		RiskCriticality:       riskDec.Criticality,
+		RiskCriticalitySource: riskDec.CriticalitySource,
 		RiskReliability:       riskDec.Reliability,
 		RiskAnomalyFactor:     riskDec.AnomalyFactor,
 		Compute:               isCompute,
@@ -2126,10 +2131,11 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// of a client that leaves confidence out sends every read to review
 	// (#273). High-criticality actions, MCP tool warnings, the injection
 	// screen and session taint still apply below.
+	criticality, _ := h.criticalityFor(req)
 	explicitAllowWithoutSignal := h.confCfg.MissingSignalMode == MissingConfidenceReview &&
 		h.confCfg.AllowUnverifiedConfidence &&
 		policyExplicitAllow &&
-		actionCriticality(req.Action) < criticalityHigh
+		criticality < criticalityHigh
 
 	switch h.confCfg.MissingSignalMode {
 	case MissingConfidenceReview:

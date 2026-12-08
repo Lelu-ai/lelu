@@ -118,6 +118,9 @@ type Policy struct {
 	AgentScopes map[string]AgentScope `yaml:"agent_scopes"`
 	// SessionRules drives session taint; see session_rules.go.
 	SessionRules SessionRules `yaml:"session_rules,omitempty"`
+	// Criticality sets the risk model's criticality for matching actions,
+	// before the keyword fallback; see criticality.go.
+	Criticality []CriticalityRule `yaml:"criticality,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built
 	// once at load time (see normalize.go).
@@ -224,6 +227,9 @@ var validDecisions = map[string]bool{"allow": true, "deny": true, "human_review"
 // validatePolicy rejects mistakes that would otherwise be silently ignored at
 // evaluation time, such as a misspelt `decision: alow` that skipped the rule.
 func validatePolicy(p *Policy) error {
+	if err := validateCriticality(p.Criticality); err != nil {
+		return err
+	}
 	for i, r := range p.Rules {
 		if !validDecisions[r.Decision] {
 			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute", i, r.ID, r.Decision)

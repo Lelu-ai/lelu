@@ -22,7 +22,7 @@ The download comes from the newest engine release that has a binary for your pla
 claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent
 ```
 
-`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Omit it for the general starter policy.
+`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. Omit it for the general starter policy.
 
 **Claude Desktop / Cursor** (`claude_desktop_config.json` / `.cursor/mcp.json`):
 
@@ -311,7 +311,7 @@ What to know:
 
 ## Confidence in local dev mode
 
-Production engines require a verified confidence signal (provider logprobs/entropy) and never trust agent self-reports. MCP hosts can't produce those signals, so the local engine starts with `CONFIDENCE_ALLOW_UNVERIFIED=true` (the tool's optional `confidence` param is honored) and `CONFIDENCE_MISSING_MODE=review` (omitting confidence routes the action to human review). Set either env var yourself to override.
+Production engines require a verified confidence signal (provider logprobs/entropy) and never trust agent self-reports. MCP hosts can't produce those signals, so the local engine starts with `CONFIDENCE_ALLOW_UNVERIFIED=true` (the tool's optional `confidence` param is honored) and `CONFIDENCE_MISSING_MODE=review`. When a call omits confidence, a policy deny stays a deny and a policy review stays a review; an action an allow rule names is allowed unless it is high-risk (a name with words like delete, approve, transfer or admin); anything else goes to human review. Session taint and MCP tool checks still apply. Set either env var yourself to override.
 
 ## Connect to an existing engine instead
 

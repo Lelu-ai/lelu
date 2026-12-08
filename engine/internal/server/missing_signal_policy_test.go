@@ -75,13 +75,16 @@ func TestMissingSignal_PolicyReviewKeepsPolicyReason(t *testing.T) {
 		"the hint must not tell the user to set the mode that is already active")
 }
 
-// A policy allow without a confidence signal still falls back to the
-// configured missing-signal mode.
-func TestMissingSignal_PolicyAllowStillUsesMissingMode(t *testing.T) {
+// An explicit allow rule without a confidence signal is allowed when the
+// engine accepts self-reported confidence anyway, as lelu-mcp's local engine
+// does (#273). Without that setting it still falls back to the missing-signal
+// mode; see TestMissingSignal_ProductionModeUnchanged.
+func TestMissingSignal_PolicyAllowWithoutSignalInDevMode(t *testing.T) {
 	h, _ := newStarterPolicyHandler(t)
 	_, handled, rec := evaluate(t, h, agentAuthorizeRequest{Actor: "agent", Action: "read_file"})
 	require.True(t, handled)
 	resp := decodeResp(t, rec)
-	assert.True(t, resp.RequiresHumanReview)
-	assert.Contains(t, resp.Reason, "no confidence signal detected")
+	assert.True(t, resp.Allowed)
+	assert.False(t, resp.RequiresHumanReview)
+	assert.Contains(t, resp.Reason, "no confidence signal was supplied")
 }

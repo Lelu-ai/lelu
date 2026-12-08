@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"sync"
@@ -423,8 +424,9 @@ func (rm *ReputationManager) startReputationUpdater() {
 					cancel()
 					return
 				}
-				// Log other errors but continue
-				fmt.Printf("Error updating reputations: %v\n", err)
+				// Log other errors but continue. This goes to the logger
+				// (stderr): stdout carries only audit events.
+				log.Printf("error updating reputations: %v", err)
 			}
 			cancel()
 		}

@@ -307,6 +307,10 @@ type VerifiedAgent struct {
 	AgentID  string
 	TenantID string
 	Scopes   []string
+	// PolicyScope is the agent_scopes name to evaluate this agent's calls
+	// under, from the registry entry's metadata.policy_scope. Empty when the
+	// entry names none; the policy then sees the agent ID (#128).
+	PolicyScope string
 }
 
 // VerifyToken checks a WorkloadToken's signature, expiry, and issuer/audience
@@ -345,7 +349,9 @@ func (r *Registry) VerifyToken(ctx context.Context, raw string) (*VerifiedAgent,
 		scopes = strings.Split(s, " ")
 	}
 
-	return &VerifiedAgent{AgentID: agentID, TenantID: agent.TenantID, Scopes: scopes}, nil
+	policyScope, _ := agent.Metadata["policy_scope"].(string)
+
+	return &VerifiedAgent{AgentID: agentID, TenantID: agent.TenantID, Scopes: scopes, PolicyScope: strings.TrimSpace(policyScope)}, nil
 }
 
 // ── OIDC / JWKS ───────────────────────────────────────────────────────────────

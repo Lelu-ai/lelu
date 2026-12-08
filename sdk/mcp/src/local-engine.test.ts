@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import {
-  findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets,
+  findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
 } from "./local-engine.js";
 
@@ -132,7 +132,7 @@ describe("starterPolicy", () => {
       const ids = ruleIds(starterPolicy(preset, "~/.lelu/policy.yaml"));
       const firstAllow = ids.findIndex((id) => id.startsWith("allow-"));
       expect(firstAllow).toBeGreaterThan(0);
-      for (const id of ["review-secret", "review-credential", "review-env-file", "deny-destroy", "deny-rm", "deny-remove", "deny-sql", "deny-command"]) {
+      for (const id of ["review-secret", "review-credential", "review-env-file", "review-secret-path", "deny-destroy", "deny-rm", "deny-remove", "deny-sql", "deny-command"]) {
         const idx = ids.indexOf(id);
         expect(idx, id).toBeGreaterThanOrEqual(0);
         expect(idx, id).toBeLessThan(firstAllow);
@@ -151,6 +151,21 @@ describe("starterPolicy", () => {
     const ids = ruleIds(starterPolicy("general", "x"));
     expect(ids).not.toContain("allow-edit");
     expect(ids).not.toContain("allow-run-tests");
+  });
+
+  // read_file(path=".env") matches "read_*"; review-secret-path is what sends
+  // it to review. The pattern is RE2 for the engine; it is also valid
+  // JavaScript once the (?i) prefix is turned into the "i" flag.
+  it("review-secret-path matches secret files and not ordinary ones", () => {
+    const re = new RegExp(SECRET_PATH_RE.replace(/^\(\?i\)/, ""), "i");
+    for (const p of [".env", "app/.env.production", "~/.ssh/id_ed25519", "/home/u/.aws/credentials", "C:\\Users\\me\\.ssh\\id_rsa",
+      "config/server.pem", "certs/tls.key", "~/.lelu/engine.reviewer.key", ".npmrc", "deploy/secrets.yaml", "~/.kube/config"]) {
+      expect(re.test(p), p).toBe(true);
+    }
+    for (const p of ["src/app.ts", "src/environment.ts", "docs/keys.md", "envoy.yaml", "src/secret_santa.ts", "README.md", "monkey.png"]) {
+      expect(re.test(p), p).toBe(false);
+    }
+    expect(starterPolicy("coding-agent", "x")).toContain("id: review-secret-path");
   });
 
   it("names the policy file in the default-deny reason", () => {

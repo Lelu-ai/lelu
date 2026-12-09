@@ -17,13 +17,13 @@ updates:
       prefix: ci
     groups:
       actions:
+        patterns: ["*"]
         update-types: [minor, patch]
 
-  # engine/ and platform/ vendor their Go dependencies.
+  # engine/ and platform/ vendor their Go dependencies. Dependabot accepts
+  # vendor only with a single directory, so each gets its own entry.
   - package-ecosystem: gomod
-    directories:
-      - /engine
-      - /platform
+    directory: /engine
     vendor: true
     schedule:
       interval: weekly
@@ -31,7 +31,21 @@ updates:
     commit-message:
       prefix: chore(deps)
     groups:
-      go-vendored:
+      go-engine:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /platform
+    vendor: true
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      go-platform:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: gomod
@@ -45,6 +59,7 @@ updates:
       prefix: chore(deps)
     groups:
       go:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
@@ -61,6 +76,7 @@ updates:
       prefix-development: chore(deps-dev)
     groups:
       npm-minor-and-patch:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: pip
@@ -73,6 +89,7 @@ updates:
       prefix-development: chore(deps-dev)
     groups:
       python:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: docker

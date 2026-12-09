@@ -1,7 +1,7 @@
 # Testing requirements for Python SDK observability
 pytest>=7.4.0
 pytest-asyncio>=0.21.0
-pytest-cov>=4.1.0
+pytest-cov>=7.1.0
 
 # OpenTelemetry for observability testing
 opentelemetry-api>=1.20.0

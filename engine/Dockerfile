@@ -43,7 +43,7 @@ RUN CGO_ENABLED=1 GOOS=linux \
 # ── Runtime ───────────────────────────────────────────────────────────────────
 # Using alpine (already pulled) instead of distroless to avoid gcr.io network
 # dependency. Alpine adds ~8 MB but is available from Docker Hub.
-FROM alpine:3.19 AS runtime
+FROM alpine:3.25 AS runtime
 
 # /var/lib is root-owned 0755, so the engine's MkdirAll of /var/lib/lelu as uid
 # 10001 failed deterministically — not environmentally. Without that directory

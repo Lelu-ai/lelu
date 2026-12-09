@@ -137,7 +137,7 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 
 [quickstart](examples/quickstart) · [langchain](examples/langchain) · [crewai](examples/crewai) · [strands](docs/integrations/strands.md) · [bedrock](examples/bedrock) · [agentgateway](examples/agentgateway)
 
-SDKs: [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code)
+SDKs: [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) — which engine and SDK versions go together: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 
 Self-hosting: `npx -y lelu-mcp start`, or build from source with `go build ./cmd/engine` or `docker build -f engine/Dockerfile .`. Options are in [examples/quickstart](examples/quickstart).
 

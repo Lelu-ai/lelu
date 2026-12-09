@@ -308,8 +308,10 @@ jobs:
       - name: Validate Go SDK module
         if: ${{ !cancelled() && steps.want.outputs.go == 'true' }}
         working-directory: sdk/go
+        # The integration tests build the engine binary first, so allow
+        # more than go test's default 10 minutes.
         run: |
-          go test ./...
+          go test -timeout 20m ./...
           go list -m
 
       - name: Tag Go SDK for the Go module proxy

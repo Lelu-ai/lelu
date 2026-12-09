@@ -1,6 +1,10 @@
-# Weekly dependency updates, one grouped pull request per ecosystem and
-# directory set, so the queue stays reviewable. Security updates are separate:
+# Weekly dependency updates. Minor and patch bumps are grouped into one pull
+# request per ecosystem and directory set, so the queue stays reviewable;
+# major bumps arrive one per pull request. Security updates are separate:
 # turn on "Dependabot security updates" in Settings > Code security.
+#
+# Commit prefixes follow Conventional Commits. "chore(deps)" and "ci" do not
+# cut a release on their own in release-please.
 
 version: 2
 updates:
@@ -8,30 +12,40 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
     groups:
       actions:
-        patterns: ["*"]
+        update-types: [minor, patch]
 
+  # engine/ and platform/ vendor their Go dependencies.
   - package-ecosystem: gomod
     directories:
       - /engine
+      - /platform
+    vendor: true
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      go-vendored:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directories:
       - /plugin-claude-code/daemon
       - /sdk/go
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
     groups:
       go:
-        patterns: ["*"]
-
-  # platform/ vendors its Go dependencies.
-  - package-ecosystem: gomod
-    directory: /platform
-    vendor: true
-    schedule:
-      interval: weekly
-    groups:
-      go-platform:
-        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directories:
@@ -42,6 +56,9 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+      prefix-development: chore(deps-dev)
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
@@ -50,9 +67,13 @@ updates:
     directory: /sdk/python
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+      prefix-development: chore(deps-dev)
     groups:
       python:
-        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: docker
     directories:
@@ -60,3 +81,6 @@ updates:
       - /sdk/mcp
     schedule:
       interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(deps)

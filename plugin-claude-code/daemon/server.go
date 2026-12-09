@@ -143,8 +143,11 @@ func (e *Engine) decideTier1(req Request) Response {
 		return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule, selfProtect: d.SelfProtect}
 
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
-		guarded := e.Policy.PathIsGuarded(req.FilePath, e.effectiveHome(req))
-		if e.Policy.pathIsProtected(req.FilePath) {
+		// MultiEdit names its file file_path, NotebookEdit notebook_path;
+		// the hook passes either as FilePath.
+		forms := filePathForms(req.FilePath, req.Cwd, e.effectiveHome(req))
+		guarded := e.Policy.anyFormGuarded(forms, e.effectiveHome(req))
+		if e.Policy.anyFormProtected(forms) {
 			return Response{Outcome: OutcomeDeny, Reason: "target path matches a protected-path rule", Rule: "protected-path", selfProtect: guarded}
 		}
 		if guarded {
@@ -159,7 +162,7 @@ func (e *Engine) decideTier1(req Request) Response {
 		return Response{Outcome: OutcomeAllow}
 
 	case "Read":
-		if e.Policy.pathIsSensitive(req.FilePath, e.effectiveHome(req)) {
+		if _, ok := e.Policy.fileIsSensitive(req.FilePath, req.Cwd, e.effectiveHome(req)); ok {
 			return Response{Outcome: OutcomeAsk, Reason: "reading a credential, key or env file; routing to human review", Rule: "sensitive-read"}
 		}
 		return Response{Outcome: OutcomeAllow}
@@ -175,8 +178,12 @@ func (e *Engine) decideTier1(req Request) Response {
 		return Response{Outcome: OutcomeAllow}
 	}
 
-	// MCP tools are allowed here as before; checking MCP servers and their
-	// tool definitions is tracked separately (#147).
+	// MCP tools are allowed here as before. Their arguments are free-form
+	// per server, so there is no path or command to check; MCP calls that
+	// should be governed go through the lelu-mcp proxy, which checks each
+	// call with the engine, and checking MCP servers and their tool
+	// definitions here is tracked separately (#147). Session taint still
+	// routes them to review after a sensitive read (egress_tools).
 	if strings.HasPrefix(req.Tool, "mcp__") || e.Policy.toolAllowed(req.Tool) {
 		return Response{Outcome: OutcomeAllow}
 	}
@@ -230,6 +237,37 @@ func (e *Engine) effectiveHome(req Request) string {
 func (ps *PolicySet) pathIsSensitive(path, home string) bool {
 	for _, rule := range ps.SensitivePaths {
 		if rule.matches(path, home) {
+			return true
+		}
+	}
+	return false
+}
+
+// fileIsSensitive reports whether a file tool's path, in any of the forms
+// filePathForms returns, matches a sensitive-path rule, and which form did.
+func (ps *PolicySet) fileIsSensitive(p, cwd, home string) (string, bool) {
+	for _, f := range filePathForms(p, cwd, home) {
+		if ps.pathIsSensitive(f, home) {
+			return f, true
+		}
+	}
+	return "", false
+}
+
+// anyFormGuarded reports whether any of the forms of a path is guarded.
+func (ps *PolicySet) anyFormGuarded(forms []string, home string) bool {
+	for _, f := range forms {
+		if ps.PathIsGuarded(f, home) {
+			return true
+		}
+	}
+	return false
+}
+
+// anyFormProtected reports whether any of the forms of a path is protected.
+func (ps *PolicySet) anyFormProtected(forms []string) bool {
+	for _, f := range forms {
+		if ps.pathIsProtected(f) {
 			return true
 		}
 	}

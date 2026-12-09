@@ -412,6 +412,10 @@ func main() {
 				log.Printf("warning: MCP OAuth 2.1 server init failed: %v", iErr)
 			} else {
 				log.Printf("MCP OAuth 2.1 authorization server ready")
+				// Clients registered before redirect URIs were validated keep
+				// what they stored. Name them; /oauth/authorize refuses them.
+				mcpAuthSvc.AuditStoredRedirectURIs(context.Background(),
+					envOr("LELU_OAUTH_PURGE_INVALID_CLIENTS", "false") == "true", log.Printf)
 			}
 		}
 	}

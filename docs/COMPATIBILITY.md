@@ -51,7 +51,8 @@ above, and avoid engine 0.3.0 with TypeScript 0.0.x.
 | Change | Affects | Detail |
 |---|---|---|
 | `auth.handler` needs `authenticate` | TypeScript 0.1.0 and later | The mounted handler refuses every route except `GET /ok` until you pass an `authenticate` option, and ignores `resolvedBy` in the request body. Code written for 0.0.x that mounts the handler without it stops working. |
-| An API key alone no longer selects the cloud | TypeScript (0.1.0), Python and Go (the first release after Python 0.5.2 / Go 0.1.10) | Set `base_url` / `baseUrl` / `BaseURL` (or `LELU_BASE_URL`) to the engine you want. With nothing set, the SDK uses a running local `lelu-mcp` engine, else `http://localhost:8080`. |
+| An API key alone no longer selects the cloud | TypeScript (0.1.0), Python and Go (the first release after Python 0.5.2 / Go 0.1.10) | Set `base_url` / `baseUrl` / `BaseURL` (or `LELU_BASE_URL`) to the engine you want. With nothing set, the SDK uses a running local `lelu-mcp` engine, else `http://localhost:8080` (Go: local-engine discovery from the release after 0.1.10; Go reads no `LELU_BASE_URL` / `LELU_API_KEY`). |
+| Go `Authorize` calls the engine | Go SDK after 0.1.10 | `Authorize` and `AgentAuthorize` call `POST /v1/agent/authorize` instead of the hosted platform's `/api/v1/authorize`, so they work against a self-hosted or local engine; the cloud serves the same route and requires a confidence `Signal`. `Decision` is derived from the engine's answer as in TypeScript and Python. `WaitForReview`, `RedeemReview` and `WaitAndRedeem` are new and need engine 0.2.0 or later. |
 | Redeem returns a refusal as a result | TypeScript SDK after 0.1.0 | `redeemReview()` returns `{ allowed: false, reason }` on a refused redemption instead of throwing; `reviewId` and `traceId` are mapped to camelCase. |
 
 ## Runtime requirements

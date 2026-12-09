@@ -65,32 +65,115 @@ func NewClient(cfg ClientConfig) *Client {
 
 // ─── Authorization Types ──────────────────────────────────────────────────────
 
-// AuthorizeRequest checks whether an AI agent is permitted to call a tool.
-type AuthorizeRequest struct {
-	Tool    string                 `json:"tool"`
-	Context *string                `json:"context,omitempty"`
-	Args    map[string]interface{} `json:"args,omitempty"`
+// ConfidenceSignal is the raw confidence data from an LLM provider's response.
+// The engine derives the confidence score from it, so it is accepted by
+// production engines that ignore a self-reported Confidence. It is sent as the
+// engine's confidence_signal field.
+//
+// Provider is "openai", "bedrock" or "local". The engine rejects "anthropic":
+// Anthropic's API exposes no token-level log-probs or probabilities, so such a
+// signal could only be made up.
+type ConfidenceSignal struct {
+	Provider string `json:"provider"`
+	// TokenLogProbs are token log-probabilities (OpenAI, Bedrock log-prob families).
+	TokenLogProbs []float64 `json:"token_logprobs,omitempty"`
+	// TokenProbabilities are token probabilities in [0,1] (Bedrock, local).
+	TokenProbabilities []float64 `json:"token_probabilities,omitempty"`
+	// Entropy is the output distribution's entropy (local models).
+	Entropy *float64 `json:"entropy,omitempty"`
+	// EntropyMax normalises Entropy (local models).
+	EntropyMax *float64 `json:"entropy_max,omitempty"`
 }
 
-// AuthDecision is the response from POST /api/v1/authorize.
+// AuthorizeRequest asks whether an AI agent may call a tool. Authorize sends it
+// to the engine's POST /v1/agent/authorize, Tool as the engine's action.
+//
+// Pass the same AuthorizeRequest to RedeemReview after a human_review
+// decision: the engine binds an approval to the actor, action, resource, args,
+// acting_for and scope it saw, and refuses a request that differs.
+type AuthorizeRequest struct {
+	Tool string `json:"tool"`
+	// Deprecated: the hosted platform's old free-text context. The engine has
+	// no such field and it is not sent. Use Signal, ActingFor, Scope and
+	// SessionID.
+	Context *string                `json:"context,omitempty"`
+	Args    map[string]interface{} `json:"args,omitempty"`
+
+	// Actor names the agent and selects its agent_scopes policy. Omit it for
+	// the default scope.
+	Actor string `json:"actor,omitempty"`
+	// Resource is the resource the action targets, available to policy as
+	// input.resource and part of the payload an approval is bound to.
+	Resource map[string]string `json:"resource,omitempty"`
+	// Signal is the provider confidence signal. Prefer it over Confidence.
+	Signal *ConfidenceSignal `json:"confidence_signal,omitempty"`
+	// Confidence is a self-reported score in [0,1]. Only engines run with
+	// CONFIDENCE_ALLOW_UNVERIFIED=true use it. Leave both Signal and
+	// Confidence unset to let the engine's CONFIDENCE_MISSING_MODE decide.
+	Confidence *float64 `json:"confidence,omitempty"`
+	// ActingFor is the user the agent acts for.
+	ActingFor string `json:"acting_for,omitempty"`
+	// Scope is the requested agent scope.
+	Scope string `json:"scope,omitempty"`
+	// SessionID groups the calls of one agent session for session taint
+	// rules. Use one stable ID per conversation or run.
+	SessionID string `json:"session_id,omitempty"`
+	// TenantID is the engine tenant. Engines bound to an account replace it
+	// with the caller's own.
+	TenantID string `json:"tenant_id,omitempty"`
+}
+
+// AuthDecision is the result of Authorize.
+//
+// Decision is "allow", "deny", "human_review" or "compute". Allowed() is true
+// only for "allow": a compute decision means run SafeTool with SafeArgs
+// instead, and a human_review decision carries the ReviewID to wait for and
+// redeem.
 type AuthDecision struct {
-	RequestID  string                 `json:"requestId"`
-	Tool       string                 `json:"tool"`
-	Decision   string                 `json:"decision"` // "allow" | "deny" | "human_review" | "compute"
-	Reason     string                 `json:"reason"`
-	Rule       string                 `json:"rule"`
-	PolicyName *string                `json:"policyName,omitempty"`
-	LatencyMS  float64                `json:"latencyMs"`
-	Mode       string                 `json:"mode"` // "live" | "sandbox"
-	KeyID      *string                `json:"keyId,omitempty"`
-	Timestamp  string                 `json:"timestamp"`
-	// Compute decision fields — non-nil when Decision == "compute".
+	// RequestID is the engine's trace ID for this call (also in TraceID).
+	// It is not the review ID: use ReviewID with WaitForReview and RedeemReview.
+	RequestID  string  `json:"requestId"`
+	Tool       string  `json:"tool"`
+	Decision   string  `json:"decision"` // "allow" | "deny" | "human_review" | "compute"
+	Reason     string  `json:"reason"`
+	Rule       string  `json:"rule"` // "engine": the engine does not name the matching rule
+	PolicyName *string `json:"policyName,omitempty"`
+	// LatencyMS is the round trip as the caller saw it, network included.
+	LatencyMS float64 `json:"latencyMs"`
+	Mode      string  `json:"mode"` // "live"
+	KeyID     *string `json:"keyId,omitempty"`
+	Timestamp string  `json:"timestamp"`
+	// Compute decision fields: set only when Decision == "compute".
 	SafeTool *string                `json:"safeTool,omitempty"`
 	SafeArgs map[string]interface{} `json:"safeArgs,omitempty"`
 	// Forensic fields for tamper-proof audit trails.
 	InputHash    string `json:"inputHash,omitempty"`
 	OutputHash   string `json:"outputHash,omitempty"`
 	PolicyDigest string `json:"policyDigest,omitempty"`
+
+	// TraceID is the engine's trace ID, the same value as RequestID.
+	TraceID string `json:"traceId,omitempty"`
+	// ReviewID is the review queue item to wait for and redeem. Set only on
+	// a human_review decision.
+	ReviewID string `json:"reviewId,omitempty"`
+	// DowngradedScope is set when the engine granted a narrower scope.
+	DowngradedScope string `json:"downgradedScope,omitempty"`
+	// EffectiveScope is the scope the decision applies to.
+	EffectiveScope string `json:"effectiveScope,omitempty"`
+	// ConfidenceUsed is the confidence score the engine evaluated.
+	ConfidenceUsed float64 `json:"confidenceUsed"`
+	// ProviderSignalPresent is true when ConfidenceUsed came from a
+	// well-formed provider Signal rather than a self-reported score.
+	ProviderSignalPresent bool `json:"providerSignalPresent"`
+	// ActorVerified is true when a signed agent token or a named agent key
+	// proves the actor.
+	ActorVerified bool    `json:"actorVerified"`
+	RiskScore     float64 `json:"riskScore,omitempty"`
+	// Shadow mode: the engine allowed the call but reports what enforcement
+	// would have decided.
+	ShadowMode       bool   `json:"shadowMode,omitempty"`
+	WouldHaveAllowed *bool  `json:"wouldHaveAllowed,omitempty"`
+	WouldHaveReason  string `json:"wouldHaveReason,omitempty"`
 }
 
 // Allowed returns true when the decision is "allow".
@@ -110,22 +193,163 @@ func (d *AuthDecision) Computed() bool {
 }
 
 // AgentAuthRequest is the confidence-aware agent authorization request payload.
+//
 // Deprecated: Use AuthorizeRequest with Authorize() instead.
 type AgentAuthRequest struct {
-	Actor      string  `json:"actor"`
-	Action     string  `json:"action"`
-	Confidence float64 `json:"confidence"`
-	ActingFor  string  `json:"acting_for,omitempty"`
-	Scope      string  `json:"scope,omitempty"`
+	Actor  string `json:"actor"`
+	Action string `json:"action"`
+	// Confidence is sent as a self-reported score when it is not zero.
+	Confidence float64                `json:"confidence"`
+	ActingFor  string                 `json:"acting_for,omitempty"`
+	Scope      string                 `json:"scope,omitempty"`
+	Resource   map[string]string      `json:"resource,omitempty"`
+	Args       map[string]interface{} `json:"args,omitempty"`
+	Signal     *ConfidenceSignal      `json:"confidence_signal,omitempty"`
+	SessionID  string                 `json:"session_id,omitempty"`
 }
 
 // AgentAuthDecision is the response from agent authorization.
+//
 // Deprecated: Use AuthDecision with Authorize() instead.
 type AgentAuthDecision struct {
 	AuthDecision
 	ConfidenceUsed  float64 `json:"confidence_used"`
 	TraceID         string  `json:"trace_id"`
 	DowngradedScope *string `json:"downgraded_scope,omitempty"`
+}
+
+// agentAuthorizeBody is the engine's agentAuthorizeRequest
+// (engine/internal/server). Built in one place for Authorize and RedeemReview:
+// the engine fingerprints this body to bind an approval to a payload, so the
+// two must build it the same way.
+type agentAuthorizeBody struct {
+	TenantID   string                 `json:"tenant_id,omitempty"`
+	Actor      string                 `json:"actor,omitempty"`
+	Action     string                 `json:"action"`
+	Resource   map[string]string      `json:"resource,omitempty"`
+	Confidence *float64               `json:"confidence,omitempty"`
+	Signal     *ConfidenceSignal      `json:"confidence_signal,omitempty"`
+	ActingFor  string                 `json:"acting_for,omitempty"`
+	Scope      string                 `json:"scope,omitempty"`
+	SessionID  string                 `json:"session_id,omitempty"`
+	Args       map[string]interface{} `json:"args,omitempty"`
+}
+
+func authorizeBody(req AuthorizeRequest) (*agentAuthorizeBody, error) {
+	if strings.TrimSpace(req.Tool) == "" {
+		return nil, errors.New("tool is required")
+	}
+	if req.Confidence != nil && (*req.Confidence < 0 || *req.Confidence > 1) {
+		return nil, errors.New("confidence must be between 0 and 1")
+	}
+	return &agentAuthorizeBody{
+		TenantID:   req.TenantID,
+		Actor:      req.Actor,
+		Action:     req.Tool,
+		Resource:   req.Resource,
+		Confidence: req.Confidence,
+		Signal:     req.Signal,
+		ActingFor:  req.ActingFor,
+		Scope:      req.Scope,
+		SessionID:  req.SessionID,
+		Args:       req.Args,
+	}, nil
+}
+
+// agentAuthorizeWire is the engine's agentAuthorizeResponse, the fields the
+// SDK reads.
+type agentAuthorizeWire struct {
+	Allowed               bool                   `json:"allowed"`
+	Reason                string                 `json:"reason"`
+	TraceID               string                 `json:"trace_id"`
+	DowngradedScope       string                 `json:"downgraded_scope"`
+	EffectiveScope        string                 `json:"effective_scope"`
+	RequiresHumanReview   bool                   `json:"requires_human_review"`
+	ActorVerified         bool                   `json:"actor_verified"`
+	ReviewID              string                 `json:"review_id"`
+	ConfidenceUsed        float64                `json:"confidence_used"`
+	ProviderSignalPresent bool                   `json:"provider_signal_present"`
+	RiskScore             float64                `json:"risk_score"`
+	ShadowMode            bool                   `json:"shadow_mode"`
+	WouldHaveAllowed      *bool                  `json:"would_have_allowed"`
+	WouldHaveReason       string                 `json:"would_have_reason"`
+	Redirect              *computeRedirectWire   `json:"redirect"`
+	Compute               bool                   `json:"compute"`
+	SafeTool              string                 `json:"safe_tool"`
+	SafeArgs              map[string]interface{} `json:"safe_args"`
+	InputHash             string                 `json:"input_hash"`
+	OutputHash            string                 `json:"output_hash"`
+	PolicyDigest          string                 `json:"policy_digest"`
+}
+
+type computeRedirectWire struct {
+	Tool string                 `json:"tool"`
+	Args map[string]interface{} `json:"args"`
+}
+
+// toDecision maps the engine's response to an AuthDecision the way the
+// TypeScript and Python SDKs do.
+func (w *agentAuthorizeWire) toDecision(tool string, latency time.Duration) *AuthDecision {
+	// Current engines send a compute decision as redirect {tool, args} with
+	// allowed=false; older ones as compute=true, safe_tool, safe_args with
+	// allowed=true. Both mean "do not run the tool you asked for". A compute
+	// decision with no safe tool has nothing safe to run, so it is a deny.
+	isRedirect := w.Redirect != nil || w.Compute
+	safeTool, safeArgs := w.SafeTool, w.SafeArgs
+	if w.Redirect != nil {
+		safeTool, safeArgs = w.Redirect.Tool, w.Redirect.Args
+	}
+	reason := w.Reason
+	var decision string
+	switch {
+	case isRedirect && strings.TrimSpace(safeTool) == "":
+		decision = "deny"
+		reason = "compute decision without a safe tool"
+		if w.Reason != "" {
+			reason += ": " + w.Reason
+		}
+	case isRedirect:
+		decision = "compute"
+	case w.RequiresHumanReview:
+		decision = "human_review"
+	case w.Allowed:
+		decision = "allow"
+	default:
+		decision = "deny"
+	}
+
+	d := &AuthDecision{
+		RequestID:             w.TraceID,
+		TraceID:               w.TraceID,
+		Tool:                  tool,
+		Decision:              decision,
+		Reason:                reason,
+		Rule:                  "engine",
+		LatencyMS:             float64(latency) / float64(time.Millisecond),
+		Mode:                  "live",
+		Timestamp:             time.Now().UTC().Format(time.RFC3339Nano),
+		InputHash:             w.InputHash,
+		OutputHash:            w.OutputHash,
+		PolicyDigest:          w.PolicyDigest,
+		ReviewID:              w.ReviewID,
+		DowngradedScope:       w.DowngradedScope,
+		EffectiveScope:        w.EffectiveScope,
+		ConfidenceUsed:        w.ConfidenceUsed,
+		ProviderSignalPresent: w.ProviderSignalPresent,
+		ActorVerified:         w.ActorVerified,
+		RiskScore:             w.RiskScore,
+		ShadowMode:            w.ShadowMode,
+		WouldHaveAllowed:      w.WouldHaveAllowed,
+		WouldHaveReason:       w.WouldHaveReason,
+	}
+	// Only a compute decision carries a safe tool to run; the engine can echo
+	// a rule's safe_tool on a deny or a review, which is not a redirect.
+	if decision == "compute" {
+		st := safeTool
+		d.SafeTool = &st
+		d.SafeArgs = safeArgs
+	}
+	return d
 }
 
 // ─── Token Types ──────────────────────────────────────────────────────────────
@@ -396,20 +620,29 @@ type errorBody struct {
 
 // ─── Authorization Methods ────────────────────────────────────────────────────
 
-// Authorize checks whether an AI agent is permitted to call a tool.
+// Authorize asks the engine whether an AI agent may call a tool, via
+// POST /v1/agent/authorize.
+//
+// On a human_review decision, wait for and redeem the approval with
+// WaitAndRedeem (or WaitForReview and RedeemReview), passing the same req.
 func (c *Client) Authorize(ctx context.Context, req AuthorizeRequest) (*AuthDecision, error) {
-	if strings.TrimSpace(req.Tool) == "" {
-		return nil, errors.New("tool is required")
-	}
-
-	var out AuthDecision
-	if err := c.postJSON(ctx, "/api/v1/authorize", req, &out); err != nil {
+	body, err := authorizeBody(req)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+
+	started := time.Now()
+	var out agentAuthorizeWire
+	if err := c.postJSON(ctx, "/v1/agent/authorize", body, &out); err != nil {
+		return nil, err
+	}
+	return out.toDecision(req.Tool, time.Since(started)), nil
 }
 
-// AgentAuthorize checks whether an agent is authorized for an action.
+// AgentAuthorize checks whether an agent is authorized for an action. It sends
+// Actor, Action, Resource, Args, Signal, ActingFor, Scope and SessionID to
+// POST /v1/agent/authorize, and Confidence when it is not zero.
+//
 // Deprecated: Use Authorize() instead. Kept for backward compatibility.
 func (c *Client) AgentAuthorize(ctx context.Context, req AgentAuthRequest) (*AgentAuthDecision, error) {
 	if strings.TrimSpace(req.Actor) == "" {
@@ -431,7 +664,24 @@ func (c *Client) AgentAuthorize(ctx context.Context, req AgentAuthRequest) (*Age
 			attribute.String(AttrRequestScope, req.Scope),
 		)
 
-		decision, err := c.Authorize(ctx, AuthorizeRequest{Tool: req.Action})
+		areq := AuthorizeRequest{
+			Tool:      req.Action,
+			Actor:     req.Actor,
+			Resource:  req.Resource,
+			Args:      req.Args,
+			Signal:    req.Signal,
+			ActingFor: req.ActingFor,
+			Scope:     req.Scope,
+			SessionID: req.SessionID,
+		}
+		// Zero is the field's unset value; sending it would be a made-up
+		// lowest score instead of letting the engine's missing-signal mode
+		// decide.
+		if req.Confidence != 0 {
+			conf := req.Confidence
+			areq.Confidence = &conf
+		}
+		decision, err := c.Authorize(ctx, areq)
 		if err != nil {
 			return nil, err
 		}
@@ -443,7 +693,12 @@ func (c *Client) AgentAuthorize(ctx context.Context, req AgentAuthRequest) (*Age
 			outcome = "allowed"
 		}
 
-		tracer.RecordDecision(span, decision.Allowed(), decision.RequiresHumanReview(), req.Confidence, 0.0, outcome)
+		confidenceUsed := decision.ConfidenceUsed
+		if confidenceUsed == 0 {
+			confidenceUsed = req.Confidence
+		}
+
+		tracer.RecordDecision(span, decision.Allowed(), decision.RequiresHumanReview(), confidenceUsed, 0.0, outcome)
 		tracer.RecordLatency(span, decision.LatencyMS, 0, 0, 0)
 
 		span.SetAttributes(
@@ -451,11 +706,16 @@ func (c *Client) AgentAuthorize(ctx context.Context, req AgentAuthRequest) (*Age
 			attribute.Bool("lelu.engine_decision", decision.Allowed()),
 		)
 
-		return &AgentAuthDecision{
+		out := &AgentAuthDecision{
 			AuthDecision:   *decision,
-			ConfidenceUsed: req.Confidence,
-			TraceID:        decision.RequestID,
-		}, nil
+			ConfidenceUsed: confidenceUsed,
+			TraceID:        decision.TraceID,
+		}
+		if decision.DowngradedScope != "" {
+			ds := decision.DowngradedScope
+			out.DowngradedScope = &ds
+		}
+		return out, nil
 	})
 }
 
@@ -1014,46 +1274,60 @@ func (c *Client) postJSON(ctx context.Context, path string, in any, out any) err
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in any, out any) error {
+	_, err := c.doJSONStatus(ctx, c.httpClient, method, path, in, out)
+	return err
+}
+
+// doJSONStatus is doJSON with the HTTP client to use, and a list of non-2xx
+// statuses whose JSON body is an answer rather than an error (408 from a
+// review wait, 403 from a refused redemption). It returns the status code.
+func (c *Client) doJSONStatus(ctx context.Context, hc *http.Client, method, path string, in any, out any, answerStatuses ...int) (int, error) {
 	var body io.Reader
 	if in != nil {
 		payload, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("marshal request: %w", err)
+			return 0, fmt.Errorf("marshal request: %w", err)
 		}
 		body = bytes.NewReader(payload)
 	}
 
 	hreq, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return 0, fmt.Errorf("build request: %w", err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
 		hreq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	resp, err := c.httpClient.Do(hreq)
+	resp, err := hc.Do(hreq)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return 0, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read response: %w", err)
+		return resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return c.parseError(resp.StatusCode, respBytes)
+	ok := resp.StatusCode >= 200 && resp.StatusCode < 300
+	for _, st := range answerStatuses {
+		if resp.StatusCode == st {
+			ok = true
+		}
+	}
+	if !ok {
+		return resp.StatusCode, c.parseError(resp.StatusCode, respBytes)
 	}
 
 	if out == nil || len(respBytes) == 0 {
-		return nil
+		return resp.StatusCode, nil
 	}
 	if err := json.Unmarshal(respBytes, out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return resp.StatusCode, fmt.Errorf("decode response from %s %s (status %d): %w", method, path, resp.StatusCode, err)
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 func (c *Client) parseError(status int, body []byte) error {

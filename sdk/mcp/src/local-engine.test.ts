@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
+  reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, resolveReviewerCredential,
 } from "./local-engine.js";
 
 describe("ensureLocalSecrets", () => {
@@ -46,22 +47,88 @@ describe("ensureLocalSecrets", () => {
   it("generates a reviewer key the engine accepts, 0600, distinct from the API key, and reuses it", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-secrets-"));
     try {
-      const first = await ensureLocalSecrets(home);
+      const first = await ensureLocalSecrets(home, {});
+      if (first.reviewer.kind !== "file") throw new Error(`expected file mode, got ${first.reviewer.kind}`);
       // The engine ignores reviewer secrets under 16 characters and splits
       // LELU_REVIEWER_KEYS on "," and ":", so the secret must contain neither.
-      expect(first.reviewerKey).toMatch(/^lelu_review_[A-Za-z0-9_-]{43,}$/);
-      expect(first.reviewerKey).not.toBe(first.apiKey);
+      expect(first.reviewer.secret).toMatch(/^lelu_review_[A-Za-z0-9_-]{43,}$/);
+      expect(first.reviewer.secret).not.toBe(first.apiKey);
       expect(LOCAL_REVIEWER_NAME).toMatch(/^[a-z]+$/);
 
       const p = reviewerKeyPath(home);
       expect(p).toBe(path.join(home, "engine.reviewer.key"));
-      expect(fs.readFileSync(p, "utf8").trim()).toBe(first.reviewerKey);
+      expect(first.reviewer.path).toBe(p);
+      expect(fs.readFileSync(p, "utf8").trim()).toBe(first.reviewer.secret);
       if (process.platform !== "win32") expect(fs.statSync(p).mode & 0o777).toBe(0o600);
 
-      expect((await ensureLocalSecrets(home)).reviewerKey).toBe(first.reviewerKey);
+      expect((await ensureLocalSecrets(home, {})).reviewer).toEqual(first.reviewer);
+      expect(reviewerEngineEnv(first.reviewer)).toEqual({ LELU_REVIEWER_KEYS: `human:${first.reviewer.secret}` });
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("resolveReviewerCredential", () => {
+  const withHome = async (fn: (home: string) => Promise<void>) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-reviewer-"));
+    try { await fn(home); } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  };
+
+  it("writes no reviewer file when you set LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES", async () => {
+    for (const env of [{ LELU_REVIEWER_KEYS: "me:my-own-reviewer-secret" }, { LELU_REVIEWER_KEY_HASHES: `me:${"a".repeat(64)}` }]) {
+      await withHome(async (home) => {
+        const r = await resolveReviewerCredential(home, env);
+        expect(r).toEqual({ kind: "env" });
+        expect(reviewerEngineEnv(r)).toEqual({});
+        expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+      });
+    }
+  });
+
+  it("uses only the stored digest when engine.reviewer.sha256 exists, and writes no plaintext key", async () => {
+    await withHome(async (home) => {
+      const digest = reviewerSecretSha256("lelu_review_kept-by-the-human");
+      fs.writeFileSync(reviewerKeyHashPath(home), `${digest.toUpperCase()}\n`);
+      const r = await resolveReviewerCredential(home, {});
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), sha256: digest });
+      expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
+      expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+
+  it("refuses a damaged digest file instead of falling back to a plaintext key", async () => {
+    await withHome(async (home) => {
+      fs.writeFileSync(reviewerKeyHashPath(home), "not-a-digest\n");
+      await expect(resolveReviewerCredential(home, {})).rejects.toThrow(/SHA-256 digest/);
+      expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+});
+
+describe("reviewerKeyNotice", () => {
+  it("warns in file mode that the agent's user can read the key, and names the fix", () => {
+    const lines = reviewerKeyNotice({ kind: "file", path: "/h/.lelu/engine.reviewer.key", secret: "lelu_review_SECRET" }, { home: "/h/.lelu", fileMode: 0o100600 });
+    const text = lines.join("\n");
+    expect(text).toContain("/h/.lelu/engine.reviewer.key");
+    expect(text).toMatch(/WARNING: the reviewer key file is readable by this OS user/);
+    expect(text).toContain("npx lelu-mcp reviewer-key");
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toMatch(/other users/);
+  });
+
+  it("also warns when other users can read the key file", () => {
+    const text = reviewerKeyNotice({ kind: "file", path: "/k", secret: "s" }, { home: "/h", fileMode: 0o100644 }).join("\n");
+    expect(text).toMatch(/readable by other users \(mode 644\)/);
+    expect(text).toContain("chmod 600 /k");
+  });
+
+  it("does not warn in hash or env mode, except about a plaintext key left behind", () => {
+    const hash = { kind: "hash", path: "/h/engine.reviewer.sha256", sha256: "a".repeat(64) } as const;
+    expect(reviewerKeyNotice(hash, { home: "/h" }).join("\n")).not.toMatch(/WARNING/);
+    expect(reviewerKeyNotice(hash, { home: "/h", plaintextLeftover: true }).join("\n"))
+      .toMatch(/WARNING: .*engine\.reviewer\.key is no longer used/);
+    expect(reviewerKeyNotice({ kind: "env" }).join("\n")).not.toMatch(/WARNING/);
   });
 });
 

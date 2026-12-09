@@ -61,7 +61,7 @@ A download that receives no data for 30 seconds is retried with backoff (up to 8
 - **No release downloads at all**: download `lelu-engine-<os>-<arch>` from the [engine releases](https://github.com/Lelu-ai/lelu/releases?q=engine-v) yourself, or build it (`go build ./cmd/engine` in `engine/`), then run with `LELU_ENGINE_BINARY=/path/to/lelu-engine`.
 - **Engine already running elsewhere**: set `LELU_ENGINE_URL` to it and nothing is downloaded.
 
-The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns), `engine.vault.key` (`VAULT_KEY`) and `engine.reviewer.key` (the reviewer secret, see below). Setting `JWT_SIGNING_KEY`, `VAULT_KEY` or `LELU_REVIEWER_KEYS` yourself overrides them.
+The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns), `engine.vault.key` (`VAULT_KEY`), `engine.admin.key` (`LELU_ADMIN_KEY`) and `engine.reviewer.key` (the reviewer secret, see below; `engine.reviewer.sha256` after `lelu-mcp reviewer-key`). Setting `JWT_SIGNING_KEY`, `VAULT_KEY`, `LELU_REVIEWER_KEYS` or `LELU_REVIEWER_KEY_HASHES` yourself overrides them.
 
 ## Before you trust human review
 
@@ -83,9 +83,26 @@ curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
 
 `REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
 
-To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters. The engine ignores shorter ones. Your value replaces the generated secret.
+To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters. The engine ignores shorter ones. Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
 
-**One limit.** File permissions keep the secret out of the model's context, not away from your user account. An agent that can run shell commands as you can read `~/.lelu/engine.reviewer.key`. If your agent has shell access, block its reads of `~/.lelu`, or set `LELU_REVIEWER_KEYS` to a secret kept off the machine the agent runs on.
+### Keep the reviewer secret out of the agent's reach
+
+File permissions keep `engine.reviewer.key` out of the model's context, not away from your user account. The MCP host starts `lelu-mcp` as you, so the agent runs as you too, and an agent that can run shell commands or read files as you can read the key and approve its own held calls. `lelu-mcp start` says so on stderr each time it starts in this mode.
+
+To keep the secret off the machine, run this once **in your own terminal**, not through the agent:
+
+```bash
+npx -y lelu-mcp reviewer-key
+```
+
+It prints a new reviewer secret once, keeps only its SHA-256 in `~/.lelu/engine.reviewer.sha256`, and deletes `engine.reviewer.key`. Save the secret where the agent can't read it, such as a password manager, then restart your MCP client. From then on `lelu-mcp start` gives the engine `LELU_REVIEWER_KEY_HASHES=human:<sha256>` instead of the secret, so neither the files in `~/.lelu` nor the engine's environment hold anything that approves a review. Approve as before, with the saved secret in `X-Lelu-Reviewer-Key` in place of `$(cat "$LELU/engine.reviewer.key")`.
+
+- `--stdin` hashes a secret you pipe in (16+ characters) instead of generating one, for example `pass show lelu/reviewer | npx -y lelu-mcp reviewer-key --stdin`.
+- The command refuses to print the secret when stdout is not a terminal, so it does not end up in a log or an agent's context; `--allow-pipe` overrides that.
+- Running it again replaces the secret. To go back to a key file, delete `engine.reviewer.sha256`.
+- It needs an engine that supports `LELU_REVIEWER_KEY_HASHES` (newer than 0.4.2). An older engine refuses to start, and `lelu-mcp` says why.
+
+What this does not cover: an agent that can **write** as you can still change `~/.lelu` (the policy, the digest, `engine.admin.key`) and have it take effect at the next restart. Against an agent you don't trust with your account, run the engine as another OS user or on another machine and point `lelu-mcp` at it with `--engine-url`. Setting `LELU_REVIEWER_KEYS` for the local engine does not help: the engine is a child process running as you, and its environment is readable by your user (`/proc/<pid>/environ` on Linux). Use `LELU_REVIEWER_KEY_HASHES` (`name:<sha256 hex of the secret>`) for your own reviewers instead.
 
 ## Change the rules
 
@@ -346,6 +363,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_API_KEY` | Bearer key sent to the engine | *(none)* |
 | `LELU_HOME` | Local data dir (binary cache, policy, SQLite) | `~/.lelu` |
 | `LELU_REVIEWER_KEYS` | Reviewer secrets, `name:secret,...` (secrets 16+ chars). Replaces the generated `~/.lelu/engine.reviewer.key` | `human:<generated>` |
+| `LELU_REVIEWER_KEY_HASHES` | Reviewers by digest, `name:<sha256 hex of the secret>,...`; the engine keeps only the digest. Replaces the generated key | *(set by `lelu-mcp reviewer-key`)* |
 | `LELU_POLICY_PATH` | Policy file for the local engine | `~/.lelu/policy.yaml` (`policy.<preset>.yaml` for a non-general preset) |
 | `LELU_POLICY_PRESET` | Starter policy written on first run: `general` or `coding-agent` | `general` |
 | `LELU_ENGINE_BINARY` | Use a locally built engine binary (skips download) | *(download)* |
@@ -355,7 +373,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `MCP_AUTH_TOKEN` | Bearer token HTTP clients must send; required for `--transport http` (16+ chars) | *(none — HTTP won't start)* |
 | `MCP_BIND_ADDR` | Address the HTTP transport listens on | `127.0.0.1` |
 
-Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`. Run `npx lelu-mcp --help` for everything.
+Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`. Commands: `start`, `add`, `proxy`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
 
 ## License
 

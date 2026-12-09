@@ -7,6 +7,7 @@
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+ *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
  * engine binary on first run (cached in ~/.lelu/bin), starts it locally with a
@@ -41,7 +42,8 @@ import { runStdio, runHttp } from "./server.js";
 import { describeUpstream, runProxy } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
-import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import { engineIsHealthy, leluHome, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import { runReviewerKey } from "./reviewer-key.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
@@ -94,6 +96,7 @@ Usage:
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+  npx lelu-mcp reviewer-key [--stdin] [--allow-pipe]
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
@@ -128,6 +131,15 @@ Add command options (prints the config; notes on where it goes go to stderr):
                        "Authorization: Bearer <MCP_AUTH_TOKEN>" header to fill in)
   --write              Add the server to .cursor/mcp.json or ./opencode.json in the
                        current directory, keeping the servers already there
+
+Reviewer key command: by default the local engine's reviewer secret is kept in
+~/.lelu/engine.reviewer.key, which an agent running as your OS user can read
+and use to approve its own held calls. Run this in your own terminal to print a
+new secret once and keep only its SHA-256 in ~/.lelu/engine.reviewer.sha256
+(the plaintext file is deleted). Restart lelu-mcp to apply it.
+  --stdin                 Hash a secret read from stdin (16+ chars) instead of
+                          generating one; nothing is printed
+  --allow-pipe            Print the generated secret even when stdout is not a terminal
 
 Proxy command (enforcing): wraps another MCP server and authorizes every
 tools/call with the engine before forwarding it. Denied calls never reach the
@@ -226,7 +238,7 @@ async function main() {
     process.exit(command ? 0 : 1);
   }
 
-  if (command !== "start" && command !== "add" && command !== "proxy") {
+  if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key") {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
@@ -278,6 +290,16 @@ async function main() {
       upstream = { kind: "stdio", command: upstreamCommand, args: upstreamArgs };
       upstreamIdentity = upstreamCommand;
     }
+  }
+
+  if (command === "reviewer-key") {
+    try {
+      await runReviewerKey(flags, leluHome());
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    return;
   }
 
   if (command === "add") {

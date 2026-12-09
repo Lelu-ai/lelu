@@ -1,6 +1,6 @@
 {
   "name": "lelu-mcp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Model Context Protocol (MCP) server for Lelu — gives AI agents secure, policy-gated access to your infrastructure",
   "author": "Abenezer",
   "license": "MIT",

@@ -143,6 +143,12 @@ type Handler struct {
 	riskModel *riskModel
 	actorStat *actorStats
 	audit     *audit.Writer
+
+	// securityAudit coalesces the audit events for 401 and 429 rejections,
+	// which an unauthenticated caller can trigger at will. See
+	// security_audit.go.
+	securityAudit *securityAuditCoalescer
+
 	queue     *queue.Queue
 	apiKey    string
 	keyVerify *keyVerifier // account-bound lelu_sk_ keys; nil unless PLATFORM_URL is set
@@ -625,6 +631,10 @@ func New(
 		}
 	}
 
+	if auditWriter != nil {
+		h.securityAudit = newSecurityAuditCoalescer(auditWriter.Log)
+	}
+
 	// Let the package-level audit metrics read this writer's counters.
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
 
@@ -662,6 +672,9 @@ func (h *Handler) SetCredentialStore(store *CredentialStore, strict bool) {
 
 // Shutdown gracefully shuts down the handler and its components
 func (h *Handler) Shutdown() {
+	// Write the coalesced 401/429 counts still pending; the caller closes
+	// the audit writer after this returns.
+	h.securityAudit.close()
 	if h.reputationMgr != nil {
 		h.reputationMgr.Shutdown()
 	}
@@ -816,7 +829,7 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
-		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "authorize", h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 
@@ -1901,7 +1914,7 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
-		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "authorize", h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 
@@ -2570,7 +2583,7 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowMint(key) {
-		writeRateLimited(w, h.rateLimit.MintRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "token_mint", h.rateLimit.MintRetryAfter(key))
 		return
 	}
 
@@ -2592,6 +2605,12 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	if hasPrincipal && principal.Class == ClassAgent && principal.CredentialID != "" {
 		h.recordTokenOwner(result.TokenID, principal.CredentialID)
 	}
+	h.auditSecurityEvent(r, audit.ActionTokenMint, "allowed", "capability token minted", map[string]string{
+		"token_id":   result.TokenID,
+		"scope":      req.Scope,
+		"acting_for": req.ActingFor,
+		"expires_at": result.ExpiresAt.UTC().Format(time.RFC3339),
+	})
 
 	writeJSON(w, http.StatusOK, mintTokenResponse{
 		Token:     result.Token,
@@ -2663,6 +2682,9 @@ func (h *Handler) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionTokenRevoke, "allowed", "capability token revoked", map[string]string{
+		"token_id": tokenID,
+	})
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
@@ -2704,6 +2726,14 @@ func (h *Handler) handleVaultStore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Identifiers only: the access and refresh tokens never reach the log.
+	h.auditSecurityEvent(r, audit.ActionVaultStore, "allowed", "vault credential stored", map[string]string{
+		"credential_id": entry.ID,
+		"agent_id":      entry.AgentID,
+		"user_id":       entry.UserID,
+		"provider":      entry.Provider,
+		"scopes":        strings.Join(entry.Scopes, " "),
+	})
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"id":         entry.ID,
 		"agent_id":   entry.AgentID,
@@ -2732,7 +2762,9 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 	// naming their user_id. Only the static admin credential (self-hosted,
 	// single operator) may act outside its own identity. See Nate Howard's
 	// review.
+	vaultRes := map[string]string{"agent_id": agentID, "user_id": userID, "provider": provider}
 	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, userID) {
+		h.auditSecurityEvent(r, audit.ActionVaultRead, "denied", "vault read for a different user_id", vaultRes)
 		writeError(w, http.StatusForbidden, "cannot access vault credentials for a different user_id")
 		return
 	}
@@ -2742,6 +2774,8 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	// The decrypted token goes to the caller, never to the log.
+	h.auditSecurityEvent(r, audit.ActionVaultRead, "allowed", "vault credential read", vaultRes)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"agent_id":     entry.AgentID,
 		"user_id":      entry.UserID,
@@ -2765,7 +2799,9 @@ func (h *Handler) handleVaultRevoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "agent_id, user_id, and provider are required")
 		return
 	}
+	vaultRes := map[string]string{"agent_id": agentID, "user_id": userID, "provider": provider}
 	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, userID) {
+		h.auditSecurityEvent(r, audit.ActionVaultRevoke, "denied", "vault revoke for a different user_id", vaultRes)
 		writeError(w, http.StatusForbidden, "cannot revoke vault credentials for a different user_id")
 		return
 	}
@@ -2773,6 +2809,7 @@ func (h *Handler) handleVaultRevoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionVaultRevoke, "allowed", "vault credential revoked", vaultRes)
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
@@ -2791,6 +2828,10 @@ func (h *Handler) handleVaultList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionVaultList, "allowed", "vault credentials listed", map[string]string{
+		"agent_id": agentID,
+		"count":    strconv.Itoa(len(summaries)),
+	})
 	writeJSON(w, http.StatusOK, map[string]interface{}{"credentials": summaries})
 }
 
@@ -3720,6 +3761,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 					next.ServeHTTP(w, r)
 					return
 				}
+				h.auditAuthFailed(r)
 				writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
 				return
 			}
@@ -3757,6 +3799,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
+		h.auditAuthFailed(r)
 		writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
 	})
 }
@@ -4361,6 +4404,12 @@ func (h *Handler) handleRegisterAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("register agent: %v", err))
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentRegister, "allowed", "agent registered", map[string]string{
+		"agent_id":   agent.ID,
+		"agent_name": agent.Name,
+		"agent_type": string(agent.AgentType),
+		"scopes":     strings.Join(agent.Scopes, " "),
+	})
 	writeJSON(w, http.StatusCreated, agent)
 }
 
@@ -4456,6 +4505,7 @@ func (h *Handler) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentRevoke, "allowed", "agent revoked", map[string]string{"agent_id": agentID})
 	writeJSON(w, http.StatusOK, map[string]string{"agent_id": agentID, "status": "revoked"})
 }
 
@@ -4476,6 +4526,7 @@ func (h *Handler) handleSuspendAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentSuspend, "allowed", "agent suspended", map[string]string{"agent_id": agentID})
 	writeJSON(w, http.StatusOK, map[string]string{"agent_id": agentID, "status": "suspended"})
 }
 
@@ -4502,6 +4553,11 @@ func (h *Handler) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentTokenIssue, "allowed", "workload token issued", map[string]string{
+		"agent_id":   agentID,
+		"scopes":     strings.Join(tok.Scopes, " "),
+		"expires_at": tok.ExpiresAt.UTC().Format(time.RFC3339),
+	})
 	writeJSON(w, http.StatusOK, tok)
 }
 

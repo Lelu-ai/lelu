@@ -468,7 +468,7 @@ func (h *Handler) handleSessionTaint(w http.ResponseWriter, r *http.Request) {
 		req.TenantID = principal.UserID
 	}
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
-		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "authorize", h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 

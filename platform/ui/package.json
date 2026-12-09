@@ -27,7 +27,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "framer-motion": "^11.11.11",
-    "lottie-react": "^2.4.1",
+    "lottie-react": "^3.1.2",
     "lucide-react": "^0.454.0",
     "mini-svg-data-uri": "^1.4.4",
     "next": "^16.4.1",

@@ -1043,15 +1043,22 @@ function freePort(): Promise<number> {
   });
 }
 
-/** Waits for /healthz to answer and returns the version it reports, if any. */
-async function waitHealthy(url: string, child: ChildProcess, timeoutMs = 15_000): Promise<string | undefined> {
+/**
+ * Waits for /healthz to answer and returns the version it reports, if any.
+ * The engine reports its version only to a caller with a valid key, so this
+ * sends the local agent key.
+ */
+async function waitHealthy(url: string, apiKey: string, child: ChildProcess, timeoutMs = 15_000): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   let exited = false;
   child.once("exit", () => { exited = true; });
   while (Date.now() < deadline) {
     if (exited) throw new Error("Lelu engine exited during startup — see log lines above.");
     try {
-      const res = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(1_000) });
+      const res = await fetch(`${url}/healthz`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(1_000),
+      });
       if (res.ok) {
         const body = (await res.json().catch(() => ({}))) as { version?: unknown };
         return typeof body.version === "string" ? body.version : undefined;
@@ -1243,7 +1250,7 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
 
   let reported: string | undefined;
   try {
-    reported = await waitHealthy(url, child);
+    reported = await waitHealthy(url, apiKey, child);
     await writeRuntimeFile();
   } catch (err) {
     stop();

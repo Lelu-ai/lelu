@@ -32,7 +32,9 @@ export default function DocsGuidesProduction() {
       <Section title="Check the running system">
         <P>
           <C>/healthz</C> reports what is actually running: whether reviewer keys are configured, whether rate limiting
-          is on, and whether the audit pipeline has dropped anything.
+          is on, and whether the audit pipeline has dropped anything. It shows this only to a caller with a valid key;
+          without one, or with an invalid one, it returns just <C>{`{"status":"ok"}`}</C> or{" "}
+          <C>{`{"status":"degraded"}`}</C>, with the same status code, so health checks need no key.
         </P>
         <CodeBlock file="terminal">{`curl -s -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8083/healthz | jq`}</CodeBlock>
         <P>

@@ -5,7 +5,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── Builder ───────────────────────────────────────────────────────────────────
-FROM golang:1.24-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 # gcc/musl-dev are required because the build is cgo-enabled.
 RUN apk add --no-cache ca-certificates tzdata gcc musl-dev

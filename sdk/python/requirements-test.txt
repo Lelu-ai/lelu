@@ -22,7 +22,7 @@ pydantic>=2.0.0
 python-dateutil>=2.8.0
 
 # JSON handling
-orjson>=3.9.0
+orjson>=3.13.0
 
 # HTTP mocking for the client tests
 pytest-httpx>=0.30.0

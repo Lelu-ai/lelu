@@ -12,6 +12,22 @@ go get github.com/lelu-ai/lelu/sdk/go
 
 ## Quick Start
 
+### Zero config with lelu-mcp
+
+With no `BaseURL`, `NewClient` connects to the engine `npx lelu-mcp start` is
+running on this machine. It reads `engine.json` (the engine's URL and PID) and
+`engine.key` from `LELU_HOME` (default `~/.lelu`) and uses the engine only if
+its process is still running; otherwise the default is `http://localhost:8080`.
+
+```go
+client := lelu.NewClient(lelu.ClientConfig{}) // the local lelu-mcp engine
+```
+
+An explicit `BaseURL` always wins. An explicit `APIKey` is kept; the engine's
+recorded key is used only when `APIKey` is empty. The Go SDK reads no
+`LELU_BASE_URL` or `LELU_API_KEY`, and never selects the cloud on its own.
+`DiscoverLocalEngine()` returns what was found.
+
 ### Run against a local engine
 
 `Authorize` calls the engine's `POST /v1/agent/authorize`. Start an engine
@@ -90,6 +106,7 @@ client := lelu.NewClient(lelu.ClientConfig{
 - `RedeemReview(ctx, reviewID, req)` — check an approval against the request about to run (`POST /v1/queue/{id}/redeem`). Pass the same `AuthorizeRequest`; a request that differs from the approved one, or a second redemption, is refused with `Allowed: false`, not an error.
 - `WaitAndRedeem(ctx, reviewID, req, timeout)` — both of the above; the call to make after a `human_review` decision.
 - `GetReview(ctx, reviewID)` — fetch a review item.
+- `DiscoverLocalEngine()` — the running `lelu-mcp` engine recorded in `LELU_HOME`, if any.
 - `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`.
 - `MintToken(ctx, req)` — mint JIT tokens via `/v1/tokens/mint`
 - `RevokeToken(ctx, tokenID)` — revoke token via `DELETE /v1/tokens/{tokenID}`

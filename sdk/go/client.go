@@ -36,15 +36,32 @@ type Client struct {
 }
 
 // NewClient constructs a new Lelu SDK client.
+//
+// The engine is ClientConfig.BaseURL when set. Otherwise it is the engine
+// `npx lelu-mcp start` is running on this machine (see DiscoverLocalEngine),
+// else http://localhost:8080. It is never the cloud unless BaseURL says so.
+//
+// The key is ClientConfig.APIKey when set; with a discovered engine and no
+// APIKey, it is that engine's recorded key. The Go SDK does not read
+// LELU_BASE_URL or LELU_API_KEY.
 func NewClient(cfg ClientConfig) *Client {
 	// Sending actions and context to a hosted service because a key happens to
-	// be set would be a silent data-flow decision, so the default is always the
+	// be set would be a silent data-flow decision, so the default is always a
 	// local engine. To use the cloud, set BaseURL (e.g. LeluCloudURL).
 	defaultURL := "http://localhost:8080"
 
 	baseURL := strings.TrimSuffix(cfg.BaseURL, "/")
+	apiKey := cfg.APIKey
 	if baseURL == "" {
 		baseURL = defaultURL
+		// Zero-config: use the engine lelu-mcp is running here. Its port is
+		// random per start, so it is recorded in ~/.lelu/engine.json.
+		if local, ok := DiscoverLocalEngine(); ok {
+			baseURL = strings.TrimSuffix(local.BaseURL, "/")
+			if apiKey == "" {
+				apiKey = local.APIKey
+			}
+		}
 	}
 
 	hc := cfg.HTTPClient
@@ -58,7 +75,7 @@ func NewClient(cfg ClientConfig) *Client {
 
 	return &Client{
 		baseURL:    baseURL,
-		apiKey:     cfg.APIKey,
+		apiKey:     apiKey,
 		httpClient: hc,
 	}
 }

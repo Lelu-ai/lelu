@@ -362,6 +362,9 @@ func TestEngineError(t *testing.T) {
 }
 
 func TestNewClient_DefaultURL(t *testing.T) {
+	// No lelu-mcp engine recorded, whatever runs on this machine.
+	t.Setenv("LELU_HOME", t.TempDir())
+
 	// No API key → localhost
 	c := NewClient(ClientConfig{})
 	if c.baseURL != "http://localhost:8080" {

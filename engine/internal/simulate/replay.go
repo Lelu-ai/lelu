@@ -76,6 +76,7 @@ func classify(e audit.Event) (eventKind, string) {
 	case strings.HasPrefix(e.Action, "review:"),
 		strings.HasPrefix(e.Action, "policy:"),
 		e.Action == "agent:delegate",
+		audit.IsSecurityAction(e.Action),
 		strings.HasPrefix(e.Actor, "reviewer:"),
 		strings.HasPrefix(e.Reason, "redeem review "):
 		return kindNotADecision, ""

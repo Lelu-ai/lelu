@@ -1108,6 +1108,13 @@ func effectFingerprintOf(actor, tenantID, action string, resource map[string]str
 	})
 }
 
+// pendingLimitReason is the denial reason when the actor's pending reviews
+// are at LELU_QUEUE_MAX_PENDING_PER_ACTOR.
+func (h *Handler) pendingLimitReason() string {
+	return fmt.Sprintf("denied: this actor already has %d reviews awaiting a human decision, the most allowed (%s); wait for them to be resolved before requesting more",
+		h.queue.MaxPendingPerActor(), queue.MaxPendingPerActorEnv)
+}
+
 // reviewItemFor builds the review item for an agent call: the effect fields,
 // the fingerprint over them, and the same args and scope for the reviewer to
 // see. Both enqueue paths go through here so the two can't drift apart.
@@ -1692,7 +1699,6 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// Phase 2 — enqueue for human review when flagged.
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
-		observability.RecordHumanReview(req.Actor, finalReason)
 		// A verdict says something about the agent only when the agent is
 		// proven and its own confidence or risk is what asked for a human.
 		// When the policy reviews this action every time, the verdict is
@@ -1713,13 +1719,21 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ActorVerified = actorVerified
 		item.GrantEligible = grantEligible
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
-		if err != nil {
+		if errors.Is(err, queue.ErrPendingLimit) {
+			// The actor already has as many reviews waiting as it may.
+			// Deny: answering human_review would promise a review that was
+			// never created.
+			allowed, requiresReview, outcome = false, false, "denied"
+			finalReason = h.pendingLimitReason()
+		} else if err != nil {
+			observability.RecordHumanReview(req.Actor, finalReason)
 			// The decision itself still stands and is audit-logged below — but
 			// without an ID there is nothing for a caller to poll or resolve,
 			// so a human_review decision silently becomes unaddressable. Log
 			// it; don't fail the request over a queue write.
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
+			observability.RecordHumanReview(req.Actor, finalReason)
 			reviewID = id
 			if mcpNeedsPendingReviewBinding(mcpRes) && h.mcpTools != nil {
 				if aerr := h.mcpTools.AttachReviewID(r.Context(), req.TenantID, mcpRes.Server, mcpRes.ToolName, mcpRes.ToolHash, id); aerr != nil {
@@ -2226,9 +2240,6 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
-	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
-	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
-
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
 		item := reviewItemFor(req)
@@ -2239,7 +2250,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
 		id, err := h.queue.EnqueueRequest(ctx, item)
-		if err != nil {
+		if errors.Is(err, queue.ErrPendingLimit) {
+			allowed, requiresReview = false, false
+			reason = h.pendingLimitReason()
+		} else if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
 			reviewID = id
@@ -2250,6 +2264,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			}
 		}
 	}
+
+	// Logged after the enqueue, which can turn the review into a denial.
+	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
+	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	resp := agentAuthorizeResponse{
 		Allowed:               allowed,

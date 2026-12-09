@@ -310,8 +310,9 @@ func TestLegacyMode_AllowsAPIKey(t *testing.T) {
 func TestStrictAuth_ReviewerStandaloneAndHeaderCompat(t *testing.T) {
 	_, handler := newStrictTestServer(t)
 
-	enqueue := func() string {
-		body := `{"actor":"invoice_bot","action":"approve_refunds","confidence_signal":{"provider":"openai","token_logprobs":[-0.25,-0.25,-0.25]},"resource":{"id":"inv-2"}}`
+	// Distinct resources: an identical pending request would share a review.
+	enqueue := func(inv string) string {
+		body := `{"actor":"invoice_bot","action":"approve_refunds","confidence_signal":{"provider":"openai","token_logprobs":[-0.25,-0.25,-0.25]},"resource":{"id":"` + inv + `"}}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", bytes.NewBufferString(body))
 		req.Header.Set("Authorization", "Bearer agent-a-secret-123456")
 		rec := httptest.NewRecorder()
@@ -326,8 +327,8 @@ func TestStrictAuth_ReviewerStandaloneAndHeaderCompat(t *testing.T) {
 		return out.ReviewID
 	}
 
-	id1 := enqueue()
-	id2 := enqueue()
+	id1 := enqueue("inv-2")
+	id2 := enqueue("inv-3")
 
 	// Standalone X-Lelu-Reviewer-Key without Authorization header succeeds.
 	r1 := httptest.NewRequest(http.MethodPost, "/v1/queue/"+id1+"/approve", bytes.NewBufferString(`{"resolved_by":"ignored"}`))

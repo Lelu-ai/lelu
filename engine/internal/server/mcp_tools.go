@@ -476,7 +476,10 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 				ToolHash string `json:"tool_hash"`
 			}{req.TenantID, res.Server, res.ToolName, res.ToolHash}),
 		})
-		if qerr != nil {
+		if errors.Is(qerr, queue.ErrPendingLimit) {
+			res.Decision = mcptools.DecisionDenied
+			res.Reason = h.pendingLimitReason()
+		} else if qerr != nil {
 			log.Printf("mcp tool review enqueue error (%s/%s): %v", res.Server, res.ToolName, qerr)
 		} else {
 			reviewID = id

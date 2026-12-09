@@ -232,6 +232,9 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 # agent supplies — list the synonyms you care about. A rule's "when:" can also
 # look at the call's arguments (see review-secret-path).
 # Globs: "read_*" (prefix), "*_prod" (suffix), "*delete*" (contains), "*" (all)
+# "except:" lists names a rule skips even though "match" fits: "*delete*" with
+# except ["undelete_*"] still denies "deleteall" but not "undelete_backup",
+# which goes on to the rules below. An exception covers the whole name.
 # Decisions: allow | deny | human_review | compute
 #
 # Omitting the confidence value never loosens a deny: an action this policy
@@ -243,15 +246,23 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 rules:
 `;
 
-function rule(id: string, match: string, decision: string, reason?: string): string {
+function rule(id: string, match: string, decision: string, reason?: string, except?: readonly string[]): string {
   return `  - id: ${id}
     match: "${match}"
-    decision: ${decision}
+` + (except?.length ? `    except: [${except.map((e) => `"${e}"`).join(", ")}]
+` : "") + `    decision: ${decision}
 ` + (reason ? `    reason: "${reason}"
 ` : "");
 }
 
 const DESTRUCTIVE = "Destructive operations are blocked by the starter policy.";
+// Substring patterns also catch a few harmless names ("undelete_backup",
+// "dropdown_select"); those are carved out with except rather than by matching
+// whole words, which would let "droptable" and "deleteall" through.
+const DESTRUCTIVE_EXCEPT: Record<string, readonly string[]> = {
+  "deny-delete": ["undelete", "undelete_*"],
+  "deny-drop": ["dropdown", "dropdown_*"],
+};
 const DESTRUCTIVE_RULES =
   `  # ── Destructive operations are always denied (synonyms included) ────────\n` +
   [
@@ -259,7 +270,7 @@ const DESTRUCTIVE_RULES =
     ["deny-destroy", "*destroy*"], ["deny-truncate", "*truncate*"], ["deny-purge", "*purge*"],
     ["deny-erase", "*erase*"], ["deny-remove", "remove_*"], ["deny-rm", "rm_*"],
     ["deny-unlink", "unlink_*"],
-  ].map(([id, m]) => rule(id!, m!, "deny", DESTRUCTIVE)).join("");
+  ].map(([id, m]) => rule(id!, m!, "deny", DESTRUCTIVE, DESTRUCTIVE_EXCEPT[id!])).join("");
 
 const EXEC = "Code execution requires an explicit allow rule.";
 const EXEC_RULES =

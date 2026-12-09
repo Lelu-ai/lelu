@@ -34,7 +34,12 @@
  *   engine.jwt.key    JWT_SIGNING_KEY for minted tokens (an env var overrides it)
  *   engine.vault.key  VAULT_KEY for the OAuth token vault (an env var overrides it)
  *   engine.reviewer.key  reviewer secret, passed as LELU_REVIEWER_KEYS=human:<secret>
- *                        (a LELU_REVIEWER_KEYS you set overrides it)
+ *                        (a LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES you
+ *                        set replaces it, and then no file is written)
+ *   engine.reviewer.sha256  written by `lelu-mcp reviewer-key` instead of
+ *                        engine.reviewer.key: only the SHA-256 of a secret the
+ *                        human keeps, passed as LELU_REVIEWER_KEY_HASHES, so
+ *                        nothing on this machine can approve a review
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -157,13 +162,11 @@ export interface LocalEngineSecrets {
   /** VAULT_KEY: encrypts the engine's OAuth token vault. */
   vaultKey: string;
   /**
-   * Reviewer secret. The engine gets it as LELU_REVIEWER_KEYS=human:<secret>,
-   * so resolving a human_review needs it in X-Lelu-Reviewer-Key. Without it,
-   * whoever holds the API key (the agent) could approve its own reviews. It is
-   * meant for the person running the agent: it is never passed to the MCP
-   * server or returned by any tool.
+   * How the engine learns the reviewer credential. Without one, whoever holds
+   * the API key (the agent) could approve its own reviews. It is never passed
+   * to the MCP server or returned by any tool.
    */
-  reviewerKey: string;
+  reviewer: ReviewerCredential;
   /**
    * Admin secret. The engine gets it as LELU_ADMIN_KEY, kept in LELU_HOME
    * (0600) for the human operator. Never passed to the MCP server or returned
@@ -171,6 +174,22 @@ export interface LocalEngineSecrets {
    */
   adminKey: string;
 }
+
+/**
+ * Where the local engine's reviewer credential comes from.
+ *
+ * - "env": you set LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES; lelu-mcp
+ *   passes them through and writes nothing.
+ * - "hash": `lelu-mcp reviewer-key` left only the SHA-256 of the secret in
+ *   engine.reviewer.sha256. The engine gets LELU_REVIEWER_KEY_HASHES, and the
+ *   secret itself is nowhere on this machine for an agent to read.
+ * - "file": the default. The secret sits in engine.reviewer.key (0600), which
+ *   any process running as this OS user can read, the agent included.
+ */
+export type ReviewerCredential =
+  | { kind: "env" }
+  | { kind: "hash"; path: string; sha256: string }
+  | { kind: "file"; path: string; secret: string };
 
 /** Name the engine records as resolved_by for the generated reviewer key. */
 export const LOCAL_REVIEWER_NAME = "human";
@@ -180,9 +199,109 @@ export function reviewerKeyPath(home = leluHome()): string {
   return path.join(home, "engine.reviewer.key");
 }
 
+/** File in LELU_HOME that holds only the SHA-256 of the reviewer secret. */
+export function reviewerKeyHashPath(home = leluHome()): string {
+  return path.join(home, "engine.reviewer.sha256");
+}
+
 /** File in LELU_HOME that holds the generated admin secret. */
 export function adminKeyPath(home = leluHome()): string {
   return path.join(home, "engine.admin.key");
+}
+
+/** Generates a reviewer secret the engine accepts: 16+ chars, no "," or ":". */
+export function generateReviewerSecret(): string {
+  return `lelu_review_${randomBytes(32).toString("base64url")}`;
+}
+
+/** SHA-256 of the secret's UTF-8 bytes, as LELU_REVIEWER_KEY_HASHES expects it. */
+export function reviewerSecretSha256(secret: string): string {
+  return createHash("sha256").update(secret, "utf8").digest("hex");
+}
+
+/**
+ * Decides where the reviewer credential comes from (see ReviewerCredential)
+ * and, in the default "file" mode, generates engine.reviewer.key on first run.
+ */
+export async function resolveReviewerCredential(
+  home = leluHome(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ReviewerCredential> {
+  if (env["LELU_REVIEWER_KEYS"]?.trim() || env["LELU_REVIEWER_KEY_HASHES"]?.trim()) {
+    return { kind: "env" };
+  }
+  const hashFile = reviewerKeyHashPath(home);
+  let stored: string | undefined;
+  try {
+    stored = (await fsp.readFile(hashFile, "utf8")).trim().toLowerCase();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  if (stored !== undefined) {
+    // Never fall back to a plaintext key because the hash file is damaged:
+    // that would quietly put a readable secret back on disk.
+    if (!/^[0-9a-f]{64}$/.test(stored)) {
+      throw new Error(
+        `${hashFile} does not hold a SHA-256 digest (64 hex characters). ` +
+          `Run "npx lelu-mcp reviewer-key" in your own terminal to make a new reviewer secret.`,
+      );
+    }
+    return { kind: "hash", path: hashFile, sha256: stored };
+  }
+  const file = reviewerKeyPath(home);
+  // The engine ignores reviewer secrets under 16 characters; this is 43+.
+  return { kind: "file", path: file, secret: await ensureLocalSecret(file, generateReviewerSecret) };
+}
+
+/** Engine environment for the reviewer credential. Your own env vars override it. */
+export function reviewerEngineEnv(reviewer: ReviewerCredential): Record<string, string> {
+  switch (reviewer.kind) {
+    case "env":
+      return {};
+    case "hash":
+      return { LELU_REVIEWER_KEY_HASHES: `${LOCAL_REVIEWER_NAME}:${reviewer.sha256}` };
+    case "file":
+      return { LELU_REVIEWER_KEYS: `${LOCAL_REVIEWER_NAME}:${reviewer.secret}` };
+  }
+}
+
+/**
+ * The startup lines about the reviewer credential, for stderr. Never the
+ * secret. In the default file mode they say plainly that the agent can read
+ * the file, and how to stop that.
+ */
+export function reviewerKeyNotice(
+  reviewer: ReviewerCredential,
+  opts: { home?: string; fileMode?: number; plaintextLeftover?: boolean } = {},
+): string[] {
+  const home = opts.home ?? leluHome();
+  if (reviewer.kind === "env") {
+    return ["Reviewer key  : from LELU_REVIEWER_KEYS / LELU_REVIEWER_KEY_HASHES"];
+  }
+  if (reviewer.kind === "hash") {
+    const lines = [
+      `Reviewer key  : only its SHA-256 is on this machine (${reviewer.path}); approve with the secret you saved`,
+    ];
+    if (opts.plaintextLeftover) {
+      lines.push(
+        `WARNING: ${reviewerKeyPath(home)} is no longer used but still holds an old reviewer secret. Delete it.`,
+      );
+    }
+    return lines;
+  }
+  const lines = [
+    `Reviewer key  : ${reviewer.path} (send in X-Lelu-Reviewer-Key to approve or deny reviews; do not give it to the agent)`,
+    `WARNING: the reviewer key file is readable by this OS user, so an agent that can run shell commands or read ` +
+      `files as you can read it and approve its own held calls. To keep the secret off this machine, run ` +
+      `"npx lelu-mcp reviewer-key" in your own terminal: it prints a new secret once and leaves only its SHA-256 here.`,
+  ];
+  if (opts.fileMode !== undefined && (opts.fileMode & 0o077) !== 0) {
+    lines.push(
+      `WARNING: ${reviewer.path} is also readable by other users (mode ${(opts.fileMode & 0o777).toString(8)}). ` +
+        `Run: chmod 600 ${reviewer.path}`,
+    );
+  }
+  return lines;
 }
 
 /**
@@ -191,17 +310,19 @@ export function adminKeyPath(home = leluHome()): string {
  * (VAULT_KEY falls back to that same default). Each is generated once per
  * install and kept in LELU_HOME beside the others.
  */
-export async function ensureLocalSecrets(home = leluHome()): Promise<LocalEngineSecrets> {
+export async function ensureLocalSecrets(
+  home = leluHome(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<LocalEngineSecrets> {
   const random = () => randomBytes(32).toString("base64url");
-  const [apiKey, signingKey, vaultKey, reviewerKey, adminKey] = await Promise.all([
+  const [apiKey, signingKey, vaultKey, reviewer, adminKey] = await Promise.all([
     ensureLocalSecret(path.join(home, "engine.key"), () => `lelu_local_${randomBytes(24).toString("base64url")}`),
     ensureLocalSecret(path.join(home, "engine.jwt.key"), random),
     ensureLocalSecret(path.join(home, "engine.vault.key"), random),
-    // The engine ignores reviewer secrets under 16 characters; this is 43+.
-    ensureLocalSecret(reviewerKeyPath(home), () => `lelu_review_${random()}`),
+    resolveReviewerCredential(home, env),
     ensureLocalSecret(adminKeyPath(home), () => `lelu_admin_${random()}`),
   ]);
-  return { apiKey, signingKey, vaultKey, reviewerKey, adminKey };
+  return { apiKey, signingKey, vaultKey, reviewer, adminKey };
 }
 
 // ─── Starter policies ─────────────────────────────────────────────────────────
@@ -374,7 +495,7 @@ export function resolvePreset(explicit?: string): PolicyPreset {
   throw new Error(`Unknown policy preset "${raw}". Use one of: ${POLICY_PRESETS.join(", ")}.`);
 }
 
-function leluHome(): string {
+export function leluHome(): string {
   return process.env["LELU_HOME"] ?? path.join(os.homedir(), ".lelu");
 }
 
@@ -1158,7 +1279,7 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
       VAULT_KEY: secrets.vaultKey,
       // Only the human holds these, so the agent's credential alone cannot
       // resolve reviews or modify policies. Before the spread: env vars win.
-      LELU_REVIEWER_KEYS: `${LOCAL_REVIEWER_NAME}:${secrets.reviewerKey}`,
+      ...reviewerEngineEnv(secrets.reviewer),
       LELU_ADMIN_KEY: secrets.adminKey,
       LELU_STRICT_AUTH: "true",
       ...process.env,
@@ -1247,6 +1368,13 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
     await writeRuntimeFile();
   } catch (err) {
     stop();
+    if (secrets.reviewer.kind === "hash" && err instanceof Error) {
+      // Engines up to 0.4.2 don't know LELU_REVIEWER_KEY_HASHES and refuse to
+      // start without LELU_REVIEWER_KEYS.
+      err.message +=
+        ` If the engine said LELU_REVIEWER_KEYS is required, it predates LELU_REVIEWER_KEY_HASHES: ` +
+        `use a newer engine, or delete ${secrets.reviewer.path} to go back to a reviewer key file.`;
+    }
     throw err;
   }
 
@@ -1260,10 +1388,13 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
   console.error(`[lelu-mcp]   Policy        : ${policyPath}`);
   // The path only, on stderr: never the secret, and never stdout, which is the
   // MCP channel in stdio mode.
-  if (process.env["LELU_REVIEWER_KEYS"]) {
-    console.error(`[lelu-mcp]   Reviewer key  : from LELU_REVIEWER_KEYS`);
-  } else {
-    console.error(`[lelu-mcp]   Reviewer key  : ${reviewerKeyPath(home)} (send in X-Lelu-Reviewer-Key to approve or deny reviews; do not give it to the agent)`);
+  const { reviewer } = secrets;
+  const fileMode = reviewer.kind === "file" && process.platform !== "win32"
+    ? fs.statSync(reviewer.path, { throwIfNoEntry: false })?.mode
+    : undefined;
+  const plaintextLeftover = reviewer.kind === "hash" && fs.existsSync(reviewerKeyPath(home));
+  for (const line of reviewerKeyNotice(reviewer, { home, fileMode, plaintextLeftover })) {
+    console.error(line.startsWith("WARNING") ? `[lelu-mcp] ${line}` : `[lelu-mcp]   ${line}`);
   }
   return { url, apiKey, version, stop, stopAndWait };
 }

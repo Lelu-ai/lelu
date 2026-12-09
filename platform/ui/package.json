@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1076.0",
-    "@react-three/drei": "^9.117.3",
+    "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^8.17.10",
     "@types/three": "^0.169.0",
     "class-variance-authority": "^0.7.1",

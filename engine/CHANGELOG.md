@@ -8,6 +8,8 @@
 
 ### Security Fixes
 
+* **`/healthz` gives anonymous callers liveness only** ([#82](https://github.com/Lelu-ai/lelu/issues/82)). It used to tell anyone the engine version, the auth mode, whether reviewer keys and rate limiting were on, and dependency errors. Without a credential it now returns only `{"status":"ok"}` or `{"status":"degraded"}`; a caller presenting any key the engine accepts gets the detailed body as before. The status code (200 or 503) is the same for both, and an invalid key is treated as no key rather than answered with 401, so Docker, Helm and load-balancer health checks keep working unchanged.
+
 * **Issuing an agent token checks that the caller owns the agent.** `POST /v1/agents/{id}/token` did no ownership check, so in `PLATFORM_URL` mode any `lelu_sk_` key could get a workload token for another account's agent, even though reading, suspending or revoking that agent answered 404. It now answers 404 for another account's agent, the same as for an unknown ID, like the other `/v1/agents/{id}` routes. The static `API_KEY` can still issue tokens for any agent.
 
 ### Fixes

@@ -22,6 +22,12 @@ whether the audit pipeline has lost anything. A deployment reporting
 `"status": "degraded"` with a non-zero `audit.events_dropped` is answering
 authorization requests while losing the record of them.
 
+Only a caller with a valid key (agent, reviewer, admin, `API_KEY` or
+`lelu_sk_`) sees that detail. Without one, or with an invalid one, `/healthz`
+returns just `{"status":"ok"}` or `{"status":"degraded"}`, with the same
+status code (200 or 503), so container and load-balancer health checks need
+no key and do not start failing on a stale one.
+
 The startup log states the authentication mode and the review-credential mode
 explicitly, in both the configured and unconfigured cases.
 

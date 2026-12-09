@@ -3453,7 +3453,12 @@ func (h *Handler) handleFallbackStatus(w http.ResponseWriter, _ *http.Request) {
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 
-func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
+// handleHealth reports liveness to everyone and detail only to callers that
+// authenticated. The status code is the same either way, so probes need no
+// credential. The detailed body names the version, the auth mode, whether
+// reviewer keys and rate limiting are on, and dependency errors: a map of
+// what to attack, which an anonymous caller does not get (#82).
+func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -3518,16 +3523,22 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	}
 	deps["rate_limiting"] = map[string]any{"enabled": h.rateLimit.Enabled()}
 
+	overall := "ok"
+	if status != http.StatusOK {
+		overall = "degraded"
+	}
+	if _, ok := principalFromContext(r.Context()); !ok {
+		writeJSON(w, status, map[string]string{"status": overall})
+		return
+	}
+
 	payload := map[string]any{
-		"status":  "ok",
+		"status":  overall,
 		"service": "lelu-engine",
 		"version": Version,
 	}
 	if len(deps) > 0 {
 		payload["dependencies"] = deps
-	}
-	if status != http.StatusOK {
-		payload["status"] = "degraded"
 	}
 
 	writeJSON(w, status, payload)
@@ -3535,7 +3546,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 // Version is the engine release, injected at build time with
 // -ldflags "-X github.com/lelu-ai/lelu/engine/internal/server.Version=0.2.1".
-// Reported by /healthz (unauthenticated) and `lelu-engine --version`.
+// Reported by /healthz (to authenticated callers) and `lelu-engine --version`.
 var Version = "dev"
 
 // ─── HTTP Server constructor ─────────────────────────────────────────────────
@@ -3639,8 +3650,19 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// as everything else — only someone who already has Lelu access can
 		// mint a new OAuth client or get a code issued at all. See Nate
 		// Howard's review, finding #1 — the only unauthenticated one.
-		if r.URL.Path == "/healthz" ||
-			strings.HasPrefix(r.URL.Path, "/.well-known/") ||
+		// /healthz answers everyone, so container and load-balancer probes
+		// need no key. A valid credential, if one is presented, is attached
+		// so handleHealth can return the detailed body; an invalid one is
+		// ignored rather than rejected, because a probe that starts failing
+		// on a stale header would take a healthy engine out of rotation.
+		if r.URL.Path == "/healthz" {
+			if p, ok := h.healthPrincipal(r); ok {
+				r = r.WithContext(withPrincipal(r.Context(), p))
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/.well-known/") ||
 			r.URL.Path == "/oauth/token" ||
 			r.URL.Path == "/oauth/revoke" ||
 			r.URL.Path == "/oauth/introspect" {
@@ -3737,6 +3759,49 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 
 		writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
 	})
+}
+
+// healthPrincipal resolves the credential on a /healthz request, if it
+// carries one this engine would accept on any other route. It never fails
+// the request: a missing or invalid credential just means the caller is
+// anonymous and gets liveness only.
+func (h *Handler) healthPrincipal(r *http.Request) (Principal, bool) {
+	if revKey := strings.TrimSpace(r.Header.Get(reviewerHeader)); revKey != "" {
+		if name, ok := h.reviewerFromRequest(r); ok {
+			return Principal{Class: ClassReviewer, CredentialName: name, CredentialID: credentialID("reviewer", revKey)}, true
+		}
+	}
+
+	hasPrimaryAuth := (h.credStore != nil && (len(h.credStore.AgentNames()) > 0 || h.credStore.HasAdmin())) ||
+		(!h.strictAuth && h.apiKey != "") ||
+		h.keyVerify != nil
+	// With no primary auth and the dev bypass on, every route treats every
+	// caller as the admin, so there is nothing left to hide here.
+	if !hasPrimaryAuth && !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
+		return Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}, true
+	}
+
+	authHeader := r.Header.Get("Authorization")
+	bearerToken, hasBearer := strings.CutPrefix(authHeader, "Bearer ")
+	bearerToken = strings.TrimSpace(bearerToken)
+	if !hasBearer || bearerToken == "" {
+		return Principal{}, false
+	}
+	if h.credStore != nil {
+		if p, ok := h.credStore.Resolve(bearerToken); ok {
+			return p, true
+		}
+	}
+	if !h.strictAuth && h.apiKey != "" &&
+		subtle.ConstantTimeCompare([]byte(authHeader), []byte("Bearer "+h.apiKey)) == 1 {
+		return Principal{IsStaticAdminKey: true, CredentialID: credentialID("static", h.apiKey)}, true
+	}
+	if h.keyVerify != nil && strings.HasPrefix(bearerToken, "lelu_sk_") {
+		if userID, valid := h.keyVerify.verify(r.Context(), bearerToken); valid {
+			return Principal{UserID: userID, CredentialID: credentialID("key", bearerToken)}, true
+		}
+	}
+	return Principal{}, false
 }
 
 func logging(next http.Handler) http.Handler {

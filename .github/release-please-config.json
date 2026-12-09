@@ -10,7 +10,8 @@
       "component": "typescript-sdk",
       "package-name": "lelu-agent-auth",
       "changelog-path": "CHANGELOG.md",
-      "release-type": "node"
+      "release-type": "node",
+      "release-as": "0.3.3"
     },
     "sdk/go": {
       "component": "go-sdk",
@@ -22,7 +23,8 @@
       "component": "python-sdk",
       "package-name": "lelu-agent-auth-sdk",
       "changelog-path": "CHANGELOG.md",
-      "release-type": "python"
+      "release-type": "python",
+      "release-as": "0.5.3"
     },
     "sdk/mcp": {
       "component": "lelu-mcp",

@@ -22,6 +22,25 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.3](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.2...engine-v0.4.3) (2026-12-09)
+
+
+### Features
+
+* **engine:** audit failed auth, rate limits, token mint, agent registry and vault access ([#117](https://github.com/Lelu-ai/lelu/issues/117)) ([#287](https://github.com/Lelu-ai/lelu/issues/287)) ([8900802](https://github.com/Lelu-ai/lelu/commit/8900802ffc042cf53a4b346c78df0c850ec607d7))
+* **mcp:** filter always-denied tools from tools/list ([#263](https://github.com/Lelu-ai/lelu/issues/263)) ([#271](https://github.com/Lelu-ai/lelu/issues/271)) ([63d5173](https://github.com/Lelu-ai/lelu/commit/63d5173f89d17fa68b46dc990fd2b027418cba43))
+* **mcp:** let the reviewer secret stay off the agent's machine ([#220](https://github.com/Lelu-ai/lelu/issues/220)) ([#285](https://github.com/Lelu-ai/lelu/issues/285)) ([6c45aaa](https://github.com/Lelu-ai/lelu/commit/6c45aaa2e0417ba30294b26027fb0993ec8ffd4b))
+* **policy:** add except lists to rule patterns ([#224](https://github.com/Lelu-ai/lelu/issues/224)) ([#286](https://github.com/Lelu-ai/lelu/issues/286)) ([d9cdff1](https://github.com/Lelu-ai/lelu/commit/d9cdff1ac4ceb677cd81c27bc462dc2f9122bb3e))
+* **policy:** set action criticality in the policy ([#251](https://github.com/Lelu-ai/lelu/issues/251)) ([#283](https://github.com/Lelu-ai/lelu/issues/283)) ([4748f7f](https://github.com/Lelu-ai/lelu/commit/4748f7f717bc46ec361cdc3d8d9ff74ff6e6c2f2))
+
+
+### Bug Fixes
+
+* bind the actor to the credential, and stop first-run review noise ([#128](https://github.com/Lelu-ai/lelu/issues/128), [#273](https://github.com/Lelu-ai/lelu/issues/273)) ([#274](https://github.com/Lelu-ai/lelu/issues/274)) ([8669b41](https://github.com/Lelu-ai/lelu/commit/8669b410d93d03f203cd5339dca762e7ab7deba2))
+* **engine:** deduplicate pending reviews and cap them per actor ([#112](https://github.com/Lelu-ai/lelu/issues/112)) ([#288](https://github.com/Lelu-ai/lelu/issues/288)) ([fe10403](https://github.com/Lelu-ai/lelu/commit/fe10403292c39c51408fd5cb4bbab804c330d3df))
+* **engine:** give anonymous /healthz callers liveness only ([#82](https://github.com/Lelu-ai/lelu/issues/82)) ([#284](https://github.com/Lelu-ai/lelu/issues/284)) ([f0a5852](https://github.com/Lelu-ai/lelu/commit/f0a5852c7a5123002615b39e69a0f47612a0d308))
+* ten open issues: OAuth redirect audit, Go SDK engine route and discovery, plugin path rules, fuzz tests, CI hardening, and docs ([#289](https://github.com/Lelu-ai/lelu/issues/289)) ([7a3cb9f](https://github.com/Lelu-ai/lelu/commit/7a3cb9ff31919c3d02ca6733d24e64622e79d5d2))
+
 ## [0.4.2](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.1...engine-v0.4.2) (2026-12-07)
 
 

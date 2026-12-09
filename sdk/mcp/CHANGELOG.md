@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.3](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.2...lelu-mcp-v0.1.3) (2026-12-09)
+
+
+### Features
+
+* **mcp:** filter always-denied tools from tools/list ([#263](https://github.com/Lelu-ai/lelu/issues/263)) ([#271](https://github.com/Lelu-ai/lelu/issues/271)) ([63d5173](https://github.com/Lelu-ai/lelu/commit/63d5173f89d17fa68b46dc990fd2b027418cba43))
+* **mcp:** let the reviewer secret stay off the agent's machine ([#220](https://github.com/Lelu-ai/lelu/issues/220)) ([#285](https://github.com/Lelu-ai/lelu/issues/285)) ([6c45aaa](https://github.com/Lelu-ai/lelu/commit/6c45aaa2e0417ba30294b26027fb0993ec8ffd4b))
+* **policy:** add except lists to rule patterns ([#224](https://github.com/Lelu-ai/lelu/issues/224)) ([#286](https://github.com/Lelu-ai/lelu/issues/286)) ([d9cdff1](https://github.com/Lelu-ai/lelu/commit/d9cdff1ac4ceb677cd81c27bc462dc2f9122bb3e))
+
+
+### Bug Fixes
+
+* bind the actor to the credential, and stop first-run review noise ([#128](https://github.com/Lelu-ai/lelu/issues/128), [#273](https://github.com/Lelu-ai/lelu/issues/273)) ([#274](https://github.com/Lelu-ai/lelu/issues/274)) ([8669b41](https://github.com/Lelu-ai/lelu/commit/8669b410d93d03f203cd5339dca762e7ab7deba2))
+* **engine:** give anonymous /healthz callers liveness only ([#82](https://github.com/Lelu-ai/lelu/issues/82)) ([#284](https://github.com/Lelu-ai/lelu/issues/284)) ([f0a5852](https://github.com/Lelu-ai/lelu/commit/f0a5852c7a5123002615b39e69a0f47612a0d308))
+
 ## [0.1.2](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.1...lelu-mcp-v0.1.2) (2026-12-07)
 
 

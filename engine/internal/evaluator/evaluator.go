@@ -91,8 +91,14 @@ type Decision struct {
 //	    reason: "All payment actions require approval"
 type PatternRule struct {
 	ID    string `yaml:"id"`
-	Match string `yaml:"match"`           // glob on action
-	Actor string `yaml:"actor,omitempty"` // optional glob on actor
+	Match string `yaml:"match"` // glob on action
+	// Except lists action patterns the rule does not apply to, even when
+	// Match matches: "*delete*" with except ["undelete_*"] still denies
+	// "delete_user" and "deleteall" but lets "undelete_backup" fall through
+	// to the rules below. Each entry is normalized and matched like Match,
+	// and exempts the whole name, so keep entries narrow.
+	Except []string `yaml:"except,omitempty"`
+	Actor  string   `yaml:"actor,omitempty"` // optional glob on actor
 	// When is an optional CEL condition on the call's arguments and context.
 	// The rule matches only when it holds too. See when.go.
 	When     string                 `yaml:"when,omitempty"`
@@ -237,6 +243,14 @@ func validatePolicy(p *Policy) error {
 		if r.Match == "" {
 			return fmt.Errorf("rules[%d] (%q): match is required", i, r.ID)
 		}
+		for j, ex := range r.Except {
+			if strings.TrimSpace(ex) == "" {
+				return fmt.Errorf("rules[%d] (%q): except[%d] is empty", i, r.ID, j)
+			}
+			if strings.Trim(ex, "*") == "" {
+				return fmt.Errorf("rules[%d] (%q): except[%d] %q matches every action, so the rule would never apply", i, r.ID, j, ex)
+			}
+		}
 		if r.Decision == "compute" && strings.TrimSpace(r.SafeTool) == "" {
 			return fmt.Errorf("rules[%d] (%q): a compute rule needs safe_tool", i, r.ID)
 		}
@@ -363,7 +377,7 @@ func (e *Evaluator) IsAlwaysDenied(actor, action string) (denied bool, reason st
 
 	act := newActionName(action)
 	for _, rule := range p.Rules {
-		if !p.match(rule.Match, act) {
+		if !p.ruleMatches(rule, act) {
 			continue
 		}
 		if rule.Actor != "" && !matchGlob(rule.Actor, actor) {
@@ -424,7 +438,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 	// Top-level rules first (same as agent path).
 	whenIn := humanWhenInput(req)
 	for _, rule := range p.Rules {
-		if !p.match(rule.Match, act) {
+		if !p.ruleMatches(rule, act) {
 			continue
 		}
 		outcome, whenErr := checkWhen(ctx, rule, whenIn)
@@ -491,7 +505,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	scopeName := req.policyActor()
 
 	for _, rule := range p.Rules {
-		if !p.match(rule.Match, act) {
+		if !p.ruleMatches(rule, act) {
 			continue
 		}
 		// Actor is a scope name, looked up exactly in agent_scopes, so it is

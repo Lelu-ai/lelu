@@ -89,7 +89,7 @@ To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secre
 
 ## Change the rules
 
-Edit `~/.lelu/policy.yaml` (or `policy.coding-agent.yaml` for that preset) and restart. The general starter policy denies destructive actions and their common synonyms (`*delete*`, `*drop*`, `*destroy*`, `rm_*`, `remove_*`, `unlink_*`…) and execution (`*exec*`, `*shell*`, `*command*`, `*sql*`, `bash*`), routes anything touching secrets, credentials or env files plus payments and outbound email to human review, redirects production writes to a sandbox path, allows reads, and **default-denies everything else**.
+Edit `~/.lelu/policy.yaml` (or `policy.coding-agent.yaml` for that preset) and restart. The general starter policy denies destructive actions and their common synonyms (`*delete*`, `*drop*` — except `undelete_*` and `dropdown_*` — `*destroy*`, `rm_*`, `remove_*`, `unlink_*`…) and execution (`*exec*`, `*shell*`, `*command*`, `*sql*`, `bash*`), routes anything touching secrets, credentials or env files plus payments and outbound email to human review, redirects production writes to a sandbox path, allows reads, and **default-denies everything else**.
 
 Rules are evaluated top to bottom and the first match on the action **name** wins, so they are a vocabulary list: keep deny/review rules above allow rules (otherwise `read_*` would allow `read_secrets`), and list the synonyms your agent uses.
 

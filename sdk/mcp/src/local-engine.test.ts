@@ -168,6 +168,17 @@ describe("starterPolicy", () => {
     expect(starterPolicy("coding-agent", "x")).toContain("id: review-secret-path");
   });
 
+  // #224: "*delete*" and "*drop*" stay substring matches (so "deleteall" and
+  // "droptable" are denied) but skip "undelete_*" and "dropdown_*".
+  it("carves undelete and dropdown out of the destructive denies", () => {
+    for (const preset of POLICY_PRESETS) {
+      const yaml = starterPolicy(preset, "x");
+      expect(yaml).toContain(`- id: deny-delete\n    match: "*delete*"\n    except: ["undelete", "undelete_*"]\n    decision: deny\n`);
+      expect(yaml).toContain(`- id: deny-drop\n    match: "*drop*"\n    except: ["dropdown", "dropdown_*"]\n    decision: deny\n`);
+      expect(yaml).toContain(`- id: deny-wipe\n    match: "*wipe*"\n    decision: deny\n`);
+    }
+  });
+
   it("names the policy file in the default-deny reason", () => {
     expect(starterPolicy("general", "/custom/p.yaml")).toContain("Add one to /custom/p.yaml and restart.");
   });

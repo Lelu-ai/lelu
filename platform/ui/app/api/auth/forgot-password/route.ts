@@ -13,7 +13,7 @@ const GENERIC_OK = {
 };
 
 export async function POST(req: NextRequest) {
-  const byIp = emailByIp.check(clientIp(req.headers));
+  const byIp = await emailByIp.checkShared(clientIp(req.headers));
   if (!byIp.allowed) return rateLimitedResponse(byIp);
 
   let body: unknown;
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
 
   // Past the per-address limit the generic answer is still returned, so the
   // limit can't be used to tell registered emails apart; no email is sent.
-  if (!emailByAddress.check(email.toLowerCase().trim()).allowed) {
+  if (!(await emailByAddress.checkShared(email.toLowerCase().trim())).allowed) {
     return NextResponse.json(GENERIC_OK);
   }
 

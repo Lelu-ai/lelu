@@ -39,7 +39,14 @@ export function AuditTable({ events }: { events: AuditEvent[] }) {
               <td className="px-4 py-3 font-medium text-zinc-950 dark:text-white">{e.actor}</td>
               <td className="px-4 py-3 font-mono text-[13px] text-zinc-700 dark:text-zinc-300">{e.action}</td>
               <td className="px-4 py-3">
-                <Badge decision={e.decision} />
+                <div className="flex flex-col gap-1">
+                  <Badge decision={e.decision} />
+                  {e.justification && (
+                    <span className="max-w-[240px] truncate text-[12px] text-zinc-500" title={e.justification}>
+                      {e.justification}
+                    </span>
+                  )}
+                </div>
               </td>
               <td className="px-4 py-3">
                 <div className="flex items-center gap-3">

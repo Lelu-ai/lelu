@@ -38,6 +38,8 @@ type AgentAuthRequest struct {
 	// Args are structured call arguments forwarded verbatim to Rego as input.args,
 	// enabling policies like: deny { input.args.amount > 10000 }.
 	Args map[string]interface{} `json:"args,omitempty"`
+	// Justification is an agent-supplied explanation for a `justify` rule.
+	Justification string `json:"justification,omitempty"`
 	// PolicyScope, when set, is the agent_scopes name the policy is evaluated
 	// under instead of Actor. The engine sets it for a verified agent whose
 	// registry entry names a scope (metadata.policy_scope), so Actor can stay
@@ -55,11 +57,12 @@ func (r AgentAuthRequest) policyActor() string {
 
 // Decision is the output of the policy evaluation.
 type Decision struct {
-	Allowed             bool    `json:"allowed"`
-	Reason              string  `json:"reason"`
-	DowngradedScope     string  `json:"downgraded_scope,omitempty"`
-	RequiresHumanReview bool    `json:"requires_human_review"`
-	ConfidenceUsed      float64 `json:"confidence_used,omitempty"`
+	Allowed               bool    `json:"allowed"`
+	Reason                string  `json:"reason"`
+	DowngradedScope       string  `json:"downgraded_scope,omitempty"`
+	RequiresHumanReview   bool    `json:"requires_human_review"`
+	RequiresJustification bool    `json:"requires_justification,omitempty"`
+	ConfidenceUsed        float64 `json:"confidence_used,omitempty"`
 	// Compute fields — set when a compute rule matches instead of allow/deny.
 	Compute  bool                   `json:"compute,omitempty"`
 	SafeTool string                 `json:"safe_tool,omitempty"`
@@ -228,7 +231,7 @@ func (e *Evaluator) LoadPolicy(path string) error {
 }
 
 // validDecisions are the values a top-level rule's `decision` may take.
-var validDecisions = map[string]bool{"allow": true, "deny": true, "human_review": true, "compute": true}
+var validDecisions = map[string]bool{"allow": true, "deny": true, "human_review": true, "compute": true, "justify": true}
 
 // validatePolicy rejects mistakes that would otherwise be silently ignored at
 // evaluation time, such as a misspelt `decision: alow` that skipped the rule.
@@ -238,7 +241,7 @@ func validatePolicy(p *Policy) error {
 	}
 	for i, r := range p.Rules {
 		if !validDecisions[r.Decision] {
-			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute", i, r.ID, r.Decision)
+			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute, justify", i, r.ID, r.Decision)
 		}
 		if r.Match == "" {
 			return fmt.Errorf("rules[%d] (%q): match is required", i, r.ID)
@@ -528,6 +531,8 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "human_review":
 			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired}, nil
+		case "justify":
+			return &Decision{Allowed: false, RequiresJustification: true, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "compute":
 			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}

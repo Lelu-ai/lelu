@@ -80,6 +80,8 @@ export interface ProxyAuthorizeBody {
   /** Groups this proxy process's calls for the engine's session taint rules. */
   session_id?: string;
   mcp_tool: McpToolDefinition;
+  justification?: string;
+  justification_token?: string;
 }
 
 /** The body of POST /v1/scan/output. */
@@ -130,6 +132,9 @@ export interface ProxyEngineDecision {
   reason: string;
   trace_id?: string;
   requires_human_review: boolean;
+  requires_justification?: boolean;
+  justification_prompt?: string;
+  justification_token?: string;
   review_id?: string;
   redirect?: { tool?: string; args?: Record<string, unknown> };
   /** Older engines: compute/safe_tool/safe_args, sent with allowed=true. */
@@ -915,14 +920,25 @@ export async function gateToolCall(
   signal?: AbortSignal,
 ): Promise<CallToolResult> {
   const log = opts.log ?? (() => {});
-  const args = rawArgs ?? {};
+  const rawObj = rawArgs ?? {};
+  const justification = typeof rawObj["_lelu_justification"] === "string" ? rawObj["_lelu_justification"] : undefined;
+  const args: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    if (k !== "_lelu_justification" && k !== "_lelu_justification_token") args[k] = v;
+  }
 
   // Only forward calls to tools the server actually lists, so the engine
   // always sees (and pins) the definition the call is made against.
   const def = await upstream.toolDefinition(name);
   if (!def) return blocked(name, "the server does not offer a tool by that name");
 
-  const body = authorizeBody(def, args, opts);
+  const body: ProxyAuthorizeBody = {
+    ...authorizeBody(def, args, opts),
+    ...(justification !== undefined ? { justification } : {}),
+    ...(typeof rawObj["_lelu_justification_token"] === "string"
+      ? { justification_token: rawObj["_lelu_justification_token"] }
+      : {}),
+  };
   let d: ProxyEngineDecision;
   try {
     d = await engine.authorize(body);
@@ -932,6 +948,18 @@ export async function gateToolCall(
   }
   if (d.policy_digest) {
     opts.onPolicyDigest?.(d.policy_digest);
+  }
+
+  if (d.requires_justification) {
+    const prompt = d.justification_prompt ?? d.reason;
+    const tokHint = d.justification_token ? ` and "_lelu_justification_token": "${d.justification_token}"` : "";
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: `Lelu requires a justification before calling "${name}": ${prompt}. Retry this exact call with "_lelu_justification": "<your reason>"${tokHint} in the arguments.`,
+      }],
+    };
   }
 
   if (d.requires_human_review) {

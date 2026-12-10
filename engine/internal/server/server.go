@@ -677,11 +677,12 @@ func (h *Handler) authModeSummary() (humanReviewLog, authModeLog string) {
 	if len(reviewers) > 0 {
 		humanReviewLog = fmt.Sprintf("human review: reviewer credentials configured for %s — resolver identity is taken from the credential", strings.Join(reviewers, ", "))
 	} else {
-		humanReviewLog = "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset) — human review approvals will be refused until LELU_REVIEWER_KEYS is configured."
+		humanReviewLog = "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES unset) — human review approvals will be refused until LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES is configured."
 	}
 
 	hasRoleKeys := len(agents) > 0 || len(reviewers) > 0 || hasAdmin
 	hasLegacyAPIKey := !h.strictAuth && h.apiKey != ""
+	hasPrimaryAuth := len(agents) > 0 || hasAdmin || hasLegacyAPIKey
 	devInsecure := !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true")
 
 	formatRoleSummary := func() string {
@@ -711,14 +712,18 @@ func (h *Handler) authModeSummary() (humanReviewLog, authModeLog string) {
 		authModeLog = fmt.Sprintf("auth mode: platform key verification enabled (account-bound lelu_sk_ keys accepted; per-principal authorization active) with role-separated keys (%s)", formatRoleSummary())
 	case h.keyVerify != nil:
 		authModeLog = "auth mode: platform key verification enabled (account-bound lelu_sk_ keys accepted; per-principal authorization active)"
-	case hasRoleKeys && (len(agents) > 0 || hasAdmin || hasLegacyAPIKey):
+	case !hasPrimaryAuth && devInsecure:
+		if len(reviewers) > 0 {
+			authModeLog = fmt.Sprintf("auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — reviewer keys configured (%s), but every other caller has full admin authority", formatRoleSummary())
+		} else {
+			authModeLog = "auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — every caller has full admin authority"
+		}
+	case hasPrimaryAuth && hasRoleKeys:
 		authModeLog = fmt.Sprintf("auth mode: role-separated keys (%s)", formatRoleSummary())
 	case hasRoleKeys:
 		authModeLog = fmt.Sprintf("auth mode: reviewer-only (%s; non-reviewer routes fail closed)", formatRoleSummary())
 	case hasLegacyAPIKey:
 		authModeLog = "auth mode: single static admin credential (PLATFORM_URL unset) — every authenticated caller has full admin authority and per-principal checks are inactive"
-	case devInsecure:
-		authModeLog = "auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — every caller has full admin authority"
 	default:
 		authModeLog = "auth mode: fail-closed (no active credentials configured — requests will be rejected)"
 	}

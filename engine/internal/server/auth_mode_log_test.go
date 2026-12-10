@@ -102,7 +102,7 @@ func TestAuthModeLog_Variants(t *testing.T) {
 			name:        "legacy API_KEY only",
 			apiKey:      "legacy-static-key-1234",
 			wantAuthSub: "auth mode: single static admin credential (PLATFORM_URL unset) — every authenticated caller has full admin authority and per-principal checks are inactive",
-			wantRevSub:  "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset)",
+			wantRevSub:  "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES unset)",
 		},
 		{
 			name:   "role keys non-strict with legacy API_KEY",
@@ -125,10 +125,31 @@ func TestAuthModeLog_Variants(t *testing.T) {
 			wantRevSub:  "human review: reviewer credentials configured for alice",
 		},
 		{
+			name:        "reviewer-only with dev insecure bypass",
+			devInsecure: "true",
+			storeCfg: &CredentialConfig{
+				Reviewers: []CredentialEntry{{Name: "alice", Secret: "alice-secret-1234567"}},
+			},
+			strict:       false,
+			wantAuthSub:  "auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — reviewer keys configured (agents: none; reviewers: alice; admin key unset; non-strict), but every other caller has full admin authority",
+			wantRevSub:   "human review: reviewer credentials configured for alice",
+			forbidSubstr: "fail closed",
+		},
+		{
+			name:        "reviewer-only with dev insecure in strict mode still fails closed",
+			devInsecure: "true",
+			storeCfg: &CredentialConfig{
+				Reviewers: []CredentialEntry{{Name: "alice", Secret: "alice-secret-1234567"}},
+			},
+			strict:      true,
+			wantAuthSub: "auth mode: reviewer-only (agents: none; reviewers: alice; admin key unset; strict; non-reviewer routes fail closed)",
+			wantRevSub:  "human review: reviewer credentials configured for alice",
+		},
+		{
 			name:        "platform key verification only",
 			platformURL: "https://platform.example.com",
 			wantAuthSub: "auth mode: platform key verification enabled (account-bound lelu_sk_ keys accepted; per-principal authorization active)",
-			wantRevSub:  "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset)",
+			wantRevSub:  "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES unset)",
 		},
 		{
 			name:        "platform key verification with role keys",
@@ -145,14 +166,14 @@ func TestAuthModeLog_Variants(t *testing.T) {
 			name:        "dev insecure bypass",
 			devInsecure: "true",
 			wantAuthSub: "auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — every caller has full admin authority",
-			wantRevSub:  "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset)",
+			wantRevSub:  "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES unset)",
 		},
 		{
 			name:         "strict auth with legacy API_KEY and no role keys fails closed",
 			apiKey:       "legacy-static-key-1234",
 			strict:       true,
 			wantAuthSub:  "auth mode: fail-closed (no active credentials configured — requests will be rejected)",
-			wantRevSub:   "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset)",
+			wantRevSub:   "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES unset)",
 			forbidSubstr: "single static admin credential",
 		},
 	}

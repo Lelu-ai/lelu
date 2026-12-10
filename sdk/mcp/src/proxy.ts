@@ -728,15 +728,42 @@ function listingToolDef(
   };
 }
 
+function listingScanPayload(item: {
+  name: string;
+  title?: string;
+  description?: string;
+  uri?: string;
+  uriTemplate?: string;
+  annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
+  icons?: Array<{ src: string }>;
+}): string {
+  return JSON.stringify({
+    name: item.name,
+    ...(item.title !== undefined ? { title: item.title } : {}),
+    ...(item.description !== undefined ? { description: item.description } : {}),
+    ...(item.uri !== undefined ? { uri: item.uri } : {}),
+    ...(item.uriTemplate !== undefined ? { uriTemplate: item.uriTemplate } : {}),
+    ...(item.annotations !== undefined ? { annotations: item.annotations } : {}),
+    ...(item._meta !== undefined ? { _meta: item._meta } : {}),
+    ...(item.icons !== undefined ? { icons: item.icons } : {}),
+  });
+}
+
 export async function screenResourceListings(
   result: ListResourcesResult,
   screen: ToolScreen,
   serverName: string,
   imageAllowlist: readonly string[] = [],
 ): Promise<ListResourcesResult> {
-  const { visible } = await screen.screenDefinitions(
+  const { visible } = await screen.scanDefinitions(
     result.resources,
-    (r) => listingToolDef(`${serverName}:resources`, r as Parameters<typeof listingToolDef>[1]),
+    (r) => ({
+      cacheKey: `${serverName}:resources:${r.uri}`,
+      label: r.uri || r.name,
+      text: listingScanPayload(r as Parameters<typeof listingScanPayload>[0]),
+    }),
+    "resources/list",
   );
   return {
     ...result,
@@ -750,9 +777,14 @@ export async function screenResourceTemplateListings(
   serverName: string,
   imageAllowlist: readonly string[] = [],
 ): Promise<ListResourceTemplatesResult> {
-  const { visible } = await screen.screenDefinitions(
+  const { visible } = await screen.scanDefinitions(
     result.resourceTemplates,
-    (r) => listingToolDef(`${serverName}:resource_templates`, r as Parameters<typeof listingToolDef>[1]),
+    (r) => ({
+      cacheKey: `${serverName}:resource_templates:${r.uriTemplate}`,
+      label: r.uriTemplate || r.name,
+      text: listingScanPayload(r as Parameters<typeof listingScanPayload>[0]),
+    }),
+    "resources/templates/list",
   );
   return {
     ...result,
@@ -1027,6 +1059,65 @@ export class ToolScreen {
       else hidden.push({ name: defs[i]!.name, reason: verdicts[i]!.reason });
     });
     return { visible, hidden };
+  }
+
+  /**
+   * Scans listing items for prompt injection without pinning them in the
+   * engine's tool registry (used for resources and resource templates, whose
+   * names are not unique and whose metadata changes frequently).
+   */
+  async scanDefinitions<T>(
+    items: T[],
+    toPayload: (item: T) => { cacheKey: string; label: string; text: string },
+    action: string,
+  ): Promise<{ visible: T[]; hidden: Array<{ name: string; reason: string }> }> {
+    const payloads = items.map(toPayload);
+    const verdicts: Verdict[] = new Array(items.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const i = next++;
+        const p = payloads[i]!;
+        verdicts[i] = await this.verdictForScan(p.cacheKey, p.label, p.text, action);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.opts.concurrency ?? 8, items.length) }, worker));
+    const visible: T[] = [];
+    const hidden: Array<{ name: string; reason: string }> = [];
+    items.forEach((item, i) => {
+      if (verdicts[i]!.visible) visible.push(item);
+      else hidden.push({ name: payloads[i]!.label, reason: verdicts[i]!.reason });
+    });
+    return { visible, hidden };
+  }
+
+  private async verdictForScan(cacheKey: string, label: string, text: string, action: string): Promise<Verdict> {
+    const now = (this.opts.now ?? Date.now)();
+    const cached = this.verdicts.get(cacheKey);
+    if (cached && cached.key === text && (cached.visible || now - cached.at < (this.opts.recheckHiddenMs ?? 60_000))) {
+      return cached;
+    }
+    const log = this.opts.log ?? (() => {});
+    let v: Verdict;
+    try {
+      const res = await this.engine.scanOutput({
+        output: text,
+        actor: this.opts.actor,
+        action,
+      });
+      const reason = res.detected ? (res.pattern ? `prompt injection detected (${res.pattern})` : "prompt injection detected") : "ok";
+      v = { key: text, visible: !res.detected, reason, at: now };
+      this.verdicts.set(cacheKey, v);
+    } catch (err) {
+      v = { key: text, visible: false, reason: `the Lelu engine could not scan it (${err instanceof Error ? err.message : err})`, at: now };
+      this.verdicts.delete(cacheKey);
+    }
+    if (!v.visible && (!cached || cached.key !== text || cached.visible || cached.reason !== v.reason)) {
+      log(`listing: hiding "${label}": ${v.reason}`);
+    } else if (v.visible && cached && !cached.visible) {
+      log(`listing: showing "${label}" again: ${v.reason}`);
+    }
+    return v;
   }
 
   /** Returns the tools to show, in their original order, and the ones left out. */

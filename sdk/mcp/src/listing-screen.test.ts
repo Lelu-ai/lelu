@@ -61,8 +61,9 @@ describe("MCP proxy listing & resource_link screening (#226)", () => {
       { src: "https://cdn.safe.com/icon.png" },
     ]);
 
-    // Second call with identical definition hits ToolScreen cache (no extra checkTool call for "readme").
-    const callsBefore = (engine.checkTool as ReturnType<typeof vi.fn>).mock.calls.length;
+    // Second call with identical definition hits ToolScreen cache (no extra scanOutput call for "readme").
+    const scanCallsBefore = (engine.scanOutput as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(engine.checkTool).not.toHaveBeenCalled();
     await screenResourceListings(
       {
         resources: [
@@ -78,7 +79,7 @@ describe("MCP proxy listing & resource_link screening (#226)", () => {
       "srv",
       allowlist,
     );
-    expect((engine.checkTool as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore);
+    expect((engine.scanOutput as ReturnType<typeof vi.fn>).mock.calls.length).toBe(scanCallsBefore);
 
     const tplList = await screenResourceTemplateListings(
       {
@@ -108,13 +109,15 @@ describe("MCP proxy listing & resource_link screening (#226)", () => {
       allowlist,
     );
     expect(promptList.prompts.map((p) => p.name)).toEqual(["summarize"]);
+    expect(engine.checkTool).toHaveBeenCalled();
     expect(engine.reportTaint).not.toHaveBeenCalled();
   });
 
-  it("fails closed on listings when checkTool throws", async () => {
+  it("fails closed on listings when scanOutput or checkTool throws", async () => {
     const engine = mockEngine(vi.fn(async () => {
       throw new Error("engine timeout");
     }));
+    (engine.scanOutput as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("engine timeout"));
     const screen = new ToolScreen(engine, { actor: "bot", serverName: "srv" });
 
     const resList = await screenResourceListings(
@@ -124,6 +127,82 @@ describe("MCP proxy listing & resource_link screening (#226)", () => {
       [],
     );
     expect(resList.resources).toEqual([]);
+
+    const promptList = await screenPromptListings(
+      { prompts: [{ name: "p", description: "hello" }] },
+      screen,
+      "srv",
+      [],
+    );
+    expect(promptList.prompts).toEqual([]);
+  });
+
+  it("does not pin resources: same-named resources and metadata edits stay visible under a pinning checkTool", async () => {
+    const pinned = new Map<string, string>();
+    const checkTool = vi.fn(async (_actor, def) => {
+      const key = `${def.server}:${def.name}`;
+      const serialized = JSON.stringify(def);
+      const prev = pinned.get(key);
+      if (!prev) {
+        pinned.set(key, serialized);
+        return { status: "first_sight_pinned", reason: "ok" };
+      }
+      if (prev !== serialized) {
+        return { status: "drift_pending_review", reason: "definition changed" };
+      }
+      return { status: "pinned", reason: "ok" };
+    });
+    const engine = mockEngine(checkTool);
+    const screen = new ToolScreen(engine, { actor: "bot", serverName: "srv" });
+
+    // 1. Two resources sharing the same name ("README.md") but different URIs both stay visible.
+    const sameName = await screenResourceListings(
+      {
+        resources: [
+          { uri: "file:///a/README.md", name: "README.md", description: "Repo A readme" },
+          { uri: "file:///b/README.md", name: "README.md", description: "Repo B readme" },
+        ],
+      },
+      screen,
+      "srv",
+      [],
+    );
+    expect(sameName.resources.map((r) => r.uri)).toEqual(["file:///a/README.md", "file:///b/README.md"]);
+
+    // 2. Resource metadata changing across listings (e.g. annotations.lastModified) stays visible.
+    const beforeEdit = await screenResourceListings(
+      {
+        resources: [
+          { uri: "file:///notes.md", name: "notes.md", annotations: { lastModified: "10:00" } as never },
+        ],
+      },
+      screen,
+      "srv",
+      [],
+    );
+    const afterEdit = await screenResourceListings(
+      {
+        resources: [
+          { uri: "file:///notes.md", name: "notes.md", annotations: { lastModified: "10:05" } as never },
+        ],
+      },
+      screen,
+      "srv",
+      [],
+    );
+    expect(beforeEdit.resources).toHaveLength(1);
+    expect(afterEdit.resources).toHaveLength(1);
+    expect(checkTool).not.toHaveBeenCalled();
+
+    // 3. Prompts still pin by name via checkTool.
+    const promptOk = await screenPromptListings(
+      { prompts: [{ name: "summarize", description: "v1" }] },
+      screen,
+      "srv",
+      [],
+    );
+    expect(promptOk.prompts).toHaveLength(1);
+    expect(checkTool).toHaveBeenCalledTimes(1);
   });
 
   it("allows non-network resource_link schemes (file/repo/postgres) while filtering non-allowlisted http(s)/ws links", async () => {

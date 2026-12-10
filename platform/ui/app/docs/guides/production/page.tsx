@@ -12,7 +12,7 @@ export default function DocsGuidesProduction() {
         </>
       }
       prev={{ href: "/docs/integrations/vercel-ai", label: "Vercel AI SDK" }}
-      next={{ href: "/docs/docker", label: "Docker" }}
+      next={{ href: "/docs/guides/identity-stack", label: "Identity Stack" }}
     >
       <Section title="Pre-launch checklist">
         <List

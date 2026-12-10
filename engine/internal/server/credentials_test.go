@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,8 +43,13 @@ func TestParseCredentialConfig_RejectsInvalidConfigs(t *testing.T) {
 		{"duplicate secret between agent and admin", map[string]string{"LELU_AGENT_KEYS": "bot:shared-secret-12345678", "LELU_ADMIN_KEY": "shared-secret-12345678"}, false, "duplicate credential secret"},
 		{"invalid strict auth flag", map[string]string{"LELU_STRICT_AUTH": "maybe"}, false, "invalid LELU_STRICT_AUTH"},
 		{"dev insecure forbidden in prod", map[string]string{"LELU_DEV_INSECURE": "true", "API_KEY": "some-long-api-key-1234"}, true, "LELU_DEV_INSECURE=true is forbidden in production"},
-		{"strict auth missing reviewer keys", map[string]string{"LELU_STRICT_AUTH": "true", "LELU_ADMIN_KEY": "admin-secret-12345678", "LELU_AGENT_KEYS": "bot:agent-secret-12345678"}, true, "LELU_REVIEWER_KEYS is required"},
+		{"strict auth missing reviewer keys", map[string]string{"LELU_STRICT_AUTH": "true", "LELU_ADMIN_KEY": "admin-secret-12345678", "LELU_AGENT_KEYS": "bot:agent-secret-12345678"}, true, "LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES is required"},
 		{"prod missing all auth", map[string]string{}, true, "must be explicitly set in production"},
+		{"reviewer hash not hex", map[string]string{"LELU_REVIEWER_KEY_HASHES": "alice:" + strings.Repeat("z", 64)}, false, "64-character hex SHA-256 digest"},
+		{"reviewer hash too short", map[string]string{"LELU_REVIEWER_KEY_HASHES": "alice:abcd1234"}, false, "64-character hex SHA-256 digest"},
+		{"reviewer hash malformed", map[string]string{"LELU_REVIEWER_KEY_HASHES": "alice"}, false, "malformed entry"},
+		{"reviewer in both lists", map[string]string{"LELU_REVIEWER_KEYS": "alice:reviewer-secret-12345", "LELU_REVIEWER_KEY_HASHES": "alice:" + sha256HexOf("another-secret-123456")}, false, "in both LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES"},
+		{"reviewer hash of the agent secret", map[string]string{"LELU_AGENT_KEYS": "bot:shared-secret-12345678", "LELU_REVIEWER_KEY_HASHES": "alice:" + sha256HexOf("shared-secret-12345678")}, false, "duplicate credential secret"},
 	}
 
 	for _, tc := range cases {
@@ -188,5 +195,66 @@ func TestLoadOrGenerateDevCredentialsWithFallback_UnwritableDefaultDir(t *testin
 	}
 	if gen2 || dir2 != dir1 || cfg2.AdminKey != cfg1.AdminKey {
 		t.Fatalf("expected identical persisted credentials on second boot")
+	}
+}
+
+func sha256HexOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// A reviewer configured by digest approves with the secret, and the digest
+// itself, which is all the engine's environment holds, approves nothing.
+func TestParseCredentialConfig_ReviewerKeyHashes(t *testing.T) {
+	const secret = "lelu_review_only-the-human-knows-this"
+	digest := sha256HexOf(secret)
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "local:agent-secret-123456",
+		"LELU_REVIEWER_KEYS":       "bob:reviewer-secret-54321",
+		"LELU_REVIEWER_KEY_HASHES": "human:" + strings.ToUpper(digest),
+		"LELU_ADMIN_KEY":           "admin-secret-1234567890",
+		"LELU_STRICT_AUTH":         "true",
+	}
+	cfg, err := ParseCredentialConfig(func(k string) string { return env[k] }, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	store := NewCredentialStore(cfg)
+	if got := strings.Join(store.ReviewerNames(), ","); got != "bob,human" {
+		t.Fatalf("reviewer names = %q", got)
+	}
+
+	name, ok := store.ResolveReviewer(secret)
+	if !ok || name != "human" {
+		t.Fatalf("ResolveReviewer(secret) = %q, %v", name, ok)
+	}
+	p, ok := store.Resolve(secret)
+	if !ok || p.Class != ClassReviewer || p.CredentialName != "human" || p.CredentialID != credentialID("reviewer", secret) {
+		t.Fatalf("Resolve(secret) = %+v, %v", p, ok)
+	}
+	for _, wrong := range []string{digest, strings.ToUpper(digest), secret + "x", ""} {
+		if _, ok := store.ResolveReviewer(wrong); ok {
+			t.Fatalf("ResolveReviewer(%q) accepted", wrong)
+		}
+		if _, ok := store.Resolve(wrong); ok {
+			t.Fatalf("Resolve(%q) accepted", wrong)
+		}
+	}
+	// Plaintext reviewers keep working beside hashed ones.
+	if name, ok := store.ResolveReviewer("reviewer-secret-54321"); !ok || name != "bob" {
+		t.Fatalf("plaintext reviewer = %q, %v", name, ok)
+	}
+}
+
+// Strict auth is satisfied by hashed reviewers alone.
+func TestParseCredentialConfig_StrictAuthWithOnlyReviewerHashes(t *testing.T) {
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "local:agent-secret-123456",
+		"LELU_REVIEWER_KEY_HASHES": "human:" + sha256HexOf("lelu_review_only-the-human-knows-this"),
+		"LELU_ADMIN_KEY":           "admin-secret-1234567890",
+		"LELU_STRICT_AUTH":         "true",
+	}
+	if _, err := ParseCredentialConfig(func(k string) string { return env[k] }, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

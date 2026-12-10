@@ -7,6 +7,7 @@
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+ *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
  * engine binary on first run (cached in ~/.lelu/bin), starts it locally with a
@@ -41,7 +42,8 @@ import { runStdio, runHttp } from "./server.js";
 import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
-import { engineIsHealthy, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import { engineIsHealthy, leluHome, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import { runReviewerKey } from "./reviewer-key.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Minimal arg parser ───────────────────────────────────────────────────────
@@ -51,6 +53,11 @@ function parseArgs(argv: string[]): Record<string, string> {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg?.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      if (eq !== -1) {
+        result[arg.slice(2, eq)] = arg.slice(eq + 1);
+        continue;
+      }
       const key = arg.slice(2);
       const next = argv[i + 1];
       if (next && !next.startsWith("--")) {
@@ -89,6 +96,7 @@ Usage:
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+  npx lelu-mcp reviewer-key [--stdin] [--allow-pipe]
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
@@ -123,6 +131,15 @@ Add command options (prints the config; notes on where it goes go to stderr):
                        "Authorization: Bearer <MCP_AUTH_TOKEN>" header to fill in)
   --write              Add the server to .cursor/mcp.json or ./opencode.json in the
                        current directory, keeping the servers already there
+
+Reviewer key command: by default the local engine's reviewer secret is kept in
+~/.lelu/engine.reviewer.key, which an agent running as your OS user can read
+and use to approve its own held calls. Run this in your own terminal to print a
+new secret once and keep only its SHA-256 in ~/.lelu/engine.reviewer.sha256
+(the plaintext file is deleted). Restart lelu-mcp to apply it.
+  --stdin                 Hash a secret read from stdin (16+ chars) instead of
+                          generating one; nothing is printed
+  --allow-pipe            Print the generated secret even when stdout is not a terminal
 
 Proxy command (enforcing): wraps another MCP server and authorizes every
 tools/call with the engine before forwarding it. Denied calls never reach the
@@ -221,7 +238,7 @@ async function main() {
     process.exit(command ? 0 : 1);
   }
 
-  if (command !== "start" && command !== "add" && command !== "proxy") {
+  if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key") {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
@@ -273,6 +290,16 @@ async function main() {
       upstream = { kind: "stdio", command: upstreamCommand, args: upstreamArgs };
       upstreamIdentity = upstreamCommand;
     }
+  }
+
+  if (command === "reviewer-key") {
+    try {
+      await runReviewerKey(flags, leluHome());
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    return;
   }
 
   if (command === "add") {
@@ -372,8 +399,21 @@ async function main() {
       process.exit(1);
     }
     const proxyApiKey = flags["proxy-api-key"] ?? process.env["LELU_PROXY_API_KEY"];
+    const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
+    const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
+    const filterTools = !["off", "false", "0", "no"].includes(filterToolsFlag) && !["off", "false", "0", "no"].includes(filterToolsEnv);
     const serverName = flags["server-name"] ?? upstreamIdentity;
     const spec = upstream!;
+    for (const ic of injectCredentials) {
+      if (spec.kind === "http" && ic.target === "env") {
+        console.error(`[lelu-mcp] --inject-credential ${ic.provider}:env=${ic.name} is only valid for stdio upstreams (use :header=... for --url)`);
+        process.exit(1);
+      }
+      if (spec.kind === "stdio" && ic.target === "header") {
+        console.error(`[lelu-mcp] --inject-credential ${ic.provider}:header=${ic.name} is only valid for remote --url upstreams (use :env=... for stdio)`);
+        process.exit(1);
+      }
+    }
     console.error(`[lelu-mcp] Starting enforcing proxy`);
     console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
     console.error(`[lelu-mcp]   Upstream   : ${describeUpstream(spec)}`);
@@ -382,7 +422,7 @@ async function main() {
       const names = Object.keys(spec.headers ?? {});
       console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
     }
-    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
     try {
       await runProxy({
         engineUrl,
@@ -390,6 +430,7 @@ async function main() {
         ...(proxyApiKey ? { proxyApiKey } : {}),
         timeoutMs,
         upstream: spec,
+        filterTools,
         gate: {
           actor: flags["actor"] ?? "mcp_proxy",
           serverName,

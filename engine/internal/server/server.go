@@ -143,6 +143,12 @@ type Handler struct {
 	riskModel *riskModel
 	actorStat *actorStats
 	audit     *audit.Writer
+
+	// securityAudit coalesces the audit events for 401 and 429 rejections,
+	// which an unauthenticated caller can trigger at will. See
+	// security_audit.go.
+	securityAudit *securityAuditCoalescer
+
 	queue     *queue.Queue
 	apiKey    string
 	keyVerify *keyVerifier // account-bound lelu_sk_ keys; nil unless PLATFORM_URL is set
@@ -160,6 +166,11 @@ type Handler struct {
 	// that minted them, so an agent can only revoke its own tokens.
 	tokenOwnersMu sync.Mutex
 	tokenOwners   map[string]string
+
+	// injectGrants binds /v1/vault/inject calls to an approved decision's
+	// trace_id, actor, tenant, and server (single-use per provider).
+	injectGrantsMu sync.Mutex
+	injectGrants   map[string]injectGrant
 	// advertiseAS gates the /.well-known/ authorization-server documents.
 	// Off unless LELU_ADVERTISE_AUTH_SERVER=true.
 	advertiseAS bool
@@ -625,6 +636,10 @@ func New(
 		}
 	}
 
+	if auditWriter != nil {
+		h.securityAudit = newSecurityAuditCoalescer(auditWriter.Log)
+	}
+
 	// Let the package-level audit metrics read this writer's counters.
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
 
@@ -662,6 +677,9 @@ func (h *Handler) SetCredentialStore(store *CredentialStore, strict bool) {
 
 // Shutdown gracefully shuts down the handler and its components
 func (h *Handler) Shutdown() {
+	// Write the coalesced 401/429 counts still pending; the caller closes
+	// the audit writer after this returns.
+	h.securityAudit.close()
 	if h.reputationMgr != nil {
 		h.reputationMgr.Shutdown()
 	}
@@ -700,6 +718,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 
 	// MCP tool definition pinning, description injection scan, and typosquat guard (#147)
 	mux.HandleFunc("POST /v1/mcp/tools/check", h.handleMCPToolCheck)
+	mux.HandleFunc("POST /v1/mcp/tools/visible", h.handleMCPToolsVisible)
 	mux.HandleFunc("GET /v1/mcp/tools", h.handleMCPToolList)
 	mux.HandleFunc("POST /v1/mcp/tools/accept", h.handleMCPToolAccept)
 	mux.HandleFunc("POST /v1/mcp/servers/trust", h.handleMCPServerTrust)
@@ -816,7 +835,7 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
-		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "authorize", h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 
@@ -939,9 +958,12 @@ type agentAuthorizeResponse struct {
 	// fabricated numbers shaped like a real signal for OpenAI/Bedrock and
 	// this will be true. Was named ConfidenceVerified until Nate Howard's
 	// review pointed out that name claimed more than the check establishes.
-	ProviderSignalPresent        bool    `json:"provider_signal_present"`
-	RiskScore                    float64 `json:"risk_score,omitempty"`
-	RiskCriticality              float64 `json:"risk_criticality,omitempty"`
+	ProviderSignalPresent bool    `json:"provider_signal_present"`
+	RiskScore             float64 `json:"risk_score,omitempty"`
+	RiskCriticality       float64 `json:"risk_criticality,omitempty"`
+	// RiskCriticalitySource says where risk_criticality came from: policy,
+	// annotation, keyword or default (#251).
+	RiskCriticalitySource        string  `json:"risk_criticality_source,omitempty"`
 	RiskReliability              float64 `json:"risk_reliability,omitempty"`
 	RiskAnomalyFactor            float64 `json:"risk_anomaly_factor,omitempty"`
 	ShadowMode                   bool    `json:"shadow_mode,omitempty"`
@@ -1090,6 +1112,13 @@ func effectFingerprintOf(actor, tenantID, action string, resource map[string]str
 		MCPToolName: tool.Name,
 		MCPToolHash: tool.Hash,
 	})
+}
+
+// pendingLimitReason is the denial reason when the actor's pending reviews
+// are at LELU_QUEUE_MAX_PENDING_PER_ACTOR.
+func (h *Handler) pendingLimitReason() string {
+	return fmt.Sprintf("denied: this actor already has %d reviews awaiting a human decision, the most allowed (%s); wait for them to be resolved before requesting more",
+		h.queue.MaxPendingPerActor(), queue.MaxPendingPerActorEnv)
 }
 
 // reviewItemFor builds the review item for an agent call: the effect fields,
@@ -1528,7 +1557,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	const anomalyFactorDivisor = 10.0
 	const anomalyFactorCap = 0.5
 	anomalyFactor := 1.0 + minFloat(float64(anomalyCount)/anomalyFactorDivisor, anomalyFactorCap)
-	riskDec := h.riskModel.evaluate(req.Action, confidenceScore, reliability, anomalyFactor)
+	criticality, criticalitySource := h.criticalityFor(req)
+	riskDec := h.riskModel.evaluateCriticality(criticality, criticalitySource, confidenceScore, reliability, anomalyFactor)
 	riskLatency := ms(riskStart)
 
 	// Record risk score metrics
@@ -1675,7 +1705,6 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// Phase 2 — enqueue for human review when flagged.
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
-		observability.RecordHumanReview(req.Actor, finalReason)
 		// A verdict says something about the agent only when the agent is
 		// proven and its own confidence or risk is what asked for a human.
 		// When the policy reviews this action every time, the verdict is
@@ -1696,13 +1725,21 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ActorVerified = actorVerified
 		item.GrantEligible = grantEligible
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
-		if err != nil {
+		if errors.Is(err, queue.ErrPendingLimit) {
+			// The actor already has as many reviews waiting as it may.
+			// Deny: answering human_review would promise a review that was
+			// never created.
+			allowed, requiresReview, outcome = false, false, "denied"
+			finalReason = h.pendingLimitReason()
+		} else if err != nil {
+			observability.RecordHumanReview(req.Actor, finalReason)
 			// The decision itself still stands and is audit-logged below — but
 			// without an ID there is nothing for a caller to poll or resolve,
 			// so a human_review decision silently becomes unaddressable. Log
 			// it; don't fail the request over a queue write.
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
+			observability.RecordHumanReview(req.Actor, finalReason)
 			reviewID = id
 			if mcpNeedsPendingReviewBinding(mcpRes) && h.mcpTools != nil {
 				if aerr := h.mcpTools.AttachReviewID(r.Context(), req.TenantID, mcpRes.Server, mcpRes.ToolName, mcpRes.ToolHash, id); aerr != nil {
@@ -1716,6 +1753,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// Compute is only honoured when the final outcome is allow (confidence + risk
 	// didn't override it to deny/review).
 	isCompute := evalDec.Compute && allowed && !requiresReview
+	if allowed || isCompute {
+		h.recordInjectGrant(traceID, req.TenantID, req.Actor, mcpToolRef(req).Server)
+	}
 
 	// A compute decision is not permission to run the original action, so
 	// allowed is false. LELU_LEGACY_COMPUTE=true restores the old
@@ -1742,6 +1782,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ActorVerified:         actorVerified,
 		RiskScore:             riskDec.Score,
 		RiskCriticality:       riskDec.Criticality,
+		RiskCriticalitySource: riskDec.CriticalitySource,
 		RiskReliability:       riskDec.Reliability,
 		RiskAnomalyFactor:     riskDec.AnomalyFactor,
 		Compute:               isCompute,
@@ -1896,7 +1937,7 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowAuth(key) {
-		writeRateLimited(w, h.rateLimit.AuthRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "authorize", h.rateLimit.AuthRetryAfter(key))
 		return
 	}
 
@@ -2126,10 +2167,11 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// of a client that leaves confidence out sends every read to review
 	// (#273). High-criticality actions, MCP tool warnings, the injection
 	// screen and session taint still apply below.
+	criticality, _ := h.criticalityFor(req)
 	explicitAllowWithoutSignal := h.confCfg.MissingSignalMode == MissingConfidenceReview &&
 		h.confCfg.AllowUnverifiedConfidence &&
 		policyExplicitAllow &&
-		actionCriticality(req.Action) < criticalityHigh
+		criticality < criticalityHigh
 
 	switch h.confCfg.MissingSignalMode {
 	case MissingConfidenceReview:
@@ -2207,9 +2249,6 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
-	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
-	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
-
 	var reviewID string
 	if requiresReview && h.queue != nil && h.mode != EnforcementModeShadow {
 		item := reviewItemFor(req)
@@ -2220,7 +2259,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
 		id, err := h.queue.EnqueueRequest(ctx, item)
-		if err != nil {
+		if errors.Is(err, queue.ErrPendingLimit) {
+			allowed, requiresReview = false, false
+			reason = h.pendingLimitReason()
+		} else if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
 			reviewID = id
@@ -2231,6 +2273,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			}
 		}
 	}
+
+	// Logged after the enqueue, which can turn the review into a denial.
+	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
+	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	resp := agentAuthorizeResponse{
 		Allowed:               allowed,
@@ -2564,7 +2610,7 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key := rateLimitKey(r.Context(), req.TenantID); h.rateLimit != nil && !h.rateLimit.AllowMint(key) {
-		writeRateLimited(w, h.rateLimit.MintRetryAfter(key))
+		h.writeRateLimitedAudited(w, r, key, "token_mint", h.rateLimit.MintRetryAfter(key))
 		return
 	}
 
@@ -2586,6 +2632,12 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	if hasPrincipal && principal.Class == ClassAgent && principal.CredentialID != "" {
 		h.recordTokenOwner(result.TokenID, principal.CredentialID)
 	}
+	h.auditSecurityEvent(r, audit.ActionTokenMint, "allowed", "capability token minted", map[string]string{
+		"token_id":   result.TokenID,
+		"scope":      req.Scope,
+		"acting_for": req.ActingFor,
+		"expires_at": result.ExpiresAt.UTC().Format(time.RFC3339),
+	})
 
 	writeJSON(w, http.StatusOK, mintTokenResponse{
 		Token:     result.Token,
@@ -2657,6 +2709,9 @@ func (h *Handler) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionTokenRevoke, "allowed", "capability token revoked", map[string]string{
+		"token_id": tokenID,
+	})
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
@@ -2698,6 +2753,14 @@ func (h *Handler) handleVaultStore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Identifiers only: the access and refresh tokens never reach the log.
+	h.auditSecurityEvent(r, audit.ActionVaultStore, "allowed", "vault credential stored", map[string]string{
+		"credential_id": entry.ID,
+		"agent_id":      entry.AgentID,
+		"user_id":       entry.UserID,
+		"provider":      entry.Provider,
+		"scopes":        strings.Join(entry.Scopes, " "),
+	})
 	writeJSON(w, http.StatusCreated, map[string]interface{}{
 		"id":         entry.ID,
 		"agent_id":   entry.AgentID,
@@ -2726,7 +2789,9 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 	// naming their user_id. Only the static admin credential (self-hosted,
 	// single operator) may act outside its own identity. See Nate Howard's
 	// review.
+	vaultRes := map[string]string{"agent_id": agentID, "user_id": userID, "provider": provider}
 	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, userID) {
+		h.auditSecurityEvent(r, audit.ActionVaultRead, "denied", "vault read for a different user_id", vaultRes)
 		writeError(w, http.StatusForbidden, "cannot access vault credentials for a different user_id")
 		return
 	}
@@ -2747,6 +2812,8 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// The decrypted token goes to the caller, never to the log.
+	h.auditSecurityEvent(r, audit.ActionVaultRead, "allowed", "vault credential read", vaultRes)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"agent_id":     entry.AgentID,
 		"user_id":      entry.UserID,
@@ -2766,9 +2833,96 @@ type vaultInjectRequest struct {
 	TraceID  string `json:"trace_id,omitempty"`
 }
 
+type injectGrant struct {
+	tenantID      string
+	actor         string
+	server        string
+	expiresAt     time.Time
+	usedProviders map[string]bool
+}
+
+const (
+	injectGrantTTL        = 2 * time.Minute
+	injectGrantMaxEntries = 10_000
+)
+
+func (h *Handler) recordInjectGrant(traceID, tenantID, actor, serverName string) {
+	if traceID == "" || actor == "" {
+		return
+	}
+	now := time.Now()
+	h.injectGrantsMu.Lock()
+	defer h.injectGrantsMu.Unlock()
+	if h.injectGrants == nil {
+		h.injectGrants = make(map[string]injectGrant)
+	}
+	if len(h.injectGrants) >= injectGrantMaxEntries {
+		for k, v := range h.injectGrants {
+			if now.After(v.expiresAt) {
+				delete(h.injectGrants, k)
+			}
+		}
+		for len(h.injectGrants) >= injectGrantMaxEntries {
+			var oldestK string
+			var oldestT time.Time
+			for k, v := range h.injectGrants {
+				if oldestK == "" || v.expiresAt.Before(oldestT) {
+					oldestK = k
+					oldestT = v.expiresAt
+				}
+			}
+			if oldestK == "" {
+				break
+			}
+			delete(h.injectGrants, oldestK)
+		}
+	}
+	h.injectGrants[traceID] = injectGrant{
+		tenantID:      tenantID,
+		actor:         actor,
+		server:        serverName,
+		expiresAt:     now.Add(injectGrantTTL),
+		usedProviders: make(map[string]bool),
+	}
+}
+
+func (h *Handler) consumeInjectGrant(traceID, tenantID, actor, serverName, provider string) bool {
+	if traceID == "" || actor == "" || provider == "" {
+		return false
+	}
+	h.injectGrantsMu.Lock()
+	defer h.injectGrantsMu.Unlock()
+	if h.injectGrants == nil {
+		return false
+	}
+	g, ok := h.injectGrants[traceID]
+	if !ok {
+		return false
+	}
+	if time.Now().After(g.expiresAt) {
+		delete(h.injectGrants, traceID)
+		return false
+	}
+	if g.actor != actor {
+		return false
+	}
+	if g.tenantID != "" && tenantID != g.tenantID {
+		return false
+	}
+	if g.server != "" && serverName != g.server {
+		return false
+	}
+	if g.usedProviders[provider] {
+		return false
+	}
+	g.usedProviders[provider] = true
+	return true
+}
+
 // handleVaultInject resolves a stored credential for execution-time injection
-// by the MCP proxy (ClassAdmin only) and writes an audit record naming which
-// credential was used, never its secret value.
+// by the MCP proxy (ClassProxy or ClassAdmin only), bound to a single-use
+// approved decision (trace_id, agent_id, user_id, server, provider), and writes
+// an audit record naming which credential was used without its secret value.
 func (h *Handler) handleVaultInject(w http.ResponseWriter, r *http.Request) {
 	if h.vaultSvc == nil {
 		writeError(w, http.StatusServiceUnavailable, "vault not configured")
@@ -2779,12 +2933,17 @@ func (h *Handler) handleVaultInject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.AgentID == "" || req.UserID == "" || req.Provider == "" {
-		writeError(w, http.StatusBadRequest, "agent_id, user_id, and provider are required")
+	if req.AgentID == "" || req.UserID == "" || req.Provider == "" || req.TraceID == "" {
+		writeError(w, http.StatusBadRequest, "agent_id, user_id, provider, and trace_id are required")
 		return
 	}
-	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, req.UserID) {
+	principal, ok := principalFromContext(r.Context())
+	if !ok || (principal.Class != ClassProxy && !principalMayActAs(principal, req.UserID)) {
 		writeError(w, http.StatusForbidden, "cannot inject vault credentials for a different user_id")
+		return
+	}
+	if !h.consumeInjectGrant(req.TraceID, req.UserID, req.AgentID, req.Server, req.Provider) {
+		writeError(w, http.StatusForbidden, "no valid approved decision for this trace_id, agent_id, server, and provider")
 		return
 	}
 	entry, err := h.vaultSvc.Get(r.Context(), req.AgentID, req.UserID, req.Provider)
@@ -2830,7 +2989,9 @@ func (h *Handler) handleVaultRevoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "agent_id, user_id, and provider are required")
 		return
 	}
+	vaultRes := map[string]string{"agent_id": agentID, "user_id": userID, "provider": provider}
 	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, userID) {
+		h.auditSecurityEvent(r, audit.ActionVaultRevoke, "denied", "vault revoke for a different user_id", vaultRes)
 		writeError(w, http.StatusForbidden, "cannot revoke vault credentials for a different user_id")
 		return
 	}
@@ -2838,6 +2999,7 @@ func (h *Handler) handleVaultRevoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionVaultRevoke, "allowed", "vault credential revoked", vaultRes)
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
@@ -2856,6 +3018,10 @@ func (h *Handler) handleVaultList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionVaultList, "allowed", "vault credentials listed", map[string]string{
+		"agent_id": agentID,
+		"count":    strconv.Itoa(len(summaries)),
+	})
 	writeJSON(w, http.StatusOK, map[string]interface{}{"credentials": summaries})
 }
 
@@ -3242,6 +3408,7 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 	decision := "denied"
 	if res.Allowed {
 		decision = "allowed"
+		h.recordInjectGrant(traceID, item.TenantID, req.Actor, mcpToolRef(req).Server)
 	}
 	// A redemption is a decision about whether an effect may happen, so it
 	// belongs in the audit log exactly like an authorize decision does — a
@@ -3518,7 +3685,12 @@ func (h *Handler) handleFallbackStatus(w http.ResponseWriter, _ *http.Request) {
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 
-func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
+// handleHealth reports liveness to everyone and detail only to callers that
+// authenticated. The status code is the same either way, so probes need no
+// credential. The detailed body names the version, the auth mode, whether
+// reviewer keys and rate limiting are on, and dependency errors: a map of
+// what to attack, which an anonymous caller does not get (#82).
+func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
@@ -3583,16 +3755,22 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	}
 	deps["rate_limiting"] = map[string]any{"enabled": h.rateLimit.Enabled()}
 
+	overall := "ok"
+	if status != http.StatusOK {
+		overall = "degraded"
+	}
+	if _, ok := principalFromContext(r.Context()); !ok {
+		writeJSON(w, status, map[string]string{"status": overall})
+		return
+	}
+
 	payload := map[string]any{
-		"status":  "ok",
+		"status":  overall,
 		"service": "lelu-engine",
 		"version": Version,
 	}
 	if len(deps) > 0 {
 		payload["dependencies"] = deps
-	}
-	if status != http.StatusOK {
-		payload["status"] = "degraded"
 	}
 
 	writeJSON(w, status, payload)
@@ -3600,7 +3778,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 // Version is the engine release, injected at build time with
 // -ldflags "-X github.com/lelu-ai/lelu/engine/internal/server.Version=0.2.1".
-// Reported by /healthz (unauthenticated) and `lelu-engine --version`.
+// Reported by /healthz (to authenticated callers) and `lelu-engine --version`.
 var Version = "dev"
 
 // ─── HTTP Server constructor ─────────────────────────────────────────────────
@@ -3704,8 +3882,19 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// as everything else — only someone who already has Lelu access can
 		// mint a new OAuth client or get a code issued at all. See Nate
 		// Howard's review, finding #1 — the only unauthenticated one.
-		if r.URL.Path == "/healthz" ||
-			strings.HasPrefix(r.URL.Path, "/.well-known/") ||
+		// /healthz answers everyone, so container and load-balancer probes
+		// need no key. A valid credential, if one is presented, is attached
+		// so handleHealth can return the detailed body; an invalid one is
+		// ignored rather than rejected, because a probe that starts failing
+		// on a stale header would take a healthy engine out of rotation.
+		if r.URL.Path == "/healthz" {
+			if p, ok := h.healthPrincipal(r); ok {
+				r = r.WithContext(withPrincipal(r.Context(), p))
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/.well-known/") ||
 			r.URL.Path == "/oauth/token" ||
 			r.URL.Path == "/oauth/revoke" ||
 			r.URL.Path == "/oauth/introspect" {
@@ -3763,6 +3952,7 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 					next.ServeHTTP(w, r)
 					return
 				}
+				h.auditAuthFailed(r)
 				writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
 				return
 			}
@@ -3800,8 +3990,52 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 			}
 		}
 
+		h.auditAuthFailed(r)
 		writeError(w, http.StatusUnauthorized, "unauthorized: invalid or missing credential")
 	})
+}
+
+// healthPrincipal resolves the credential on a /healthz request, if it
+// carries one this engine would accept on any other route. It never fails
+// the request: a missing or invalid credential just means the caller is
+// anonymous and gets liveness only.
+func (h *Handler) healthPrincipal(r *http.Request) (Principal, bool) {
+	if revKey := strings.TrimSpace(r.Header.Get(reviewerHeader)); revKey != "" {
+		if name, ok := h.reviewerFromRequest(r); ok {
+			return Principal{Class: ClassReviewer, CredentialName: name, CredentialID: credentialID("reviewer", revKey)}, true
+		}
+	}
+
+	hasPrimaryAuth := (h.credStore != nil && (len(h.credStore.AgentNames()) > 0 || h.credStore.HasAdmin())) ||
+		(!h.strictAuth && h.apiKey != "") ||
+		h.keyVerify != nil
+	// With no primary auth and the dev bypass on, every route treats every
+	// caller as the admin, so there is nothing left to hide here.
+	if !hasPrimaryAuth && !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true") {
+		return Principal{IsStaticAdminKey: true, CredentialID: "dev-insecure"}, true
+	}
+
+	authHeader := r.Header.Get("Authorization")
+	bearerToken, hasBearer := strings.CutPrefix(authHeader, "Bearer ")
+	bearerToken = strings.TrimSpace(bearerToken)
+	if !hasBearer || bearerToken == "" {
+		return Principal{}, false
+	}
+	if h.credStore != nil {
+		if p, ok := h.credStore.Resolve(bearerToken); ok {
+			return p, true
+		}
+	}
+	if !h.strictAuth && h.apiKey != "" &&
+		subtle.ConstantTimeCompare([]byte(authHeader), []byte("Bearer "+h.apiKey)) == 1 {
+		return Principal{IsStaticAdminKey: true, CredentialID: credentialID("static", h.apiKey)}, true
+	}
+	if h.keyVerify != nil && strings.HasPrefix(bearerToken, "lelu_sk_") {
+		if userID, valid := h.keyVerify.verify(r.Context(), bearerToken); valid {
+			return Principal{UserID: userID, CredentialID: credentialID("key", bearerToken)}, true
+		}
+	}
+	return Principal{}, false
 }
 
 func logging(next http.Handler) http.Handler {
@@ -4361,6 +4595,12 @@ func (h *Handler) handleRegisterAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("register agent: %v", err))
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentRegister, "allowed", "agent registered", map[string]string{
+		"agent_id":   agent.ID,
+		"agent_name": agent.Name,
+		"agent_type": string(agent.AgentType),
+		"scopes":     strings.Join(agent.Scopes, " "),
+	})
 	writeJSON(w, http.StatusCreated, agent)
 }
 
@@ -4456,6 +4696,7 @@ func (h *Handler) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentRevoke, "allowed", "agent revoked", map[string]string{"agent_id": agentID})
 	writeJSON(w, http.StatusOK, map[string]string{"agent_id": agentID, "status": "revoked"})
 }
 
@@ -4476,6 +4717,7 @@ func (h *Handler) handleSuspendAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentSuspend, "allowed", "agent suspended", map[string]string{"agent_id": agentID})
 	writeJSON(w, http.StatusOK, map[string]string{"agent_id": agentID, "status": "suspended"})
 }
 
@@ -4502,6 +4744,11 @@ func (h *Handler) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
+	h.auditSecurityEvent(r, audit.ActionAgentTokenIssue, "allowed", "workload token issued", map[string]string{
+		"agent_id":   agentID,
+		"scopes":     strings.Join(tok.Scopes, " "),
+		"expires_at": tok.ExpiresAt.UTC().Format(time.RFC3339),
+	})
 	writeJSON(w, http.StatusOK, tok)
 }
 

@@ -22,6 +22,12 @@ whether the audit pipeline has lost anything. A deployment reporting
 `"status": "degraded"` with a non-zero `audit.events_dropped` is answering
 authorization requests while losing the record of them.
 
+Only a caller with a valid key (agent, reviewer, admin, `API_KEY` or
+`lelu_sk_`) sees that detail. Without one, or with an invalid one, `/healthz`
+returns just `{"status":"ok"}` or `{"status":"degraded"}`, with the same
+status code (200 or 503), so container and load-balancer health checks need
+no key and do not start failing on a stale one.
+
 The startup log states the authentication mode and the review-credential mode
 explicitly, in both the configured and unconfigured cases.
 
@@ -31,6 +37,7 @@ explicitly, in both the configured and unconfigured cases.
 |---|---|---|
 | `LELU_AGENT_KEYS` | unset | Comma-separated `name:secret` pairs (minimum 16-character secrets) for AI agents. Agents can authorize actions, report taint/output scans, read/wait/redeem their own reviews, and mint/revoke their own short-lived non-privileged JIT tokens. |
 | `LELU_REVIEWER_KEYS` | unset | Comma-separated `name:secret` pairs (minimum 16-character secrets; shorter or malformed entries stop the engine at startup). Presented as a standalone `Authorization: Bearer <secret>` token or in `X-Lelu-Reviewer-Key`. **Required for all human-review approvals** — engines without `LELU_REVIEWER_KEYS` (including `API_KEY`-only deployments) refuse all approvals with `403`. Admin keys do not implicitly inherit reviewer permissions. |
+| `LELU_REVIEWER_KEY_HASHES` | unset | Comma-separated `name:<sha256 hex>` pairs: reviewers configured by the SHA-256 of their secret (`printf %s "$SECRET" \| sha256sum`). Reviewers still present the secret itself; the engine keeps only the digest, so its environment and config hold nothing that approves a review. Use high-entropy secrets. Combines with `LELU_REVIEWER_KEYS` (a name may appear in only one) and satisfies `LELU_STRICT_AUTH`. Engines up to 0.4.2 ignore it. |
 | `LELU_ADMIN_KEY` | unset | Minimum 16-character secret for administrative operations (policy management, vault, agent registry, analytics, NHI, simulator/shadow, OAuth client admin, `/metrics`). Does not grant reviewer approval rights. |
 | `LELU_REQUIRE_VERIFIED_ACTOR` | `false` | When `true`, rejects (403) every agent request whose `actor` isn't proven: send an agent token (`X-Lelu-Agent-Token`), or authenticate with an agent key from `LELU_AGENT_KEYS` whose name equals the actor (`LELU_AGENT_KEYS="billing_bot:<secret>"` may only act as `billing_bot`). Without it, an actor that matches its key's name is marked `actor_verified`, and other actors are accepted unverified as before. A registered agent with `metadata.policy_scope` is evaluated under that `agent_scopes` name, and a token from another tenant's agent is refused. See [#128](https://github.com/Lelu-ai/lelu/issues/128). |
 | `LELU_STRICT_AUTH` | `false` | When `true`, enforces role-separated credentials (`LELU_AGENT_KEYS`, `LELU_REVIEWER_KEYS`, `LELU_ADMIN_KEY`), disables legacy `API_KEY` fallback and `LELU_DEV_INSECURE`, and applies default-deny route authorization. In non-production with no keys configured, the engine auto-generates `0600` role-separated keys (falling back to a user-writable config dir such as `~/.config/lelu` if `/var/lib/lelu` is not writable). |
@@ -45,6 +52,7 @@ explicitly, in both the configured and unconfigured cases.
 | `LELU_SIEM_TOKEN`, `LELU_SIEM_HEADERS` | unset | Credentials for the SIEM. Never logged. Treat like any other secret. |
 | `LELU_SIEM_INSECURE_SKIP_VERIFY` | `false` | Turns off TLS certificate checks for the SIEM and OTLP exporters. Testing only. |
 | `LELU_ADVERTISE_AUTH_SERVER` | `false` | Publishes `/.well-known/oauth-authorization-server` and `openid-configuration`. Only turn this on if you intend third-party MCP resource servers to trust tokens this engine signs. There is no resource-owner consent step; scope is bounded by the client's registration, not by a human's decision. `/.well-known/jwks.json` is always published — audit receipts are unverifiable without it. |
+| `LELU_OAUTH_PURGE_INVALID_CLIENTS` | `false` | At every start the engine checks the stored `redirect_uris` of each OAuth client and logs a warning naming each client (by `client_id`, never its secret) that holds a URI registration now refuses: `javascript:`/`data:`/`file:`-style schemes, plain `http` to a non-loopback host, wildcards and fragments. `/oauth/authorize` refuses such a URI with `400` and never redirects to it, whatever this setting says. `true` also deletes those clients at start, along with their pending authorization codes, and revokes their tokens. Revoked clients are skipped. See [#123](https://github.com/Lelu-ai/lelu/issues/123). |
 | `LELU_ISSUER` | `LELU_ENGINE_PUBLIC_URL` | Published verbatim in the discovery documents as the authorization, registration and JWKS endpoints. Set it to a URL your clients can actually reach. |
 | `LELU_METRICS_PUBLIC` | `false` | `/metrics` names agents, actions and volumes. Authenticated unless this is `true`. |
 | `MCP_AUTH_TOKEN` | required for HTTP | The MCP server holds the engine's API key and mints agent tokens on its callers' behalf. The HTTP/SSE transport refuses to start without this. Not used by the stdio transport, where the peer is the process that spawned it. |

@@ -114,9 +114,7 @@ func (e *Engine) sensitiveReadOf(req Request) (string, bool) {
 	home := e.effectiveHome(req)
 	switch req.Tool {
 	case "Read":
-		if e.Policy.pathIsSensitive(req.FilePath, home) {
-			return req.FilePath, true
-		}
+		return e.Policy.fileIsSensitive(req.FilePath, req.Cwd, home)
 	case "Grep", "Glob":
 		return e.Policy.searchTouchesSensitive(req.Path, req.Glob, req.Cwd, home)
 	case "Bash":

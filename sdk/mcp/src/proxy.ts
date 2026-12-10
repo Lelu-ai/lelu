@@ -137,11 +137,18 @@ export interface ProxyEngineDecision {
   safe_tool?: string;
   safe_args?: Record<string, unknown>;
   shadow_mode?: boolean;
+  policy_digest?: string;
 }
 
 export interface ReviewState {
   status: string; // pending | approved | denied | expired
   resolution_note?: string;
+}
+
+export interface VisibleToolsResult {
+  visible: string[];
+  hidden?: Array<{ name: string; reason: string }>;
+  policy_digest?: string;
 }
 
 export interface InjectCredentialSpec {
@@ -154,6 +161,7 @@ export interface InjectCredentialSpec {
 export interface InjectedCredentials {
   headers?: Record<string, string>;
   env?: Record<string, string>;
+  secrets?: string[];
 }
 
 const VALID_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -208,6 +216,8 @@ export interface ProxyEngine {
   scanOutput(body: ScanOutputBody): Promise<ScanOutputResult>;
   /** Injection-scans and pin-checks a tool definition without authorizing a call. */
   checkTool(actor: string, tool: McpToolDefinition): Promise<ToolCheckResult>;
+  /** Filters tool names to those not always denied by policy for actor. */
+  visibleTools?(actor: string, server: string, tools: string[]): Promise<VisibleToolsResult>;
   /** Tells the engine a session saw a prompt injection, so its session rules apply. */
   reportTaint(sessionId: string, body: TaintReportBody): Promise<TaintReportResult>;
   /** Fetches a vault credential for execution-time injection (proxy-only). */
@@ -296,6 +306,26 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
         ...(typeof json["decision"] === "string" ? { decision: json["decision"] } : {}),
         reason: String(json["reason"] ?? ""),
         ...(Array.isArray(json["changed_fields"]) ? { changed_fields: json["changed_fields"].map(String) } : {}),
+      };
+    },
+    async visibleTools(actor, server, tools) {
+      const r = await request("POST", "/v1/mcp/tools/visible", { actor, server, tools }, timeoutMs);
+      if (r.status === 404 || r.status === 405) {
+        return { visible: tools };
+      }
+      if (r.status !== 200 || r.nonJson) throw failure("POST", "/v1/mcp/tools/visible", r);
+      const json = r.json;
+      const visible = Array.isArray(json["visible"]) ? json["visible"].map(String) : tools;
+      const hidden = Array.isArray(json["hidden"])
+        ? json["hidden"].map((h: unknown) => {
+            const obj = (h && typeof h === "object" ? h : {}) as Record<string, unknown>;
+            return { name: String(obj["name"] ?? ""), reason: String(obj["reason"] ?? "") };
+          })
+        : undefined;
+      return {
+        visible,
+        ...(hidden ? { hidden } : {}),
+        ...(typeof json["policy_digest"] === "string" ? { policy_digest: json["policy_digest"] } : {}),
       };
     },
     async reportTaint(sessionId, body) {
@@ -469,6 +499,8 @@ export interface OutputScreenOptions {
   log?: (msg: string) => void;
   /** Waits before retrying a failed taint report. Default TAINT_RETRY_DELAYS_MS. */
   taintRetryDelaysMs?: number[];
+  /** Secret values injected for this call; redacted if echoed in tool output. */
+  redactSecrets?: string[];
 }
 
 export interface GateOptions extends OutputScreenOptions {
@@ -485,6 +517,8 @@ export interface GateOptions extends OutputScreenOptions {
   reviewTimeoutMs: number;
   /** Called about every wait slice while a call is held for review. */
   onWaiting?: (reviewId: string, elapsedMs: number) => void;
+  /** Called with the engine's policy_digest on each authorize response. */
+  onPolicyDigest?: (digest: string) => void;
   /** Credentials to fetch from the vault and inject at execution time after allow. */
   injectCredentials?: InjectCredentialSpec[];
   /** User/tenant ID for vault credential lookup (default "default"). */
@@ -610,13 +644,38 @@ async function screenText(text: string, target: ScreenTarget, engine: ProxyEngin
 
 type ContentBlock = CallToolResult["content"][number];
 
+function redactTextSecrets(text: string, secrets: readonly string[] | undefined): string {
+  if (!secrets || secrets.length === 0) return text;
+  let out = text;
+  for (const s of secrets) {
+    if (s.length >= 4 && out.includes(s)) {
+      out = out.split(s).join("[REDACTED]");
+    }
+  }
+  return out;
+}
+
+function redactDeepSecrets(val: unknown, secrets: readonly string[] | undefined): unknown {
+  if (!secrets || secrets.length === 0) return val;
+  if (typeof val === "string") return redactTextSecrets(val, secrets);
+  if (Array.isArray(val)) return val.map((item) => redactDeepSecrets(item, secrets));
+  if (val && typeof val === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = redactDeepSecrets(v, secrets);
+    }
+    return out;
+  }
+  return val;
+}
+
 async function screenBlock(block: ContentBlock, target: ScreenTarget, engine: ProxyEngine, opts: OutputScreenOptions): Promise<{ block: ContentBlock; detected: boolean }> {
   if (block.type === "text") {
-    const r = await screenText(block.text, target, engine, opts);
+    const r = await screenText(redactTextSecrets(block.text, opts.redactSecrets), target, engine, opts);
     return { block: { ...block, text: r.text }, detected: r.detected };
   }
   if (block.type === "resource" && "text" in block.resource && typeof block.resource.text === "string") {
-    const r = await screenText(block.resource.text, {
+    const r = await screenText(redactTextSecrets(block.resource.text, opts.redactSecrets), {
       ...target,
       tag: target.tag === "untrusted_prompt" ? "untrusted_resource" : target.tag,
       attrs: { ...target.attrs, uri: block.resource.uri },
@@ -671,7 +730,8 @@ export async function screenToolResult(
       ];
     } else {
       const removed: string[] = [];
-      out.structuredContent = stripImagesDeep(result.structuredContent, opts.imageAllowlist ?? [], removed) as Record<string, unknown>;
+      const redacted = redactDeepSecrets(result.structuredContent, opts.redactSecrets);
+      out.structuredContent = stripImagesDeep(redacted, opts.imageAllowlist ?? [], removed) as Record<string, unknown>;
       if (removed.length) (opts.log ?? (() => {}))(`tool "${tool}": removed images from ${[...new Set(removed)].join(", ")} in structured output`);
     }
   }
@@ -794,6 +854,89 @@ interface Verdict {
  * only when its definition changes, a hidden one after recheckHiddenMs, and
  * a failed check is never cached.
  */
+/**
+ * Filters tools/list results by asking POST /v1/mcp/tools/visible which tools
+ * are not always denied for this actor. Results are cached until the engine's
+ * policy_digest changes; when it does, the cache is cleared and onPolicyChanged
+ * is invoked so the proxy can emit notifications/tools/list_changed.
+ */
+export class PolicyToolFilter {
+  private cache = new Map<string, { policyDigest: string; visible: Set<string>; hidden: Array<{ name: string; reason: string }>; at: number }>();
+  private lastDigest = "";
+  private loggedHidden = new Map<string, string>();
+
+  constructor(
+    private readonly engine: ProxyEngine,
+    private readonly opts: {
+      actor: string;
+      serverName: string;
+      log?: (msg: string) => void;
+      onPolicyChanged?: () => void;
+      /** Re-check cached entries after this many ms even if no call saw a new digest. Default 2 minutes. */
+      maxCacheAgeMs?: number;
+      now?: () => number;
+    },
+  ) {}
+
+  observePolicyDigest(digest: string | undefined): void {
+    if (!digest) return;
+    if (this.lastDigest && this.lastDigest !== digest) {
+      this.cache.clear();
+      this.loggedHidden.clear();
+      this.lastDigest = digest;
+      this.opts.onPolicyChanged?.();
+      return;
+    }
+    this.lastDigest = digest;
+  }
+
+  async filter(tools: Tool[]): Promise<{ visible: Tool[]; hidden: Array<{ name: string; reason: string }> }> {
+    if (tools.length === 0 || !this.engine.visibleTools) {
+      return { visible: tools, hidden: [] };
+    }
+    const now = (this.opts.now ?? Date.now)();
+    const maxAgeMs = this.opts.maxCacheAgeMs ?? 120_000;
+    const key = tools.map((t) => t.name).join("\0");
+    const cached = this.cache.get(key);
+    if (cached && cached.policyDigest === this.lastDigest && this.lastDigest !== "" && now - cached.at < maxAgeMs) {
+      return {
+        visible: tools.filter((t) => cached.visible.has(t.name)),
+        hidden: cached.hidden,
+      };
+    }
+
+    const log = this.opts.log ?? (() => {});
+    let res: VisibleToolsResult;
+    try {
+      res = await this.engine.visibleTools(
+        this.opts.actor,
+        this.opts.serverName,
+        tools.map((t) => t.name),
+      );
+    } catch (err) {
+      log(`tools/list: policy filter unavailable (${err instanceof Error ? err.message : err}); showing all tools`);
+      return { visible: tools, hidden: [] };
+    }
+
+    this.observePolicyDigest(res.policy_digest);
+    const visibleSet = new Set(res.visible);
+    const hidden = res.hidden ?? [];
+    if (res.policy_digest) {
+      this.cache.set(key, { policyDigest: res.policy_digest, visible: visibleSet, hidden, at: now });
+    }
+    for (const h of hidden) {
+      if (this.loggedHidden.get(h.name) !== h.reason) {
+        this.loggedHidden.set(h.name, h.reason);
+        log(`tools/list: hiding "${h.name}" by policy: ${h.reason}`);
+      }
+    }
+    return {
+      visible: tools.filter((t) => visibleSet.has(t.name)),
+      hidden,
+    };
+  }
+}
+
 export class ToolScreen {
   private verdicts = new Map<string, Verdict>();
   constructor(private readonly engine: ProxyEngine, private readonly opts: ToolScreenOptions) {}
@@ -881,6 +1024,7 @@ async function resolveInjectedCredentials(
   }
   const headers: Record<string, string> = {};
   const env: Record<string, string> = {};
+  const secrets: string[] = [];
   const byProvider = new Map<string, string>();
   for (const spec of specs) {
     let token = byProvider.get(spec.provider);
@@ -894,16 +1038,27 @@ async function resolveInjectedCredentials(
       });
       token = res.access_token;
       byProvider.set(spec.provider, token);
+      secrets.push(token);
     }
     if (spec.target === "header") {
-      headers[spec.name] = spec.raw ? token : `Bearer ${token}`;
+      const headerVal = spec.raw ? token : `Bearer ${token}`;
+      // Validate before passing to fetch/Headers.set so undici never throws an
+      // error containing the raw token value.
+      if (/[\r\n\0]/.test(headerVal) || /[^\x00-\xff]/.test(headerVal)) {
+        throw new Error(`invalid credential value for provider ${spec.provider}`);
+      }
+      headers[spec.name] = headerVal;
     } else {
+      if (token.includes("\0")) {
+        throw new Error(`invalid credential value for provider ${spec.provider}`);
+      }
       env[spec.name] = token;
     }
   }
   return {
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
     ...(Object.keys(env).length > 0 ? { env } : {}),
+    ...(secrets.length > 0 ? { secrets } : {}),
   };
 }
 
@@ -930,6 +1085,9 @@ export async function gateToolCall(
   } catch (err) {
     log(`authorize ${name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
     return blocked(name, "the Lelu engine could not be reached, so the call was not made");
+  }
+  if (d.policy_digest) {
+    opts.onPolicyDigest?.(d.policy_digest);
   }
 
   if (d.requires_human_review) {
@@ -967,7 +1125,10 @@ export async function gateToolCall(
       log(`${name}: credential injection failed (${err instanceof Error ? err.message : err}); failing closed`);
       return blocked(name, "credential injection failed, so the call was not made", d.trace_id);
     }
-    return screenToolResult(name, await upstream.callTool(name, args, signal, injected), engine, opts);
+    return screenToolResult(name, await upstream.callTool(name, args, signal, injected), engine, {
+      ...opts,
+      ...(injected?.secrets ? { redactSecrets: injected.secrets } : {}),
+    });
   }
 
   // Checked before `allowed`: older engines send compute with allowed=true.
@@ -986,7 +1147,10 @@ export async function gateToolCall(
       log(`${name}: credential injection failed (${err instanceof Error ? err.message : err}); failing closed`);
       return blocked(name, "credential injection failed, so the call was not made", d.trace_id);
     }
-    const result = await screenToolResult(safeTool, await upstream.callTool(safeTool, redirect.args ?? {}, signal, injected), engine, opts);
+    const result = await screenToolResult(safeTool, await upstream.callTool(safeTool, redirect.args ?? {}, signal, injected), engine, {
+      ...opts,
+      ...(injected?.secrets ? { redactSecrets: injected.secrets } : {}),
+    });
     return {
       ...result,
       content: [
@@ -1004,7 +1168,10 @@ export async function gateToolCall(
       log(`${name}: credential injection failed (${err instanceof Error ? err.message : err}); failing closed`);
       return blocked(name, "credential injection failed, so the call was not made", d.trace_id);
     }
-    return screenToolResult(name, await upstream.callTool(name, args, signal, injected), engine, opts);
+    return screenToolResult(name, await upstream.callTool(name, args, signal, injected), engine, {
+      ...opts,
+      ...(injected?.secrets ? { redactSecrets: injected.secrets } : {}),
+    });
   }
   return blocked(name, d.reason, d.trace_id);
 }
@@ -1022,6 +1189,8 @@ export interface ProxyConfig {
   gate: Omit<GateOptions, "log" | "onWaiting" | "session">;
   /** Per-call timeout for the upstream server, in ms. */
   upstreamTimeoutMs?: number;
+  /** Filter always-denied tools from tools/list (default true). */
+  filterTools?: boolean;
 }
 
 /**
@@ -1083,7 +1252,14 @@ export interface ProxyServerOptions {
   session?: ProxySession;
   /** Per-call timeout for the upstream server, in ms. Default 10 minutes. */
   upstreamTimeoutMs?: number;
-  /** Optional callback to run a stdio tool call with injected env vars in an isolated child process. */
+  /** Filter always-denied tools from tools/list (default true). */
+  filterTools?: boolean;
+  /**
+   * Optional callback to run a stdio tool call with injected env vars in an
+   * isolated per-call child process. Trade-off: upstream session state is not
+   * preserved across calls and the spawned child is assumed to expose the same
+   * pinned tool definitions as the startup listing.
+   */
   callWithInjectedEnv?: (name: string, args: Record<string, unknown>, env: Record<string, string>, signal?: AbortSignal) => Promise<CallToolResult>;
 }
 
@@ -1148,14 +1324,23 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   );
 
   const toolScreen = new ToolScreen(engine, { actor: gate.actor, serverName: gate.serverName, log });
+  const policyFilter = o.filterTools === false ? undefined : new PolicyToolFilter(engine, {
+    actor: gate.actor,
+    serverName: gate.serverName,
+    log,
+    onPolicyChanged: () => {
+      void server.sendToolListChanged().catch(() => {});
+    },
+  });
   server.setRequestHandler(ListToolsRequestSchema, async (req) => {
     const res = await client.listTools(req.params);
     cache.remember(res.tools);
     if (!req.params?.cursor) listed.clear();
     for (const t of res.tools) listed.set(t.name, JSON.stringify(t));
-    // Poisoned, drifted and unchecked tools never reach the model; calls to
-    // them still go to the engine, which blocks or holds them.
-    const { visible } = await toolScreen.screen(res.tools);
+    // Drop always-denied tools for this actor first, then screen remaining tools
+    // for poisoning/drift. Calls to any tool still go to the engine.
+    const policyFiltered = policyFilter ? (await policyFilter.filter(res.tools)).visible : res.tools;
+    const { visible } = await toolScreen.screen(policyFiltered);
     return { ...res, tools: visible };
   });
 
@@ -1164,6 +1349,7 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     return gateToolCall(req.params.name, req.params.arguments, engine, upstream, {
       ...gate,
       log,
+      onPolicyDigest: (digest) => policyFilter?.observePolicyDigest(digest),
       // Progress while held for review, so hosts that reset their request
       // timeout on progress don't give up on a call a person is looking at.
       onWaiting: (reviewId, elapsedMs) => {
@@ -1228,6 +1414,7 @@ export async function runProxy(cfg: ProxyConfig): Promise<void> {
     gate: cfg.gate,
     log,
     ...(cfg.upstreamTimeoutMs !== undefined ? { upstreamTimeoutMs: cfg.upstreamTimeoutMs } : {}),
+    ...(cfg.filterTools !== undefined ? { filterTools: cfg.filterTools } : {}),
     ...(spec.kind === "stdio"
       ? {
           callWithInjectedEnv: async (name, args, env, signal) => {

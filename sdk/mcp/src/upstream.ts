@@ -205,7 +205,7 @@ export async function connectUpstream(spec: UpstreamSpec, log: (m: string) => vo
     log(`upstream answered ${err.code} to Streamable HTTP; trying the HTTP+SSE transport`);
   }
 
-  const sse = new SSEClientTransport(url, { requestInit });
+  const sse = new SSEClientTransport(url, { requestInit, fetch: customFetch } as never);
   const sseClient = newClient();
   await sseClient.connect(sse);
   return { client: sseClient, transport: sse, transportName: "sse", close: () => sseClient.close() };

@@ -73,7 +73,7 @@ jobs:
         run: |
           echo "::warning::Release Please is using GITHUB_TOKEN. It can only open release PRs if Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests' is on; otherwise add a RELEASE_PLEASE_TOKEN secret with contents and pull-requests write access."
 
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         if: ${{ github.event_name == 'push' }}
         id: release
         with:
@@ -132,7 +132,7 @@ jobs:
 
       - name: Checkout
         if: ${{ steps.want.outputs.any == 'true' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Tags, so the Go step can find the release commit.
           fetch-depth: 0
@@ -148,7 +148,7 @@ jobs:
       # authenticator code cannot publish from CI.
       - name: Setup Node.js
         if: ${{ steps.want.outputs.npm == 'true' }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           # No registry-url: it writes an .npmrc expecting NODE_AUTH_TOKEN,
@@ -271,7 +271,7 @@ jobs:
       # Publish Python SDK to PyPI
       - name: Setup Python
         if: ${{ !cancelled() && steps.want.outputs.python == 'true' }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
 
@@ -301,15 +301,17 @@ jobs:
       # creates go-sdk-vX.Y.Z. Add the Go-style tag on the same commit.
       - name: Setup Go
         if: ${{ !cancelled() && steps.want.outputs.go == 'true' }}
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: sdk/go/go.mod
 
       - name: Validate Go SDK module
         if: ${{ !cancelled() && steps.want.outputs.go == 'true' }}
         working-directory: sdk/go
+        # The integration tests build the engine binary first, so allow
+        # more than go test's default 10 minutes.
         run: |
-          go test ./...
+          go test -timeout 20m ./...
           go list -m
 
       - name: Tag Go SDK for the Go module proxy

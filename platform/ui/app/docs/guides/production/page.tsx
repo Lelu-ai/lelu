@@ -32,7 +32,9 @@ export default function DocsGuidesProduction() {
       <Section title="Check the running system">
         <P>
           <C>/healthz</C> reports what is actually running: whether reviewer keys are configured, whether rate limiting
-          is on, and whether the audit pipeline has dropped anything.
+          is on, and whether the audit pipeline has dropped anything. It shows this only to a caller with a valid key;
+          without one, or with an invalid one, it returns just <C>{`{"status":"ok"}`}</C> or{" "}
+          <C>{`{"status":"degraded"}`}</C>, with the same status code, so health checks need no key.
         </P>
         <CodeBlock file="terminal">{`curl -s -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8083/healthz | jq`}</CodeBlock>
         <P>
@@ -63,6 +65,7 @@ export default function DocsGuidesProduction() {
             [<C key="11">CONFIDENCE_MISSING_MODE</C>, "deny", "What happens with no confidence signal: deny, review or read_only."],
             [<C key="12">LELU_MODE</C>, "enforce", "shadow records what would have been blocked, but allows everything."],
             [<C key="13">LELU_SIEM_URL</C>, "unset", "Copies audit events to a SIEM. See SIEM Export."],
+            [<C key="oauth-purge">LELU_OAUTH_PURGE_INVALID_CLIENTS</C>, "false", "true deletes OAuth clients whose stored redirect URIs registration now refuses. Either way they are named in the startup log and /oauth/authorize will not redirect to them."],
             [<C key="14">LELU_METRICS_PUBLIC</C>, "false", "/metrics names agents and actions, so it is authenticated unless true."],
             [<C key="15">LELU_DEV_INSECURE</C>, "unset", "Local development only: no authentication at all."],
           ]}

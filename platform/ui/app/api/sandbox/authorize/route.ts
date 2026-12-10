@@ -188,7 +188,7 @@ function sandboxView(
 
 export async function POST(req: NextRequest) {
   // Public endpoint that drives the real engine: limit each client.
-  const limited = sandboxByIp.check(clientIp(req.headers));
+  const limited = await sandboxByIp.checkShared(clientIp(req.headers));
   if (!limited.allowed) return rateLimitedResponse(limited);
 
   let body: unknown;

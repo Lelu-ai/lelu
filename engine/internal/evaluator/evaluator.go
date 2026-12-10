@@ -91,8 +91,14 @@ type Decision struct {
 //	    reason: "All payment actions require approval"
 type PatternRule struct {
 	ID    string `yaml:"id"`
-	Match string `yaml:"match"`           // glob on action
-	Actor string `yaml:"actor,omitempty"` // optional glob on actor
+	Match string `yaml:"match"` // glob on action
+	// Except lists action patterns the rule does not apply to, even when
+	// Match matches: "*delete*" with except ["undelete_*"] still denies
+	// "delete_user" and "deleteall" but lets "undelete_backup" fall through
+	// to the rules below. Each entry is normalized and matched like Match,
+	// and exempts the whole name, so keep entries narrow.
+	Except []string `yaml:"except,omitempty"`
+	Actor  string   `yaml:"actor,omitempty"` // optional glob on actor
 	// When is an optional CEL condition on the call's arguments and context.
 	// The rule matches only when it holds too. See when.go.
 	When     string                 `yaml:"when,omitempty"`
@@ -118,6 +124,9 @@ type Policy struct {
 	AgentScopes map[string]AgentScope `yaml:"agent_scopes"`
 	// SessionRules drives session taint; see session_rules.go.
 	SessionRules SessionRules `yaml:"session_rules,omitempty"`
+	// Criticality sets the risk model's criticality for matching actions,
+	// before the keyword fallback; see criticality.go.
+	Criticality []CriticalityRule `yaml:"criticality,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built
 	// once at load time (see normalize.go).
@@ -224,12 +233,23 @@ var validDecisions = map[string]bool{"allow": true, "deny": true, "human_review"
 // validatePolicy rejects mistakes that would otherwise be silently ignored at
 // evaluation time, such as a misspelt `decision: alow` that skipped the rule.
 func validatePolicy(p *Policy) error {
+	if err := validateCriticality(p.Criticality); err != nil {
+		return err
+	}
 	for i, r := range p.Rules {
 		if !validDecisions[r.Decision] {
 			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute", i, r.ID, r.Decision)
 		}
 		if r.Match == "" {
 			return fmt.Errorf("rules[%d] (%q): match is required", i, r.ID)
+		}
+		for j, ex := range r.Except {
+			if strings.TrimSpace(ex) == "" {
+				return fmt.Errorf("rules[%d] (%q): except[%d] is empty", i, r.ID, j)
+			}
+			if strings.Trim(ex, "*") == "" {
+				return fmt.Errorf("rules[%d] (%q): except[%d] %q matches every action, so the rule would never apply", i, r.ID, j, ex)
+			}
 		}
 		if r.Decision == "compute" && strings.TrimSpace(r.SafeTool) == "" {
 			return fmt.Errorf("rules[%d] (%q): a compute rule needs safe_tool", i, r.ID)
@@ -340,6 +360,67 @@ func ruleReason(rule PatternRule, whenErr error) string {
 	return reason
 }
 
+// IsAlwaysDenied reports whether an action will always be denied for actor
+// regardless of arguments, confidence, or human review. Rules with a `when:`
+// condition, `human_review`/`compute`/`allow` rules, and Rego policies return
+// false so tools whose outcome depends on runtime context stay listed.
+func (e *Evaluator) IsAlwaysDenied(actor, action string) (denied bool, reason string, policyDigest string) {
+	e.mu.RLock()
+	p := e.policy
+	rp := e.rego
+	digest := e.policyDigest
+	e.mu.RUnlock()
+
+	if rp != nil || p == nil {
+		return false, "", digest
+	}
+
+	act := newActionName(action)
+	for _, rule := range p.Rules {
+		if !p.ruleMatches(rule, act) {
+			continue
+		}
+		if rule.Actor != "" && !matchGlob(rule.Actor, actor) {
+			continue
+		}
+		if rule.When != "" {
+			return false, "", digest
+		}
+		if rule.Decision == "deny" {
+			return true, ruleReason(rule, nil), digest
+		}
+		return false, "", digest
+	}
+
+	scope, ok := p.AgentScopes[actor]
+	if !ok {
+		return true, fmt.Sprintf("unknown agent scope %q", actor), digest
+	}
+	for _, d := range scope.Deny {
+		if p.match(d, act) {
+			return true, fmt.Sprintf("action %q is hard-denied for agent %q by pattern %q", action, actor, d), digest
+		}
+	}
+	for _, cr := range scope.Compute {
+		if p.match(cr.Action, act) {
+			return false, "", digest
+		}
+	}
+	if scope.Inherits == "" {
+		return true, fmt.Sprintf("agent scope %q has no `inherits` role, so no action is allowed", actor), digest
+	}
+	role, found := p.Roles[scope.Inherits]
+	if !found {
+		return true, fmt.Sprintf("inherited role %q not found", scope.Inherits), digest
+	}
+	for _, a := range role.Allow {
+		if p.match(a, act) {
+			return false, "", digest
+		}
+	}
+	return true, fmt.Sprintf("action %q not in inherited role %q", action, scope.Inherits), digest
+}
+
 // Evaluate checks a human auth request against the loaded policy.
 func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, error) {
 	e.mu.RLock()
@@ -357,7 +438,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 	// Top-level rules first (same as agent path).
 	whenIn := humanWhenInput(req)
 	for _, rule := range p.Rules {
-		if !p.match(rule.Match, act) {
+		if !p.ruleMatches(rule, act) {
 			continue
 		}
 		outcome, whenErr := checkWhen(ctx, rule, whenIn)
@@ -424,7 +505,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	scopeName := req.policyActor()
 
 	for _, rule := range p.Rules {
-		if !p.match(rule.Match, act) {
+		if !p.ruleMatches(rule, act) {
 			continue
 		}
 		// Actor is a scope name, looked up exactly in agent_scopes, so it is

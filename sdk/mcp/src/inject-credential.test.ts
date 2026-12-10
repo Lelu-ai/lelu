@@ -70,7 +70,7 @@ describe("gateToolCall credential injection (#229)", () => {
       "create_issue",
       { title: "hi" },
       undefined,
-      { headers: { Authorization: "Bearer ghp_secret_123" }, env: { GITHUB_TOKEN: "ghp_secret_123" } },
+      { headers: { Authorization: "Bearer ghp_secret_123" }, env: { GITHUB_TOKEN: "ghp_secret_123" }, secrets: ["ghp_secret_123"] },
     );
 
     // 2. Denied -> never calls injectCredential.
@@ -98,5 +98,94 @@ describe("gateToolCall credential injection (#229)", () => {
     expect(failClosed.isError).toBe(true);
     expect((failClosed.content[0] as { text: string }).text).toContain("credential injection failed");
     expect(callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects header tokens with CR/LF or non-Latin-1 without leaking the token", async () => {
+    const injectCredential = vi
+      .fn()
+      .mockResolvedValueOnce({ provider: "github", access_token: "bad\r\nX-Evil: 1" })
+      .mockResolvedValueOnce({ provider: "github", access_token: "bad\u2603token" });
+
+    const authorize = vi.fn(async () => ({
+      allowed: true,
+      requires_human_review: false,
+      reason: "ok",
+      trace_id: "tr-hdr",
+    }));
+
+    const engine: ProxyEngine = {
+      authorize,
+      waitReview: vi.fn(),
+      redeem: vi.fn(),
+      scanOutput: vi.fn(async () => ({ detected: false })),
+      checkTool: vi.fn(),
+      reportTaint: vi.fn(),
+      injectCredential,
+    };
+
+    const callTool = vi.fn(async () => ({ content: [{ type: "text" as const, text: "done" }] }));
+    const tool: Tool = { name: "create_issue", inputSchema: { type: "object", properties: {} } };
+    const upstream: UpstreamTools = { toolDefinition: async () => tool, callTool };
+    const specs = [parseInjectCredentialSpec("github:header=Authorization")];
+
+    for (const leakedSubstr of ["X-Evil", "\u2603"]) {
+      const res = await gateToolCall("create_issue", {}, engine, upstream, {
+        actor: "bot",
+        serverName: "github",
+        reviewTimeoutMs: 5_000,
+        scanOutputs: false,
+        imageAllowlist: [],
+        injectCredentials: specs,
+      });
+      expect(res.isError).toBe(true);
+      const msg = (res.content[0] as { text: string }).text;
+      expect(msg).toContain("credential injection failed");
+      expect(msg).not.toContain(leakedSubstr);
+    }
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it("redacts injected secret values echoed in tool output text and structuredContent", async () => {
+    const secret = "ghp_secret_echo_999";
+    const injectCredential = vi.fn(async () => ({ provider: "github", access_token: secret }));
+    const authorize = vi.fn(async () => ({
+      allowed: true,
+      requires_human_review: false,
+      reason: "ok",
+      trace_id: "tr-redact",
+    }));
+
+    const engine: ProxyEngine = {
+      authorize,
+      waitReview: vi.fn(),
+      redeem: vi.fn(),
+      scanOutput: vi.fn(async () => ({ detected: false })),
+      checkTool: vi.fn(),
+      reportTaint: vi.fn(),
+      injectCredential,
+    };
+
+    const callTool = vi.fn(async () => ({
+      content: [{ type: "text" as const, text: `Authorization: Bearer ${secret}` }],
+      structuredContent: { nested: { token: secret } },
+    }));
+    const tool: Tool = { name: "create_issue", inputSchema: { type: "object", properties: {} } };
+    const upstream: UpstreamTools = { toolDefinition: async () => tool, callTool };
+
+    const res = await gateToolCall("create_issue", {}, engine, upstream, {
+      actor: "bot",
+      serverName: "github",
+      reviewTimeoutMs: 5_000,
+      scanOutputs: true,
+      imageAllowlist: [],
+      injectCredentials: [parseInjectCredentialSpec("github:header=Authorization")],
+    });
+
+    expect(res.isError).toBeUndefined();
+    const text = (res.content[0] as { text: string }).text;
+    expect(text).toContain("[REDACTED]");
+    expect(text).not.toContain(secret);
+    expect(JSON.stringify(res.structuredContent)).toContain("[REDACTED]");
+    expect(JSON.stringify(res.structuredContent)).not.toContain(secret);
   });
 });

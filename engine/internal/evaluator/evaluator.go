@@ -284,7 +284,13 @@ func validatePolicy(p *Policy) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		for i, cr := range p.AgentScopes[name].Compute {
+		scope := p.AgentScopes[name]
+		if scope.MinTrust != "" {
+			if _, ok := validTrustTiers[scope.MinTrust]; !ok {
+				return fmt.Errorf("agent_scopes.%s: min_trust %q is not one of supervised, assisted, autonomous", name, scope.MinTrust)
+			}
+		}
+		for i, cr := range scope.Compute {
 			if strings.TrimSpace(cr.SafeTool) == "" {
 				return fmt.Errorf("agent_scopes.%s.compute[%d] (action %q): a compute rule needs safe_tool", name, i, cr.Action)
 			}

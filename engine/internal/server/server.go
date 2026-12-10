@@ -1470,9 +1470,12 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if actorVerified && h.reputationMgr != nil {
 		trustTier = h.reputationMgr.GetTrustTier(ctx, req.Actor)
 	}
-	calibratedScore := h.confCalibrator.Calibrate(confidenceScore)
+	calibratedScore := confidenceScore
+	if adj := h.confCalibrator.Calibrate(confidenceScore); adj < calibratedScore {
+		calibratedScore = adj
+	}
 	if h.reputationMgr != nil {
-		if adj, applied := h.reputationMgr.CalibrateConfidence(ctx, req.Actor, calibratedScore, actorVerified); applied {
+		if adj, applied := h.reputationMgr.CalibrateConfidence(ctx, req.Actor, confidenceScore, actorVerified); applied && adj < calibratedScore {
 			calibratedScore = adj
 		}
 	}
@@ -1754,7 +1757,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		EffectiveScope:        effectiveScope,
 		RequiresHumanReview:   requiresReview,
 		ReviewID:              reviewID,
-		ConfidenceUsed:        calibratedScore,
+		ConfidenceUsed:        confidenceScore,
 		RawConfidence:         &rawConfCopy,
 		CalibratedConfidence:  &calConfCopy,
 		TrustTier:             trustTier,
@@ -1787,7 +1790,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Action:                        req.Action,
 		Resource:                      req.Resource,
 		Args:                          req.Args,
-		ConfidenceScore:               calibratedScore,
+		ConfidenceScore:               confidenceScore,
 		RawConfidence:                 confidenceScore,
 		CalibratedConfidence:          calibratedScore,
 		TrustTier:                     trustTier,

@@ -569,6 +569,8 @@ func initDatabase(db *sql.DB) error {
 	CREATE TABLE IF NOT EXISTS agent_trust_tiers (
 		agent_id TEXT PRIMARY KEY,
 		trust_tier TEXT NOT NULL DEFAULT 'supervised',
+		window_total INTEGER NOT NULL DEFAULT 0,
+		window_correct INTEGER NOT NULL DEFAULT 0,
 		last_upgrade_at TIMESTAMP,
 		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);

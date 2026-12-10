@@ -122,4 +122,13 @@ func TestTrustTiers_RateLimitedClimbAndImmediateDemotion(t *testing.T) {
 	if got := rm.GetTrustTier(ctx, agent); got != TrustTierSupervised {
 		t.Fatalf("expected immediate demotion to supervised, got %q", got)
 	}
+
+	// Demotion resets the promotion window & cooldown: a subsequent approval must NOT
+	// immediately climb back to assisted.
+	if err := rm.RecordDecision(ctx, agent, "autonomous", 0.95, true, "review:approve"); err != nil {
+		t.Fatalf("post-demotion record: %v", err)
+	}
+	if got := rm.GetTrustTier(ctx, agent); got != TrustTierSupervised {
+		t.Fatalf("expected demoted agent to stay supervised after 1 approval, got %q", got)
+	}
 }

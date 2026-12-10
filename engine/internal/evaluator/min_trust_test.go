@@ -63,4 +63,19 @@ rules:
 	if err := eval.LoadPolicyBytes([]byte(badYAML)); err == nil {
 		t.Fatalf("expected error for invalid min_trust")
 	}
+
+	// Invalid min_trust in agent_scopes must also fail validation.
+	badScopeYAML := `
+version: "1.0"
+roles:
+  ops:
+    allow: ["read_logs"]
+agent_scopes:
+  deploy_bot:
+    inherits: ops
+    min_trust: invalid_tier
+`
+	if err := eval.LoadPolicyBytes([]byte(badScopeYAML)); err == nil {
+		t.Fatalf("expected error for invalid agent_scopes.min_trust")
+	}
 }

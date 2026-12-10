@@ -246,11 +246,28 @@ func main() {
 	if err != nil {
 		log.Fatalf("audit: %v", err)
 	}
-	auditWriter := audit.New(audit.Config{
+	// LELU_AUDIT_LOG_PATH sends audit events to a file the engine opens and
+	// locks itself, instead of stdout. Failing to open it, or finding it
+	// locked by another engine, is fatal: falling back to stdout would put
+	// the events somewhere the operator is not looking.
+	auditFile, err := openAuditFile(os.Getenv(audit.EnvLogPath))
+	if err != nil {
+		log.Fatalf("audit: %s: %v", audit.EnvLogPath, err)
+	}
+	auditCfg := audit.Config{
 		StatePath:   auditStatePath,
 		BlockOnFull: auditBlockOnFull,
 		Payload:     auditPayload,
-	})
+	}
+	if auditFile != nil {
+		auditCfg.Sink = auditFile
+	}
+	auditWriter := audit.New(auditCfg)
+	if auditFile != nil {
+		for _, line := range describeAuditFile(auditFile, auditWriter) {
+			log.Print(line)
+		}
+	}
 	switch auditPayload.Mode() {
 	case audit.PayloadModeRedact:
 		log.Printf("audit: payload mode redact — values of keys matching %s are stored as %q, secret shapes are scrubbed; each event carries payload_mode=redact",
@@ -502,6 +519,12 @@ func main() {
 
 	h.Shutdown() // Shutdown handler components (e.g., ReputationManager)
 	auditWriter.Close()
+	if auditFile != nil {
+		// After the writer: its final flush has reached the file.
+		if err := auditFile.Close(); err != nil {
+			log.Printf("audit: closing %s: %v", auditFile.Path(), err)
+		}
+	}
 	// After the writer: its final flush still reaches the exporters.
 	for _, ex := range siemExporters {
 		ex.Close(10 * time.Second)
@@ -557,6 +580,25 @@ func initDatabase(db *sql.DB) error {
 		high_conf_errors INTEGER NOT NULL DEFAULT 0,
 		low_conf_correct INTEGER NOT NULL DEFAULT 0,
 		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	
+	CREATE TABLE IF NOT EXISTS agent_confidence_calibration (
+		agent_id TEXT NOT NULL,
+		bucket INTEGER NOT NULL,
+		total_count INTEGER NOT NULL DEFAULT 0,
+		approved_count INTEGER NOT NULL DEFAULT 0,
+		confidence_sum REAL NOT NULL DEFAULT 0.0,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (agent_id, bucket)
+	);
+
+	CREATE TABLE IF NOT EXISTS agent_trust_tiers (
+		agent_id TEXT PRIMARY KEY,
+		trust_tier TEXT NOT NULL DEFAULT 'supervised',
+		window_total INTEGER NOT NULL DEFAULT 0,
+		window_correct INTEGER NOT NULL DEFAULT 0,
+		last_upgrade_at TIMESTAMP,
 		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	
@@ -730,6 +772,54 @@ func parseIntOr(value string, fallback int) int {
 		return fallback
 	}
 	return v
+}
+
+// openAuditFile opens the audit log file named by LELU_AUDIT_LOG_PATH. An
+// empty value means the setting is unset: it returns nil and the audit writer
+// keeps its default, stdout.
+func openAuditFile(value string) (*audit.FileSink, error) {
+	path := strings.TrimSpace(value)
+	if path == "" {
+		return nil, nil
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return audit.OpenFileSink(path)
+}
+
+// describeAuditFile returns the startup log lines for an audit log file: where
+// events are going, where in the chain this file picks up, and warnings an
+// operator should see.
+func describeAuditFile(f *audit.FileSink, w *audit.Writer) []string {
+	prevHash, firstSeq := w.ChainStart()
+	var lines []string
+	switch {
+	case prevHash != "":
+		lines = append(lines, fmt.Sprintf("audit: writing events to %s (%s), not stdout; continuing the chain at seq %d, prev_hash %s",
+			f.Path(), audit.EnvLogPath, firstSeq, prevHash))
+		if f.ExistingBytes() == 0 {
+			lines = append(lines, fmt.Sprintf("audit: %s starts part-way through the chain — to verify it on its own, pass --genesis-prev-hash %s to lelu-cli audit verify",
+				f.Path(), prevHash))
+		}
+	case firstSeq > 1:
+		// Chain state exists but holds no hash: the events so far were not
+		// signed, so there is a sequence to continue and no hash to link to.
+		lines = append(lines, fmt.Sprintf("audit: writing events to %s (%s), not stdout; continuing at seq %d (earlier events were unsigned, so there is no prev_hash)",
+			f.Path(), audit.EnvLogPath, firstSeq))
+	default:
+		lines = append(lines, fmt.Sprintf("audit: writing events to %s (%s), not stdout; starting a new chain at seq %d",
+			f.Path(), audit.EnvLogPath, firstSeq))
+		if f.ExistingBytes() > 0 {
+			lines = append(lines, fmt.Sprintf("audit: WARNING %s already has content, and no chain state was found to continue from — the new chain is appended after it, and the file will not verify as one chain",
+				f.Path()))
+		}
+	}
+	if !f.Locked() {
+		lines = append(lines, fmt.Sprintf("audit: WARNING %s is not locked (file locking is not supported on this platform) — make sure no other engine writes to it",
+			f.Path()))
+	}
+	return lines
 }
 
 // Defaults for the tenant rate limiter, in calls per minute per tenant.

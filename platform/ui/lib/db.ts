@@ -245,6 +245,7 @@ async function applySchema(): Promise<void> {
       input_hash    TEXT,
       output_hash   TEXT,
       policy_digest TEXT,
+      trust_tier    TEXT,
       created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;

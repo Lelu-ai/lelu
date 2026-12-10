@@ -43,6 +43,9 @@ type AgentAuthRequest struct {
 	// registry entry names a scope (metadata.policy_scope), so Actor can stay
 	// the agent's registry ID in audit, taint and reputation (#128).
 	PolicyScope string `json:"policy_scope,omitempty"`
+	// TrustTier is the agent's current graduated-autonomy tier
+	// ("supervised" | "assisted" | "autonomous"), used by `min_trust`.
+	TrustTier string `json:"trust_tier,omitempty"`
 }
 
 // policyActor is the name rules and agent_scopes are matched against.
@@ -109,6 +112,9 @@ type PatternRule struct {
 	// ApprovalsRequired is how many distinct authenticated reviewers must
 	// approve a human_review decision from this rule (default 1).
 	ApprovalsRequired int `yaml:"approvals_required,omitempty"`
+	// MinTrust optionally requires a minimum agent trust tier
+	// (supervised | assisted | autonomous) before this rule permits an action.
+	MinTrust string `yaml:"min_trust,omitempty"`
 
 	when *whenCondition // compiled When, set when the policy loads
 }
@@ -153,6 +159,7 @@ type AgentScope struct {
 	Deny        []string         `yaml:"deny"`
 	Compute     []ComputeRule    `yaml:"compute"`      // safe-redirect rules
 	CanDelegate []DelegationRule `yaml:"can_delegate"` // agent-to-agent delegation rules
+	MinTrust    string           `yaml:"min_trust,omitempty"`
 }
 
 // DelegationRule defines what scope an agent can delegate to another agent.
@@ -230,6 +237,27 @@ func (e *Evaluator) LoadPolicy(path string) error {
 // validDecisions are the values a top-level rule's `decision` may take.
 var validDecisions = map[string]bool{"allow": true, "deny": true, "human_review": true, "compute": true}
 
+var validTrustTiers = map[string]int{
+	"supervised": 1,
+	"assisted":   2,
+	"autonomous": 3,
+}
+
+func trustTierMeets(actual, required string) bool {
+	if required == "" {
+		return true
+	}
+	reqRank, ok := validTrustTiers[required]
+	if !ok {
+		return false
+	}
+	actRank, ok := validTrustTiers[actual]
+	if !ok {
+		actRank = 1 // default supervised
+	}
+	return actRank >= reqRank
+}
+
 // validatePolicy rejects mistakes that would otherwise be silently ignored at
 // evaluation time, such as a misspelt `decision: alow` that skipped the rule.
 func validatePolicy(p *Policy) error {
@@ -239,6 +267,11 @@ func validatePolicy(p *Policy) error {
 	for i, r := range p.Rules {
 		if !validDecisions[r.Decision] {
 			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute", i, r.ID, r.Decision)
+		}
+		if r.MinTrust != "" {
+			if _, ok := validTrustTiers[r.MinTrust]; !ok {
+				return fmt.Errorf("rules[%d] (%q): min_trust %q is not one of supervised, assisted, autonomous", i, r.ID, r.MinTrust)
+			}
 		}
 		if r.Match == "" {
 			return fmt.Errorf("rules[%d] (%q): match is required", i, r.ID)
@@ -271,7 +304,13 @@ func validatePolicy(p *Policy) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		for i, cr := range p.AgentScopes[name].Compute {
+		scope := p.AgentScopes[name]
+		if scope.MinTrust != "" {
+			if _, ok := validTrustTiers[scope.MinTrust]; !ok {
+				return fmt.Errorf("agent_scopes.%s: min_trust %q is not one of supervised, assisted, autonomous", name, scope.MinTrust)
+			}
+		}
+		for i, cr := range scope.Compute {
 			if strings.TrimSpace(cr.SafeTool) == "" {
 				return fmt.Errorf("agent_scopes.%s.compute[%d] (action %q): a compute rule needs safe_tool", name, i, cr.Action)
 			}
@@ -521,6 +560,13 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		if outcome == whenDenyErr {
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}
+		if rule.MinTrust != "" && !trustTierMeets(req.TrustTier, rule.MinTrust) {
+			tier := req.TrustTier
+			if tier == "" {
+				tier = "supervised"
+			}
+			return &Decision{Allowed: false, Reason: fmt.Sprintf("agent trust tier %q is below required min_trust %q", tier, rule.MinTrust), PolicyDigest: e.policyDigest}, nil
+		}
 		switch rule.Decision {
 		case "allow":
 			return &Decision{Allowed: true, Reason: reason, PolicyDigest: e.policyDigest, ExplicitAllow: true}, nil
@@ -536,6 +582,13 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	scope, ok := p.AgentScopes[scopeName]
 	if !ok {
 		return &Decision{Allowed: false, Reason: fmt.Sprintf("unknown agent scope %q", scopeName), PolicyDigest: e.policyDigest}, nil
+	}
+	if scope.MinTrust != "" && !trustTierMeets(req.TrustTier, scope.MinTrust) {
+		tier := req.TrustTier
+		if tier == "" {
+			tier = "supervised"
+		}
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("agent trust tier %q is below required min_trust %q", tier, scope.MinTrust), PolicyDigest: e.policyDigest}, nil
 	}
 
 	// Hard deny overrides — wildcard-aware.

@@ -127,6 +127,34 @@ agent_scopes:
           </p>
         </section>
 
+        <section id="except">
+          <h2 className={H2}>Matching and exceptions: except:</h2>
+          <p className={PARA}>
+            Action names are matched case-insensitively, with lookalike characters folded and camelCase split into
+            snake_case, so <code className={CODE}>*delete*</code> matches <code className={CODE}>DeleteUser</code> and{" "}
+            <code className={CODE}>delete-user</code>. A <code className={CODE}>*</code> pattern matches substrings, not
+            whole words: <code className={CODE}>*drop*</code> denies <code className={CODE}>droptable</code>, which
+            word matching would let through, but it also denies <code className={CODE}>dropdown_select</code>. A
+            rule&apos;s <code className={CODE}>except</code> list names the actions it skips even though{" "}
+            <code className={CODE}>match</code> fits; they go on to the rules below.
+          </p>
+          <Snippet file="policy.yaml">{`rules:
+  - id: no-deletes
+    match: "*delete*"
+    except: ["undelete", "undelete_*"]   # undelete_backup is not denied here
+    decision: deny
+  - id: no-drops
+    match: "*drop*"
+    except: ["dropdown", "dropdown_*"]   # drop_table, droptable still denied
+    decision: deny`}</Snippet>
+          <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
+            <li>Exceptions are matched the same way as <code className={CODE}>match</code>, and an exception covers the whole name: <code className={CODE}>undelete_*</code> also skips <code className={CODE}>undelete_then_delete_all</code>. Keep them narrow.</li>
+            <li>An empty exception, or one that matches every action such as <code className={CODE}>*</code>, is rejected when the policy loads.</li>
+            <li>The policy lint (engine startup and <code className={CODE}>POST /v1/policy/validate</code>) warns about an exact-name exception the rule&apos;s <code className={CODE}>match</code> never matches, since it can never apply, and about exceptions with capitals or non-ASCII letters, showing the form they match as.</li>
+            <li><code className={CODE}>except</code> is a field of top-level rules. Role and agent-scope <code className={CODE}>deny</code> lists don&apos;t have it, so put a pattern that needs exceptions in a rule with an <code className={CODE}>actor</code>.</li>
+          </ul>
+        </section>
+
         <section id="conditions">
           <h2 className={H2}>Conditions on arguments: when:</h2>
           <p className={PARA}>
@@ -176,6 +204,34 @@ agent_scopes:
             in the TypeScript SDK). The engine trusts that id, so this protects an honest agent from prompt injection,
             not a caller that changes the id on every call. Details:{" "}
             <Ext href={`${GH}/docs/SESSION_TAINT.md`}>docs/SESSION_TAINT.md</Ext>.
+          </p>
+        </section>
+
+        <section id="criticality">
+          <h2 className={H2}>Action criticality: criticality</h2>
+          <p className={PARA}>
+            The risk model rates each action low, medium or high. By default it guesses from words in the name, so{" "}
+            <code className={CODE}>get_transfer_status</code> is rated high (because of &quot;transfer&quot;) and a
+            destructive tool with a bland name like <code className={CODE}>sync_accounts</code> gets the medium
+            default. A top-level <code className={CODE}>criticality</code> block sets the level yourself. The first
+            matching entry wins; <code className={CODE}>match</code> uses the same patterns as a rule, and{" "}
+            <code className={CODE}>server</code> limits an entry to tools from one MCP server.
+          </p>
+          <Snippet file="policy.yaml">{`criticality:
+  - match: "get_transfer_status"   # exact name
+    level: low
+  - match: "billing_*"             # pattern
+    level: high
+  - match: "*"                     # every tool from one MCP server
+    server: "stripe"
+    level: high`}</Snippet>
+          <p className={`${PARA} mt-3`}>
+            Without a matching entry, an MCP tool marked <code className={CODE}>destructiveHint: true</code> is rated
+            high. <code className={CODE}>readOnlyHint</code> never lowers a rating, because the MCP server sets it.
+            After that the keyword guess applies. Each decision reports{" "}
+            <code className={CODE}>risk_criticality_source</code>: <code className={CODE}>policy</code>,{" "}
+            <code className={CODE}>annotation</code>, <code className={CODE}>keyword</code> or{" "}
+            <code className={CODE}>default</code>.
           </p>
         </section>
 

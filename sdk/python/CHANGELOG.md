@@ -9,6 +9,17 @@
 * **Clear errors for non-JSON and 404/501 responses.** An HTML page from a server that does not serve an endpoint (the hosted cloud does not serve the review queue) now raises `AuthEngineError` saying `<METHOD> <path> returned HTTP <status> with a non-JSON body (<content-type>)` instead of a JSON decode error or the whole page, and a JSON 404/501 names the request and status with the server's `error` message. The error has new `method`, `path`, `content_type` and `body_preview` (at most 100 characters) attributes.
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.3](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.2...python-sdk-v0.5.3) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Python and Go clients no longer default to the cloud when only an API key is given. Pass base_url / BaseURL (or set LELU_BASE_URL) explicitly.
+
+### Bug Fixes
+
+* **sdk:** an API key alone no longer selects the cloud; add a compatibility page ([#136](https://github.com/Lelu-ai/lelu/issues/136)) ([241ae90](https://github.com/Lelu-ai/lelu/commit/241ae906ac641b8bed6798574abacf9015e08541))
+
 ## [0.5.2](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.1...python-sdk-v0.5.2) (2026-12-07)
 
 

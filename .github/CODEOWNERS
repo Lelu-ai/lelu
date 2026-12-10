@@ -1,0 +1,10 @@
+# Code owners are asked to review every pull request that touches their paths.
+# The maintainers are listed in GOVERNANCE.md; keep the two in step.
+# Later matches take precedence over earlier ones.
+
+* @lelu-auth @Abenezer0923
+
+# Security-sensitive: CI, release and supply-chain configuration, and the
+# security policy.
+/.github/ @lelu-auth @Abenezer0923
+/SECURITY.md @lelu-auth @Abenezer0923

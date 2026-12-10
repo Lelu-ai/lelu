@@ -72,7 +72,7 @@ export default function DocsRiskAssessment() {
                 Action Criticality (0-1)
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-4">
-                How dangerous or impactful the action is. Determined by action keywords.
+                How dangerous or impactful the action is. Set by the policy's criticality block when an entry matches, otherwise from an MCP tool's destructiveHint, otherwise guessed from keywords in the action name (see Policies → Action criticality).
               </p>
               <div className="space-y-2 text-sm">
                 <div className="flex items-center justify-between">

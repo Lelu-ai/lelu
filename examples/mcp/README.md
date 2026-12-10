@@ -90,13 +90,15 @@ Add the Lelu-authorized MCP server to your `claude_desktop_config.json`:
       "args": ["/absolute/path/to/lelu/examples/mcp/server.mjs"],
       "env": {
         "LELU_URL": "http://localhost:8080",
-        "LELU_API_KEY": "lelu-dev-key",
+        "LELU_API_KEY": "${LELU_API_KEY}",
         "LELU_ACTOR_ID": "claude-desktop-user"
       }
     }
   }
 }
 ```
+
+Set `LELU_API_KEY` in the shell environment for MCP hosts that expand `${VAR}` (such as Claude Code `.mcp.json` and Cursor), or substitute a per-agent secret from `LELU_AGENT_KEYS` in local-only client config files that pass `env` strings literally (such as `claude_desktop_config.json`). Do not commit static API keys into repository MCP config files.
 
 ---
 

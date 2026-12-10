@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.1.10...go-sdk-v0.2.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Python and Go clients no longer default to the cloud when only an API key is given. Pass base_url / BaseURL (or set LELU_BASE_URL) explicitly.
+
+### Bug Fixes
+
+* **sdk:** an API key alone no longer selects the cloud; add a compatibility page ([#136](https://github.com/Lelu-ai/lelu/issues/136)) ([241ae90](https://github.com/Lelu-ai/lelu/commit/241ae906ac641b8bed6798574abacf9015e08541))
+* ten open issues: OAuth redirect audit, Go SDK engine route and discovery, plugin path rules, fuzz tests, CI hardening, and docs ([#289](https://github.com/Lelu-ai/lelu/issues/289)) ([7a3cb9f](https://github.com/Lelu-ai/lelu/commit/7a3cb9ff31919c3d02ca6733d24e64622e79d5d2))
+
 ## [0.1.10](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.1.9...go-sdk-v0.1.10) (2026-11-28)
 
 

@@ -117,14 +117,15 @@ func TestAuthorizeRedirectKeepsStateAsOneParameter(t *testing.T) {
 }
 
 // The redirect_uri may already carry what the client uses to correlate the
-// response, and a fragment must survive the merge.
-func TestAuthorizeRedirectPreservesRegisteredQueryAndFragment(t *testing.T) {
-	const redirectURI = "https://app.example.com/callback?tenant=t1#section"
+// response. (A registered fragment is refused outright; see
+// TestAuthorizeRefusesUnsafeStoredRedirect.)
+func TestAuthorizeRedirectPreservesRegisteredQuery(t *testing.T) {
+	const redirectURI = "https://app.example.com/callback?tenant=t1"
 	_, h := newAuthorizeTestServer(t, redirectURI)
 
 	rec := authorize(t, h, url.Values{
 		"client_id":             {"test-client"},
-		"redirect_uri":          {"https://app.example.com/callback?tenant=t1#section"},
+		"redirect_uri":          {"https://app.example.com/callback?tenant=t1"},
 		"response_type":         {"code"},
 		"code_challenge":        {"challenge"},
 		"code_challenge_method": {"S256"},
@@ -142,9 +143,6 @@ func TestAuthorizeRedirectPreservesRegisteredQueryAndFragment(t *testing.T) {
 	}
 	if got := loc.Query().Get("state"); got != "abc" {
 		t.Fatalf("state is %q, want abc", got)
-	}
-	if loc.Fragment != "section" {
-		t.Fatalf("fragment is %q, want section", loc.Fragment)
 	}
 	if loc.Query().Get("code") == "" {
 		t.Fatal("no code in the redirect")

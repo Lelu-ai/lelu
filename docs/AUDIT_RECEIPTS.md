@@ -17,12 +17,21 @@ Build the CLI from `engine/`:
 go build -o lelu-cli ./cmd/cli
 ```
 
-Capture the engine's audit output to a file. Engine log messages go to
-standard error, so standard output holds only the audit log:
+Get the engine's audit log into a file. The engine can write the file itself:
+
+```bash
+LELU_AUDIT_LOG_PATH=/var/log/lelu/audit.jsonl lelu-engine
+```
+
+Or leave `LELU_AUDIT_LOG_PATH` unset and redirect standard output. Engine log
+messages go to standard error, so standard output holds only the audit log:
 
 ```bash
 lelu-engine > audit.jsonl
 ```
+
+See [Writing the log to a file](#writing-the-log-to-a-file) for what the first
+form does.
 
 Then verify it against the engine's public key:
 
@@ -79,6 +88,51 @@ cannot rewrite if you need to prove that nothing was cut from the end.
   command lists these lines. The events they name were never recorded and
   appear as gaps, or as truncation if they were last.
 - **Other output.** Lines that are not JSON objects are skipped and counted.
+
+## Writing the log to a file
+
+With `LELU_AUDIT_LOG_PATH` set, the engine writes audit events to that file
+and writes none to standard output. Unset, events go to standard output as
+before.
+
+- **The file.** It is created with mode `0600` if it does not exist. An
+  existing file is appended to, never truncated, and its mode is left as it
+  is. A relative path is resolved against the engine's working directory. The
+  startup log names the file:
+  `audit: writing events to /var/log/lelu/audit.jsonl (LELU_AUDIT_LOG_PATH), not stdout; ...`
+- **Startup failures.** If the file cannot be opened, the engine logs the
+  reason and exits before it serves any request.
+- **One engine per file.** The engine holds an exclusive lock on the file
+  while it runs. A second engine pointed at the same file exits at startup
+  with `the file is locked by another process; each engine needs its own audit
+  log file`, and writes nothing to the file. The lock is advisory (`flock`):
+  it stops a second engine, not other programs. It is released when the engine
+  exits. On Windows there is no lock; the engine logs a warning at startup and
+  runs.
+- **Restarts.** Keep the same `LELU_AUDIT_LOG_PATH` and chain state file
+  across restarts. The engine continues the chain in the same file, and the
+  whole file verifies with `--state`.
+- **Starting a new file.** A new or empty file that is first used after the
+  engine has already written events starts part-way through the chain. The
+  startup log gives the sequence number and chain hash it continues from, and
+  the flag to use:
+  `audit: /var/log/lelu/audit-2.jsonl starts part-way through the chain — to verify it on its own, pass --genesis-prev-hash <hash> to lelu-cli audit verify`.
+  Without that flag, the verifier reports every earlier sequence number as
+  missing. Keep the line, or the earlier file: the hash is the one the earlier
+  file ends on.
+- **A file with content and no chain state.** If the file already has content
+  and the engine finds no chain state to continue from, it starts a new chain
+  after the existing content and logs a warning. That file holds two chains
+  and does not verify as one.
+- **Partial writes.** If a write stops part-way through a line (a full disk,
+  for example), the engine starts the next event on a new line. If the engine
+  is killed part-way through a line, the next start finishes that line before
+  it appends. Either way the broken line is one line the verifier skips and
+  counts, and the events that were not written show up as gaps.
+- **Rotation.** The engine does not rotate or prune the file. It keeps the
+  file open, so renaming the file while the engine runs does not move the
+  writes: they follow the renamed file. To start a new file, stop the engine,
+  move the old file away and start the engine again.
 
 ## Receipt format
 

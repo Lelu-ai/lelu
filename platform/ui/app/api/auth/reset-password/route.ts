@@ -3,7 +3,7 @@ import { consumePasswordResetToken, updateUserPassword } from "@/lib/auth";
 import { clientIp, rateLimitedResponse, resetByIp } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  const limited = resetByIp.check(clientIp(req.headers));
+  const limited = await resetByIp.checkShared(clientIp(req.headers));
   if (!limited.allowed) return rateLimitedResponse(limited);
 
   let body: unknown;

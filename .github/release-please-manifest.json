@@ -1,8 +1,8 @@
 {
-  "engine": "0.4.2",
-  "sdk/typescript": "0.3.2",
-  "sdk/go": "0.1.10",
-  "sdk/python": "0.5.2",
-  "sdk/mcp": "0.1.2",
+  "engine": "0.4.3",
+  "sdk/typescript": "0.3.3",
+  "sdk/go": "0.2.0",
+  "sdk/python": "0.5.3",
+  "sdk/mcp": "0.1.3",
   "sdk/openclaw": "0.1.4"
 }

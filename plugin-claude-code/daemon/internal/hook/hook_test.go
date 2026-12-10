@@ -331,6 +331,28 @@ func TestRequestFrom_MapsNotebookPathAndURL(t *testing.T) {
 	}
 }
 
+// The file path of MultiEdit, NotebookEdit and Read reaches the daemon from
+// Claude Code's own hook input shapes (#119).
+func TestRequestFrom_FileToolInputShapes(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{`{"tool_name":"MultiEdit","tool_input":{"file_path":"/p/.env","edits":[{"old_string":"a","new_string":"b","replace_all":true}]}}`, "/p/.env"},
+		{`{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"/p/n.ipynb","cell_id":"c1","new_source":"x=1","cell_type":"code","edit_mode":"replace"}}`, "/p/n.ipynb"},
+		{`{"tool_name":"Read","tool_input":{"file_path":"/home/u/.ssh/id_ed25519","offset":1,"limit":10}}`, "/home/u/.ssh/id_ed25519"},
+	}
+	for _, tc := range cases {
+		var in hookInput
+		if err := json.Unmarshal([]byte(tc.raw), &in); err != nil {
+			t.Fatalf("unmarshal %s: %v", tc.raw, err)
+		}
+		if got := requestFrom(in).FilePath; got != tc.want {
+			t.Errorf("%s: FilePath = %q, want %q", in.ToolName, got, tc.want)
+		}
+	}
+}
+
 func TestRequestFrom_MapsGrepAndGlobPaths(t *testing.T) {
 	var grep hookInput
 	raw := `{"tool_name":"Grep","tool_input":{"pattern":"API_KEY","path":"/p","glob":"**/.env*","output_mode":"content"}}`

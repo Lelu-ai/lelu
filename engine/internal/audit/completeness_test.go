@@ -196,6 +196,65 @@ func TestVerifyChainReport_SeesDeletedEpoch(t *testing.T) {
 	}
 }
 
+// TestSecurityActions_Complete pins the security events of issue #117. The
+// server's TestSecurityEventsAreAudited drives a handler for every entry in
+// SecurityActions and fails when one is not written; this test fails when an
+// entry is dropped from the list, which would otherwise quietly remove it from
+// that check.
+func TestSecurityActions_Complete(t *testing.T) {
+	want := []string{
+		"auth:failed", "ratelimit:exceeded",
+		"token:mint", "token:revoke",
+		"agent:register", "agent:suspend", "agent:revoke", "agent:token_issue",
+		"vault:store", "vault:read", "vault:revoke", "vault:list",
+	}
+	have := map[string]bool{}
+	for _, a := range SecurityActions {
+		if have[a] {
+			t.Fatalf("%q is listed twice", a)
+		}
+		have[a] = true
+	}
+	for _, a := range want {
+		if !have[a] {
+			t.Errorf("SecurityActions is missing %q", a)
+		}
+		if !IsSecurityAction(a) {
+			t.Errorf("IsSecurityAction(%q) = false", a)
+		}
+	}
+	for _, a := range []string{"policy:update", "review:executed", "view_invoices", ""} {
+		if IsSecurityAction(a) {
+			t.Errorf("IsSecurityAction(%q) = true; it is not a security event", a)
+		}
+	}
+}
+
+// TestSecurityEvents_ChainAndVerify: security events use only existing
+// fields, so they chain, sign and verify alongside decisions exactly like
+// any other event, and no event in the log is unaccounted for.
+func TestSecurityEvents_ChainAndVerify(t *testing.T) {
+	key := testKey(t)
+	buf := &bytes.Buffer{}
+	w := New(Config{BatchSize: 1, FlushEvery: time.Hour, Sink: buf})
+	w.SetSigner(key, "kid-1")
+	w.Log(Event{Actor: "bot", Action: "act", Decision: "allowed"})
+	for _, a := range SecurityActions {
+		w.Log(Event{Actor: "credential:key:0123456789abcdef", Action: a, Decision: "denied",
+			Resource: map[string]string{"suppressed_count": "3"}, EngineResource: true})
+	}
+	highWater := w.HighWater()
+	w.Close()
+
+	events := decodeEvents(t, buf)
+	if len(events) != len(SecurityActions)+1 {
+		t.Fatalf("expected %d events, got %d", len(SecurityActions)+1, len(events))
+	}
+	if rep := VerifyChainReportAt(events, &key.PublicKey, "", highWater); !rep.Complete() {
+		t.Fatalf("a log mixing decisions and security events must verify complete: %+v", rep)
+	}
+}
+
 func decodeEvents(t *testing.T, buf *bytes.Buffer) []Event {
 	t.Helper()
 	var out []Event

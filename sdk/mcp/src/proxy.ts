@@ -140,11 +140,18 @@ export interface ProxyEngineDecision {
   safe_tool?: string;
   safe_args?: Record<string, unknown>;
   shadow_mode?: boolean;
+  policy_digest?: string;
 }
 
 export interface ReviewState {
   status: string; // pending | approved | denied | expired
   resolution_note?: string;
+}
+
+export interface VisibleToolsResult {
+  visible: string[];
+  hidden?: Array<{ name: string; reason: string }>;
+  policy_digest?: string;
 }
 
 export interface ProxyEngine {
@@ -156,6 +163,8 @@ export interface ProxyEngine {
   scanOutput(body: ScanOutputBody): Promise<ScanOutputResult>;
   /** Injection-scans and pin-checks a tool definition without authorizing a call. */
   checkTool(actor: string, tool: McpToolDefinition): Promise<ToolCheckResult>;
+  /** Filters tool names to those not always denied by policy for actor. */
+  visibleTools?(actor: string, server: string, tools: string[]): Promise<VisibleToolsResult>;
   /** Tells the engine a session saw a prompt injection, so its session rules apply. */
   reportTaint(sessionId: string, body: TaintReportBody): Promise<TaintReportResult>;
 }
@@ -235,6 +244,26 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
         ...(typeof json["decision"] === "string" ? { decision: json["decision"] } : {}),
         reason: String(json["reason"] ?? ""),
         ...(Array.isArray(json["changed_fields"]) ? { changed_fields: json["changed_fields"].map(String) } : {}),
+      };
+    },
+    async visibleTools(actor, server, tools) {
+      const r = await request("POST", "/v1/mcp/tools/visible", { actor, server, tools }, timeoutMs);
+      if (r.status === 404 || r.status === 405) {
+        return { visible: tools };
+      }
+      if (r.status !== 200 || r.nonJson) throw failure("POST", "/v1/mcp/tools/visible", r);
+      const json = r.json;
+      const visible = Array.isArray(json["visible"]) ? json["visible"].map(String) : tools;
+      const hidden = Array.isArray(json["hidden"])
+        ? json["hidden"].map((h: unknown) => {
+            const obj = (h && typeof h === "object" ? h : {}) as Record<string, unknown>;
+            return { name: String(obj["name"] ?? ""), reason: String(obj["reason"] ?? "") };
+          })
+        : undefined;
+      return {
+        visible,
+        ...(hidden ? { hidden } : {}),
+        ...(typeof json["policy_digest"] === "string" ? { policy_digest: json["policy_digest"] } : {}),
       };
     },
     async reportTaint(sessionId, body) {
@@ -415,6 +444,8 @@ export interface GateOptions extends OutputScreenOptions {
   reviewTimeoutMs: number;
   /** Called about every wait slice while a call is held for review. */
   onWaiting?: (reviewId: string, elapsedMs: number) => void;
+  /** Called with the engine's policy_digest on each authorize response. */
+  onPolicyDigest?: (digest: string) => void;
 }
 
 function blocked(tool: string, reason: string, traceId?: string): CallToolResult {
@@ -861,6 +892,89 @@ interface Verdict {
  * only when its definition changes, a hidden one after recheckHiddenMs, and
  * a failed check is never cached.
  */
+/**
+ * Filters tools/list results by asking POST /v1/mcp/tools/visible which tools
+ * are not always denied for this actor. Results are cached until the engine's
+ * policy_digest changes; when it does, the cache is cleared and onPolicyChanged
+ * is invoked so the proxy can emit notifications/tools/list_changed.
+ */
+export class PolicyToolFilter {
+  private cache = new Map<string, { policyDigest: string; visible: Set<string>; hidden: Array<{ name: string; reason: string }>; at: number }>();
+  private lastDigest = "";
+  private loggedHidden = new Map<string, string>();
+
+  constructor(
+    private readonly engine: ProxyEngine,
+    private readonly opts: {
+      actor: string;
+      serverName: string;
+      log?: (msg: string) => void;
+      onPolicyChanged?: () => void;
+      /** Re-check cached entries after this many ms even if no call saw a new digest. Default 2 minutes. */
+      maxCacheAgeMs?: number;
+      now?: () => number;
+    },
+  ) {}
+
+  observePolicyDigest(digest: string | undefined): void {
+    if (!digest) return;
+    if (this.lastDigest && this.lastDigest !== digest) {
+      this.cache.clear();
+      this.loggedHidden.clear();
+      this.lastDigest = digest;
+      this.opts.onPolicyChanged?.();
+      return;
+    }
+    this.lastDigest = digest;
+  }
+
+  async filter(tools: Tool[]): Promise<{ visible: Tool[]; hidden: Array<{ name: string; reason: string }> }> {
+    if (tools.length === 0 || !this.engine.visibleTools) {
+      return { visible: tools, hidden: [] };
+    }
+    const now = (this.opts.now ?? Date.now)();
+    const maxAgeMs = this.opts.maxCacheAgeMs ?? 120_000;
+    const key = tools.map((t) => t.name).join("\0");
+    const cached = this.cache.get(key);
+    if (cached && cached.policyDigest === this.lastDigest && this.lastDigest !== "" && now - cached.at < maxAgeMs) {
+      return {
+        visible: tools.filter((t) => cached.visible.has(t.name)),
+        hidden: cached.hidden,
+      };
+    }
+
+    const log = this.opts.log ?? (() => {});
+    let res: VisibleToolsResult;
+    try {
+      res = await this.engine.visibleTools(
+        this.opts.actor,
+        this.opts.serverName,
+        tools.map((t) => t.name),
+      );
+    } catch (err) {
+      log(`tools/list: policy filter unavailable (${err instanceof Error ? err.message : err}); showing all tools`);
+      return { visible: tools, hidden: [] };
+    }
+
+    this.observePolicyDigest(res.policy_digest);
+    const visibleSet = new Set(res.visible);
+    const hidden = res.hidden ?? [];
+    if (res.policy_digest) {
+      this.cache.set(key, { policyDigest: res.policy_digest, visible: visibleSet, hidden, at: now });
+    }
+    for (const h of hidden) {
+      if (this.loggedHidden.get(h.name) !== h.reason) {
+        this.loggedHidden.set(h.name, h.reason);
+        log(`tools/list: hiding "${h.name}" by policy: ${h.reason}`);
+      }
+    }
+    return {
+      visible: tools.filter((t) => visibleSet.has(t.name)),
+      hidden,
+    };
+  }
+}
+
 export class ToolScreen {
   private verdicts = new Map<string, Verdict>();
   constructor(private readonly engine: ProxyEngine, private readonly opts: ToolScreenOptions) {}
@@ -969,6 +1083,9 @@ export async function gateToolCall(
     log(`authorize ${name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
     return blocked(name, "the Lelu engine could not be reached, so the call was not made");
   }
+  if (d.policy_digest) {
+    opts.onPolicyDigest?.(d.policy_digest);
+  }
 
   if (d.requires_human_review) {
     if (!d.review_id) return blocked(name, `${d.reason} (no review_id was returned)`, d.trace_id);
@@ -1035,6 +1152,8 @@ export interface ProxyConfig {
   gate: Omit<GateOptions, "log" | "onWaiting" | "session">;
   /** Per-call timeout for the upstream server, in ms. */
   upstreamTimeoutMs?: number;
+  /** Filter always-denied tools from tools/list (default true). */
+  filterTools?: boolean;
 }
 
 /**
@@ -1096,6 +1215,8 @@ export interface ProxyServerOptions {
   session?: ProxySession;
   /** Per-call timeout for the upstream server, in ms. Default 10 minutes. */
   upstreamTimeoutMs?: number;
+  /** Filter always-denied tools from tools/list (default true). */
+  filterTools?: boolean;
 }
 
 /**
@@ -1154,14 +1275,23 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   );
 
   const toolScreen = new ToolScreen(engine, { actor: gate.actor, serverName: gate.serverName, log });
+  const policyFilter = o.filterTools === false ? undefined : new PolicyToolFilter(engine, {
+    actor: gate.actor,
+    serverName: gate.serverName,
+    log,
+    onPolicyChanged: () => {
+      void server.sendToolListChanged().catch(() => {});
+    },
+  });
   server.setRequestHandler(ListToolsRequestSchema, async (req) => {
     const res = await client.listTools(req.params);
     cache.remember(res.tools);
     if (!req.params?.cursor) listed.clear();
     for (const t of res.tools) listed.set(t.name, JSON.stringify(t));
-    // Poisoned, drifted and unchecked tools never reach the model; calls to
-    // them still go to the engine, which blocks or holds them.
-    const { visible } = await toolScreen.screen(res.tools);
+    // Drop always-denied tools for this actor first, then screen remaining tools
+    // for poisoning/drift. Calls to any tool still go to the engine.
+    const policyFiltered = policyFilter ? (await policyFilter.filter(res.tools)).visible : res.tools;
+    const { visible } = await toolScreen.screen(policyFiltered);
     return { ...res, tools: visible };
   });
 
@@ -1170,6 +1300,7 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     return gateToolCall(req.params.name, req.params.arguments, engine, upstream, {
       ...gate,
       log,
+      onPolicyDigest: (digest) => policyFilter?.observePolicyDigest(digest),
       // Progress while held for review, so hosts that reset their request
       // timeout on progress don't give up on a call a person is looking at.
       onWaiting: (reviewId, elapsedMs) => {
@@ -1236,6 +1367,7 @@ export async function runProxy(cfg: ProxyConfig): Promise<void> {
     gate: cfg.gate,
     log,
     ...(cfg.upstreamTimeoutMs !== undefined ? { upstreamTimeoutMs: cfg.upstreamTimeoutMs } : {}),
+    ...(cfg.filterTools !== undefined ? { filterTools: cfg.filterTools } : {}),
   });
 
   const stdinEnded = new Promise<void>((resolve) => {

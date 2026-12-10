@@ -71,13 +71,29 @@ func TestVaultInject_ScopedProxyCredentialAndDecisionBinding(t *testing.T) {
 	}), true)
 
 	const secretTok = "ghp_super_secret_token_do_not_log"
-	if err := vSvc.Store(context.Background(), vault.StoreRequest{
+	if _, err := vSvc.Store(context.Background(), vault.StoreRequest{
 		AgentID:     "bot",
 		UserID:      "default",
 		Provider:    "github",
 		AccessToken: secretTok,
 	}); err != nil {
 		t.Fatalf("vault store: %v", err)
+	}
+	if _, err := vSvc.Store(context.Background(), vault.StoreRequest{
+		AgentID:     "bot",
+		UserID:      "user-a",
+		Provider:    "github",
+		AccessToken: "ghp_user_a_secret",
+	}); err != nil {
+		t.Fatalf("vault store user-a: %v", err)
+	}
+	if _, err := vSvc.Store(context.Background(), vault.StoreRequest{
+		AgentID:     "bot",
+		UserID:      "user-b",
+		Provider:    "github",
+		AccessToken: "ghp_user_b_secret",
+	}); err != nil {
+		t.Fatalf("vault store user-b: %v", err)
 	}
 
 	handler := NewHTTPServer(":0", h).Handler
@@ -174,6 +190,77 @@ func TestVaultInject_ScopedProxyCredentialAndDecisionBinding(t *testing.T) {
 	handler.ServeHTTP(replayRec, replayReq)
 	if replayRec.Code != http.StatusForbidden {
 		t.Fatalf("replay /v1/vault/inject: expected 403, got %d", replayRec.Code)
+	}
+
+	// 4b. Allowed decision for user-a must NOT allow injecting user-b's credential (403).
+	authUserAReq := httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", strings.NewReader(`{
+		"acting_for":"user-a",
+		"actor":"bot",
+		"action":"create_issue",
+		"confidence_signal":{"provider":"openai","token_logprobs":[-0.01,-0.01]},
+		"mcp_tool":{"server":"github-mcp","name":"create_issue"}
+	}`))
+	authUserAReq.Header.Set("Authorization", "Bearer agent-bot-secret-123456")
+	authUserARec := httptest.NewRecorder()
+	handler.ServeHTTP(authUserARec, authUserAReq)
+	if authUserARec.Code != http.StatusOK {
+		t.Fatalf("authorize user-a: expected 200, got %d (%s)", authUserARec.Code, authUserARec.Body.String())
+	}
+	var authUserAOut struct {
+		Allowed bool   `json:"allowed"`
+		TraceID string `json:"trace_id"`
+	}
+	if err := json.NewDecoder(authUserARec.Body).Decode(&authUserAOut); err != nil || !authUserAOut.Allowed || authUserAOut.TraceID == "" {
+		t.Fatalf("expected user-a allowed with trace_id, got %+v (err=%v)", authUserAOut, err)
+	}
+	crossUserBody, _ := json.Marshal(map[string]string{
+		"agent_id": "bot",
+		"user_id":  "user-b",
+		"provider": "github",
+		"server":   "github-mcp",
+		"trace_id": authUserAOut.TraceID,
+	})
+	crossUserReq := httptest.NewRequest(http.MethodPost, "/v1/vault/inject", bytes.NewReader(crossUserBody))
+	crossUserReq.Header.Set("Authorization", "Bearer proxy-key-secret-123456")
+	crossUserRec := httptest.NewRecorder()
+	handler.ServeHTTP(crossUserRec, crossUserReq)
+	if crossUserRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-user /v1/vault/inject (user-a grant used for user-b): expected 403, got %d (%s)", crossUserRec.Code, crossUserRec.Body.String())
+	}
+
+	// 4c. Allowed decision with empty acting_for and tenant_id must NOT match user-b (403).
+	authEmptyUserReq := httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", strings.NewReader(`{
+		"actor":"bot",
+		"action":"create_issue",
+		"confidence_signal":{"provider":"openai","token_logprobs":[-0.01,-0.01]},
+		"mcp_tool":{"server":"github-mcp","name":"create_issue"}
+	}`))
+	authEmptyUserReq.Header.Set("Authorization", "Bearer agent-bot-secret-123456")
+	authEmptyUserRec := httptest.NewRecorder()
+	handler.ServeHTTP(authEmptyUserRec, authEmptyUserReq)
+	if authEmptyUserRec.Code != http.StatusOK {
+		t.Fatalf("authorize empty user: expected 200, got %d (%s)", authEmptyUserRec.Code, authEmptyUserRec.Body.String())
+	}
+	var authEmptyUserOut struct {
+		Allowed bool   `json:"allowed"`
+		TraceID string `json:"trace_id"`
+	}
+	if err := json.NewDecoder(authEmptyUserRec.Body).Decode(&authEmptyUserOut); err != nil || !authEmptyUserOut.Allowed || authEmptyUserOut.TraceID == "" {
+		t.Fatalf("expected empty user allowed with trace_id, got %+v (err=%v)", authEmptyUserOut, err)
+	}
+	emptyGrantBody, _ := json.Marshal(map[string]string{
+		"agent_id": "bot",
+		"user_id":  "user-b",
+		"provider": "github",
+		"server":   "github-mcp",
+		"trace_id": authEmptyUserOut.TraceID,
+	})
+	emptyGrantReq := httptest.NewRequest(http.MethodPost, "/v1/vault/inject", bytes.NewReader(emptyGrantBody))
+	emptyGrantReq.Header.Set("Authorization", "Bearer proxy-key-secret-123456")
+	emptyGrantRec := httptest.NewRecorder()
+	handler.ServeHTTP(emptyGrantRec, emptyGrantReq)
+	if emptyGrantRec.Code != http.StatusForbidden {
+		t.Fatalf("empty-user grant /v1/vault/inject for user-b: expected 403, got %d (%s)", emptyGrantRec.Code, emptyGrantRec.Body.String())
 	}
 
 	// 5. Audit log records vault:inject without the secret value.

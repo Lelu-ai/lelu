@@ -76,6 +76,7 @@ export interface ProxyAuthorizeBody {
   actor: string;
   action: string;
   args: Record<string, unknown>;
+  acting_for?: string;
   confidence?: number;
   /** Groups this proxy process's calls for the engine's session taint rules. */
   session_id?: string;
@@ -549,10 +550,12 @@ export function mcpToolDefinition(def: Tool, serverName: string): McpToolDefinit
 }
 
 export function authorizeBody(def: Tool, args: Record<string, unknown>, opts: GateOptions): ProxyAuthorizeBody {
+  const actingFor = opts.userId ?? (opts.injectCredentials?.length ? "default" : undefined);
   return {
     actor: opts.actor,
     action: def.name,
     args,
+    ...(actingFor ? { acting_for: actingFor } : {}),
     ...(opts.confidence !== undefined ? { confidence: opts.confidence } : {}),
     ...(opts.session ? { session_id: opts.session.id } : {}),
     mcp_tool: mcpToolDefinition(def, opts.serverName),

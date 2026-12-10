@@ -168,9 +168,10 @@ type Handler struct {
 	tokenOwners   map[string]string
 
 	// injectGrants binds /v1/vault/inject calls to an approved decision's
-	// trace_id, actor, tenant, and server (single-use per provider).
-	injectGrantsMu sync.Mutex
-	injectGrants   map[string]injectGrant
+	// trace_id, actor, user (acting_for or tenant_id), and server (single-use per provider).
+	injectGrantsMu   sync.Mutex
+	injectGrants     map[string]injectGrant
+	injectGrantOrder []string
 	// advertiseAS gates the /.well-known/ authorization-server documents.
 	// Off unless LELU_ADVERTISE_AUTH_SERVER=true.
 	advertiseAS bool
@@ -1773,7 +1774,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// didn't override it to deny/review).
 	isCompute := evalDec.Compute && allowed && !requiresReview
 	if allowed || isCompute {
-		h.recordInjectGrant(traceID, req.TenantID, req.Actor, mcpToolRef(req).Server)
+		grantUserID := req.ActingFor
+		if grantUserID == "" {
+			grantUserID = req.TenantID
+		}
+		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpToolRef(req).Server)
 	}
 
 	// A compute decision is not permission to run the original action, so
@@ -2861,7 +2866,7 @@ type vaultInjectRequest struct {
 }
 
 type injectGrant struct {
-	tenantID      string
+	userID        string
 	actor         string
 	server        string
 	expiresAt     time.Time
@@ -2873,7 +2878,7 @@ const (
 	injectGrantMaxEntries = 10_000
 )
 
-func (h *Handler) recordInjectGrant(traceID, tenantID, actor, serverName string) {
+func (h *Handler) recordInjectGrant(traceID, userID, actor, serverName string) {
 	if traceID == "" || actor == "" {
 		return
 	}
@@ -2883,29 +2888,42 @@ func (h *Handler) recordInjectGrant(traceID, tenantID, actor, serverName string)
 	if h.injectGrants == nil {
 		h.injectGrants = make(map[string]injectGrant)
 	}
-	if len(h.injectGrants) >= injectGrantMaxEntries {
-		for k, v := range h.injectGrants {
-			if now.After(v.expiresAt) {
-				delete(h.injectGrants, k)
-			}
+	// Evict expired grants from the front of the insertion/expiry-ordered queue (O(1) amortized).
+	head := 0
+	for head < len(h.injectGrantOrder) {
+		oldestID := h.injectGrantOrder[head]
+		g, ok := h.injectGrants[oldestID]
+		if !ok {
+			head++
+			continue
 		}
-		for len(h.injectGrants) >= injectGrantMaxEntries {
-			var oldestK string
-			var oldestT time.Time
-			for k, v := range h.injectGrants {
-				if oldestK == "" || v.expiresAt.Before(oldestT) {
-					oldestK = k
-					oldestT = v.expiresAt
-				}
-			}
-			if oldestK == "" {
-				break
-			}
-			delete(h.injectGrants, oldestK)
+		if now.After(g.expiresAt) {
+			delete(h.injectGrants, oldestID)
+			head++
+			continue
+		}
+		break
+	}
+	for len(h.injectGrants) >= injectGrantMaxEntries && head < len(h.injectGrantOrder) {
+		oldestID := h.injectGrantOrder[head]
+		head++
+		delete(h.injectGrants, oldestID)
+	}
+	if head > 0 {
+		remaining := len(h.injectGrantOrder) - head
+		if head >= 256 || remaining == 0 {
+			compacted := make([]string, remaining)
+			copy(compacted, h.injectGrantOrder[head:])
+			h.injectGrantOrder = compacted
+		} else {
+			h.injectGrantOrder = h.injectGrantOrder[head:]
 		}
 	}
+	if _, exists := h.injectGrants[traceID]; !exists {
+		h.injectGrantOrder = append(h.injectGrantOrder, traceID)
+	}
 	h.injectGrants[traceID] = injectGrant{
-		tenantID:      tenantID,
+		userID:        userID,
 		actor:         actor,
 		server:        serverName,
 		expiresAt:     now.Add(injectGrantTTL),
@@ -2913,8 +2931,8 @@ func (h *Handler) recordInjectGrant(traceID, tenantID, actor, serverName string)
 	}
 }
 
-func (h *Handler) consumeInjectGrant(traceID, tenantID, actor, serverName, provider string) bool {
-	if traceID == "" || actor == "" || provider == "" {
+func (h *Handler) consumeInjectGrant(traceID, userID, actor, serverName, provider string) bool {
+	if traceID == "" || userID == "" || actor == "" || provider == "" {
 		return false
 	}
 	h.injectGrantsMu.Lock()
@@ -2930,10 +2948,7 @@ func (h *Handler) consumeInjectGrant(traceID, tenantID, actor, serverName, provi
 		delete(h.injectGrants, traceID)
 		return false
 	}
-	if g.actor != actor {
-		return false
-	}
-	if g.tenantID != "" && tenantID != g.tenantID {
+	if g.actor != actor || g.userID != userID {
 		return false
 	}
 	if g.server != "" && serverName != g.server {
@@ -3435,7 +3450,11 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 	decision := "denied"
 	if res.Allowed {
 		decision = "allowed"
-		h.recordInjectGrant(traceID, item.TenantID, req.Actor, mcpToolRef(req).Server)
+		grantUserID := item.ActingFor
+		if grantUserID == "" {
+			grantUserID = item.TenantID
+		}
+		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpToolRef(req).Server)
 	}
 	// A redemption is a decision about whether an effect may happen, so it
 	// belongs in the audit log exactly like an authorize decision does — a

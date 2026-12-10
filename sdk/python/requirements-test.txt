@@ -10,7 +10,7 @@ opentelemetry-instrumentation>=0.67b1
 
 # HTTP client for testing
 httpx>=0.24.0
-requests>=2.31.0
+requests>=2.34.2
 
 # Async support
 aiohttp>=3.8.0

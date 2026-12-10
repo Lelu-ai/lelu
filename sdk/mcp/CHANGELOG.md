@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.4](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.3...lelu-mcp-v0.1.4) (2026-12-10)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump @types/node from 20.19.43 to 26.6.11 in /sdk/mcp ([#328](https://github.com/Lelu-ai/lelu/issues/328)) ([d8dfbd6](https://github.com/Lelu-ai/lelu/commit/d8dfbd6716aadc4254d1bab2d8ad1b848f0b2130))
+* **deps:** bump node from 20-alpine to 26-alpine in /sdk/mcp ([#296](https://github.com/Lelu-ai/lelu/issues/296)) ([1da41b1](https://github.com/Lelu-ai/lelu/commit/1da41b10e337912c0737f60adc51a32ffb186b4c))
+
 ## [0.1.3](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.2...lelu-mcp-v0.1.3) (2026-12-09)
 
 

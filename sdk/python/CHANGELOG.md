@@ -9,6 +9,16 @@
 * **Clear errors for non-JSON and 404/501 responses.** An HTML page from a server that does not serve an endpoint (the hosted cloud does not serve the review queue) now raises `AuthEngineError` saying `<METHOD> <path> returned HTTP <status> with a non-JSON body (<content-type>)` instead of a JSON decode error or the whole page, and a JSON 404/501 names the request and status with the server's `error` message. The error has new `method`, `path`, `content_type` and `body_preview` (at most 100 characters) attributes.
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.3](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.3...python-sdk-v0.5.3) (2026-12-10)
+
+
+### Miscellaneous
+
+* **deps:** update opentelemetry-instrumentation requirement ([#300](https://github.com/Lelu-ai/lelu/issues/300)) ([3c5d60a](https://github.com/Lelu-ai/lelu/commit/3c5d60a47ef14e0417554ebf36efd56aaab40976))
+* **deps:** update opentelemetry-sdk requirement in /sdk/python ([#299](https://github.com/Lelu-ai/lelu/issues/299)) ([e57179d](https://github.com/Lelu-ai/lelu/commit/e57179dadbc9fb9641823290b1b9fc3f62b7af0f))
+* **deps:** update orjson requirement in /sdk/python ([#298](https://github.com/Lelu-ai/lelu/issues/298)) ([97c82b6](https://github.com/Lelu-ai/lelu/commit/97c82b6a45edf1e58b3701d6c1609da15a7cac59))
+* **deps:** update pytest-cov requirement in /sdk/python ([#297](https://github.com/Lelu-ai/lelu/issues/297)) ([ee68760](https://github.com/Lelu-ai/lelu/commit/ee68760300882efa4bfa744f06f4699751ad839d))
+
 ## [0.5.3](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.2...python-sdk-v0.5.3) (2026-12-09)
 
 

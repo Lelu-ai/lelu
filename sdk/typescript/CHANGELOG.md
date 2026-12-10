@@ -15,6 +15,18 @@
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 
+## [0.3.3](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.2...typescript-sdk-v0.3.3) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Python and Go clients no longer default to the cloud when only an API key is given. Pass base_url / BaseURL (or set LELU_BASE_URL) explicitly.
+
+### Bug Fixes
+
+* **sdk:** an API key alone no longer selects the cloud; add a compatibility page ([#136](https://github.com/Lelu-ai/lelu/issues/136)) ([241ae90](https://github.com/Lelu-ai/lelu/commit/241ae906ac641b8bed6798574abacf9015e08541))
+* ten open issues: OAuth redirect audit, Go SDK engine route and discovery, plugin path rules, fuzz tests, CI hardening, and docs ([#289](https://github.com/Lelu-ai/lelu/issues/289)) ([7a3cb9f](https://github.com/Lelu-ai/lelu/commit/7a3cb9ff31919c3d02ca6733d24e64622e79d5d2))
+
 ## [0.3.2](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.1...typescript-sdk-v0.3.2) (2026-12-07)
 
 

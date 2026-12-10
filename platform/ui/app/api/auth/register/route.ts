@@ -8,7 +8,7 @@ const NAME_RE = /^[a-zA-Z\s'\-.]{2,80}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export async function POST(req: NextRequest) {
-  const limited = registerByIp.check(clientIp(req.headers));
+  const limited = await registerByIp.checkShared(clientIp(req.headers));
   if (!limited.allowed) return rateLimitedResponse(limited);
 
   let body: unknown;

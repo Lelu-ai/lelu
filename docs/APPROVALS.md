@@ -28,6 +28,23 @@ proposed ──► approved ──► redeemed ──► executed
 
 Each step is written to the signed audit log.
 
+## Queue limits
+
+- **Repeats share one review.** While a review is pending, an identical
+  request gets the same `review_id` instead of a new queue item. Identical
+  means same account, actor and fingerprint, and the same approval terms
+  (agent credential, verified actor, `approvals_required`, grant
+  eligibility). Once the review is approved, denied or expired, the next
+  request opens a new one. Callers that share a review share its single
+  redemption: the first redeem runs, later ones get `approval has already
+  been redeemed` and must ask again.
+- **Pending reviews are capped per actor.** An actor may have
+  `LELU_QUEUE_MAX_PENDING_PER_ACTOR` reviews (default `100`, `0` for no
+  limit) pending in one account. Past that, a request that would need a new
+  review is denied, with a reason naming the limit, and the denial is
+  audited like any other. A repeat of a review already pending still gets
+  its `review_id`.
+
 ## What a reviewer sees
 
 `GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the

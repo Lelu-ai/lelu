@@ -17,9 +17,34 @@ import (
 const minCredentialSecretLen = 16
 
 // CredentialEntry is a named static credential for agent or reviewer classes.
+//
+// A reviewer entry from LELU_REVIEWER_KEY_HASHES has no Secret, only
+// SecretSHA256: the engine then never holds the reviewer secret itself, so
+// whoever can read its environment or files (on a laptop, the agent it
+// guards) learns a digest that approves nothing.
 type CredentialEntry struct {
-	Name   string `json:"name"`
-	Secret string `json:"secret"`
+	Name         string `json:"name"`
+	Secret       string `json:"secret"`
+	SecretSHA256 []byte `json:"-"`
+}
+
+// matches reports whether presented is this entry's secret, in constant time
+// for a given entry.
+func (e CredentialEntry) matches(presented string) bool {
+	if e.SecretSHA256 != nil {
+		sum := sha256.Sum256([]byte(presented))
+		return subtle.ConstantTimeCompare(sum[:], e.SecretSHA256) == 1
+	}
+	return subtle.ConstantTimeCompare([]byte(presented), []byte(e.Secret)) == 1
+}
+
+// digest is the entry's secret as a SHA-256 digest, for collision checks.
+func (e CredentialEntry) digest() []byte {
+	if e.SecretSHA256 != nil {
+		return e.SecretSHA256
+	}
+	sum := sha256.Sum256([]byte(e.Secret))
+	return sum[:]
 }
 
 // CredentialConfig holds parsed, validated role-separated credentials.
@@ -90,11 +115,13 @@ func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 		}
 	}
 	for _, r := range s.reviewers {
-		if subtle.ConstantTimeCompare([]byte(presented), []byte(r.Secret)) == 1 {
+		if r.matches(presented) {
 			out = Principal{
 				Class:          ClassReviewer,
 				CredentialName: r.Name,
-				CredentialID:   credentialID("reviewer", r.Secret),
+				// presented equals the secret here; a hashed entry has no
+				// Secret to derive the ID from.
+				CredentialID: credentialID("reviewer", presented),
 			}
 			found = true
 		}
@@ -121,7 +148,7 @@ func (s *CredentialStore) ResolveReviewer(presented string) (string, bool) {
 	name := ""
 	found := false
 	for _, r := range s.reviewers {
-		if subtle.ConstantTimeCompare([]byte(presented), []byte(r.Secret)) == 1 {
+		if r.matches(presented) {
 			name = r.Name
 			found = true
 		}
@@ -196,6 +223,18 @@ func ParseCredentialConfig(getenv func(string) string, isProd bool) (*Credential
 	if err != nil {
 		return nil, err
 	}
+	hashedReviewers, err := parseReviewerKeyHashes(getenv("LELU_REVIEWER_KEY_HASHES"))
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range hashedReviewers {
+		for _, r := range reviewers {
+			if r.Name == h.Name {
+				return nil, fmt.Errorf("reviewer %q is in both LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES", h.Name)
+			}
+		}
+	}
+	reviewers = append(reviewers, hashedReviewers...)
 
 	adminKey := strings.TrimSpace(getenv("LELU_ADMIN_KEY"))
 	if adminKey != "" {
@@ -233,7 +272,7 @@ func ParseCredentialConfig(getenv func(string) string, isProd bool) (*Credential
 			return nil, fmt.Errorf("LELU_ADMIN_KEY is required when LELU_STRICT_AUTH=true")
 		}
 		if len(cfg.Reviewers) == 0 {
-			return nil, fmt.Errorf("LELU_REVIEWER_KEYS is required when LELU_STRICT_AUTH=true")
+			return nil, fmt.Errorf("LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES is required when LELU_STRICT_AUTH=true")
 		}
 		if len(cfg.Agents) == 0 && cfg.PlatformURL == "" {
 			return nil, fmt.Errorf("LELU_AGENT_KEYS or PLATFORM_URL is required when LELU_STRICT_AUTH=true")
@@ -278,32 +317,71 @@ func parseNamedCredentialList(envName, raw string) ([]CredentialEntry, error) {
 	return out, nil
 }
 
+// parseReviewerKeyHashes parses LELU_REVIEWER_KEY_HASHES: comma-separated
+// name:<sha256 hex> pairs, where the hex is the SHA-256 digest of the reviewer
+// secret's UTF-8 bytes (printf %s "$SECRET" | sha256sum). The reviewer still
+// presents the secret itself; the engine only keeps its digest.
+func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
+	const envName = "LELU_REVIEWER_KEY_HASHES"
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]CredentialEntry, 0, len(parts))
+	seenNames := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, fmt.Errorf("%s contains an empty entry", envName)
+		}
+		name, digestHex, ok := strings.Cut(part, ":")
+		name = strings.TrimSpace(name)
+		digestHex = strings.TrimSpace(digestHex)
+		if !ok || name == "" || digestHex == "" {
+			return nil, fmt.Errorf("%s contains a malformed entry (expected name:sha256hex)", envName)
+		}
+		if seenNames[name] {
+			return nil, fmt.Errorf("%s contains duplicate credential name %q", envName, name)
+		}
+		digest, err := hex.DecodeString(digestHex)
+		if err != nil || len(digest) != sha256.Size {
+			return nil, fmt.Errorf("%s credential %q must be a 64-character hex SHA-256 digest", envName, name)
+		}
+		seenNames[name] = true
+		out = append(out, CredentialEntry{Name: name, SecretSHA256: digest})
+	}
+	return out, nil
+}
+
 func validateNoSecretCollisions(cfg *CredentialConfig) error {
+	// Secrets are compared as SHA-256 digests, so a hashed reviewer entry is
+	// checked against the plaintext secrets too.
 	type labeledSecret struct {
 		label  string
-		secret string
+		digest []byte
 	}
 	var all []labeledSecret
-	add := func(label, secret string) {
-		if secret != "" {
-			all = append(all, labeledSecret{label: label, secret: secret})
+	add := func(label string, e CredentialEntry) {
+		if e.Secret != "" || e.SecretSHA256 != nil {
+			all = append(all, labeledSecret{label: label, digest: e.digest()})
 		}
 	}
 
 	for _, a := range cfg.Agents {
-		add("agent:"+a.Name, a.Secret)
+		add("agent:"+a.Name, a)
 	}
 	for _, r := range cfg.Reviewers {
-		add("reviewer:"+r.Name, r.Secret)
+		add("reviewer:"+r.Name, r)
 	}
-	add("admin", cfg.AdminKey)
+	add("admin", CredentialEntry{Secret: cfg.AdminKey})
 	if cfg.HasRoleKeys() {
-		add("legacy:API_KEY", cfg.LegacyAPIKey)
+		add("legacy:API_KEY", CredentialEntry{Secret: cfg.LegacyAPIKey})
 	}
 
 	for i := 0; i < len(all); i++ {
 		for j := i + 1; j < len(all); j++ {
-			if subtle.ConstantTimeCompare([]byte(all[i].secret), []byte(all[j].secret)) == 1 {
+			if subtle.ConstantTimeCompare(all[i].digest, all[j].digest) == 1 {
 				return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", all[i].label, all[j].label)
 			}
 		}

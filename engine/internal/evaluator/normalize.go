@@ -189,6 +189,9 @@ func policyPatterns(p *Policy) [][2]string {
 	}
 	for i, r := range p.Rules {
 		add(fmt.Sprintf("rules[%d] (%q).match", i, r.ID), r.Match)
+		for j, ex := range r.Except {
+			add(fmt.Sprintf("rules[%d] (%q).except[%d]", i, r.ID, j), ex)
+		}
 	}
 	roleNames := make([]string, 0, len(p.Roles))
 	for n := range p.Roles {
@@ -222,6 +225,9 @@ func policyPatterns(p *Policy) [][2]string {
 	for i, s := range p.SessionRules.Egress {
 		add(fmt.Sprintf("session_rules.egress[%d]", i), s)
 	}
+	for i, c := range p.Criticality {
+		add(fmt.Sprintf("criticality[%d].match", i), c.Match)
+	}
 	return out
 }
 
@@ -249,6 +255,20 @@ func (p *Policy) match(pat string, a actionName) bool {
 	return p.pattern(pat).matches(a)
 }
 
+// ruleMatches reports whether a top-level rule's match pattern matches a and
+// none of its except patterns do. The actor and when are checked separately.
+func (p *Policy) ruleMatches(r PatternRule, a actionName) bool {
+	if !p.match(r.Match, a) {
+		return false
+	}
+	for _, ex := range r.Except {
+		if p.match(ex, a) {
+			return false
+		}
+	}
+	return true
+}
+
 // policyWarnings lists patterns that do not mean what they look like. Matching
 // is case-insensitive and folds lookalike characters, so a pattern written
 // with capitals or non-ASCII letters matches as its normalized form, which an
@@ -271,6 +291,26 @@ func policyWarnings(p *Policy) []string {
 			out = append(out, fmt.Sprintf("%s: pattern %q contains non-ASCII characters; names are matched after NFKC and lookalike folding, so it matches as %q", where, pat, NormalizeName(pat)))
 		case hasUpper:
 			out = append(out, fmt.Sprintf("%s: pattern %q contains uppercase letters; names are matched case-insensitively with camelCase split into snake_case, so it matches as %q", where, pat, NormalizeName(pat)))
+		}
+	}
+	out = append(out, exceptWarnings(p)...)
+	return out
+}
+
+// exceptWarnings lists except entries that can never apply: an exact name
+// (no "*") that the rule's own match pattern does not match. Such an entry is
+// usually a typo, and the rule then denies (or reviews) the name its author
+// meant to carve out.
+func exceptWarnings(p *Policy) []string {
+	var out []string
+	for i, r := range p.Rules {
+		for j, ex := range r.Except {
+			if strings.Contains(ex, "*") {
+				continue
+			}
+			if !p.match(r.Match, newActionName(ex)) {
+				out = append(out, fmt.Sprintf("rules[%d] (%q).except[%d]: %q is not matched by the rule's match pattern %q, so this exception never applies", i, r.ID, j, ex, r.Match))
+			}
 		}
 	}
 	return out

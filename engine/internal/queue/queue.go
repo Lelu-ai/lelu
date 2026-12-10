@@ -217,10 +217,20 @@ type inMemoryStore struct {
 	// clearArgs drops an item's args once it resolves or expires (see
 	// ArgsPrivacy.ClearOnResolve).
 	clearArgs bool
+	// dedup maps a dedup key to its pending item's ID, and byActor holds the
+	// IDs of each tenant+actor's pending items (limits.go). Both can hold
+	// entries that have since resolved or aged out; readers re-check.
+	dedup   map[string]string
+	byActor map[string]map[string]struct{}
 }
 
 func newInMemoryStore() *inMemoryStore {
-	return &inMemoryStore{items: make(map[string]*ReviewRequest), grants: make(map[string]*Grant)}
+	return &inMemoryStore{
+		items:   make(map[string]*ReviewRequest),
+		grants:  make(map[string]*Grant),
+		dedup:   make(map[string]string),
+		byActor: make(map[string]map[string]struct{}),
+	}
 }
 
 // sqliteSchema holds one row per review, the full ReviewRequest as JSON.
@@ -272,6 +282,9 @@ func (s *inMemoryStore) load() error {
 			continue
 		}
 		s.items[req.ID] = &req
+		if req.expiredIfStale() == StatusPending {
+			s.index(&req)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("queue: load: %w", err)
@@ -279,16 +292,6 @@ func (s *inMemoryStore) load() error {
 	for _, id := range expired {
 		_, _ = s.db.Exec(`DELETE FROM review_queue WHERE id = ?`, id)
 	}
-	return nil
-}
-
-func (s *inMemoryStore) set(req *ReviewRequest) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.persist(req); err != nil {
-		return err
-	}
-	s.items[req.ID] = req
 	return nil
 }
 
@@ -370,6 +373,7 @@ func (s *inMemoryStore) resolveIfPending(id string, status Status, resolvedBy, n
 		*r = prev
 		return nil, err
 	}
+	s.unindex(r)
 	return r, nil
 }
 
@@ -402,11 +406,15 @@ type Queue struct {
 	inmem *inMemoryStore
 	// privacy controls the item's copy of the call args (args.go).
 	privacy atomic.Pointer[ArgsPrivacy]
+	// maxPending caps each tenant+actor's pending items; 0 is no cap
+	// (limits.go).
+	maxPending atomic.Int64
 }
 
 // New creates a Queue backed by Redis and ensures the consumer group exists.
 func New(rdb *redis.Client) (*Queue, error) {
 	q := &Queue{rdb: rdb, inmem: newInMemoryStore()}
+	q.SetMaxPendingPerActor(maxPendingPerActorFromEnv())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// Create group; ignore BUSYGROUP error (already exists).
@@ -421,7 +429,9 @@ func New(rdb *redis.Client) (*Queue, error) {
 // NewInMemory returns a Queue backed by an in-memory store (no Redis required).
 // All operations work correctly; data is lost on restart.
 func NewInMemory() *Queue {
-	return &Queue{inmem: newInMemoryStore()}
+	q := &Queue{inmem: newInMemoryStore()}
+	q.SetMaxPendingPerActor(maxPendingPerActorFromEnv())
+	return q
 }
 
 // NewSQLite returns a Queue that keeps items in memory and writes every change
@@ -442,7 +452,9 @@ func NewSQLite(db *sql.DB) (*Queue, error) {
 	if err := loadGrants(db, store.grants); err != nil {
 		return nil, err
 	}
-	return &Queue{inmem: store}, nil
+	q := &Queue{inmem: store}
+	q.SetMaxPendingPerActor(maxPendingPerActorFromEnv())
+	return q, nil
 }
 
 // ─── Enqueue ──────────────────────────────────────────────────────────────────
@@ -466,24 +478,78 @@ func (q *Queue) Enqueue(ctx context.Context, tenantID, actor, action string, res
 // EnqueueRequest is Enqueue for a caller that sets fields beyond Enqueue's
 // parameters. ID, EnqueuedAt and Status are assigned here and any values the
 // caller put in them are ignored.
+//
+// When a pending item with the same dedup key (see dedupKeyOf: same tenant,
+// actor and payload fingerprint, and the same approval terms) already exists,
+// its ID is returned and nothing new is enqueued. An approved, denied or
+// expired item is never reused. When the actor already has
+// MaxPendingPerActor items pending, nothing is enqueued and the error wraps
+// ErrPendingLimit.
 func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, error) {
 	id := uuid.NewString()
 	req.ID = id
 	req.EnqueuedAt = time.Now().UTC()
 	req.Status = StatusPending
+	key := dedupKeyOf(&req)
+	limit := q.MaxPendingPerActor()
 	privacy := q.argsPrivacy()
 	prepareArgs(&req, privacy)
 
 	if q.rdb == nil {
-		if err := q.inmem.set(&req); err != nil {
-			return "", err
-		}
-		return id, nil
+		return q.inmem.enqueue(&req, key, limit)
 	}
 
+	// A flood of identical requests is answered here without taking the
+	// actor lock. The lookup is repeated under the lock below.
+	if key != "" {
+		existing, err := q.pendingDuplicate(ctx, key)
+		if err != nil {
+			return "", err
+		}
+		if existing != "" {
+			return existing, nil
+		}
+	}
+	ak := actorKeyOf(req.TenantID, req.Actor)
+	var out string
+	err := q.withLock(ctx, ActorLockKey+ak, func() error {
+		if key != "" {
+			existing, err := q.pendingDuplicate(ctx, key)
+			if err != nil {
+				return err
+			}
+			if existing != "" {
+				out = existing
+				return nil
+			}
+		}
+		if limit > 0 {
+			n, err := q.actorPendingCount(ctx, ak, limit)
+			if err != nil {
+				return err
+			}
+			if n >= limit {
+				return pendingLimitError(limit)
+			}
+		}
+		if err := q.enqueueRedis(ctx, &req, privacy, key, ak); err != nil {
+			return err
+		}
+		out = id
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// enqueueRedis writes a new item and its indexes. Callers hold the actor lock.
+func (q *Queue) enqueueRedis(ctx context.Context, req *ReviewRequest, privacy ArgsPrivacy, key, ak string) error {
+	id := req.ID
 	payload, err := json.Marshal(req)
 	if err != nil {
-		return "", fmt.Errorf("queue: marshal: %w", err)
+		return fmt.Errorf("queue: marshal: %w", err)
 	}
 
 	// Write the full payload first: it is the system of record, and a stream
@@ -497,7 +563,7 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 	// holding a slot. Ageing is now an explicit status (StatusExpired via
 	// PendingMaxAge), not a key disappearing underneath the index.
 	if err := q.rdb.Set(ctx, PendingKey+id, payload, 0).Err(); err != nil {
-		return "", fmt.Errorf("queue: set: %w", err)
+		return fmt.Errorf("queue: set: %w", err)
 	}
 
 	// Index it as pending, scored by enqueue time. This — not the stream — is
@@ -506,7 +572,22 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 		Score:  float64(req.EnqueuedAt.UnixNano()),
 		Member: id,
 	}).Err(); err != nil {
-		return "", fmt.Errorf("queue: index: %w", err)
+		return fmt.Errorf("queue: index: %w", err)
+	}
+
+	// Count it against its actor, and point its dedup key at it. The dedup
+	// key lives no longer than the item can stay pending; it is checked
+	// against the item's status on every read, so it is never cleared.
+	if err := q.rdb.ZAdd(ctx, ActorPendingKey+ak, redis.Z{
+		Score:  float64(req.EnqueuedAt.UnixNano()),
+		Member: id,
+	}).Err(); err != nil {
+		return fmt.Errorf("queue: actor index: %w", err)
+	}
+	if key != "" {
+		if err := q.rdb.Set(ctx, DedupKeyPrefix+key, id, PendingMaxAge).Err(); err != nil {
+			return fmt.Errorf("queue: dedup index: %w", err)
+		}
 	}
 
 	// Notify fan-out consumers. Capped: this is a notification channel, not
@@ -517,10 +598,10 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 	// Leave them out of the stream instead; consumers fetch the item.
 	streamPayload := payload
 	if privacy.ClearOnResolve && req.Args != nil {
-		slim := req
+		slim := *req
 		slim.Args = nil
 		if streamPayload, err = json.Marshal(slim); err != nil {
-			return "", fmt.Errorf("queue: marshal: %w", err)
+			return fmt.Errorf("queue: marshal: %w", err)
 		}
 	}
 	if err := q.rdb.XAdd(ctx, &redis.XAddArgs{
@@ -529,10 +610,10 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 		Approx: true,
 		Values: map[string]any{"id": id, "payload": string(streamPayload)},
 	}).Err(); err != nil {
-		return "", fmt.Errorf("queue: xadd: %w", err)
+		return fmt.Errorf("queue: xadd: %w", err)
 	}
 
-	return id, nil
+	return nil
 }
 
 // ─── Read ─────────────────────────────────────────────────────────────────────
@@ -823,6 +904,9 @@ func (q *Queue) resolveRedisLocked(ctx context.Context, id string, status Status
 	// Off the reviewer list. Best effort — ListPendingPage removes resolved
 	// entries it encounters anyway, so a failure here is cosmetic.
 	_ = q.rdb.ZRem(ctx, PendingIndexKey, id).Err()
+	// And off the actor's pending count. Also best effort: the count re-checks
+	// each item before it denies anyone.
+	_ = q.rdb.ZRem(ctx, ActorPendingKey+actorKeyOf(req.TenantID, req.Actor), id).Err()
 	return nil
 }
 

@@ -253,7 +253,9 @@ export default function DocsConceptApi() {
                   <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">GET</td>
                   <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">/healthz</td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
-                    Engine health check.
+                    Engine health check. Without a credential it returns only <code>{`{"status":"ok"}`}</code> (or{" "}
+                    <code>&quot;degraded&quot;</code>); with a valid key it also returns the version and dependency
+                    details. The status code (200, or 503 when degraded) is the same for both.
                   </td>
                 </tr>
                 <tr>

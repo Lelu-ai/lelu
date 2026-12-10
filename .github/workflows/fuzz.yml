@@ -1,0 +1,83 @@
+name: Fuzz
+
+# Go native fuzz tests (#148): policy loading, the injection detector, shell
+# expansion in the Claude Code plugin daemon, and audit chain verification.
+# Short runs on pull requests, long runs weekly.
+
+on:
+  pull_request:
+    paths:
+      - "engine/**"
+      - "plugin-claude-code/daemon/**"
+      - ".github/workflows/fuzz.yml"
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "How long to run each fuzzer (Go duration, e.g. 30s, 10m)"
+        required: false
+        default: "5m"
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: "${{ matrix.target }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { module: engine, package: ./internal/evaluator, target: FuzzLoadPolicyBytes }
+          - { module: engine, package: ./internal/evaluator, target: FuzzLoadRegoPolicy }
+          - { module: engine, package: ./internal/injection, target: FuzzDetectRequest }
+          - { module: engine, package: ./internal/injection, target: FuzzDetectToolDefinition }
+          - { module: engine, package: ./internal/audit, target: FuzzVerifyChainByteFlip }
+          - { module: engine, package: ./internal/audit, target: FuzzVerifyChainFieldEdit }
+          - { module: plugin-claude-code/daemon, package: ., target: FuzzAnalyzeCommand }
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+
+      - name: Pick fuzz duration
+        id: time
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ github.event.inputs.fuzztime }}
+        run: |
+          case "$EVENT" in
+            schedule) echo "fuzztime=10m" >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch) echo "fuzztime=${INPUT:-5m}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "fuzztime=30s" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Fuzz ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+          PKG: ${{ matrix.package }}
+          FUZZTIME: ${{ steps.time.outputs.fuzztime }}
+        run: go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime="$FUZZTIME" "$PKG"
+
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-crashers-${{ matrix.target }}
+          path: ${{ matrix.module }}/**/testdata/fuzz/${{ matrix.target }}/
+          if-no-files-found: ignore

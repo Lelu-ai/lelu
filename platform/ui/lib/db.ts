@@ -245,6 +245,7 @@ async function applySchema(): Promise<void> {
       input_hash    TEXT,
       output_hash   TEXT,
       policy_digest TEXT,
+      trust_tier    TEXT,
       created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
@@ -288,5 +289,17 @@ async function applySchema(): Promise<void> {
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_lelu_agents_user ON lelu_agents (user_id, status)
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_rate_limits (
+      key      TEXT PRIMARY KEY,
+      count    INTEGER NOT NULL,
+      reset_at TIMESTAMPTZ NOT NULL
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_rate_limits_reset ON lelu_rate_limits (reset_at)
   `;
 }

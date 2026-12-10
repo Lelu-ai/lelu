@@ -65,7 +65,7 @@ Read this before you depend on Lelu. Each limit has a tracking issue.
 - **Single process.** The engine keeps state in SQLite and memory; don't run more than one replica.
 - **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
 
-More: [security roadmap](docs/SECURITY_ROADMAP.md) · [threat model](docs/THREAT_MODEL.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [SECURITY.md](SECURITY.md)
+More: [identity stack](docs/IDENTITY_STACK.md) · [security roadmap](docs/SECURITY_ROADMAP.md) · [threat model](docs/THREAT_MODEL.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [SECURITY.md](SECURITY.md)
 
 ---
 
@@ -135,9 +135,9 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 
 ## Examples
 
-[quickstart](examples/quickstart) · [langchain](examples/langchain) · [crewai](examples/crewai) · [strands](docs/integrations/strands.md) · [bedrock](examples/bedrock) · [agentgateway](examples/agentgateway)
+[quickstart](examples/quickstart) · [langchain](examples/langchain) · [crewai](examples/crewai) · [semantic kernel](examples/semantic-kernel) · [strands](docs/integrations/strands.md) · [bedrock](examples/bedrock) · [agentgateway](examples/agentgateway)
 
-SDKs: [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code)
+SDKs: [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) — which engine and SDK versions go together: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 
 Self-hosting: `npx -y lelu-mcp start`, or build from source with `go build ./cmd/engine` or `docker build -f engine/Dockerfile .`. Options are in [examples/quickstart](examples/quickstart).
 

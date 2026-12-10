@@ -155,6 +155,40 @@ test("clientIp takes the proxy-appended (last) X-Forwarded-For entry", () => {
   assert.equal(rl.clientIp(h({ "x-real-ip": "5.5.5.5" })), "5.5.5.5");
   assert.equal(rl.clientIp(h({})), "unknown");
 });
+test("clientIp respects configurable trustedProxyDepth", () => {
+  const h = (o) => ({ get: (k) => o[k] ?? null });
+  assert.equal(rl.clientIp(h({ "x-forwarded-for": "9.9.9.9, 1.2.3.4, 10.0.0.1" }), 2), "1.2.3.4");
+  assert.equal(rl.clientIp(h({ "x-forwarded-for": "1.2.3.4" }), 0), "unknown");
+  assert.equal(rl.parseTrustedProxyDepth("2"), 2);
+  assert.equal(rl.parseTrustedProxyDepth("bad"), 1);
+});
+test("checkShared shares state across limiter instances and falls back on store error", async () => {
+  const shared = new Map();
+  const store = {
+    async increment(scopedKey, windowMs, nowMs) {
+      let row = shared.get(scopedKey);
+      if (!row || row.resetAtMs <= nowMs) {
+        row = { count: 0, resetAtMs: nowMs + windowMs };
+        shared.set(scopedKey, row);
+      }
+      row.count++;
+      return { count: row.count, resetAtMs: row.resetAtMs };
+    },
+  };
+  const a = rl.createRateLimiter({ limit: 2, windowMs: 60_000, prefix: "login:ip", store });
+  const b = rl.createRateLimiter({ limit: 2, windowMs: 60_000, prefix: "login:ip", store });
+  assert.equal((await a.checkShared("1.2.3.4", 100)).allowed, true);
+  assert.equal((await b.checkShared("1.2.3.4", 200)).allowed, true);
+  assert.equal((await a.checkShared("1.2.3.4", 300)).allowed, false);
+
+  const broken = rl.createRateLimiter({
+    limit: 1,
+    windowMs: 60_000,
+    store: { async increment() { throw new Error("db down"); } },
+  });
+  assert.equal((await broken.checkShared("1.2.3.4", 100)).allowed, true);
+  assert.equal((await broken.checkShared("1.2.3.4", 200)).allowed, false);
+});
 
 // ── injection detector normalization ──
 const detects = (text) => inj.detectInjection({ tool: "read_file", context: text }).detected;

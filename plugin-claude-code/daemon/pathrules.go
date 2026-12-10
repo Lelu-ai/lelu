@@ -1,10 +1,17 @@
 package daemon
 
 import (
+	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
+
+// foldPathCase makes path rules ignore case. macOS and Windows file systems
+// are case-insensitive by default, so ~/.SSH/id_rsa or .ENV there names the
+// same file as ~/.ssh/id_rsa or .env. A variable so tests can turn it on.
+var foldPathCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
 // protectedPathRule is one entry of protected_paths, sensitive_paths or
 // guarded_paths.
@@ -45,12 +52,18 @@ func (r protectedPathRule) matchesSearchRoot(p, home string) bool {
 }
 
 func (r protectedPathRule) match(p, home string, searchRoot bool) bool {
+	if foldPathCase {
+		r, p = r.lowered(), strings.ToLower(p)
+	}
 	if r.Name != "" && r.nameMatches(p, searchRoot) {
 		return true
 	}
 	if r.Under != "" {
 		if want := resolveHome(r.Under, home); want != "" {
 			want = filepath.Clean(want)
+			if foldPathCase {
+				want = strings.ToLower(want)
+			}
 			if p == want || strings.HasPrefix(p, strings.TrimSuffix(want, "/")+"/") {
 				return true
 			}
@@ -64,7 +77,11 @@ func (r protectedPathRule) match(p, home string, searchRoot bool) bool {
 		}
 	}
 	if r.Exact != "" {
-		if want := resolveHome(r.Exact, home); want != "" && p == want {
+		want := resolveHome(r.Exact, home)
+		if foldPathCase {
+			want = strings.ToLower(want)
+		}
+		if want != "" && p == want {
 			return true
 		}
 	}
@@ -72,6 +89,81 @@ func (r protectedPathRule) match(p, home string, searchRoot bool) bool {
 		return true
 	}
 	return r.Suffix != "" && strings.HasSuffix(p, r.Suffix)
+}
+
+// lowered returns the rule with its names and text in lower case, for
+// foldPathCase. Under and Exact are lowered after "$HOME" is resolved.
+func (r protectedPathRule) lowered() protectedPathRule {
+	r.Name = strings.ToLower(r.Name)
+	r.Contains = strings.ToLower(r.Contains)
+	r.Suffix = strings.ToLower(r.Suffix)
+	if r.Except != nil {
+		ex := make([]string, len(r.Except))
+		for i, e := range r.Except {
+			ex[i] = strings.ToLower(e)
+		}
+		r.Except = ex
+	}
+	return r
+}
+
+// filePathForms returns the forms of a file tool's path (Read, Edit, Write,
+// MultiEdit, NotebookEdit) that the path rules check: the path with "~"
+// expanded, made absolute against cwd and cleaned, so "../.env" or
+// "proj/../../.lelu/mode" can't hide a name; and, when it differs, the path
+// with symlinks resolved, so a link in the project that points at ~/.ssh/id_rsa
+// is checked as the key. A path that doesn't exist yet (Write of a new file)
+// is resolved through its nearest existing folder.
+func filePathForms(p, cwd, home string) []string {
+	if p == "" {
+		return []string{p}
+	}
+	clean := absPath(cwd, expandTilde(p, home))
+	forms := []string{clean}
+	if real := resolveSymlinks(clean); real != "" && real != clean {
+		forms = append(forms, real)
+	}
+	return forms
+}
+
+// resolveSymlinks resolves symlinks in the absolute path p, or in its
+// nearest existing parent folder when p does not exist. A dangling link is
+// followed to where it points, since a Write through it creates that file.
+// It returns "" when p is not absolute or nothing can be resolved.
+func resolveSymlinks(p string) string {
+	return resolveSymlinksDepth(p, 0)
+}
+
+func resolveSymlinksDepth(p string, depth int) string {
+	if !filepath.IsAbs(p) || depth > 8 {
+		return ""
+	}
+	rest := ""
+	for dir := p; ; {
+		real, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(real, rest)
+		}
+		if !os.IsNotExist(err) {
+			return ""
+		}
+		if fi, lerr := os.Lstat(dir); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			target, rerr := os.Readlink(dir)
+			if rerr != nil {
+				return ""
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(dir), target)
+			}
+			return resolveSymlinksDepth(filepath.Join(target, rest), depth+1)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }
 
 // resolveHome replaces a leading "$HOME" with home. It returns "" when the

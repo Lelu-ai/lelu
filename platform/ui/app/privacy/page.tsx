@@ -249,7 +249,8 @@ export default function PrivacyPage() {
                 <strong className={STRONG}>Audit Log Retention:</strong> On the Free plan, the dashboard and audit API show evaluation audit records from the last {PLANS.free.auditRetentionDays} days; paid plans show the full history. Older records are no longer shown on the Free plan, but they are not deleted on that schedule.
               </p>
               <p>
-                <strong className={STRONG}>Account Termination:</strong> Upon account closure or written deletion request, Lelu permanently purges all Customer policies, API keys, and stored telemetry within 30 days, except where retention is required for legal or tax compliance.
+                <strong className={STRONG}>Account Deletion:</strong> There is no self-serve way to delete an account yet. To have your account and the policies, API keys and telemetry attached to it deleted, email{" "}
+                <a href="mailto:privacy@lelu-ai.com" className={LINK}>privacy@lelu-ai.com</a>. Requests are handled by hand, and we will confirm when the deletion is done. Some records may be kept where the law requires it, for example for tax purposes.
               </p>
             </section>
 
@@ -283,7 +284,7 @@ export default function PrivacyPage() {
                 <li>Access a copy of your personal data and account records.</li>
                 <li>Rectify inaccurate or incomplete account information.</li>
                 <li>Export audit logs and custom policies in JSON / CSV format.</li>
-                <li>Request the deletion (&quot;Right to be Forgotten&quot;) of your account data.</li>
+                <li>Request the deletion (&quot;Right to be Forgotten&quot;) of your account data, by email (see Section 8).</li>
                 <li>Object to or restrict certain data processing activities.</li>
               </ul>
               <p>

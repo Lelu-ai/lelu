@@ -41,9 +41,9 @@ jobs:
           - goos: darwin
             goarch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: plugin-claude-code/daemon/go.mod
           cache-dependency-path: plugin-claude-code/daemon/go.sum
@@ -86,7 +86,7 @@ jobs:
           gzip -9 -n "$OUT/lelu-${GOOS}-${GOARCH}"
           test -z "$(git status --porcelain)" || { git status --porcelain; echo "::error::the build changed the tree"; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lelu-plugin-${{ matrix.goos }}-${{ matrix.goarch }}
           path: ${{ runner.temp }}/dist/*
@@ -104,7 +104,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: binaries
           merge-multiple: true
@@ -114,7 +114,7 @@ jobs:
         run: sha256sum lelu-daemon-* lelu-hook-* lelu-linux-* lelu-darwin-* > SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             binaries/lelu-daemon-*
@@ -122,7 +122,7 @@ jobs:
             binaries/lelu-linux-*
             binaries/lelu-darwin-*
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: binaries/*
           generate_release_notes: true

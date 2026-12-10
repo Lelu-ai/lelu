@@ -13,6 +13,8 @@ pip install lelu-agent-auth-sdk
 
 Requires Python 3.11+.
 
+Which engine and SDK versions go together: [docs/COMPATIBILITY.md](../../docs/COMPATIBILITY.md).
+
 ## Quick start
 
 ### Option 1: Zero-config local (recommended)
@@ -60,12 +62,19 @@ Point the same factory at any engine with explicit config — or set
 `LELU_BASE_URL` / `LELU_API_KEY` and keep calling `lelu()` with no arguments:
 
 ```python
+# Hosted cloud: the base URL is required; an API key alone does not select it.
 auth = lelu(
-    base_url="https://your-engine.example.com",
-    api_key=os.environ["LELU_API_KEY"],
+    base_url="https://lelu-ai.com",
+    api_key=os.environ["LELU_API_KEY"],  # key from lelu-ai.com/api-key
     actor="invoice_bot",
 )
+
+# Self-hosted engine on another machine:
+auth = lelu(base_url="https://your-engine.example.com", api_key=..., actor="invoice_bot")
 ```
+
+The hosted cloud denies calls that carry no verified confidence signal, so pass
+one as shown in [Confidence signals](#confidence-signals).
 
 `LeluClient(...)` from earlier versions keeps working unchanged — `auth.api`
 is that same client.

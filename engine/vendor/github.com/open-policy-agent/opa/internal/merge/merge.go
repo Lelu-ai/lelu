@@ -6,9 +6,11 @@
 // frequently encountered in OPA.
 package merge
 
+import "github.com/open-policy-agent/opa/v1/util"
+
 // InterfaceMaps returns the result of merging a and b. If a and b cannot be
 // merged because of conflicting key-value pairs, ok is false.
-func InterfaceMaps(a map[string]interface{}, b map[string]interface{}) (map[string]interface{}, bool) {
+func InterfaceMaps(a map[string]any, b map[string]any) (map[string]any, bool) {
 
 	if a == nil {
 		return b, true
@@ -21,7 +23,29 @@ func InterfaceMaps(a map[string]interface{}, b map[string]interface{}) (map[stri
 	return merge(a, b), true
 }
 
-func merge(a, b map[string]interface{}) map[string]interface{} {
+// Conflict returns the path to the first (in key order) conflicting key-value
+// pair found when merging b into a, if any.
+func Conflict(a, b map[string]any) ([]string, bool) {
+	for _, k := range util.KeysSorted(b) {
+		exist, ok := a[k]
+		if !ok {
+			continue
+		}
+
+		existObj, existOk := exist.(map[string]any)
+		addObj, addOk := b[k].(map[string]any)
+		if !existOk || !addOk {
+			return []string{k}, true
+		}
+
+		if path, ok := Conflict(existObj, addObj); ok {
+			return append([]string{k}, path...), true
+		}
+	}
+	return nil, false
+}
+
+func merge(a, b map[string]any) map[string]any {
 
 	for k := range b {
 
@@ -32,8 +56,8 @@ func merge(a, b map[string]interface{}) map[string]interface{} {
 			continue
 		}
 
-		existObj := exist.(map[string]interface{})
-		addObj := add.(map[string]interface{})
+		existObj := exist.(map[string]any)
+		addObj := add.(map[string]any)
 
 		a[k] = merge(existObj, addObj)
 	}
@@ -41,7 +65,7 @@ func merge(a, b map[string]interface{}) map[string]interface{} {
 	return a
 }
 
-func hasConflicts(a, b map[string]interface{}) bool {
+func hasConflicts(a, b map[string]any) bool {
 	for k := range b {
 
 		add := b[k]
@@ -50,8 +74,8 @@ func hasConflicts(a, b map[string]interface{}) bool {
 			continue
 		}
 
-		existObj, existOk := exist.(map[string]interface{})
-		addObj, addOk := add.(map[string]interface{})
+		existObj, existOk := exist.(map[string]any)
+		addObj, addOk := add.(map[string]any)
 		if !existOk || !addOk {
 			return true
 		}

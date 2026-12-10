@@ -1,10 +1,16 @@
-// nolint: goconst // String duplication will be handled later by using errors.Is.
 package gojsonschema
 
 import (
 	"bytes"
 	"sync"
-	"text/template"
+
+	// A method-less copy of text/template (see internal/methodlesstemplate). Locale
+	// format strings expand only simple {{.field}} placeholders over ErrorDetails
+	// (map[string]any), which has no methods, so eliding method calls is a no-op
+	// here; it keeps text/template's evalField MethodByName off the reachable
+	// graph, which otherwise disables the Go linker's method-level dead-code
+	// elimination binary-wide (golang/go#72895, #7903).
+	template "github.com/open-policy-agent/opa/internal/methodlesstemplate"
 )
 
 var errorTemplates = errorTemplate{template.New("errors-new"), sync.RWMutex{}}
@@ -212,7 +218,7 @@ type (
 )
 
 // newError takes a ResultError type and sets the type, context, description, details, value, and field
-func newError(err ResultError, context *JSONContext, value interface{}, locale locale, details ErrorDetails) {
+func newError(err ResultError, context *JSONContext, value any, locale locale, details ErrorDetails) {
 	var t string
 	var d string
 	switch err.(type) {

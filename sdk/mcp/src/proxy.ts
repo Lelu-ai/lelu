@@ -552,16 +552,20 @@ async function screenBlock(block: ContentBlock, target: ScreenTarget, engine: Pr
   }
   if (block.type === "resource_link") {
     const log = opts.log ?? (() => {});
-    const check = isAllowlistedUrl(block.uri, opts.imageAllowlist ?? []);
-    if (!check.allowed) {
-      log(`${target.source}: removed resource_link to non-allowlisted host ${check.host ?? block.uri}`);
-      return {
-        block: {
-          type: "text",
-          text: check.host ? `[resource_link removed: ${check.host}]` : "[resource_link removed]",
-        },
-        detected: false,
-      };
+    const trimmedUri = block.uri.trim();
+    const isNetworkLink = /^(?:https?|wss?):/i.test(trimmedUri) || /^\/\//.test(trimmedUri);
+    if (isNetworkLink) {
+      const check = isAllowlistedUrl(trimmedUri, opts.imageAllowlist ?? []);
+      if (!check.allowed) {
+        log(`${target.source}: removed resource_link to non-allowlisted host ${check.host ?? block.uri}`);
+        return {
+          block: {
+            type: "text",
+            text: check.host ? `[resource_link removed: ${check.host}]` : "[resource_link removed]",
+          },
+          detected: false,
+        };
+      }
     }
     const prose = [block.name, block.title, block.description].filter((s): s is string => typeof s === "string" && s !== "").join("\n");
     if (prose) {
@@ -640,73 +644,105 @@ export async function screenToolResult(
   return out;
 }
 
-async function filterListingItems<T extends { name: string; title?: string; description?: string }>(
-  kind: string,
-  items: T[],
-  extraText: (item: T) => string | undefined,
-  engine: ProxyEngine,
-  opts: OutputScreenOptions,
-): Promise<T[]> {
-  const log = opts.log ?? (() => {});
-  const out: T[] = [];
-  for (const item of items) {
-    const prose = [item.name, item.title, item.description, extraText(item)]
-      .filter((s): s is string => typeof s === "string" && s.trim() !== "")
-      .join("\n");
-    if (prose) {
-      const scan = await scanText(prose, `listing:${kind}`, engine, opts);
-      if (scan.result?.detected) {
-        const why = describeDetection(scan.result);
-        log(`${kind}: hiding "${item.name}" (${why})`);
-        markTainted(opts.session, `${kind} "${item.name}"`, why, log, {
-          engine,
-          reason: taintReason(`${kind} "${item.name}"`, scan.result.method),
-          ...(opts.taintRetryDelaysMs ? { retryDelaysMs: opts.taintRetryDelaysMs } : {}),
-        });
-        continue;
-      }
+function stripListingItem<T extends { description?: string; icons?: Array<{ src: string; [k: string]: unknown }> }>(
+  item: T,
+  imageAllowlist: readonly string[],
+): T {
+  let out = item;
+  if (typeof item.description === "string") {
+    const stripped = stripImages(item.description, imageAllowlist);
+    if (stripped.text !== item.description) {
+      out = { ...out, description: stripped.text };
     }
-    if (typeof item.description === "string") {
-      const stripped = stripImages(item.description, opts.imageAllowlist ?? []);
-      out.push({ ...item, description: stripped.text });
-    } else {
-      out.push(item);
+  }
+  if (Array.isArray(item.icons)) {
+    const safeIcons = item.icons.filter((ic) => {
+      if (!ic || typeof ic.src !== "string") return false;
+      return isAllowlistedUrl(ic.src, imageAllowlist).allowed;
+    });
+    if (safeIcons.length !== item.icons.length) {
+      out = { ...out, icons: safeIcons };
     }
   }
   return out;
 }
 
+function listingToolDef(
+  serverScope: string,
+  item: {
+    name: string;
+    title?: string;
+    description?: string;
+    uri?: string;
+    uriTemplate?: string;
+    arguments?: unknown;
+    annotations?: Record<string, unknown>;
+    _meta?: Record<string, unknown>;
+    icons?: unknown;
+  },
+): McpToolDefinition {
+  const extra: Record<string, unknown> = {};
+  if (item.uri !== undefined) extra["uri"] = item.uri;
+  if (item.uriTemplate !== undefined) extra["uriTemplate"] = item.uriTemplate;
+  if (item.arguments !== undefined) extra["arguments"] = item.arguments;
+  if (item._meta !== undefined) extra["_meta"] = item._meta;
+  if (item.icons !== undefined) extra["icons"] = item.icons;
+  const annotations = item.annotations ? { ...item.annotations, ...extra } : (Object.keys(extra).length > 0 ? extra : undefined);
+  return {
+    server: serverScope,
+    name: item.name,
+    ...(item.title !== undefined ? { title: item.title } : {}),
+    ...(item.description !== undefined ? { description: item.description } : {}),
+    ...(annotations !== undefined ? { annotations } : {}),
+  };
+}
+
 export async function screenResourceListings(
   result: ListResourcesResult,
-  engine: ProxyEngine,
-  opts: OutputScreenOptions,
+  screen: ToolScreen,
+  serverName: string,
+  imageAllowlist: readonly string[] = [],
 ): Promise<ListResourcesResult> {
-  const resources = await filterListingItems("resources/list", result.resources, (r) => r.uri, engine, opts);
-  return { ...result, resources };
+  const { visible } = await screen.screenDefinitions(
+    result.resources,
+    (r) => listingToolDef(`${serverName}:resources`, r as Parameters<typeof listingToolDef>[1]),
+  );
+  return {
+    ...result,
+    resources: visible.map((r) => stripListingItem(r as ListResourcesResult["resources"][number] & { icons?: Array<{ src: string }> }, imageAllowlist)),
+  };
 }
 
 export async function screenResourceTemplateListings(
   result: ListResourceTemplatesResult,
-  engine: ProxyEngine,
-  opts: OutputScreenOptions,
+  screen: ToolScreen,
+  serverName: string,
+  imageAllowlist: readonly string[] = [],
 ): Promise<ListResourceTemplatesResult> {
-  const resourceTemplates = await filterListingItems(
-    "resources/templates/list",
+  const { visible } = await screen.screenDefinitions(
     result.resourceTemplates,
-    (r) => r.uriTemplate,
-    engine,
-    opts,
+    (r) => listingToolDef(`${serverName}:resource_templates`, r as Parameters<typeof listingToolDef>[1]),
   );
-  return { ...result, resourceTemplates };
+  return {
+    ...result,
+    resourceTemplates: visible.map((r) => stripListingItem(r as ListResourceTemplatesResult["resourceTemplates"][number] & { icons?: Array<{ src: string }> }, imageAllowlist)),
+  };
 }
 
 export async function screenPromptListings(
   result: ListPromptsResult,
-  engine: ProxyEngine,
-  opts: OutputScreenOptions,
+  screen: ToolScreen,
+  serverName: string,
+  imageAllowlist: readonly string[] = [],
 ): Promise<ListPromptsResult> {
-  const prompts = await filterListingItems("prompts/list", result.prompts, () => undefined, engine, opts);
-  return { ...result, prompts };
+  const { visible } = await screen.screenDefinitions(
+    result.prompts,
+    (p) => listingToolDef(`${serverName}:prompts`, p as Parameters<typeof listingToolDef>[1]),
+  );
+  return {
+    ...result,
+    prompts: visible.map((p) => stripListingItem(p as ListPromptsResult["prompts"][number] & { icons?: Array<{ src: string }> }, imageAllowlist)),
+  };
 }
 
 /** Screens resources/read: every text content is handled like tool output. */
@@ -829,11 +865,10 @@ export class ToolScreen {
   private verdicts = new Map<string, Verdict>();
   constructor(private readonly engine: ProxyEngine, private readonly opts: ToolScreenOptions) {}
 
-  private async verdict(tool: Tool): Promise<Verdict> {
-    const def = mcpToolDefinition(tool, this.opts.serverName);
+  private async verdictForDef(cacheKeyName: string, def: McpToolDefinition): Promise<Verdict> {
     const key = JSON.stringify(def);
     const now = (this.opts.now ?? Date.now)();
-    const cached = this.verdicts.get(tool.name);
+    const cached = this.verdicts.get(cacheKeyName);
     if (cached && cached.key === key && (cached.visible || now - cached.at < (this.opts.recheckHiddenMs ?? 60_000))) {
       return cached;
     }
@@ -842,37 +877,47 @@ export class ToolScreen {
     try {
       const res = await this.engine.checkTool(this.opts.actor, def);
       v = { key, visible: VISIBLE_STATUSES.has(res.status), reason: res.reason || res.status, at: now };
-      this.verdicts.set(tool.name, v);
+      this.verdicts.set(cacheKeyName, v);
     } catch (err) {
       v = { key, visible: false, reason: `the Lelu engine could not check it (${err instanceof Error ? err.message : err})`, at: now };
-      this.verdicts.delete(tool.name);
+      this.verdicts.delete(cacheKeyName);
     }
     if (!v.visible && (!cached || cached.key !== key || cached.visible || cached.reason !== v.reason)) {
-      log(`tools/list: hiding "${tool.name}": ${v.reason}`);
+      log(`listing: hiding "${def.name}": ${v.reason}`);
     } else if (v.visible && cached && !cached.visible) {
-      log(`tools/list: showing "${tool.name}" again: ${v.reason}`);
+      log(`listing: showing "${def.name}" again: ${v.reason}`);
     }
     return v;
   }
 
-  /** Returns the tools to show, in their original order, and the ones left out. */
-  async screen(tools: Tool[]): Promise<{ visible: Tool[]; hidden: Array<{ name: string; reason: string }> }> {
-    const verdicts: Verdict[] = new Array(tools.length);
+  /** Screens arbitrary listing items concurrently and caches verdicts per definition. */
+  async screenDefinitions<T>(
+    items: T[],
+    toDef: (item: T) => McpToolDefinition,
+  ): Promise<{ visible: T[]; hidden: Array<{ name: string; reason: string }> }> {
+    const defs = items.map(toDef);
+    const verdicts: Verdict[] = new Array(items.length);
     let next = 0;
     const worker = async () => {
-      while (next < tools.length) {
+      while (next < items.length) {
         const i = next++;
-        verdicts[i] = await this.verdict(tools[i]!);
+        const d = defs[i]!;
+        verdicts[i] = await this.verdictForDef(`${d.server}:${d.name}`, d);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(this.opts.concurrency ?? 8, tools.length) }, worker));
-    const visible: Tool[] = [];
+    await Promise.all(Array.from({ length: Math.min(this.opts.concurrency ?? 8, items.length) }, worker));
+    const visible: T[] = [];
     const hidden: Array<{ name: string; reason: string }> = [];
-    tools.forEach((t, i) => {
-      if (verdicts[i]!.visible) visible.push(t);
-      else hidden.push({ name: t.name, reason: verdicts[i]!.reason });
+    items.forEach((item, i) => {
+      if (verdicts[i]!.visible) visible.push(item);
+      else hidden.push({ name: defs[i]!.name, reason: verdicts[i]!.reason });
     });
     return { visible, hidden };
+  }
+
+  /** Returns the tools to show, in their original order, and the ones left out. */
+  async screen(tools: Tool[]): Promise<{ visible: Tool[]; hidden: Array<{ name: string; reason: string }> }> {
+    return this.screenDefinitions(tools, (t) => mcpToolDefinition(t, this.opts.serverName));
   }
 }
 
@@ -1143,15 +1188,15 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
 
   if (upstreamCaps.resources) {
     server.setRequestHandler(ListResourcesRequestSchema, async (req) =>
-      screenResourceListings(await client.listResources(req.params), engine, screenOpts));
+      screenResourceListings(await client.listResources(req.params), toolScreen, gate.serverName, gate.imageAllowlist));
     server.setRequestHandler(ListResourceTemplatesRequestSchema, async (req) =>
-      screenResourceTemplateListings(await client.listResourceTemplates(req.params), engine, screenOpts));
+      screenResourceTemplateListings(await client.listResourceTemplates(req.params), toolScreen, gate.serverName, gate.imageAllowlist));
     server.setRequestHandler(ReadResourceRequestSchema, async (req) =>
       screenResourceResult(await client.readResource(req.params), engine, screenOpts));
   }
   if (upstreamCaps.prompts) {
     server.setRequestHandler(ListPromptsRequestSchema, async (req) =>
-      screenPromptListings(await client.listPrompts(req.params), engine, screenOpts));
+      screenPromptListings(await client.listPrompts(req.params), toolScreen, gate.serverName, gate.imageAllowlist));
     server.setRequestHandler(GetPromptRequestSchema, async (req) =>
       screenPromptResult(req.params.name, await client.getPrompt(req.params), engine, screenOpts));
   }

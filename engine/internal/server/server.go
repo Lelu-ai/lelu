@@ -1778,7 +1778,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		if grantUserID == "" {
 			grantUserID = req.TenantID
 		}
-		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpToolRef(req).Server)
+		var mcpServer string
+		if ref := mcpToolRef(req); ref != nil {
+			mcpServer = ref.Server
+		}
+		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpServer)
 	}
 
 	// A compute decision is not permission to run the original action, so
@@ -3454,7 +3458,11 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 		if grantUserID == "" {
 			grantUserID = item.TenantID
 		}
-		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpToolRef(req).Server)
+		var mcpServer string
+		if ref := mcpToolRef(req); ref != nil {
+			mcpServer = ref.Server
+		}
+		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpServer)
 	}
 	// A redemption is a decision about whether an effect may happen, so it
 	// belongs in the audit log exactly like an authorize decision does — a

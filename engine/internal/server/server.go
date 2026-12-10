@@ -668,6 +668,7 @@ func (h *Handler) SetCredentialStore(store *CredentialStore, strict bool) {
 
 const (
 	minJustificationLen = 10
+	maxJustificationLen = 4096
 	justifyChallengeTTL = 10 * time.Minute
 	justifyMaxPending   = 10_000
 )
@@ -676,6 +677,7 @@ type justifyChallenge struct {
 	fingerprint string
 	tenantID    string
 	actor       string
+	createdAt   time.Time
 	expiresAt   time.Time
 }
 
@@ -696,14 +698,27 @@ func (h *Handler) issueJustifyChallenge(tenantID, actor, fingerprint string) str
 				delete(h.justifyPending, k)
 			}
 		}
-		if len(h.justifyPending) >= justifyMaxPending {
-			h.justifyPending = make(map[string]justifyChallenge)
+		// Evict the oldest entry rather than wiping every agent's challenges.
+		for len(h.justifyPending) >= justifyMaxPending {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range h.justifyPending {
+				if oldestKey == "" || v.createdAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.createdAt
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(h.justifyPending, oldestKey)
 		}
 	}
 	h.justifyPending[token] = justifyChallenge{
 		fingerprint: fingerprint,
 		tenantID:    tenantID,
 		actor:       actor,
+		createdAt:   now,
 		expiresAt:   now.Add(justifyChallengeTTL),
 	}
 	return token
@@ -1483,6 +1498,23 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		return agentDecisionResult{}, true
 	}
 
+	// Screen any supplied justification up front so rules using `when: justification...`
+	// cannot bypass length/injection checks or audit recording.
+	trimmedJust := strings.TrimSpace(req.Justification)
+	if len(trimmedJust) > maxJustificationLen {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("justification exceeds maximum length of %d characters", maxJustificationLen))
+		return agentDecisionResult{}, true
+	}
+	var justReviewReason string
+	if trimmedJust != "" {
+		if len(trimmedJust) < minJustificationLen {
+			justReviewReason = fmt.Sprintf("justification must be at least %d characters; escalated to human review", minJustificationLen)
+		} else if hit := injection.Detect("", map[string]string{"justification": trimmedJust}); hit.Detected {
+			injectionAttemptsTotal.Inc()
+			justReviewReason = fmt.Sprintf("prompt injection suspected in justification (%s); escalated to human review", hit.Pattern)
+		}
+	}
+
 	confidenceScore, missingSignal, providerSignalPresent, err := h.resolveConfidence(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
@@ -1620,11 +1652,13 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalReason = confDec.Reason
 		}
 	}
-	if oe := evaluatorOutcome(evalDec.Allowed, evalDec.RequiresHumanReview, evalDec.DowngradedScope); oe != outcomeAllow {
-		merged := moreRestrictive(finalOutcome, oe)
-		if merged != finalOutcome {
-			finalOutcome = merged
-			finalReason = evalDec.Reason
+	if !evalDec.RequiresJustification {
+		if oe := evaluatorOutcome(evalDec.Allowed, evalDec.RequiresHumanReview, evalDec.DowngradedScope); oe != outcomeAllow {
+			merged := moreRestrictive(finalOutcome, oe)
+			if merged != finalOutcome {
+				finalOutcome = merged
+				finalReason = evalDec.Reason
+			}
 		}
 	}
 	if or := riskDec.Outcome; or != outcomeAllow {
@@ -1669,6 +1703,13 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 		mcpEscalated = true
 	}
+	if justReviewReason != "" {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = justReviewReason
+		}
+		mcpEscalated = true
+	}
 
 	// A standing grant (approvals.go) can stand in for a human on a
 	// human_review outcome only (never a deny or read_only) and only when the
@@ -1677,7 +1718,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated || justReviewReason != "", anomalyCount, approvalsRequired)
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
@@ -1690,7 +1731,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	requiresJustification := false
 	justificationPrompt := ""
 	justificationToken := ""
-	recordedJustification := ""
+	recordedJustification := trimmedJust
 	downgradedScope := ""
 	effectiveScope := ""
 
@@ -1698,32 +1739,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// it never loosens deny, read_only, or human_review from any other layer.
 	if evalDec.RequiresJustification && finalOutcome == outcomeAllow {
 		fp := effectFingerprintOf(req.Actor, req.TenantID, req.Action, req.Resource, req.Args, req.ActingFor, req.Scope, mcpToolRef(req))
-		trimmedJust := strings.TrimSpace(req.Justification)
-		if req.JustificationToken != "" {
-			if !h.consumeJustifyChallenge(req.JustificationToken, req.TenantID, req.Actor, fp) {
-				finalOutcome = outcomeDeny
-				finalReason = "justification token is invalid, expired, or does not match this call"
-			}
-		}
-		if finalOutcome == outcomeAllow {
-			if trimmedJust == "" {
-				requiresJustification = true
-				justificationPrompt = evalDec.Reason
-				justificationToken = h.issueJustifyChallenge(req.TenantID, req.Actor, fp)
-				finalReason = evalDec.Reason
-			} else if len(trimmedJust) < minJustificationLen {
-				finalOutcome = outcomeReview
-				finalReason = fmt.Sprintf("justification must be at least %d characters; escalated to human review", minJustificationLen)
-				mcpEscalated = true
-			} else if hit := injection.Detect("", map[string]string{"justification": trimmedJust}); hit.Detected {
-				injectionAttemptsTotal.Inc()
-				finalOutcome = outcomeReview
-				finalReason = fmt.Sprintf("prompt injection suspected in justification (%s); escalated to human review", hit.Pattern)
-				mcpEscalated = true
-			} else {
-				recordedJustification = trimmedJust
-				finalReason = "action justified and authorized"
-			}
+		if trimmedJust == "" {
+			requiresJustification = true
+			justificationPrompt = evalDec.Reason
+			justificationToken = h.issueJustifyChallenge(req.TenantID, req.Actor, fp)
+			finalReason = evalDec.Reason
+		} else if req.JustificationToken == "" || !h.consumeJustifyChallenge(req.JustificationToken, req.TenantID, req.Actor, fp) {
+			finalOutcome = outcomeDeny
+			finalReason = "justification_token is missing, invalid, expired, or does not match this call"
+		} else {
+			finalReason = "action justified and authorized"
 		}
 	}
 
@@ -1806,6 +1831,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 		item.ConfidenceScore = confidenceScore
 		item.Reason = finalReason
+		if recordedJustification != "" {
+			item.Reason = fmt.Sprintf("%s (justification: %q)", finalReason, recordedJustification)
+		}
 		item.ReputationActor = reputationActor
 		item.ApprovalsRequired = approvalsRequired
 		item.ActorVerified = actorVerified
@@ -2221,7 +2249,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyJustify, policyReason, policyApprovals, policyExplicitAllow := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
 		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
@@ -2254,8 +2282,44 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		policyExplicitAllow &&
 		actionCriticality(req.Action) < criticalityHigh
 
+	var requiresJustification bool
+	var justificationPrompt string
+	var justificationToken string
+	trimmedJust := strings.TrimSpace(req.Justification)
+	var justReviewReason string
+	if trimmedJust != "" {
+		if len(trimmedJust) < minJustificationLen {
+			justReviewReason = fmt.Sprintf("justification must be at least %d characters; escalated to human review", minJustificationLen)
+		} else if hit := injection.Detect("", map[string]string{"justification": trimmedJust}); hit.Detected {
+			injectionAttemptsTotal.Inc()
+			justReviewReason = fmt.Sprintf("prompt injection suspected in justification (%s); escalated to human review", hit.Pattern)
+		}
+	}
+
 	switch h.confCfg.MissingSignalMode {
 	case MissingConfidenceReview:
+		if policyJustify {
+			if justReviewReason != "" {
+				requiresReview = true
+				reason = justReviewReason
+				break
+			}
+			fp := effectFingerprintOf(req.Actor, req.TenantID, req.Action, req.Resource, req.Args, req.ActingFor, req.Scope, mcpToolRef(req))
+			if trimmedJust == "" {
+				requiresJustification = true
+				justificationPrompt = policyReason
+				justificationToken = h.issueJustifyChallenge(req.TenantID, req.Actor, fp)
+				reason = policyReason
+				break
+			}
+			if req.JustificationToken == "" || !h.consumeJustifyChallenge(req.JustificationToken, req.TenantID, req.Actor, fp) {
+				reason = "justification_token is missing, invalid, expired, or does not match this call"
+				break
+			}
+			allowed = true
+			reason = "action justified and authorized"
+			break
+		}
 		if explicitAllowWithoutSignal {
 			allowed = true
 			reason = policyReason + " (no confidence signal was supplied; allowed because a policy rule explicitly allows this action)"
@@ -2321,7 +2385,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if policyReview {
 		approvalsRequired = policyApprovals
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated || justReviewReason != "", h.anomaly.currentCount(req.Actor), approvalsRequired)
 	if requiresReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, req.actorVerified); g != nil {
 			requiresReview = false
@@ -2330,7 +2394,23 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
-	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
+	msDecision := decisionStringFull(allowed, requiresReview, false)
+	if requiresJustification {
+		msDecision = "requires_justification"
+	}
+	h.audit.Log(audit.Event{
+		TenantID:      req.TenantID,
+		TraceID:       traceID,
+		Actor:         req.Actor,
+		Action:        req.Action,
+		Resource:      req.Resource,
+		Args:          req.Args,
+		Decision:      msDecision,
+		Reason:        reason,
+		Justification: trimmedJust,
+		LatencyMS:     ms(start),
+		PolicyDigest:  h.eval.PolicyDigest(),
+	})
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	var reviewID string
@@ -2340,6 +2420,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			item.CredentialName = p.CredentialName
 		}
 		item.Reason = reason
+		if trimmedJust != "" {
+			item.Reason = fmt.Sprintf("%s (justification: %q)", reason, trimmedJust)
+		}
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
 		id, err := h.queue.EnqueueRequest(ctx, item)
@@ -2361,6 +2444,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		TraceID:               traceID,
 		DowngradedScope:       downgradedScope,
 		RequiresHumanReview:   requiresReview,
+		RequiresJustification: requiresJustification,
+		JustificationPrompt:   justificationPrompt,
+		JustificationToken:    justificationToken,
 		ReviewID:              reviewID,
 		ConfidenceUsed:        0,
 		ProviderSignalPresent: false,
@@ -2375,32 +2461,36 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review, justify bool, reason string, approvalsRequired int, explicitAllow bool) {
 	if h.eval == nil {
-		return false, false, "", 0, false
+		return false, false, false, "", 0, false
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:    req.TenantID,
-		Actor:       req.Actor,
-		Action:      req.Action,
-		Resource:    req.Resource,
-		Confidence:  1.0,
-		ActingFor:   req.ActingFor,
-		Scope:       req.Scope,
-		Args:        req.Args,
-		PolicyScope: req.policyScope,
+		TenantID:      req.TenantID,
+		Actor:         req.Actor,
+		Action:        req.Action,
+		Resource:      req.Resource,
+		Confidence:    1.0,
+		ActingFor:     req.ActingFor,
+		Scope:         req.Scope,
+		Args:          req.Args,
+		PolicyScope:   req.policyScope,
+		Justification: req.Justification,
 	})
 	if err != nil || dec == nil {
-		return false, false, "", 0, false
+		return false, false, false, "", 0, false
+	}
+	if dec.RequiresJustification {
+		return false, false, true, dec.Reason, 0, false
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason, dec.ApprovalsRequired, false
+		return false, true, false, dec.Reason, dec.ApprovalsRequired, false
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason, 0, false
+		return true, false, false, dec.Reason, 0, false
 	}
 	// A compute redirect is not a plain allow, so it doesn't count here.
-	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute
+	return false, false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute
 }
 
 func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeResponse {

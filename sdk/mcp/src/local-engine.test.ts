@@ -397,6 +397,21 @@ describe("resolveAuditFile", () => {
     expect(resolveAuditFile(abs, { LELU_AUDIT_LOG_PATH: "from-env.jsonl" }, cwd)).toBe(abs);
   });
 
+  // An MCP host that starts lelu-mcp from a JSON config does not expand "~".
+  it("expands a leading ~ to the home directory, for the flag and the variable", () => {
+    const home = path.resolve(os.tmpdir(), "home", "pat");
+    expect(resolveAuditFile("~/.lelu/audit.jsonl", {}, cwd, home)).toBe(path.join(home, ".lelu", "audit.jsonl"));
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "~/.lelu/audit.jsonl" }, cwd, home)).toBe(path.join(home, ".lelu", "audit.jsonl"));
+    expect(resolveAuditFile("~", {}, cwd, home)).toBe(home);
+  });
+
+  it("leaves ~ alone when it is not the leading path element", () => {
+    const home = path.resolve(os.tmpdir(), "home", "pat");
+    expect(resolveAuditFile("~sam/audit.jsonl", {}, cwd, home)).toBe(path.join(cwd, "~sam", "audit.jsonl"));
+    expect(resolveAuditFile("logs/~/audit.jsonl", {}, cwd, home)).toBe(path.join(cwd, "logs", "~", "audit.jsonl"));
+    expect(resolveAuditFile("audit~.jsonl", {}, cwd, home)).toBe(path.join(cwd, "audit~.jsonl"));
+  });
+
   it("rejects a flag with no value", () => {
     expect(() => resolveAuditFile("true", {}, cwd)).toThrow(/--audit-file needs a file path/);
     expect(() => resolveAuditFile(" ", {}, cwd)).toThrow(/--audit-file needs a file path/);

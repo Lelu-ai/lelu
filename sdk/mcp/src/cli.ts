@@ -118,10 +118,11 @@ Options:
                         and deploys to human review; written to ~/.lelu/policy.coding-agent.yaml
   --audit-file <path>   Local engine only: the engine writes its audit events to this
                         file (created 0600, appended to) and they are no longer
-                        relayed on stderr. A relative path is resolved against the
-                        current directory. Needs engine 0.4.4 or newer; lelu-mcp
-                        exits if the engine is older. LELU_AUDIT_LOG_PATH does the
-                        same; the flag wins. Not valid with --engine-url,
+                        relayed on stderr. A leading ~ is expanded, and a relative
+                        path is resolved against the current directory (in an MCP
+                        host config, give an absolute or ~/ path). Needs engine
+                        0.4.4 or newer; lelu-mcp exits if the engine is older.
+                        LELU_AUDIT_LOG_PATH does the same; the flag wins. Not valid with --engine-url,
                         LELU_ENGINE_URL or --no-local: set it on that engine instead
 
 If the local engine can't be started, lelu-mcp exits with the reason. It only

@@ -72,7 +72,12 @@ npx -y lelu-mcp start --transport stdio --audit-file ~/.lelu/audit.jsonl
 ```
 
 - The engine writes the events to that file itself and they are no longer relayed on stderr. The startup banner names the file.
-- The file is created with mode `0600` and appended to across restarts. A relative path is resolved against the directory `lelu-mcp` runs in.
+- The file is created with mode `0600` and appended to across restarts. A leading `~` is expanded to your home directory, and a relative path is resolved against the directory `lelu-mcp` runs in.
+- **In an MCP host config, give an absolute path or one that starts with `~/`.** A host starts `lelu-mcp` from its own working directory, which on some desktop hosts is `/`, so a relative path such as `audit.jsonl` ends up somewhere you did not expect or fails with permission denied:
+
+  ```json
+  "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--audit-file", "~/.lelu/audit.jsonl"]
+  ```
 - `LELU_AUDIT_LOG_PATH` in the environment does the same. If both are set, the flag wins.
 - It needs engine 0.4.4 or newer. With an older engine `lelu-mcp` stops the engine and exits with an error, because that engine would ignore the setting and keep writing events to stdout. An engine built from source (it reports version `dev`) is accepted.
 - One file per engine: a second `lelu-mcp` pointed at a file another engine has open exits at startup, and the engine's log line says the file is locked.

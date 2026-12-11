@@ -736,25 +736,39 @@ export const AUDIT_LOG_PATH_ENV = "LELU_AUDIT_LOG_PATH";
 export const AUDIT_FILE_MIN_ENGINE_VERSION = "0.4.4";
 
 /**
+ * Replaces a leading `~` or `~/` with the home directory. A shell does this
+ * before lelu-mcp sees the argument, but an MCP host that starts lelu-mcp from
+ * a JSON config passes the text through as written, and so does a value set
+ * in the config's `env`. `~name` (another user's home) is left alone.
+ */
+export function expandHome(p: string, home: string = os.homedir()): string {
+  if (p === "~") return home;
+  if (p.startsWith("~/") || p.startsWith("~\\")) return path.join(home, p.slice(2));
+  return p;
+}
+
+/**
  * The audit log file the local engine is asked to write, or undefined when
  * none is. `--audit-file` wins over LELU_AUDIT_LOG_PATH in the environment.
- * Either way the path is made absolute against `cwd`, which is also where the
- * engine would resolve a relative one: it runs in lelu-mcp's directory.
+ * Either way a leading `~` is expanded and the path is made absolute against
+ * `cwd`, which is also where the engine would resolve a relative one: it runs
+ * in lelu-mcp's directory.
  */
 export function resolveAuditFile(
   flag: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
+  home: string = os.homedir(),
 ): string | undefined {
   if (flag !== undefined) {
     // The arg parser stores a flag with no value as "true".
     if (flag === "true" || flag.trim() === "") {
       throw new Error("--audit-file needs a file path, e.g. --audit-file ~/.lelu/audit.jsonl");
     }
-    return path.resolve(cwd, flag.trim());
+    return path.resolve(cwd, expandHome(flag.trim(), home));
   }
   const fromEnv = env[AUDIT_LOG_PATH_ENV]?.trim();
-  return fromEnv ? path.resolve(cwd, fromEnv) : undefined;
+  return fromEnv ? path.resolve(cwd, expandHome(fromEnv, home)) : undefined;
 }
 
 /**

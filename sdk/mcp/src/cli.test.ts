@@ -148,6 +148,26 @@ describe("lelu-mcp --audit-file", () => {
     }
   }, 60_000);
 
+  // What an MCP host's JSON config passes: "~" as written, and a working
+  // directory that is not the user's.
+  it("expands a leading ~ in the flag and in the variable to the home directory", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-home-"));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-cwd-"));
+    try {
+      const env = { LELU_HOME: dir, LELU_ENGINE_BINARY: recordingEngineBinary("0.4.4"), HOME: home, USERPROFILE: home };
+      const flag = await runCli(["start", "--audit-file", "~/.lelu/audit.jsonl"], env, cwd);
+      expect(flag.code).toBe(0);
+      expect(seen().auditLogPath).toBe(path.join(home, ".lelu", "audit.jsonl"));
+
+      const variable = await runCli(["start"], { ...env, LELU_AUDIT_LOG_PATH: "~/from-env.jsonl" }, cwd);
+      expect(variable.code).toBe(0);
+      expect(seen().auditLogPath).toBe(path.join(home, "from-env.jsonl"));
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("the flag wins over LELU_AUDIT_LOG_PATH, and the variable alone also works", async () => {
     const env = { LELU_HOME: dir, LELU_ENGINE_BINARY: recordingEngineBinary("dev"), LELU_AUDIT_LOG_PATH: path.join(dir, "from-env.jsonl") };
     const both = await runCli(["start", `--audit-file=${path.join(dir, "from-flag.jsonl")}`], env);

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.4...lelu-mcp-v0.1.5) (2026-12-11)
+
+
+### Features
+
+* **mcp:** add --audit-file to write the local engine's audit log to a file ([#334](https://github.com/Lelu-ai/lelu/issues/334)) ([7fe9e02](https://github.com/Lelu-ai/lelu/commit/7fe9e02990b2354c1e7ef655be4885ac6b58e673))
+
 ## [0.1.4](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.3...lelu-mcp-v0.1.4) (2026-12-11)
 
 

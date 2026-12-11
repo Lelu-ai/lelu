@@ -155,9 +155,10 @@ type Handler struct {
 	// reviewers is the separate credential class that identifies a human
 	// resolving a review. nil when LELU_REVIEWER_KEYS is unset, which leaves
 	// reviewer identity self-asserted — see handleQueueResolve.
-	reviewers  *reviewerRegistry
-	credStore  *CredentialStore
-	strictAuth bool
+	reviewers   *reviewerRegistry
+	credStore   *CredentialStore
+	strictAuth  bool
+	authLogOnce sync.Once
 	// requireVerifiedActor rejects agent requests whose actor isn't proven
 	// by an agent token or a named agent key (LELU_REQUIRE_VERIFIED_ACTOR).
 	requireVerifiedActor bool
@@ -541,25 +542,9 @@ func New(
 	var credStore *CredentialStore
 	if entries, rErr := parseNamedCredentialList("LELU_REVIEWER_KEYS", os.Getenv("LELU_REVIEWER_KEYS")); rErr == nil && len(entries) > 0 {
 		credStore = NewCredentialStore(&CredentialConfig{Reviewers: entries})
-		log.Printf("human review: reviewer credentials configured for %s — resolver identity is taken from the credential", strings.Join(credStore.ReviewerNames(), ", "))
-	} else {
-		log.Printf("WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS unset) — human review approvals will be refused until LELU_REVIEWER_KEYS is configured.")
 	}
 
 	keyVerify := newKeyVerifierFromEnv()
-	if keyVerify != nil {
-		log.Printf("auth mode: platform key verification enabled (account-bound lelu_sk_ keys accepted; per-principal authorization active)")
-	} else {
-		// The branch that actually matters. With no key verifier every caller
-		// authenticates as the one static admin credential, so every
-		// !principal.IsStaticAdminKey restriction in this file is
-		// unreachable and the deployment is single-tenant by construction —
-		// which is a legitimate way to run it, but not something an operator
-		// should have to infer from the absence of a log line. The database
-		// path a few lines up already logs its disabled case; this is the
-		// same courtesy for the one with security consequences.
-		log.Printf("auth mode: single static admin credential (PLATFORM_URL unset) — every authenticated caller has full admin authority and per-principal checks are inactive")
-	}
 
 	// External confidence auditor (optional — only active when API key configured)
 	extAuditor := confidence.NewExternalAuditorFromEnv()
@@ -676,6 +661,82 @@ func (h *Handler) SetCredentialStore(store *CredentialStore, strict bool) {
 	h.strictAuth = strict
 }
 
+// LogAuthMode logs the effective human-review and authentication modes once,
+// reflecting any CredentialStore attached via SetCredentialStore.
+func (h *Handler) LogAuthMode() {
+	h.authLogOnce.Do(func() {
+		humanReviewLog, authModeLog := h.authModeSummary()
+		log.Print(humanReviewLog)
+		log.Print(authModeLog)
+	})
+}
+
+func (h *Handler) authModeSummary() (humanReviewLog, authModeLog string) {
+	var agents, reviewers []string
+	var hasAdmin bool
+	if h.credStore != nil {
+		agents = h.credStore.AgentNames()
+		reviewers = h.credStore.ReviewerNames()
+		hasAdmin = h.credStore.HasAdmin()
+	}
+
+	if len(reviewers) > 0 {
+		humanReviewLog = fmt.Sprintf("human review: reviewer credentials configured for %s — resolver identity is taken from the credential", strings.Join(reviewers, ", "))
+	} else {
+		humanReviewLog = "WARNING: human review has no reviewer credentials (LELU_REVIEWER_KEYS and LELU_REVIEWER_KEY_HASHES unset) — human review approvals will be refused until LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES is configured."
+	}
+
+	hasRoleKeys := len(agents) > 0 || len(reviewers) > 0 || hasAdmin
+	hasLegacyAPIKey := !h.strictAuth && h.apiKey != ""
+	hasPrimaryAuth := len(agents) > 0 || hasAdmin || hasLegacyAPIKey
+	devInsecure := !h.strictAuth && strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true")
+
+	formatRoleSummary := func() string {
+		agentPart := "agents: none"
+		if len(agents) > 0 {
+			agentPart = "agents: " + strings.Join(agents, ", ")
+		}
+		reviewerPart := "reviewers: none"
+		if len(reviewers) > 0 {
+			reviewerPart = "reviewers: " + strings.Join(reviewers, ", ")
+		}
+		adminPart := "admin key unset"
+		if hasAdmin {
+			adminPart = "admin key set"
+		}
+		strictPart := "non-strict"
+		if h.strictAuth {
+			strictPart = "strict"
+		} else if hasLegacyAPIKey {
+			strictPart = "non-strict; legacy API_KEY also active"
+		}
+		return fmt.Sprintf("%s; %s; %s; %s", agentPart, reviewerPart, adminPart, strictPart)
+	}
+
+	switch {
+	case h.keyVerify != nil && hasRoleKeys:
+		authModeLog = fmt.Sprintf("auth mode: platform key verification enabled (account-bound lelu_sk_ keys accepted; per-principal authorization active) with role-separated keys (%s)", formatRoleSummary())
+	case h.keyVerify != nil:
+		authModeLog = "auth mode: platform key verification enabled (account-bound lelu_sk_ keys accepted; per-principal authorization active)"
+	case !hasPrimaryAuth && devInsecure:
+		if len(reviewers) > 0 {
+			authModeLog = fmt.Sprintf("auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — reviewer keys configured (%s), but every other caller has full admin authority", formatRoleSummary())
+		} else {
+			authModeLog = "auth mode: unauthenticated dev bypass (LELU_DEV_INSECURE=true) — every caller has full admin authority"
+		}
+	case hasPrimaryAuth && hasRoleKeys:
+		authModeLog = fmt.Sprintf("auth mode: role-separated keys (%s)", formatRoleSummary())
+	case hasRoleKeys:
+		authModeLog = fmt.Sprintf("auth mode: reviewer-only (%s; non-reviewer routes fail closed)", formatRoleSummary())
+	case hasLegacyAPIKey:
+		authModeLog = "auth mode: single static admin credential (PLATFORM_URL unset) — every authenticated caller has full admin authority and per-principal checks are inactive"
+	default:
+		authModeLog = "auth mode: fail-closed (no active credentials configured — requests will be rejected)"
+	}
+
+	return humanReviewLog, authModeLog
+}
+
 // Shutdown gracefully shuts down the handler and its components
 func (h *Handler) Shutdown() {
 	// Write the coalesced 401/429 counts still pending; the caller closes
@@ -689,6 +750,7 @@ func (h *Handler) Shutdown() {
 // RegisterRoutes attaches all engine endpoints to mux, wrapped in the
 // central default-deny route authorization policy.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	h.LogAuthMode()
 	h.registerRoutesOn(&policyMux{handler: h, inner: mux})
 }
 

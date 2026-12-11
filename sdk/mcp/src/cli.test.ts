@@ -248,7 +248,10 @@ describe("lelu-mcp shutdown waits for the engine's last audit events", () => {
         `  let i = 0;\n` +
         `  const step = () => {\n` +
         `    for (let n = 0; n < 200 && i < ${EVENTS}; n++, i++) process.stdout.write(JSON.stringify({ seq: i + 1 }) + "\\n");\n` +
-        `    if (i < ${EVENTS}) setTimeout(step, 50); else process.exit(0);\n` +
+        `    if (i < ${EVENTS}) setTimeout(step, 50);\n` +
+        `    // Exit only once the last write has left the process: writes to a\n` +
+        `    // pipe are asynchronous, and exiting straight after one drops it.\n` +
+        `    else process.stdout.write("", () => process.exit(0));\n` +
         `  };\n` +
         `  setTimeout(step, 50);\n` +
         `});\n`,

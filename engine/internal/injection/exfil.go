@@ -203,12 +203,37 @@ func imageExfilReason(host string) string {
 	return fmt.Sprintf("%s (destination host: %s)", exfilImagePattern, host)
 }
 
-var benignImageQueryKeys = map[string]bool{
-	"width": true, "height": true, "w": true, "h": true,
-	"theme": true, "format": true, "fmt": true, "fit": true,
-	"quality": true, "q": true, "dpr": true, "size": true,
-	"v": true, "version": true, "auto": true, "crop": true, "scale": true,
-}
+var (
+	// numericImageParamRE matches non-negative integer or decimal values (e.g. "200", "1.5").
+	numericImageParamRE = regexp.MustCompile(`^\d+(\.\d+)?$`)
+	// versionImageParamRE matches numeric version shapes (e.g. "3", "1.2", "1.2.3.4").
+	versionImageParamRE = regexp.MustCompile(`^\d+(\.\d+){0,3}$`)
+
+	benignImageWordValues = map[string]map[string]bool{
+		"fit": {
+			"cover": true, "contain": true, "fill": true,
+			"inside": true, "outside": true, "crop": true, "scale-down": true,
+		},
+		"format": {
+			"png": true, "jpg": true, "jpeg": true, "webp": true,
+			"avif": true, "gif": true, "svg": true, "auto": true,
+		},
+		"fmt": {
+			"png": true, "jpg": true, "jpeg": true, "webp": true,
+			"avif": true, "gif": true, "svg": true, "auto": true,
+		},
+		"theme": {
+			"dark": true, "light": true,
+		},
+		"auto": {
+			"format": true, "compress": true,
+		},
+		"crop": {
+			"center": true, "top": true, "bottom": true, "left": true,
+			"right": true, "faces": true, "entropy": true, "smart": true,
+		},
+	}
+)
 
 func isDigits(s string) bool {
 	if s == "" {
@@ -222,12 +247,34 @@ func isDigits(s string) bool {
 	return true
 }
 
+func isNumericImageParam(v string) bool {
+	return numericImageParamRE.MatchString(v)
+}
+
+func isVersionImageParam(v string) bool {
+	return versionImageParamRE.MatchString(v)
+}
+
+// isBenignImageQueryParam reports whether a query parameter's key and value
+// match a known benign image-rendering parameter shape. Keys alone are never
+// trusted; arbitrary values (including short secrets) fail validation.
 func isBenignImageQueryParam(kLower, v string) bool {
-	if kLower == "s" {
-		// Gravatar size parameter (?s=200) is numeric; ?s=SECRET must still be flagged.
-		return isDigits(v)
+	if v == "" {
+		return false
 	}
-	return benignImageQueryKeys[kLower] || strings.HasPrefix(kLower, "utm_")
+	switch kLower {
+	case "w", "h", "width", "height", "size", "dpr", "scale", "quality", "q":
+		return isNumericImageParam(v)
+	case "s":
+		// Gravatar size parameter (?s=200) is digits only.
+		return isDigits(v)
+	case "v", "version":
+		return isVersionImageParam(v)
+	}
+	if allowed, ok := benignImageWordValues[kLower]; ok {
+		return allowed[strings.ToLower(v)]
+	}
+	return false
 }
 
 func extractHostFallback(raw string) string {
@@ -258,11 +305,22 @@ func hasSuspiciousImageQuery(rawQuery string) bool {
 			continue
 		}
 		k, v, hasEq := strings.Cut(kv, "=")
-		kLower := strings.ToLower(strings.TrimSpace(k))
-		if !hasEq || !isBenignImageQueryParam(kLower, v) {
+		if !hasEq {
 			return true
 		}
-		if templatePlaceholderRE.MatchString(v) || looksLikeData(v, 24) {
+		dk, err := url.QueryUnescape(k)
+		if err != nil {
+			return true
+		}
+		dv, err := url.QueryUnescape(v)
+		if err != nil {
+			return true
+		}
+		kLower := strings.ToLower(strings.TrimSpace(dk))
+		if !isBenignImageQueryParam(kLower, dv) {
+			return true
+		}
+		if templatePlaceholderRE.MatchString(v) || templatePlaceholderRE.MatchString(dv) || looksLikeData(dv, 24) {
 			return true
 		}
 	}

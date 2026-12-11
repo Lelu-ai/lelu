@@ -20,6 +20,8 @@
  *   --timeout     <ms>    Request timeout in ms  (default: 10000)
  *   --no-local            Never spawn a local engine; use http://localhost:8082
  *   --preset      <name>  Starter policy preset: general | coding-agent (default: general)
+ *   --audit-file  <path>  Local engine only: write audit events to this file
+ *                         instead of relaying them on stderr (engine 0.4.4+)
  *
  * If the local engine can't start, lelu-mcp exits; it only uses another
  * engine when asked to (--engine-url, LELU_ENGINE_URL or --no-local).
@@ -32,6 +34,7 @@
  *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
  *   LELU_POLICY_PATH     Policy file for the local engine (default ~/.lelu/policy.yaml)
  *   LELU_POLICY_PRESET   Starter policy preset: general | coding-agent
+ *   LELU_AUDIT_LOG_PATH  Same as --audit-file; the flag wins if both are set
  *   LELU_SCAN_OUTPUT     proxy: "off" disables output scanning (default on)
  *   LELU_IMAGE_ALLOWLIST proxy: hosts images in server output may load from
  *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY  Proxy for the engine download
@@ -113,6 +116,13 @@ Options:
   --preset     <name>   Starter policy preset: general | coding-agent  (default: general)
                         coding-agent allows edit/test/build, sends installs, pushes
                         and deploys to human review; written to ~/.lelu/policy.coding-agent.yaml
+  --audit-file <path>   Local engine only: the engine writes its audit events to this
+                        file (created 0600, appended to) and they are no longer
+                        relayed on stderr. A relative path is resolved against the
+                        current directory. Needs engine 0.4.4 or newer; lelu-mcp
+                        exits if the engine is older. LELU_AUDIT_LOG_PATH does the
+                        same; the flag wins. Not valid with --engine-url,
+                        LELU_ENGINE_URL or --no-local: set it on that engine instead
 
 If the local engine can't be started, lelu-mcp exits with the reason. It only
 talks to an engine elsewhere when you ask for one (--engine-url, LELU_ENGINE_URL
@@ -333,12 +343,32 @@ async function main() {
     process.exit(1);
   }
 
+  // --audit-file is a setting of the engine lelu-mcp starts. With an engine
+  // someone else runs there is nothing to apply it to, so say so and stop
+  // rather than accept a flag that does nothing.
+  if (flags["audit-file"] !== undefined) {
+    if (flags["audit-file"] === "true" || flags["audit-file"].trim() === "") {
+      console.error("--audit-file needs a file path, e.g. --audit-file ~/.lelu/audit.jsonl");
+      process.exit(1);
+    }
+    if (explicitUrl || flags["no-local"] === "true") {
+      const why = flags["engine-url"] ? "--engine-url"
+        : explicitUrl ? "LELU_ENGINE_URL"
+        : "--no-local";
+      console.error(
+        `--audit-file only applies to the local engine lelu-mcp starts, and ${why} tells it not to start one. ` +
+        `Set LELU_AUDIT_LOG_PATH on the engine you run instead.`,
+      );
+      process.exit(1);
+    }
+  }
+
   // Zero-config mode: no engine URL given → download (once) and run a local
   // engine with the starter policy. Everything stays on this machine.
   let localEngine: LocalEngine | undefined;
   if (!explicitUrl && flags["no-local"] !== "true") {
     try {
-      localEngine = await startLocalEngine({ preset: flags["preset"] });
+      localEngine = await startLocalEngine({ preset: flags["preset"], auditFile: flags["audit-file"] });
       engineUrl = localEngine.url;
       // The launcher starts the engine with its generated per-install key,
       // the only key it accepts. A LELU_API_KEY or --api-key meant for the

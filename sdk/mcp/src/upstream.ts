@@ -14,6 +14,7 @@
  * scanning) only sees an MCP Client, so it works the same for both.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -146,6 +147,14 @@ function newClient(): Client {
   return new Client({ name: "lelu-mcp-proxy", version: "1" }, { capabilities: {} });
 }
 
+const injectedHeadersStore = new AsyncLocalStorage<Record<string, string>>();
+
+/** Runs `fn` with per-call HTTP headers merged into outbound upstream requests. */
+export function withInjectedHeaders<T>(headers: Record<string, string> | undefined, fn: () => Promise<T>): Promise<T> {
+  if (!headers || Object.keys(headers).length === 0) return fn();
+  return injectedHeadersStore.run(headers, fn);
+}
+
 /**
  * Connects an MCP client to the upstream server. For a remote server it tries
  * Streamable HTTP first and, if the endpoint answers the initialize POST with
@@ -167,7 +176,16 @@ export async function connectUpstream(spec: UpstreamSpec, log: (m: string) => vo
 
   const url = new URL(spec.url);
   const requestInit: RequestInit = { headers: { ...(spec.headers ?? {}) } };
-  const streamable = new StreamableHTTPClientTransport(url, { requestInit });
+  const customFetch: typeof fetch = (input, init) => {
+    const dyn = injectedHeadersStore.getStore();
+    if (!dyn) return fetch(input, init);
+    const merged = new Headers(init?.headers);
+    for (const [k, v] of Object.entries(dyn)) {
+      merged.set(k, v);
+    }
+    return fetch(input, { ...init, headers: merged });
+  };
+  const streamable = new StreamableHTTPClientTransport(url, { requestInit, fetch: customFetch });
   const client = newClient();
   try {
     await client.connect(streamable);
@@ -187,7 +205,7 @@ export async function connectUpstream(spec: UpstreamSpec, log: (m: string) => vo
     log(`upstream answered ${err.code} to Streamable HTTP; trying the HTTP+SSE transport`);
   }
 
-  const sse = new SSEClientTransport(url, { requestInit });
+  const sse = new SSEClientTransport(url, { requestInit, fetch: customFetch } as never);
   const sseClient = newClient();
   await sseClient.connect(sse);
   return { client: sseClient, transport: sse, transportName: "sse", close: () => sseClient.close() };

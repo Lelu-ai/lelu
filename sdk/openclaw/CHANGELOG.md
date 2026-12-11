@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.4...lelu-openclaw-v0.1.5) (2026-12-11)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump @types/node in /sdk/openclaw ([#329](https://github.com/Lelu-ai/lelu/issues/329)) ([8310763](https://github.com/Lelu-ai/lelu/commit/831076377ac04b99fb898e6681770669d709992e))
+
 ## [0.1.4](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.3...lelu-openclaw-v0.1.4) (2026-11-28)
 
 

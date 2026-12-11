@@ -51,6 +51,7 @@ func (e CredentialEntry) digest() []byte {
 type CredentialConfig struct {
 	Agents       []CredentialEntry `json:"agents"`
 	Reviewers    []CredentialEntry `json:"reviewers"`
+	ProxyKeys    []CredentialEntry `json:"proxy_keys,omitempty"`
 	AdminKey     string            `json:"admin_key"`
 	LegacyAPIKey string            `json:"-"`
 	StrictAuth   bool              `json:"-"`
@@ -60,7 +61,7 @@ type CredentialConfig struct {
 
 // HasRoleKeys reports whether any of the role-separated credentials are set.
 func (c *CredentialConfig) HasRoleKeys() bool {
-	return len(c.Agents) > 0 || len(c.Reviewers) > 0 || c.AdminKey != ""
+	return len(c.Agents) > 0 || len(c.Reviewers) > 0 || len(c.ProxyKeys) > 0 || c.AdminKey != ""
 }
 
 // HasAnyAuth reports whether any authentication mechanism is configured.
@@ -72,6 +73,7 @@ func (c *CredentialConfig) HasAnyAuth() bool {
 type CredentialStore struct {
 	agents    []CredentialEntry
 	reviewers []CredentialEntry
+	proxyKeys []CredentialEntry
 	adminKey  string
 }
 
@@ -88,9 +90,14 @@ func NewCredentialStore(cfg *CredentialConfig) *CredentialStore {
 	copy(reviewers, cfg.Reviewers)
 	sort.Slice(reviewers, func(i, j int) bool { return reviewers[i].Name < reviewers[j].Name })
 
+	proxyKeys := make([]CredentialEntry, len(cfg.ProxyKeys))
+	copy(proxyKeys, cfg.ProxyKeys)
+	sort.Slice(proxyKeys, func(i, j int) bool { return proxyKeys[i].Name < proxyKeys[j].Name })
+
 	return &CredentialStore{
 		agents:    agents,
 		reviewers: reviewers,
+		proxyKeys: proxyKeys,
 		adminKey:  cfg.AdminKey,
 	}
 }
@@ -122,6 +129,16 @@ func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 				// presented equals the secret here; a hashed entry has no
 				// Secret to derive the ID from.
 				CredentialID: credentialID("reviewer", presented),
+			}
+			found = true
+		}
+	}
+	for _, pk := range s.proxyKeys {
+		if subtle.ConstantTimeCompare([]byte(presented), []byte(pk.Secret)) == 1 {
+			out = Principal{
+				Class:          ClassProxy,
+				CredentialName: pk.Name,
+				CredentialID:   credentialID("proxy", pk.Secret),
 			}
 			found = true
 		}
@@ -219,6 +236,10 @@ func ParseCredentialConfig(getenv func(string) string, isProd bool) (*Credential
 	if err != nil {
 		return nil, err
 	}
+	proxyKeys, err := parseNamedCredentialList("LELU_PROXY_KEYS", getenv("LELU_PROXY_KEYS"))
+	if err != nil {
+		return nil, err
+	}
 	reviewers, err := parseNamedCredentialList("LELU_REVIEWER_KEYS", getenv("LELU_REVIEWER_KEYS"))
 	if err != nil {
 		return nil, err
@@ -256,6 +277,7 @@ func ParseCredentialConfig(getenv func(string) string, isProd bool) (*Credential
 	cfg := &CredentialConfig{
 		Agents:       agents,
 		Reviewers:    reviewers,
+		ProxyKeys:    proxyKeys,
 		AdminKey:     adminKey,
 		LegacyAPIKey: legacyAPIKey,
 		StrictAuth:   strictAuth,
@@ -373,6 +395,9 @@ func validateNoSecretCollisions(cfg *CredentialConfig) error {
 	}
 	for _, r := range cfg.Reviewers {
 		add("reviewer:"+r.Name, r)
+	}
+	for _, pk := range cfg.ProxyKeys {
+		add("proxy:"+pk.Name, pk)
 	}
 	add("admin", CredentialEntry{Secret: cfg.AdminKey})
 	if cfg.HasRoleKeys() {

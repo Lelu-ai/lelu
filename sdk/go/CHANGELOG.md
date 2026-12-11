@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.0...go-sdk-v0.2.1) (2026-12-11)
+
+
+### Miscellaneous
+
+* **deps:** bump the go group across 1 directory with 3 updates ([#293](https://github.com/Lelu-ai/lelu/issues/293)) ([d0e0d62](https://github.com/Lelu-ai/lelu/commit/d0e0d621096435df37a8ec5ca29a601e9490e47a))
+
 ## [0.2.0](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.1.10...go-sdk-v0.2.0) (2026-12-09)
 
 

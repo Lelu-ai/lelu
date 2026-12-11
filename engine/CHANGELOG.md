@@ -22,6 +22,26 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.4](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.3...engine-v0.4.4) (2026-12-11)
+
+
+### Features
+
+* **engine:** write the audit log to a file with LELU_AUDIT_LOG_PATH ([#277](https://github.com/Lelu-ai/lelu/issues/277)) ([12c0e92](https://github.com/Lelu-ai/lelu/commit/12c0e9281dc60c7b0ef59976aaf7aedc3ca06e1c)), closes [#245](https://github.com/Lelu-ai/lelu/issues/245)
+* **mcp:** inject vault credentials at execution time in proxy ([#229](https://github.com/Lelu-ai/lelu/issues/229)) ([#282](https://github.com/Lelu-ai/lelu/issues/282)) ([9c7e7d5](https://github.com/Lelu-ai/lelu/commit/9c7e7d539187dd593c3e5d5669f9b3b90fbc739d))
+* **reputation:** calibrate agent confidence by bucket and add trust tiers ([#265](https://github.com/Lelu-ai/lelu/issues/265)) ([#279](https://github.com/Lelu-ai/lelu/issues/279)) ([c23afd2](https://github.com/Lelu-ai/lelu/commit/c23afd24819332e22714cf16c2db73c65f49ccec))
+
+
+### Bug Fixes
+
+* **engine:** send two observability errors to the logger, not stdout ([#276](https://github.com/Lelu-ai/lelu/issues/276)) ([3d6f027](https://github.com/Lelu-ai/lelu/commit/3d6f027a2d138ca1b3a723b961e99da35da95a1e)), closes [#245](https://github.com/Lelu-ai/lelu/issues/245)
+* **security:** detect external image exfiltration in arguments ([#247](https://github.com/Lelu-ai/lelu/issues/247)) ([#335](https://github.com/Lelu-ai/lelu/issues/335)) ([447759f](https://github.com/Lelu-ai/lelu/commit/447759f19c40e23ff2f554eb60904d304cef0621))
+
+
+### Miscellaneous
+
+* **deps:** bump golang from 1.24-alpine to 1.25-alpine in /engine ([#295](https://github.com/Lelu-ai/lelu/issues/295)) ([c74ec8c](https://github.com/Lelu-ai/lelu/commit/c74ec8cb9d52d96ff64e61d6b90366bf1d7f5e53))
+
 ## [0.4.3](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.2...engine-v0.4.3) (2026-12-09)
 
 

@@ -63,6 +63,29 @@ A download that receives no data for 30 seconds is retried with backoff (up to 8
 
 The local engine runs with per-install secrets generated on first run and kept in `~/.lelu` (mode 0600): `engine.key` (the API key), `engine.jwt.key` (`JWT_SIGNING_KEY`, which signs the tokens `lelu_mint_token` returns), `engine.vault.key` (`VAULT_KEY`), `engine.admin.key` (`LELU_ADMIN_KEY`) and `engine.reviewer.key` (the reviewer secret, see below; `engine.reviewer.sha256` after `lelu-mcp reviewer-key`). Setting `JWT_SIGNING_KEY`, `VAULT_KEY`, `LELU_REVIEWER_KEYS` or `LELU_REVIEWER_KEY_HASHES` yourself overrides them.
 
+### Keep the audit log in a file
+
+By default the local engine's audit events are relayed on `lelu-mcp`'s stderr, one per line with an `[engine] ` prefix, mixed in with the engine's log lines. To get a file you can hand to `lelu-cli audit verify`, pass `--audit-file`:
+
+```bash
+npx -y lelu-mcp start --transport stdio --audit-file ~/.lelu/audit.jsonl
+```
+
+- The engine writes the events to that file itself and they are no longer relayed on stderr. The startup banner names the file.
+- The file is created with mode `0600` and appended to across restarts. A leading `~` is expanded to your home directory, and a relative path is resolved against the directory `lelu-mcp` runs in.
+- **In an MCP host config, give an absolute path or one that starts with `~/`.** A host starts `lelu-mcp` from its own working directory, which on some desktop hosts is `/`, so a relative path such as `audit.jsonl` ends up somewhere you did not expect or fails with permission denied:
+
+  ```json
+  "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--audit-file", "~/.lelu/audit.jsonl"]
+  ```
+- `LELU_AUDIT_LOG_PATH` in the environment does the same. If both are set, the flag wins.
+- It needs engine 0.4.4 or newer. With an older engine `lelu-mcp` stops the engine and exits with an error, because that engine would ignore the setting and keep writing events to stdout. An engine built from source (it reports version `dev`) is accepted.
+- One file per engine: a second `lelu-mcp` pointed at a file another engine has open exits at startup, and the engine's log line says the file is locked.
+- It only applies to the engine `lelu-mcp` starts. With `--engine-url`, `LELU_ENGINE_URL` or `--no-local` the flag is an error; set `LELU_AUDIT_LOG_PATH` on the engine you run instead.
+- `proxy` takes the same flag.
+
+Verifying the file, and what a restart or a new file means for the chain, is covered in [AUDIT_RECEIPTS.md](https://github.com/Lelu-ai/lelu/blob/main/docs/AUDIT_RECEIPTS.md#writing-the-log-to-a-file).
+
 ## Before you trust human review
 
 The agent talks to the engine with the API key. If that key alone could approve a review, the agent could approve the reviews it triggered, and human review would be a record, not a control.
@@ -173,7 +196,7 @@ The same in an `mcpServers` config (Cursor, Claude Desktop):
 ```
 
 The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
-`--no-local`). Options for the proxy:
+`--no-local`, `--audit-file`). Options for the proxy:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -186,6 +209,8 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
+| `--inject-credential <spec>` | | Inject a stored vault credential into upstream `Authorization`/custom headers (`provider:header=Name[:raw]`) or stdio env (`provider:env=VAR`) only after the call is allowed, using `LELU_PROXY_KEY` (`--proxy-api-key`). **Security boundary:** if `lelu-mcp proxy` runs as the same OS user as an agent with shell access, the agent can read `LELU_PROXY_KEYS` from the proxy's config or environment and fetch tokens for its own allowed calls. To keep raw tokens fully away from the agent, run the proxy as a separate OS user or on another host |
+| `--user-id <id>` | `default` | User identity for `--inject-credential` (also sent as `acting_for` on authorize requests) |
 
 ### Remote servers (`--url`)
 
@@ -366,6 +391,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_REVIEWER_KEY_HASHES` | Reviewers by digest, `name:<sha256 hex of the secret>,...`; the engine keeps only the digest. Replaces the generated key | *(set by `lelu-mcp reviewer-key`)* |
 | `LELU_POLICY_PATH` | Policy file for the local engine | `~/.lelu/policy.yaml` (`policy.<preset>.yaml` for a non-general preset) |
 | `LELU_POLICY_PRESET` | Starter policy written on first run: `general` or `coding-agent` | `general` |
+| `LELU_AUDIT_LOG_PATH` | File the local engine writes audit events to, same as `--audit-file` (engine 0.4.4+) | *(relayed on stderr)* |
 | `LELU_ENGINE_BINARY` | Use a locally built engine binary (skips download) | *(download)* |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Sent to `api.github.com` for the engine release lookup only, raising GitHub's limit of 60 anonymous requests an hour | none |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Proxy for the engine release lookup and download | none |
@@ -373,7 +399,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `MCP_AUTH_TOKEN` | Bearer token HTTP clients must send; required for `--transport http` (16+ chars) | *(none — HTTP won't start)* |
 | `MCP_BIND_ADDR` | Address the HTTP transport listens on | `127.0.0.1` |
 
-Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`. Commands: `start`, `add`, `proxy`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
+Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
 
 ## License
 

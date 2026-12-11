@@ -7,6 +7,7 @@ import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
   reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, resolveReviewerCredential,
+  resolveAuditFile, engineSupportsAuditFile, auditFileUnsupportedMessage, AUDIT_FILE_MIN_ENGINE_VERSION,
 } from "./local-engine.js";
 
 describe("ensureLocalSecrets", () => {
@@ -375,5 +376,66 @@ describe("relayLines", () => {
     stream.destroy();
     await new Promise((resolve) => stream.once("close", resolve));
     expect(lines).toEqual(["partial"]);
+  });
+});
+
+describe("resolveAuditFile", () => {
+  const cwd = path.resolve(os.tmpdir(), "work");
+
+  it("is undefined when neither the flag nor LELU_AUDIT_LOG_PATH is set", () => {
+    expect(resolveAuditFile(undefined, {}, cwd)).toBeUndefined();
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "  " }, cwd)).toBeUndefined();
+  });
+
+  it("makes a relative path absolute against the current directory", () => {
+    expect(resolveAuditFile("logs/audit.jsonl", {}, cwd)).toBe(path.join(cwd, "logs", "audit.jsonl"));
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "audit.jsonl" }, cwd)).toBe(path.join(cwd, "audit.jsonl"));
+  });
+
+  it("keeps an absolute path, and the flag wins over the variable", () => {
+    const abs = path.resolve(os.tmpdir(), "elsewhere", "audit.jsonl");
+    expect(resolveAuditFile(abs, { LELU_AUDIT_LOG_PATH: "from-env.jsonl" }, cwd)).toBe(abs);
+  });
+
+  // An MCP host that starts lelu-mcp from a JSON config does not expand "~".
+  it("expands a leading ~ to the home directory, for the flag and the variable", () => {
+    const home = path.resolve(os.tmpdir(), "home", "pat");
+    expect(resolveAuditFile("~/.lelu/audit.jsonl", {}, cwd, home)).toBe(path.join(home, ".lelu", "audit.jsonl"));
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "~/.lelu/audit.jsonl" }, cwd, home)).toBe(path.join(home, ".lelu", "audit.jsonl"));
+    expect(resolveAuditFile("~", {}, cwd, home)).toBe(home);
+  });
+
+  it("leaves ~ alone when it is not the leading path element", () => {
+    const home = path.resolve(os.tmpdir(), "home", "pat");
+    expect(resolveAuditFile("~sam/audit.jsonl", {}, cwd, home)).toBe(path.join(cwd, "~sam", "audit.jsonl"));
+    expect(resolveAuditFile("logs/~/audit.jsonl", {}, cwd, home)).toBe(path.join(cwd, "logs", "~", "audit.jsonl"));
+    expect(resolveAuditFile("audit~.jsonl", {}, cwd, home)).toBe(path.join(cwd, "audit~.jsonl"));
+  });
+
+  it("rejects a flag with no value", () => {
+    expect(() => resolveAuditFile("true", {}, cwd)).toThrow(/--audit-file needs a file path/);
+    expect(() => resolveAuditFile(" ", {}, cwd)).toThrow(/--audit-file needs a file path/);
+  });
+});
+
+describe("engineSupportsAuditFile", () => {
+  it("accepts the first release with the setting, newer ones, and source builds", () => {
+    for (const v of [AUDIT_FILE_MIN_ENGINE_VERSION, "0.4.5", "0.5.0", "1.0.0", "v0.4.4", "engine-v0.4.4", "dev"]) {
+      expect(engineSupportsAuditFile(v), v).toBe(true);
+    }
+  });
+
+  it("refuses older releases, prereleases of the first one, and versions it cannot read", () => {
+    for (const v of ["0.4.3", "0.3.9", "0.4.4-rc.1", "test", "", undefined]) {
+      expect(engineSupportsAuditFile(v), String(v)).toBe(false);
+    }
+  });
+
+  it("the error names the version found, the version needed and the file", () => {
+    const msg = auditFileUnsupportedMessage("0.4.2", "/var/log/audit.jsonl");
+    expect(msg).toContain("reports version 0.4.2");
+    expect(msg).toContain(`engine ${AUDIT_FILE_MIN_ENGINE_VERSION} or newer`);
+    expect(msg).toContain("/var/log/audit.jsonl");
+    expect(auditFileUnsupportedMessage(undefined, "a")).toContain("did not report a version");
   });
 });

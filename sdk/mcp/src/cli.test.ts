@@ -107,6 +107,127 @@ describe("lelu-mcp start with the local engine", () => {
   }, 60_000);
 });
 
+describe("lelu-mcp --audit-file", () => {
+  // A stand-in engine that reports `version` and records the audit setting it
+  // was started with, and its pid, in LELU_HOME.
+  function recordingEngineBinary(version: string): string {
+    const bin = path.join(dir, `engine-${version}`);
+    fs.writeFileSync(
+      bin,
+      `#!${process.execPath}\n` +
+        `const fs = require("fs"), path = require("path");\n` +
+        `fs.writeFileSync(path.join(process.env.LELU_HOME, "seen.json"), JSON.stringify({\n` +
+        `  auditLogPath: process.env.LELU_AUDIT_LOG_PATH ?? null, pid: process.pid }));\n` +
+        `const [host, port] = process.env.LISTEN_ADDR.split(":");\n` +
+        `require("http").createServer((req, res) => {\n` +
+        `  res.writeHead(200, { "Content-Type": "application/json" });\n` +
+        `  res.end(JSON.stringify({ status: "ok", version: ${JSON.stringify(version)} }));\n` +
+        `}).listen(Number(port), host);\n`,
+      { mode: 0o755 },
+    );
+    return bin;
+  }
+  const seen = () => JSON.parse(fs.readFileSync(path.join(dir, "seen.json"), "utf8")) as { auditLogPath: string | null; pid: number };
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+  it("passes the file to the engine as an absolute path, resolved against the current directory", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-cwd-"));
+    try {
+      const res = await runCli(["start", "--audit-file", "logs/audit.jsonl"], {
+        LELU_HOME: dir,
+        LELU_ENGINE_BINARY: recordingEngineBinary("0.4.4"),
+      }, cwd);
+      expect(res.code).toBe(0);
+      // The engine gets an absolute path under the directory lelu-mcp ran in.
+      const got = seen().auditLogPath!;
+      expect(path.isAbsolute(got)).toBe(true);
+      expect(path.relative(fs.realpathSync(cwd), got)).toBe(path.join("logs", "audit.jsonl"));
+      expect(res.stderr).toContain(`Audit log     : ${got}`);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  // What an MCP host's JSON config passes: "~" as written, and a working
+  // directory that is not the user's.
+  it("expands a leading ~ in the flag and in the variable to the home directory", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-home-"));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-cwd-"));
+    try {
+      const env = { LELU_HOME: dir, LELU_ENGINE_BINARY: recordingEngineBinary("0.4.4"), HOME: home, USERPROFILE: home };
+      const flag = await runCli(["start", "--audit-file", "~/.lelu/audit.jsonl"], env, cwd);
+      expect(flag.code).toBe(0);
+      expect(seen().auditLogPath).toBe(path.join(home, ".lelu", "audit.jsonl"));
+
+      const variable = await runCli(["start"], { ...env, LELU_AUDIT_LOG_PATH: "~/from-env.jsonl" }, cwd);
+      expect(variable.code).toBe(0);
+      expect(seen().auditLogPath).toBe(path.join(home, "from-env.jsonl"));
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("the flag wins over LELU_AUDIT_LOG_PATH, and the variable alone also works", async () => {
+    const env = { LELU_HOME: dir, LELU_ENGINE_BINARY: recordingEngineBinary("dev"), LELU_AUDIT_LOG_PATH: path.join(dir, "from-env.jsonl") };
+    const both = await runCli(["start", `--audit-file=${path.join(dir, "from-flag.jsonl")}`], env);
+    expect(both.code).toBe(0);
+    expect(seen().auditLogPath).toBe(path.join(dir, "from-flag.jsonl"));
+
+    const envOnly = await runCli(["start"], env);
+    expect(envOnly.code).toBe(0);
+    expect(seen().auditLogPath).toBe(path.join(dir, "from-env.jsonl"));
+  }, 120_000);
+
+  it("sets nothing when the flag and the variable are absent", async () => {
+    const res = await runCli(["start"], { LELU_HOME: dir, LELU_ENGINE_BINARY: recordingEngineBinary("0.4.4") });
+    expect(res.code).toBe(0);
+    expect(seen().auditLogPath).toBeNull();
+    expect(res.stderr).not.toContain("Audit log");
+  }, 60_000);
+
+  it("exits, and stops the engine, when the engine is too old to know the setting", async () => {
+    for (const args of [["start", "--audit-file", path.join(dir, "a.jsonl")], ["start"]]) {
+      const res = await runCli(args, {
+        LELU_HOME: dir,
+        LELU_ENGINE_BINARY: recordingEngineBinary("0.4.3"),
+        ...(args.length === 1 ? { LELU_AUDIT_LOG_PATH: path.join(dir, "a.jsonl") } : {}),
+      });
+      expect(res.code).toBe(1);
+      expect(res.stderr).toMatch(/Could not start a local engine: The engine does not support --audit-file/);
+      expect(res.stderr).toContain("reports version 0.4.3");
+      expect(res.stderr).toContain("needs engine 0.4.4 or newer");
+      expect(res.stderr).not.toMatch(/Starting MCP server/);
+      expect(alive(seen().pid)).toBe(false);
+      expect(fs.existsSync(path.join(dir, "engine.json"))).toBe(false);
+    }
+  }, 120_000);
+
+  it("is an error when no local engine is started, before anything else happens", async () => {
+    const cases: Array<[string[], Record<string, string>, RegExp]> = [
+      [["start", "--audit-file", "a.jsonl", "--engine-url", "http://127.0.0.1:9"], {}, /--engine-url tells it not to start one/],
+      [["start", "--audit-file", "a.jsonl"], { LELU_ENGINE_URL: "http://127.0.0.1:9" }, /LELU_ENGINE_URL tells it not to start one/],
+      [["start", "--audit-file", "a.jsonl", "--no-local"], {}, /--no-local tells it not to start one/],
+      [["proxy", "--audit-file", "a.jsonl", "--engine-url", "http://127.0.0.1:9", "--url", "https://mcp.example.com/mcp"], {}, /--engine-url tells it not to start one/],
+    ];
+    for (const [args, env, message] of cases) {
+      const res = await runCli(args, { LELU_HOME: dir, ...env });
+      expect(res.code).toBe(1);
+      expect(res.stderr).toMatch(message);
+      expect(res.stderr).toContain("Set LELU_AUDIT_LOG_PATH on the engine you run instead");
+      expect(res.stderr).not.toMatch(/Starting/);
+      expect(fs.readdirSync(dir)).toEqual([]);
+    }
+  }, 120_000);
+
+  it("needs a value", async () => {
+    const res = await runCli(["start", "--audit-file"], { LELU_HOME: dir, LELU_ENGINE_BINARY: path.join(dir, "missing-engine") });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/--audit-file needs a file path/);
+    expect(res.stderr).not.toMatch(/Could not start a local engine/);
+  }, 60_000);
+});
+
 describe("lelu-mcp shutdown waits for the engine's last audit events", () => {
   const EVENTS = 2000;
   // Like the real engine: on SIGTERM it drains its audit buffer to stdout,
@@ -127,7 +248,10 @@ describe("lelu-mcp shutdown waits for the engine's last audit events", () => {
         `  let i = 0;\n` +
         `  const step = () => {\n` +
         `    for (let n = 0; n < 200 && i < ${EVENTS}; n++, i++) process.stdout.write(JSON.stringify({ seq: i + 1 }) + "\\n");\n` +
-        `    if (i < ${EVENTS}) setTimeout(step, 50); else process.exit(0);\n` +
+        `    if (i < ${EVENTS}) setTimeout(step, 50);\n` +
+        `    // Exit only once the last write has left the process: writes to a\n` +
+        `    // pipe are asynchronous, and exiting straight after one drops it.\n` +
+        `    else process.stdout.write("", () => process.exit(0));\n` +
         `  };\n` +
         `  setTimeout(step, 50);\n` +
         `});\n`,

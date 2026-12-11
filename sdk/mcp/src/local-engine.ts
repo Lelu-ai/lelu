@@ -22,6 +22,8 @@
  *   LELU_POLICY_PATH     policy file to load (default ~/.lelu/policy.yaml, or
  *                        ~/.lelu/policy.<preset>.yaml for a non-general preset)
  *   LELU_POLICY_PRESET   starter policy preset: general | coding-agent
+ *   LELU_AUDIT_LOG_PATH  file the engine writes audit events to, instead of
+ *                        its stdout (see --audit-file); needs engine 0.4.4+
  *   GITHUB_TOKEN / GH_TOKEN
  *                        sent to api.github.com for the release lookup only,
  *                        raising the 60-requests-an-hour anonymous limit
@@ -725,6 +727,76 @@ export function compareEngineTags(a: string, b: string): number | null {
   return pa.pre < pb.pre ? -1 : 1;
 }
 
+// ─── Audit log file ───────────────────────────────────────────────────────────
+
+/** The engine setting that names the file audit events are written to. */
+export const AUDIT_LOG_PATH_ENV = "LELU_AUDIT_LOG_PATH";
+
+/** The first engine release that reads LELU_AUDIT_LOG_PATH. */
+export const AUDIT_FILE_MIN_ENGINE_VERSION = "0.4.4";
+
+/**
+ * Replaces a leading `~` or `~/` with the home directory. A shell does this
+ * before lelu-mcp sees the argument, but an MCP host that starts lelu-mcp from
+ * a JSON config passes the text through as written, and so does a value set
+ * in the config's `env`. `~name` (another user's home) is left alone.
+ */
+export function expandHome(p: string, home: string = os.homedir()): string {
+  if (p === "~") return home;
+  if (p.startsWith("~/") || p.startsWith("~\\")) return path.join(home, p.slice(2));
+  return p;
+}
+
+/**
+ * The audit log file the local engine is asked to write, or undefined when
+ * none is. `--audit-file` wins over LELU_AUDIT_LOG_PATH in the environment.
+ * Either way a leading `~` is expanded and the path is made absolute against
+ * `cwd`, which is also where the engine would resolve a relative one: it runs
+ * in lelu-mcp's directory.
+ */
+export function resolveAuditFile(
+  flag: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+  home: string = os.homedir(),
+): string | undefined {
+  if (flag !== undefined) {
+    // The arg parser stores a flag with no value as "true".
+    if (flag === "true" || flag.trim() === "") {
+      throw new Error("--audit-file needs a file path, e.g. --audit-file ~/.lelu/audit.jsonl");
+    }
+    return path.resolve(cwd, expandHome(flag.trim(), home));
+  }
+  const fromEnv = env[AUDIT_LOG_PATH_ENV]?.trim();
+  return fromEnv ? path.resolve(cwd, expandHome(fromEnv, home)) : undefined;
+}
+
+/**
+ * Whether an engine reporting `version` reads LELU_AUDIT_LOG_PATH. Builds
+ * from source report "dev" and are taken to be current. A version that is
+ * missing or cannot be parsed counts as too old: an engine that ignores the
+ * setting keeps writing audit events to stdout, and nothing else would say so.
+ */
+export function engineSupportsAuditFile(version: string | undefined): boolean {
+  const v = version?.trim();
+  if (!v) return false;
+  if (v === "dev") return true;
+  const cmp = compareEngineTags(v, AUDIT_FILE_MIN_ENGINE_VERSION);
+  return cmp !== null && cmp >= 0;
+}
+
+/** The error for an engine that would ignore the audit log file setting. */
+export function auditFileUnsupportedMessage(version: string | undefined, auditFile: string): string {
+  const found = version?.trim() ? `This engine reports version ${version.trim()}` : "This engine did not report a version";
+  return (
+    `The engine does not support --audit-file / ${AUDIT_LOG_PATH_ENV} (${auditFile}). ` +
+    `${found}; the setting needs engine ${AUDIT_FILE_MIN_ENGINE_VERSION} or newer. ` +
+    `An older engine ignores it and keeps writing audit events to stdout. ` +
+    `Use a newer engine (unset LELU_ENGINE_VERSION, or point LELU_ENGINE_BINARY at a newer build), ` +
+    `or start without --audit-file and without ${AUDIT_LOG_PATH_ENV}.`
+  );
+}
+
 // ─── Resumable download ───────────────────────────────────────────────────────
 
 /** An HTTP status that retrying will not fix (404, 403, ...). */
@@ -1271,8 +1343,10 @@ export function relayLines(stream: NodeJS.ReadableStream, emit: (line: string) =
  * Downloads (if needed) and starts a local Lelu engine, returning its URL.
  * The child is killed when the MCP process exits.
  */
-export async function startLocalEngine(opts: { preset?: string } = {}): Promise<LocalEngine> {
+export async function startLocalEngine(opts: { preset?: string; auditFile?: string } = {}): Promise<LocalEngine> {
   const preset = resolvePreset(opts.preset);
+  // Resolved before anything is downloaded or started, so a bad value fails fast.
+  const auditFile = resolveAuditFile(opts.auditFile);
   const [bin, policyPath, secrets] = await Promise.all([
     resolveBinary(),
     ensurePolicy(preset),
@@ -1306,6 +1380,8 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
       LELU_AGENT_KEYS: `local:${apiKey}`,
       DATABASE_PATH: path.join(home, "lelu.db"),
       LELU_RSA_KEY_PATH: path.join(home, "signing.key.pem"),
+      // After the spread: --audit-file wins over the environment's value.
+      ...(auditFile ? { [AUDIT_LOG_PATH_ENV]: auditFile } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -1398,12 +1474,21 @@ export async function startLocalEngine(opts: { preset?: string } = {}): Promise<
 
   // Say which engine is running: the version it reports, and where it came from.
   const version = reported ?? (bin.tag ? bin.tag.slice(ENGINE_RELEASE_TAG_PREFIX.length) : undefined);
+
+  // An engine from before LELU_AUDIT_LOG_PATH ignores it and keeps writing
+  // audit events to stdout. Stop here instead of leaving the file the user
+  // asked for empty.
+  if (auditFile && !engineSupportsAuditFile(version)) {
+    await stopAndWait();
+    throw new Error(auditFileUnsupportedMessage(version, auditFile));
+  }
   const origin = process.env["LELU_ENGINE_BINARY"] ? "LELU_ENGINE_BINARY"
     : bin.tag ? `release ${bin.tag}`
     : "cached binary of unrecorded release";
   console.error(`[lelu-mcp] Local Lelu engine ${version ?? "(version not reported)"} ready on ${url}`);
   console.error(`[lelu-mcp]   Engine binary : ${bin.path} (${origin})`);
   console.error(`[lelu-mcp]   Policy        : ${policyPath}`);
+  if (auditFile) console.error(`[lelu-mcp]   Audit log     : ${auditFile} (written by the engine, not relayed here)`);
   // The path only, on stderr: never the secret, and never stdout, which is the
   // MCP channel in stdio mode.
   const { reviewer } = secrets;

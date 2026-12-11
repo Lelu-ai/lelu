@@ -39,7 +39,7 @@
 
 import { runAdd } from "./add.js";
 import { runStdio, runHttp } from "./server.js";
-import { describeUpstream, runProxy } from "./proxy.js";
+import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
 import { engineIsHealthy, leluHome, startLocalEngine, type LocalEngine } from "./local-engine.js";
@@ -167,6 +167,16 @@ the redirect's tool instead. The engine options above apply. Give either
   --allow-image-hosts <h> Comma-separated hosts that images in server output may
                           load from (or LELU_IMAGE_ALLOWLIST; default: none, so
                           every remote image is replaced with a placeholder)
+  --inject-credential <s> Inject a vault credential at execution time (repeatable),
+                          e.g. github:header=Authorization or github:env=GITHUB_TOKEN.
+                          Requires LELU_PROXY_KEY (or --proxy-api-key). Note: if the
+                          proxy runs as the same OS user as an agent with shell
+                          access, the agent can read LELU_PROXY_KEYS from config/env
+                          and fetch tokens for its own allowed calls; to keep tokens
+                          fully away from the agent, run the proxy as a separate OS
+                          user or on another host.
+  --user-id <id>          User identity for vault credential injection (default: "default";
+                          also sent as acting_for on authorize requests)
 
 Tools exposed to the AI agent:
   lelu_agent_authorize   Authorize an agent action (confidence-aware)
@@ -390,11 +400,30 @@ async function main() {
     const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
     // Pins are kept per server name: the command for stdio (unchanged), the
     // normalized URL (origin + path) for a remote server.
+    const injectSpecsRaw = flagValues(optionArgv, "inject-credential");
+    let injectCredentials: InjectCredentialSpec[] = [];
+    try {
+      injectCredentials = injectSpecsRaw.map(parseInjectCredentialSpec);
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    const proxyApiKey = flags["proxy-api-key"] ?? process.env["LELU_PROXY_API_KEY"];
     const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
     const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
     const filterTools = !["off", "false", "0", "no"].includes(filterToolsFlag) && !["off", "false", "0", "no"].includes(filterToolsEnv);
     const serverName = flags["server-name"] ?? upstreamIdentity;
     const spec = upstream!;
+    for (const ic of injectCredentials) {
+      if (spec.kind === "http" && ic.target === "env") {
+        console.error(`[lelu-mcp] --inject-credential ${ic.provider}:env=${ic.name} is only valid for stdio upstreams (use :header=... for --url)`);
+        process.exit(1);
+      }
+      if (spec.kind === "stdio" && ic.target === "header") {
+        console.error(`[lelu-mcp] --inject-credential ${ic.provider}:header=${ic.name} is only valid for remote --url upstreams (use :env=... for stdio)`);
+        process.exit(1);
+      }
+    }
     console.error(`[lelu-mcp] Starting enforcing proxy`);
     console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
     console.error(`[lelu-mcp]   Upstream   : ${describeUpstream(spec)}`);
@@ -408,6 +437,7 @@ async function main() {
       await runProxy({
         engineUrl,
         apiKey,
+        ...(proxyApiKey ? { proxyApiKey } : {}),
         timeoutMs,
         upstream: spec,
         filterTools,
@@ -418,6 +448,8 @@ async function main() {
           reviewTimeoutMs,
           scanOutputs,
           imageAllowlist,
+          ...(injectCredentials.length > 0 ? { injectCredentials } : {}),
+          ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),
         },
       });
       await localEngine?.stopAndWait();

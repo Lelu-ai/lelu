@@ -166,6 +166,12 @@ type Handler struct {
 	// that minted them, so an agent can only revoke its own tokens.
 	tokenOwnersMu sync.Mutex
 	tokenOwners   map[string]string
+
+	// injectGrants binds /v1/vault/inject calls to an approved decision's
+	// trace_id, actor, user (acting_for or tenant_id), and server (single-use per provider).
+	injectGrantsMu   sync.Mutex
+	injectGrants     map[string]injectGrant
+	injectGrantOrder []string
 	// advertiseAS gates the /.well-known/ authorization-server documents.
 	// Off unless LELU_ADVERTISE_AUTH_SERVER=true.
 	advertiseAS bool
@@ -747,6 +753,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	// OAuth Token Vault
 	mux.HandleFunc("POST /v1/vault/store", h.handleVaultStore)
 	mux.HandleFunc("GET /v1/vault/token", h.handleVaultGetToken)
+	mux.HandleFunc("POST /v1/vault/inject", h.handleVaultInject)
 	mux.HandleFunc("DELETE /v1/vault/credential", h.handleVaultRevoke)
 	mux.HandleFunc("GET /v1/vault/list", h.handleVaultList)
 	mux.HandleFunc("GET /v1/vault/providers", h.handleVaultProviders)
@@ -1766,6 +1773,17 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// Compute is only honoured when the final outcome is allow (confidence + risk
 	// didn't override it to deny/review).
 	isCompute := evalDec.Compute && allowed && !requiresReview
+	if allowed || isCompute {
+		grantUserID := req.ActingFor
+		if grantUserID == "" {
+			grantUserID = req.TenantID
+		}
+		var mcpServer string
+		if ref := mcpToolRef(req); ref != nil {
+			mcpServer = ref.Server
+		}
+		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpServer)
+	}
 
 	// A compute decision is not permission to run the original action, so
 	// allowed is false. LELU_LEGACY_COMPUTE=true restores the old
@@ -2819,6 +2837,17 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
+	if r.URL.Query().Get("format") == "handle" {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"agent_id":          entry.AgentID,
+			"user_id":           entry.UserID,
+			"provider":          entry.Provider,
+			"credential_handle": fmt.Sprintf("vault_handle:%s:%s:%s", entry.Provider, entry.AgentID, entry.UserID),
+			"scopes":            entry.Scopes,
+			"expires_at":        nullTime(entry.ExpiresAt),
+		})
+		return
+	}
 	// The decrypted token goes to the caller, never to the log.
 	h.auditSecurityEvent(r, audit.ActionVaultRead, "allowed", "vault credential read", vaultRes)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -2829,6 +2858,168 @@ func (h *Handler) handleVaultGetToken(w http.ResponseWriter, r *http.Request) {
 		"scopes":       entry.Scopes,
 		"expires_at":   nullTime(entry.ExpiresAt),
 		"refreshed":    entry.Refreshed,
+	})
+}
+
+type vaultInjectRequest struct {
+	AgentID  string `json:"agent_id"`
+	UserID   string `json:"user_id"`
+	Provider string `json:"provider"`
+	Server   string `json:"server,omitempty"`
+	TraceID  string `json:"trace_id,omitempty"`
+}
+
+type injectGrant struct {
+	userID        string
+	actor         string
+	server        string
+	expiresAt     time.Time
+	usedProviders map[string]bool
+}
+
+const (
+	injectGrantTTL        = 2 * time.Minute
+	injectGrantMaxEntries = 10_000
+)
+
+func (h *Handler) recordInjectGrant(traceID, userID, actor, serverName string) {
+	if traceID == "" || actor == "" {
+		return
+	}
+	now := time.Now()
+	h.injectGrantsMu.Lock()
+	defer h.injectGrantsMu.Unlock()
+	if h.injectGrants == nil {
+		h.injectGrants = make(map[string]injectGrant)
+	}
+	// Evict expired grants from the front of the insertion/expiry-ordered queue (O(1) amortized).
+	head := 0
+	for head < len(h.injectGrantOrder) {
+		oldestID := h.injectGrantOrder[head]
+		g, ok := h.injectGrants[oldestID]
+		if !ok {
+			head++
+			continue
+		}
+		if now.After(g.expiresAt) {
+			delete(h.injectGrants, oldestID)
+			head++
+			continue
+		}
+		break
+	}
+	for len(h.injectGrants) >= injectGrantMaxEntries && head < len(h.injectGrantOrder) {
+		oldestID := h.injectGrantOrder[head]
+		head++
+		delete(h.injectGrants, oldestID)
+	}
+	if head > 0 {
+		remaining := len(h.injectGrantOrder) - head
+		if head >= 256 || remaining == 0 {
+			compacted := make([]string, remaining)
+			copy(compacted, h.injectGrantOrder[head:])
+			h.injectGrantOrder = compacted
+		} else {
+			h.injectGrantOrder = h.injectGrantOrder[head:]
+		}
+	}
+	if _, exists := h.injectGrants[traceID]; !exists {
+		h.injectGrantOrder = append(h.injectGrantOrder, traceID)
+	}
+	h.injectGrants[traceID] = injectGrant{
+		userID:        userID,
+		actor:         actor,
+		server:        serverName,
+		expiresAt:     now.Add(injectGrantTTL),
+		usedProviders: make(map[string]bool),
+	}
+}
+
+func (h *Handler) consumeInjectGrant(traceID, userID, actor, serverName, provider string) bool {
+	if traceID == "" || userID == "" || actor == "" || provider == "" {
+		return false
+	}
+	h.injectGrantsMu.Lock()
+	defer h.injectGrantsMu.Unlock()
+	if h.injectGrants == nil {
+		return false
+	}
+	g, ok := h.injectGrants[traceID]
+	if !ok {
+		return false
+	}
+	if time.Now().After(g.expiresAt) {
+		delete(h.injectGrants, traceID)
+		return false
+	}
+	if g.actor != actor || g.userID != userID {
+		return false
+	}
+	if g.server != "" && serverName != g.server {
+		return false
+	}
+	if g.usedProviders[provider] {
+		return false
+	}
+	g.usedProviders[provider] = true
+	return true
+}
+
+// handleVaultInject resolves a stored credential for execution-time injection
+// by the MCP proxy (ClassProxy or ClassAdmin only), bound to a single-use
+// approved decision (trace_id, agent_id, user_id, server, provider), and writes
+// an audit record naming which credential was used without its secret value.
+func (h *Handler) handleVaultInject(w http.ResponseWriter, r *http.Request) {
+	if h.vaultSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "vault not configured")
+		return
+	}
+	var req vaultInjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.AgentID == "" || req.UserID == "" || req.Provider == "" || req.TraceID == "" {
+		writeError(w, http.StatusBadRequest, "agent_id, user_id, provider, and trace_id are required")
+		return
+	}
+	principal, ok := principalFromContext(r.Context())
+	if !ok || (principal.Class != ClassProxy && !principalMayActAs(principal, req.UserID)) {
+		writeError(w, http.StatusForbidden, "cannot inject vault credentials for a different user_id")
+		return
+	}
+	if !h.consumeInjectGrant(req.TraceID, req.UserID, req.AgentID, req.Server, req.Provider) {
+		writeError(w, http.StatusForbidden, "no valid approved decision for this trace_id, agent_id, server, and provider")
+		return
+	}
+	entry, err := h.vaultSvc.Get(r.Context(), req.AgentID, req.UserID, req.Provider)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if h.audit != nil {
+		res := map[string]string{
+			"provider": req.Provider,
+			"user_id":  req.UserID,
+		}
+		if req.Server != "" {
+			res["server"] = req.Server
+		}
+		h.audit.Log(audit.Event{
+			TenantID: req.UserID,
+			TraceID:  req.TraceID,
+			Actor:    req.AgentID,
+			Action:   "vault:inject",
+			Resource: res,
+			Decision: "allowed",
+			Reason:   fmt.Sprintf("injected %s credential for upstream execution", req.Provider),
+		})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"provider":     entry.Provider,
+		"access_token": entry.AccessToken,
+		"expires_at":   nullTime(entry.ExpiresAt),
 	})
 }
 
@@ -3263,6 +3454,15 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 	decision := "denied"
 	if res.Allowed {
 		decision = "allowed"
+		grantUserID := item.ActingFor
+		if grantUserID == "" {
+			grantUserID = item.TenantID
+		}
+		var mcpServer string
+		if ref := mcpToolRef(req); ref != nil {
+			mcpServer = ref.Server
+		}
+		h.recordInjectGrant(traceID, grantUserID, req.Actor, mcpServer)
 	}
 	// A redemption is a decision about whether an effect may happen, so it
 	// belongs in the audit log exactly like an authorize decision does — a

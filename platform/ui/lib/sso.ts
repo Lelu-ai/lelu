@@ -15,7 +15,6 @@ import {
   randomBytes,
   timingSafeEqual,
   verify as cryptoVerify,
-  type JsonWebKey,
 } from "node:crypto";
 
 // ── Configuration ─────────────────────────────────────────────────────────────

@@ -216,3 +216,55 @@ func TestAuthorizeRefusesAnUnparseableRedirect(t *testing.T) {
 		t.Fatal("a redirect_uri that does not parse must be refused")
 	}
 }
+
+// The redirect goes to the client's registered redirect_uri, never to the one in
+// the request: a redirect_uri the client did not register, including one that
+// differs from a registered URI only by a suffix, is refused with no redirect.
+func TestAuthorizeRefusesUnregisteredRedirectURI(t *testing.T) {
+	_, h := newAuthorizeTestServer(t, "https://app.example.com/callback")
+
+	for _, requested := range []string{
+		"https://evil.example.net/callback",
+		"https://app.example.com/callback/../../evil",
+		"https://app.example.com/callback?next=https://evil.example.net",
+	} {
+		t.Run(requested, func(t *testing.T) {
+			rec := authorize(t, h, url.Values{
+				"client_id":             {"test-client"},
+				"redirect_uri":          {requested},
+				"response_type":         {"code"},
+				"code_challenge":        {"challenge"},
+				"code_challenge_method": {"S256"},
+				"state":                 {"abc"},
+			})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if loc := rec.Header().Get("Location"); loc != "" {
+				t.Fatalf("redirected to %q for an unregistered redirect_uri", loc)
+			}
+		})
+	}
+}
+
+// With no redirect_uri in the request, the client's first registered one is used.
+func TestAuthorizeWithoutRedirectURIUsesRegisteredOne(t *testing.T) {
+	_, h := newAuthorizeTestServer(t, "https://app.example.com/callback")
+
+	rec := authorize(t, h, url.Values{
+		"client_id":             {"test-client"},
+		"response_type":         {"code"},
+		"code_challenge":        {"challenge"},
+		"code_challenge_method": {"S256"},
+	})
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status %d, want 302: %s", rec.Code, rec.Body.String())
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loc.Scheme + "://" + loc.Host + loc.Path; got != "https://app.example.com/callback" {
+		t.Fatalf("redirected to %q, want the registered callback", got)
+	}
+}

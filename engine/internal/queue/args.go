@@ -180,7 +180,9 @@ func (b previewBudget) value(v any, depth int) any {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		out := make(map[string]any, min(len(keys), b.items)+1)
+		// Capacity is only a hint: the truncation marker, when there is one,
+		// grows the map rather than being reserved with arithmetic on b.items.
+		out := make(map[string]any, min(len(keys), b.items))
 		for i, k := range keys {
 			if i >= b.items {
 				out["_lelu_truncated_keys"] = fmt.Sprintf("%s: %d more keys]", TruncatedMarker, len(keys)-i)
@@ -194,7 +196,7 @@ func (b previewBudget) value(v any, depth int) any {
 			return fmt.Sprintf("%s: array of %d items]", TruncatedMarker, len(t))
 		}
 		n := min(len(t), b.items)
-		out := make([]any, 0, n+1)
+		out := make([]any, 0, n) // the truncation marker, if any, grows it by one
 		for _, c := range t[:n] {
 			out = append(out, b.value(c, depth+1))
 		}

@@ -2,12 +2,16 @@ package server
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/crypto/scrypt"
 )
 
 func TestParseCredentialConfig_Valid(t *testing.T) {
@@ -256,5 +260,324 @@ func TestParseCredentialConfig_StrictAuthWithOnlyReviewerHashes(t *testing.T) {
 	}
 	if _, err := ParseCredentialConfig(func(k string) string { return env[k] }, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func makeScryptDigest(t *testing.T, secret string, salt []byte, n, r, p, keyLen int) string {
+	t.Helper()
+	hash, err := scrypt.Key([]byte(secret), salt, n, r, p, keyLen)
+	if err != nil {
+		t.Fatalf("scrypt.Key: %v", err)
+	}
+	return fmt.Sprintf("scrypt$%d$%d$%d$%s$%s",
+		n, r, p,
+		base64.RawURLEncoding.EncodeToString(salt),
+		base64.RawURLEncoding.EncodeToString(hash),
+	)
+}
+
+func TestHashReviewerKeyScrypt_ValidAndRandomSalt(t *testing.T) {
+	const secret = "lelu_review_only-the-human-knows-this"
+	d1, err := HashReviewerKeyScrypt(secret)
+	if err != nil {
+		t.Fatalf("HashReviewerKeyScrypt(1): %v", err)
+	}
+	d2, err := HashReviewerKeyScrypt(secret)
+	if err != nil {
+		t.Fatalf("HashReviewerKeyScrypt(2): %v", err)
+	}
+	if !strings.HasPrefix(d1, "scrypt$32768$8$1$") {
+		t.Fatalf("unexpected digest prefix: %q", d1)
+	}
+	if d1 == d2 {
+		t.Fatalf("expected distinct random salts for identical secrets, got identical digests")
+	}
+
+	parsed1, err := ParseScryptDigest(d1)
+	if err != nil {
+		t.Fatalf("ParseScryptDigest(d1): %v", err)
+	}
+	if !parsed1.Matches(secret) {
+		t.Fatal("expected parsed digest to match original secret")
+	}
+	if parsed1.Matches(secret+"x") || parsed1.Matches("") || parsed1.Matches(d1) {
+		t.Fatal("expected parsed digest to reject wrong secrets")
+	}
+
+	if _, err := HashReviewerKeyScrypt("short"); err == nil {
+		t.Fatal("expected short secret to be rejected")
+	}
+}
+
+func TestScryptDigest_WrongSaltFails(t *testing.T) {
+	const secret = "lelu_review_salt-sensitivity-test-key"
+	salt := []byte("0123456789abcdef")
+	digestStr := makeScryptDigest(t, secret, salt, 16384, 8, 1, 32)
+
+	parsed, err := ParseScryptDigest(digestStr)
+	if err != nil {
+		t.Fatalf("ParseScryptDigest: %v", err)
+	}
+	if !parsed.Matches(secret) {
+		t.Fatal("expected match with original salt")
+	}
+
+	// Mutate a single byte in the salt and confirm verification fails.
+	badSalt := append([]byte(nil), parsed.Salt...)
+	badSalt[0] ^= 0xff
+	tampered := &ScryptDigest{
+		N:    parsed.N,
+		R:    parsed.R,
+		P:    parsed.P,
+		Salt: badSalt,
+		Hash: parsed.Hash,
+	}
+	if tampered.Matches(secret) {
+		t.Fatal("expected verification to fail when salt is modified")
+	}
+}
+
+func TestParseCredentialConfig_ScryptReviewerAndMixedFormats(t *testing.T) {
+	const scryptSecret = "lelu_review_scrypt-secret-value-12345"
+	const shaSecret = "lelu_review_legacy-sha256-secret-1234"
+	const plainSecret = "lelu_review_plaintext-secret-12345678"
+
+	scryptDigest := makeScryptDigest(t, scryptSecret, []byte("fixed-salt-16byt"), 16384, 8, 1, 32)
+	shaDigest := sha256HexOf(shaSecret)
+
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "local:agent-secret-123456",
+		"LELU_REVIEWER_KEYS":       "plain:" + plainSecret,
+		"LELU_REVIEWER_KEY_HASHES": "alice:" + scryptDigest + ",legacy:" + shaDigest,
+		"LELU_ADMIN_KEY":           "admin-secret-1234567890",
+		"LELU_STRICT_AUTH":         "true",
+	}
+	cfg, err := ParseCredentialConfig(func(k string) string { return env[k] }, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	store := NewCredentialStore(cfg)
+
+	if got := strings.Join(store.ReviewerNames(), ","); got != "alice,legacy,plain" {
+		t.Fatalf("reviewer names = %q, want alice,legacy,plain", got)
+	}
+
+	// Scrypt reviewer resolves via both ResolveReviewer and Resolve.
+	if name, ok := store.ResolveReviewer(scryptSecret); !ok || name != "alice" {
+		t.Fatalf("ResolveReviewer(scryptSecret) = %q, %v", name, ok)
+	}
+	p, ok := store.Resolve(scryptSecret)
+	if !ok || p.Class != ClassReviewer || p.CredentialName != "alice" || p.CredentialID != credentialID("reviewer", scryptSecret) {
+		t.Fatalf("Resolve(scryptSecret) = %+v, %v", p, ok)
+	}
+
+	// Legacy SHA-256 reviewer continues working alongside scrypt.
+	if name, ok := store.ResolveReviewer(shaSecret); !ok || name != "legacy" {
+		t.Fatalf("ResolveReviewer(shaSecret) = %q, %v", name, ok)
+	}
+	// Plaintext reviewer continues working alongside hashed ones.
+	if name, ok := store.ResolveReviewer(plainSecret); !ok || name != "plain" {
+		t.Fatalf("ResolveReviewer(plainSecret) = %q, %v", name, ok)
+	}
+	// Agent key still resolves as ClassAgent.
+	if p, ok := store.Resolve("agent-secret-123456"); !ok || p.Class != ClassAgent || p.CredentialName != "local" {
+		t.Fatalf("Resolve(agent) = %+v, %v", p, ok)
+	}
+
+	// Wrong secrets and raw digests are rejected.
+	for _, wrong := range []string{scryptDigest, shaDigest, scryptSecret + "x", shaSecret + "x", ""} {
+		if _, ok := store.ResolveReviewer(wrong); ok {
+			t.Fatalf("ResolveReviewer(%q) unexpectedly accepted", wrong)
+		}
+		if _, ok := store.Resolve(wrong); ok {
+			t.Fatalf("Resolve(%q) unexpectedly accepted", wrong)
+		}
+	}
+}
+
+func TestParseCredentialConfig_StrictAuthWithOnlyScryptReviewer(t *testing.T) {
+	scryptDigest := makeScryptDigest(t, "lelu_review_strict-scrypt-only-secret", []byte("0123456789abcdef"), 16384, 8, 1, 32)
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "local:agent-secret-123456",
+		"LELU_REVIEWER_KEY_HASHES": "human:" + scryptDigest,
+		"LELU_ADMIN_KEY":           "admin-secret-1234567890",
+		"LELU_STRICT_AUTH":         "true",
+	}
+	if _, err := ParseCredentialConfig(func(k string) string { return env[k] }, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestParseCredentialConfig_ScryptCollisionDetection(t *testing.T) {
+	const shared = "shared-agent-and-reviewer-secret-123"
+	scryptDigest := makeScryptDigest(t, shared, []byte("0123456789abcdef"), 16384, 8, 1, 32)
+
+	t.Run("scrypt reviewer colliding with agent secret", func(t *testing.T) {
+		env := map[string]string{
+			"LELU_AGENT_KEYS":          "bot:" + shared,
+			"LELU_REVIEWER_KEY_HASHES": "alice:" + scryptDigest,
+		}
+		_, err := ParseCredentialConfig(func(k string) string { return env[k] }, false)
+		if err == nil || !strings.Contains(err.Error(), "duplicate credential secret") {
+			t.Fatalf("expected duplicate credential secret error, got %v", err)
+		}
+	})
+
+	t.Run("identical scrypt digests across two reviewers", func(t *testing.T) {
+		env := map[string]string{
+			"LELU_REVIEWER_KEY_HASHES": "alice:" + scryptDigest + ",bob:" + scryptDigest,
+		}
+		_, err := ParseCredentialConfig(func(k string) string { return env[k] }, false)
+		if err == nil || !strings.Contains(err.Error(), "duplicate credential secret") {
+			t.Fatalf("expected duplicate credential secret error, got %v", err)
+		}
+	})
+}
+
+func TestParseScryptDigest_RejectsMalformedAndUnsafeParams(t *testing.T) {
+	validSalt := base64.RawURLEncoding.EncodeToString(make([]byte, 16))
+	validHash := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	shortSalt := base64.RawURLEncoding.EncodeToString(make([]byte, 8))
+	longSalt := base64.RawURLEncoding.EncodeToString(make([]byte, 65))
+	shortHash := base64.RawURLEncoding.EncodeToString(make([]byte, 16))
+	longHash := base64.RawURLEncoding.EncodeToString(make([]byte, 65))
+	paddedSalt := base64.URLEncoding.EncodeToString(make([]byte, 16))
+
+	cases := []struct {
+		name   string
+		raw    string
+		errSub string
+	}{
+		{"too few fields", "scrypt$32768$8$1$" + validSalt, "malformed scrypt digest"},
+		{"too many fields", "scrypt$32768$8$1$" + validSalt + "$" + validHash + "$extra", "malformed scrypt digest"},
+		{"non-numeric N", "scrypt$abc$8$1$" + validSalt + "$" + validHash, "invalid scrypt N"},
+		{"leading zero N", "scrypt$032768$8$1$" + validSalt + "$" + validHash, "invalid scrypt N"},
+		{"negative r", "scrypt$32768$-8$1$" + validSalt + "$" + validHash, "invalid scrypt r"},
+		{"zero p", "scrypt$32768$8$0$" + validSalt + "$" + validHash, "invalid scrypt p"},
+		{"N not power of 2", "scrypt$20000$8$1$" + validSalt + "$" + validHash, "power of 2"},
+		{"N too small", "scrypt$8192$8$1$" + validSalt + "$" + validHash, "power of 2"},
+		{"N too large", "scrypt$2097152$1$1$" + validSalt + "$" + validHash, "power of 2"},
+		{"r too large", "scrypt$16384$65$1$" + validSalt + "$" + validHash, "scrypt r must be between"},
+		{"p too large", "scrypt$16384$8$17$" + validSalt + "$" + validHash, "scrypt p must be between"},
+		{"excessive memory 128*N*r", "scrypt$1048576$8$1$" + validSalt + "$" + validHash, "memory cost"},
+		{"excessive work factor N*r*p", "scrypt$524288$2$8$" + validSalt + "$" + validHash, "work factor"},
+		{"padded base64url salt", "scrypt$32768$8$1$" + paddedSalt + "$" + validHash, "invalid base64url scrypt salt"},
+		{"invalid base64url hash", "scrypt$32768$8$1$" + validSalt + "$not+valid/base64", "invalid base64url scrypt hash"},
+		{"salt too short", "scrypt$32768$8$1$" + shortSalt + "$" + validHash, "salt length"},
+		{"salt too long", "scrypt$32768$8$1$" + longSalt + "$" + validHash, "salt length"},
+		{"hash too short", "scrypt$32768$8$1$" + validSalt + "$" + shortHash, "hash length"},
+		{"hash too long", "scrypt$32768$8$1$" + validSalt + "$" + longHash, "hash length"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseScryptDigest(tc.raw)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.errSub)
+			}
+			if !strings.Contains(err.Error(), tc.errSub) {
+				t.Fatalf("expected error containing %q, got %q", tc.errSub, err.Error())
+			}
+			if strings.Contains(err.Error(), validSalt) || strings.Contains(err.Error(), validHash) {
+				t.Fatalf("error message leaked digest material: %q", err.Error())
+			}
+
+			// Also verify ParseCredentialConfig rejects it without echoing the digest.
+			env := map[string]string{"LELU_REVIEWER_KEY_HASHES": "alice:" + tc.raw}
+			_, cfgErr := ParseCredentialConfig(func(k string) string { return env[k] }, false)
+			if cfgErr == nil || !strings.Contains(cfgErr.Error(), tc.errSub) {
+				t.Fatalf("ParseCredentialConfig expected error containing %q, got %v", tc.errSub, cfgErr)
+			}
+		})
+	}
+}
+
+func TestScryptDigest_MatchesRejectsUnsafeStructParams(t *testing.T) {
+	// Even if constructed directly in Go bypassing ParseScryptDigest, Matches
+	// must refuse unsafe parameters without running scrypt.Key.
+	unsafe := &ScryptDigest{
+		N:    1 << 24,
+		R:    8,
+		P:    1,
+		Salt: make([]byte, 16),
+		Hash: make([]byte, 32),
+	}
+	if unsafe.Matches("anything-at-all-12345") {
+		t.Fatal("expected unsafe ScryptDigest to return false")
+	}
+	var nilDigest *ScryptDigest
+	if nilDigest.Matches("anything-at-all-12345") {
+		t.Fatal("expected nil ScryptDigest to return false")
+	}
+}
+
+func TestCredentialStore_ConcurrentScryptVerification(t *testing.T) {
+	const scryptSecret = "lelu_review_concurrent-scrypt-secret-1"
+	const shaSecret = "lelu_review_concurrent-sha256-secret-1"
+	const agentSecret = "agent-concurrent-secret-123456"
+
+	scryptDigest := makeScryptDigest(t, scryptSecret, []byte("concurrent-salt1"), 16384, 8, 1, 32)
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "bot:" + agentSecret,
+		"LELU_REVIEWER_KEY_HASHES": "alice:" + scryptDigest + ",legacy:" + sha256HexOf(shaSecret),
+		"LELU_ADMIN_KEY":           "admin-concurrent-secret-123456",
+		"LELU_STRICT_AUTH":         "true",
+	}
+	cfg, err := ParseCredentialConfig(func(k string) string { return env[k] }, true)
+	if err != nil {
+		t.Fatalf("ParseCredentialConfig: %v", err)
+	}
+	store := NewCredentialStore(cfg)
+
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*4)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if name, ok := store.ResolveReviewer(scryptSecret); !ok || name != "alice" {
+				errs <- fmt.Errorf("ResolveReviewer(scrypt) = %q, %v", name, ok)
+			}
+			if p, ok := store.Resolve(scryptSecret); !ok || p.Class != ClassReviewer || p.CredentialName != "alice" {
+				errs <- fmt.Errorf("Resolve(scrypt) = %+v, %v", p, ok)
+			}
+			if p, ok := store.Resolve(agentSecret); !ok || p.Class != ClassAgent || p.CredentialName != "bot" {
+				errs <- fmt.Errorf("Resolve(agent) = %+v, %v", p, ok)
+			}
+			if _, ok := store.ResolveReviewer("wrong-secret-value-123456"); ok {
+				errs <- fmt.Errorf("ResolveReviewer(wrong) unexpectedly succeeded")
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+// Cross-language interop vector: verifies that a scrypt digest generated with
+// standard parameters (N=32768, r=8, p=1, unpadded base64url salt & hash, as
+// produced by Node's crypto.scryptSync in lelu-mcp) verifies identically in Go.
+func TestParseScryptDigest_KnownVector(t *testing.T) {
+	const secret = "lelu_review_interop-test-vector-01"
+	salt := []byte("lelu-salt-16byte")
+	// Vector generated independently with Node.js crypto.scryptSync (N=32768, r=8, p=1, keyLen=32).
+	const nodeVector = "scrypt$32768$8$1$bGVsdS1zYWx0LTE2Ynl0ZQ$ia0VEn9ZWWYTtKv7xP5kAdCXVKppdJLq09ByL2fIABg"
+
+	digestStr := makeScryptDigest(t, secret, salt, DefaultScryptN, DefaultScryptR, DefaultScryptP, DefaultScryptKeyLen)
+	if digestStr != nodeVector {
+		t.Fatalf("interop vector mismatch:\n got: %q\nwant: %q", digestStr, nodeVector)
+	}
+	parsed, err := ParseScryptDigest(nodeVector)
+	if err != nil {
+		t.Fatalf("ParseScryptDigest: %v", err)
+	}
+	if !parsed.Matches(secret) {
+		t.Fatal("expected known vector to match")
+	}
+	if parsed.String() != nodeVector {
+		t.Fatalf("round-trip mismatch: got %q, want %q", parsed.String(), nodeVector)
 	}
 }

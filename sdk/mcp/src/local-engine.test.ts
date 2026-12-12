@@ -6,7 +6,8 @@ import { PassThrough } from "node:stream";
 import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
-  reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, resolveReviewerCredential,
+  reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, reviewerSecretScrypt,
+  isValidScryptDigest, resolveReviewerCredential,
   resolveAuditFile, engineSupportsAuditFile, auditFileUnsupportedMessage, AUDIT_FILE_MIN_ENGINE_VERSION,
 } from "./local-engine.js";
 
@@ -92,7 +93,18 @@ describe("resolveReviewerCredential", () => {
       const digest = reviewerSecretSha256("lelu_review_kept-by-the-human");
       fs.writeFileSync(reviewerKeyHashPath(home), `${digest.toUpperCase()}\n`);
       const r = await resolveReviewerCredential(home, {});
-      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), sha256: digest });
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest, format: "sha256" });
+      expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
+      expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+
+  it("uses a stored scrypt digest preserving base64url case, and writes no plaintext key", async () => {
+    await withHome(async (home) => {
+      const digest = reviewerSecretScrypt("lelu_review_kept-by-the-human", Buffer.from("lelu-salt-16byte", "utf8"));
+      fs.writeFileSync(reviewerKeyHashPath(home), `${digest}\n`);
+      const r = await resolveReviewerCredential(home, {});
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest, format: "scrypt" });
       expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
       expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
     });
@@ -104,6 +116,41 @@ describe("resolveReviewerCredential", () => {
       await expect(resolveReviewerCredential(home, {})).rejects.toThrow(/SHA-256 digest/);
       expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
     });
+  });
+
+  it("refuses a malformed or unsafe scrypt digest file instead of falling back to plaintext", async () => {
+    await withHome(async (home) => {
+      fs.writeFileSync(reviewerKeyHashPath(home), "scrypt$1024$8$1$short$short\n");
+      await expect(resolveReviewerCredential(home, {})).rejects.toThrow(/valid scrypt digest/);
+      expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+});
+
+describe("reviewerSecretScrypt & isValidScryptDigest", () => {
+  it("matches the Go engine interop test vector", () => {
+    const digest = reviewerSecretScrypt(
+      "lelu_review_interop-test-vector-01",
+      Buffer.from("lelu-salt-16byte", "utf8"),
+    );
+    expect(digest).toBe("scrypt$32768$8$1$bGVsdS1zYWx0LTE2Ynl0ZQ$ia0VEn9ZWWYTtKv7xP5kAdCXVKppdJLq09ByL2fIABg");
+    expect(isValidScryptDigest(digest)).toBe(true);
+  });
+
+  it("rejects weak or excessive scrypt parameters", () => {
+    const salt = Buffer.alloc(16, 1).toString("base64url");
+    const hash = Buffer.alloc(32, 2).toString("base64url");
+    for (const bad of [
+      `scrypt$8192$8$1$${salt}$${hash}`,
+      `scrypt$20000$8$1$${salt}$${hash}`,
+      `scrypt$1048576$8$1$${salt}$${hash}`,
+      `scrypt$32768$65$1$${salt}$${hash}`,
+      `scrypt$32768$8$17$${salt}$${hash}`,
+      `scrypt$32768$8$1$short$${hash}`,
+      `scrypt$32768$8$1$${salt}$short`,
+    ]) {
+      expect(isValidScryptDigest(bad), bad).toBe(false);
+    }
   });
 });
 
@@ -125,10 +172,17 @@ describe("reviewerKeyNotice", () => {
   });
 
   it("does not warn in hash or env mode, except about a plaintext key left behind", () => {
-    const hash = { kind: "hash", path: "/h/engine.reviewer.sha256", sha256: "a".repeat(64) } as const;
+    const hash = { kind: "hash", path: "/h/engine.reviewer.sha256", digest: "a".repeat(64), format: "sha256" } as const;
     expect(reviewerKeyNotice(hash, { home: "/h" }).join("\n")).not.toMatch(/WARNING/);
     expect(reviewerKeyNotice(hash, { home: "/h", plaintextLeftover: true }).join("\n"))
       .toMatch(/WARNING: .*engine\.reviewer\.key is no longer used/);
+    const scryptHash = {
+      kind: "hash",
+      path: "/h/engine.reviewer.sha256",
+      digest: "scrypt$32768$8$1$bGVsdS1zYWx0LTE2Ynl0ZQ$ia0VEn9ZWWYTtKv7xP5kAdCXVKppdJLq09ByL2fIABg",
+      format: "scrypt",
+    } as const;
+    expect(reviewerKeyNotice(scryptHash, { home: "/h" }).join("\n")).toContain("scrypt digest");
     expect(reviewerKeyNotice({ kind: "env" }).join("\n")).not.toMatch(/WARNING/);
   });
 });

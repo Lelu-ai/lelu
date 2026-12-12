@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { setReviewerKey } from "./reviewer-key.js";
-import { ensureLocalSecrets, reviewerKeyHashPath, reviewerKeyPath, reviewerEngineEnv } from "./local-engine.js";
+import { ensureLocalSecrets, isValidScryptDigest, reviewerKeyHashPath, reviewerKeyPath, reviewerEngineEnv } from "./local-engine.js";
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -36,7 +36,7 @@ describe("setReviewerKey", () => {
       }
 
       const after = await ensureLocalSecrets(home, {});
-      expect(after.reviewer).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), sha256: sha256(secret) });
+      expect(after.reviewer).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest: sha256(secret), format: "sha256" });
       expect(reviewerEngineEnv(after.reviewer)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${sha256(secret)}` });
       // Starting again does not bring a plaintext key back.
       expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
@@ -68,6 +68,37 @@ describe("setReviewerKey", () => {
     await withHome(async (home) => {
       await expect(setReviewerKey({ home, secret: "short" })).rejects.toThrow(/at least 16/);
       expect(fs.existsSync(reviewerKeyHashPath(home))).toBe(false);
+    });
+  });
+
+  it("writes a salted scrypt digest when format is scrypt, and start passes it through", async () => {
+    await withHome(async (home) => {
+      const result = await setReviewerKey({ home, format: "scrypt" });
+      const secret = result.generatedSecret!;
+      expect(result.format).toBe("scrypt");
+      expect(secret).toMatch(/^lelu_review_[A-Za-z0-9_-]{43,}$/);
+
+      const stored = fs.readFileSync(reviewerKeyHashPath(home), "utf8").trim();
+      expect(stored.startsWith("scrypt$32768$8$1$")).toBe(true);
+      expect(isValidScryptDigest(stored)).toBe(true);
+      expect(stored).not.toContain(secret);
+
+      const after = await ensureLocalSecrets(home, {});
+      expect(after.reviewer).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest: stored, format: "scrypt" });
+      expect(reviewerEngineEnv(after.reviewer)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${stored}` });
+    });
+  });
+
+  it("produces distinct random salts for identical secrets in scrypt mode", async () => {
+    await withHome(async (home) => {
+      const secret = "lelu_review_same-secret-different-salts";
+      await setReviewerKey({ home, secret, format: "scrypt" });
+      const first = fs.readFileSync(reviewerKeyHashPath(home), "utf8").trim();
+      await setReviewerKey({ home, secret, format: "scrypt" });
+      const second = fs.readFileSync(reviewerKeyHashPath(home), "utf8").trim();
+      expect(first).not.toBe(second);
+      expect(isValidScryptDigest(first)).toBe(true);
+      expect(isValidScryptDigest(second)).toBe(true);
     });
   });
 });

@@ -974,6 +974,12 @@ type agentAuthorizeRequest struct {
 	// description, inputSchema, outputSchema, annotations) for pinning, drift
 	// detection, description injection scanning, and server typosquat checks.
 	MCPTool *mcptools.ToolDefinition `json:"mcp_tool,omitempty"`
+	// ValueLabels carries dataflow labels ("untrusted", "secret") detected
+	// in call arguments by the MCP proxy (#219).
+	ValueLabels []string `json:"value_labels,omitempty"`
+	// CanaryTriggered is true when a proxy canary token from an untrusted
+	// tool output appeared in the call's arguments (#219).
+	CanaryTriggered bool `json:"canary_triggered,omitempty"`
 
 	// injectionReview is set by checkPromptInjection when the screen found a
 	// low-confidence injection signal. The request still goes through the
@@ -1582,16 +1588,18 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// 2. Policy evaluator with timing
 	policyStart := time.Now()
 	evalDec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:    req.TenantID,
-		Actor:       req.Actor,
-		Action:      req.Action,
-		Resource:    req.Resource,
-		Confidence:  calibratedScore,
-		ActingFor:   req.ActingFor,
-		Scope:       req.Scope,
-		Args:        req.Args,
-		PolicyScope: req.policyScope,
-		TrustTier:   trustTier,
+		TenantID:        req.TenantID,
+		Actor:           req.Actor,
+		Action:          req.Action,
+		Resource:        req.Resource,
+		Confidence:      calibratedScore,
+		ActingFor:       req.ActingFor,
+		Scope:           req.Scope,
+		Args:            req.Args,
+		PolicyScope:     req.policyScope,
+		TrustTier:       trustTier,
+		ValueLabels:     req.ValueLabels,
+		CanaryTriggered: req.CanaryTriggered,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -1706,6 +1714,19 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		mcpEscalated = true
 	}
 
+	// Canary token dataflow escalation (#219): a canary token planted by the
+	// MCP proxy in an untrusted tool output appeared in this call's arguments.
+	// Route to human review and never let a standing grant bypass it.
+	canaryEscalated := false
+	if req.CanaryTriggered {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = "canary token from untrusted tool output appeared in call arguments; human review required"
+		}
+		mcpEscalated = true
+		canaryEscalated = true
+	}
+
 	// A standing grant (approvals.go) can stand in for a human on a
 	// human_review outcome only (never a deny or read_only) and only when the
 	// review isn't one a grant must not cover.
@@ -1713,7 +1734,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated || canaryEscalated, anomalyCount, approvalsRequired)
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
@@ -2401,15 +2422,17 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		return false, false, "", 0, false
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:    req.TenantID,
-		Actor:       req.Actor,
-		Action:      req.Action,
-		Resource:    req.Resource,
-		Confidence:  1.0,
-		ActingFor:   req.ActingFor,
-		Scope:       req.Scope,
-		Args:        req.Args,
-		PolicyScope: req.policyScope,
+		TenantID:        req.TenantID,
+		Actor:           req.Actor,
+		Action:          req.Action,
+		Resource:        req.Resource,
+		Confidence:      1.0,
+		ActingFor:       req.ActingFor,
+		Scope:           req.Scope,
+		Args:            req.Args,
+		PolicyScope:     req.policyScope,
+		ValueLabels:     req.ValueLabels,
+		CanaryTriggered: req.CanaryTriggered,
 	})
 	if err != nil || dec == nil {
 		return false, false, "", 0, false

@@ -88,6 +88,9 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		// policy_scope is the verified agent's scope name from the registry
 		// (metadata.policy_scope), or "" when it has none (#128).
 		"policy_scope": req.PolicyScope,
+		// Dataflow signals attached by the MCP proxy (#219).
+		"value_labels":     codeArgsOrEmpty(req.ValueLabels),
+		"canary_triggered": req.CanaryTriggered,
 	}
 	return r.evaluate(ctx, input)
 }

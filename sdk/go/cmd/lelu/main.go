@@ -51,9 +51,14 @@ func showAuditLog() error {
 	if limitStr == "" {
 		limitStr = "20"
 	}
-	limit, err := strconv.ParseInt(limitStr, 10, 64)
+	// Parse at the size of int, so the conversion to int for local storage
+	// cannot truncate on a 32-bit platform.
+	limit, err := strconv.ParseInt(limitStr, 10, strconv.IntSize)
 	if err != nil {
 		return fmt.Errorf("invalid LELU_AUDIT_LIMIT: %w", err)
+	}
+	if limit < 1 {
+		return fmt.Errorf("invalid LELU_AUDIT_LIMIT: must be at least 1, got %d", limit)
 	}
 
 	if platformURL != "" {

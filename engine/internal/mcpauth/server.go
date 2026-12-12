@@ -362,14 +362,18 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate redirect_uri is registered.
-	if redirectURI != "" && !containsString(client.RedirectURIs, redirectURI) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "redirect_uri not registered")
-		return
-	}
-
-	effectiveRedirect := redirectURI
-	if effectiveRedirect == "" && len(client.RedirectURIs) > 0 {
+	// Validate redirect_uri is registered, then use the registered copy rather
+	// than the request's: the URL the browser is sent to comes from the
+	// client's registration, never from the query string.
+	effectiveRedirect := ""
+	if redirectURI != "" {
+		registered, ok := registeredRedirectURI(client.RedirectURIs, redirectURI)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_request", "redirect_uri not registered")
+			return
+		}
+		effectiveRedirect = registered
+	} else if len(client.RedirectURIs) > 0 {
 		effectiveRedirect = client.RedirectURIs[0]
 	}
 
@@ -1108,6 +1112,17 @@ func generateSecret(n int) string {
 
 func secureCompare(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// registeredRedirectURI returns the registered entry equal to requested, so a
+// caller redirects to the stored value instead of the request's copy.
+func registeredRedirectURI(registered []string, requested string) (string, bool) {
+	for _, uri := range registered {
+		if uri == requested {
+			return uri, true
+		}
+	}
+	return "", false
 }
 
 func containsString(slice []string, s string) bool {

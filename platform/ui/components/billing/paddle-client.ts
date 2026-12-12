@@ -13,11 +13,7 @@ interface PaddleGlobal {
   Environment: { set: (env: "sandbox") => void };
   Initialize: (opts: { token: string; pwCustomer?: { id: string }; eventCallback?: (e: PaddleEvent) => void }) => void;
   Checkout: {
-    open: (opts: {
-      items: { priceId: string; quantity: number }[];
-      customer?: { email: string };
-      customData?: Record<string, string>;
-    }) => void;
+    open: (opts: { transactionId: string }) => void;
   };
 }
 
@@ -45,13 +41,28 @@ export function loadPaddleJs(): Promise<PaddleGlobal> {
   });
 }
 
-// Opens Paddle's overlay checkout for `plan`. `onCompleted` runs when the
-// payment goes through; the plan itself only changes once Paddle's webhook
-// reaches the server, so callers should poll for it (see waitForPlan).
+// Opens Paddle's overlay checkout for `plan` using a transaction created on
+// the server (so the transaction id is bound to the signed-in user before
+// checkout opens, never trusting browser-supplied custom_data). `onCompleted`
+// runs when the payment goes through; the plan itself only changes once
+// Paddle's webhook reaches the server, so callers should poll for it (see
+// waitForPlan).
 export async function openCheckout(config: CheckoutConfig, plan: SelfServePlan, onCompleted: () => void): Promise<void> {
-  const priceId = config.priceIds[plan];
-  if (!priceId) throw new Error(`No price configured for ${plan}`);
-  const paddle = await loadPaddleJs();
+  if (!config.priceIds[plan]) throw new Error(`No price configured for ${plan}`);
+  const [res, paddle] = await Promise.all([
+    fetch("/api/billing/paddle/checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan }),
+    }),
+    loadPaddleJs(),
+  ]);
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? "Could not start checkout");
+  }
+  const data = (await res.json().catch(() => ({}))) as { transactionId?: string };
+  if (!data.transactionId) throw new Error("Could not start checkout");
   if (config.environment === "sandbox") paddle.Environment.set("sandbox");
   paddle.Initialize({
     token: config.clientToken,
@@ -61,13 +72,7 @@ export async function openCheckout(config: CheckoutConfig, plan: SelfServePlan, 
       if (e.name === "checkout.completed") onCompleted();
     },
   });
-  paddle.Checkout.open({
-    items: [{ priceId, quantity: 1 }],
-    customer: { email: config.email },
-    // Lets the webhook find this account. See lib/billing/plan.ts for why a
-    // claim made in the browser is treated carefully.
-    customData: { user_id: config.userId },
-  });
+  paddle.Checkout.open({ transactionId: data.transactionId });
 }
 
 // Switches an existing subscription to `plan`. Resolves with an error message,

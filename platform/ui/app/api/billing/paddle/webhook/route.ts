@@ -40,11 +40,13 @@ export async function POST(req: NextRequest) {
   try {
     const updated = await applyPlanChange("paddle", change);
     if (updated === 0) {
-      // Unknown user, or an older event than the one already applied. Both are
-      // safe to acknowledge; the log line is for debugging a missing upgrade.
+      // Unknown transaction/subscription, or an older event than the one already
+      // applied. Both are safe to acknowledge; the log line is for debugging a
+      // missing upgrade.
       console.warn("[billing/paddle/webhook] no user updated", {
         event: change.eventType,
-        hasUserId: !!change.userId,
+        transactionId: change.transactionId,
+        subscriptionId: change.subscriptionId,
         customerId: change.customerId,
       });
     }

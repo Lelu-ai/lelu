@@ -88,7 +88,12 @@ export default function DocsConceptApi() {
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">
               Authorization: Bearer &lt;API_KEY&gt;
             </code>
-            . Health endpoints are public.
+            . Health endpoints are public; on the Engine API,{" "}
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">
+              GET /healthz
+            </code>{" "}
+            returns liveness only to anonymous callers and adds version and dependency details when a
+            valid credential is presented (same HTTP status code for both).
           </p>
 
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">
@@ -253,9 +258,13 @@ export default function DocsConceptApi() {
                   <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">GET</td>
                   <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">/healthz</td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
-                    Engine health check. Without a credential it returns only <code>{`{"status":"ok"}`}</code> (or{" "}
-                    <code>&quot;degraded&quot;</code>); with a valid key it also returns the version and dependency
-                    details. The status code (200, or 503 when degraded) is the same for both.
+                    Engine health check. Anonymous callers (and requests with an invalid credential)
+                    receive only <code>{`{"status":"ok"}`}</code> (or{" "}
+                    <code>{`{"status":"degraded"}`}</code>). Callers presenting any valid engine
+                    credential (<code>Authorization: Bearer &lt;API_KEY&gt;</code> or{" "}
+                    <code>X-Lelu-Reviewer-Key</code>) also receive <code>service</code>,{" "}
+                    <code>version</code>, and <code>dependencies</code>. The HTTP status code (
+                    <code>200</code>, or <code>503</code> when degraded) is the same for both.
                   </td>
                 </tr>
                 <tr>
@@ -267,6 +276,60 @@ export default function DocsConceptApi() {
                 </tr>
               </tbody>
             </table>
+          </div>
+
+          <div className="mt-6 space-y-4">
+            <h3
+              id="engine-healthz"
+              className="text-lg font-semibold text-zinc-900 dark:text-white"
+            >
+              Engine Health Check (<code>GET /healthz</code>)
+            </h3>
+            <p className="text-sm text-zinc-600 dark:text-zinc-400">
+              Probes do not need a credential: an anonymous request returns liveness only, and an
+              invalid credential is ignored rather than rejected with <code>401</code>. Both
+              anonymous and authenticated callers receive HTTP <code>200</code> when healthy and{" "}
+              <code>503</code> when degraded.
+            </p>
+
+            <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
+              <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+                <span className="text-xs text-zinc-500 font-mono">
+                  Anonymous health check (liveness only)
+                </span>
+              </div>
+              <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
+                {`curl -i http://localhost:8083/healthz
+
+# HTTP/1.1 200 OK (or 503 Service Unavailable when degraded)
+# {"status":"ok"}`}
+              </pre>
+            </div>
+
+            <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
+              <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+                <span className="text-xs text-zinc-500 font-mono">
+                  Authenticated health check (version and dependencies)
+                </span>
+              </div>
+              <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
+                {`curl -i -H "Authorization: Bearer YOUR_API_KEY" http://localhost:8083/healthz
+
+# HTTP/1.1 200 OK (or 503 Service Unavailable when degraded)
+# {
+#   "status": "ok",
+#   "service": "lelu-engine",
+#   "version": "0.2.1",
+#   "dependencies": {
+#     "redis": {"status": "ok"},
+#     "queue": {"status": "ok"},
+#     "audit": {"status": "ok", "events_dropped": 0, "write_errors": 0},
+#     "auth_mode": {"platform_keys": false, "static_admin": true},
+#     "rate_limiting": {"enabled": true}
+#   }
+# }`}
+              </pre>
+            </div>
           </div>
         </section>
 
@@ -354,7 +417,10 @@ export default function DocsConceptApi() {
                   <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">GET</td>
                   <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">/healthz</td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
-                    Platform health check.
+                    Platform health check. Public; returns{" "}
+                    <code>{`{"status":"ok","service":"lelu-platform"}`}</code> with HTTP{" "}
+                    <code>200</code> (unlike the Engine API <code>/healthz</code>, it does not
+                    return extra dependency details when authenticated).
                   </td>
                 </tr>
               </tbody>

@@ -285,9 +285,9 @@ describe("remote upstream over Streamable HTTP", () => {
     expect(listed.tools.map((t) => t.name)).toEqual(["echo", "fetch_page", "delete_repo"]);
     expect(new Set(fake.checkedServers)).toEqual(new Set([identity]));
 
-    // Allowed call: forwarded, output wrapped.
+    // Allowed call: forwarded, output wrapped with a planted canary token.
     const echoed = await host.callTool({ name: "echo", arguments: { text: "hi" } }) as CallToolResult;
-    expect(text(echoed)).toBe('<untrusted_tool_output tool="echo">\nran echo {"text":"hi"}\n</untrusted_tool_output>');
+    expect(text(echoed)).toMatch(/^<untrusted_tool_output tool="echo" canary="lelu-canary-[0-9a-f]{16}">\nran echo \{"text":"hi"\}\n<\/untrusted_tool_output>$/);
 
     // Denied call: never reaches the remote server.
     const denied = await host.callTool({ name: "delete_repo", arguments: {} }) as CallToolResult;

@@ -26,8 +26,9 @@ import (
 //	actor    string                the agent name (the user ID on the human path)
 //	args     map(string, dyn)      the call's structured arguments, {} when none
 //	context  map(string, dyn)      tenant_id, acting_for, scope (strings),
-//	                               confidence (double) and resource
-//	                               (map(string, string))
+//	                               confidence (double), resource
+//	                               (map(string, string)), value_labels
+//	                               (list(string)) and canary_triggered (bool)
 //
 // and three the engine derives from action and args to find SQL and shell
 // wherever it was sent (see codeargs.go): code_tool (bool), code_args
@@ -126,11 +127,13 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 		codeArgs:     code,
 		codeArgsSize: size,
 		context: map[string]interface{}{
-			"tenant_id":  req.TenantID,
-			"acting_for": req.ActingFor,
-			"scope":      req.Scope,
-			"confidence": req.Confidence,
-			"resource":   stringMap(req.Resource),
+			"tenant_id":        req.TenantID,
+			"acting_for":       req.ActingFor,
+			"scope":            req.Scope,
+			"confidence":       req.Confidence,
+			"resource":         stringMap(req.Resource),
+			"value_labels":     codeArgsOrEmpty(req.ValueLabels),
+			"canary_triggered": req.CanaryTriggered,
 		},
 	}
 }
@@ -141,8 +144,10 @@ func humanWhenInput(req AuthRequest) whenInput {
 		actor:    req.UserID,
 		codeArgs: []string{},
 		context: map[string]interface{}{
-			"tenant_id": req.TenantID,
-			"resource":  stringMap(req.Resource),
+			"tenant_id":        req.TenantID,
+			"resource":         stringMap(req.Resource),
+			"value_labels":     []string{},
+			"canary_triggered": false,
 		},
 	}
 }

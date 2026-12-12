@@ -46,6 +46,12 @@ type AgentAuthRequest struct {
 	// TrustTier is the agent's current graduated-autonomy tier
 	// ("supervised" | "assisted" | "autonomous"), used by `min_trust`.
 	TrustTier string `json:"trust_tier,omitempty"`
+	// ValueLabels are dataflow labels (e.g. "untrusted", "secret") detected
+	// in the call's arguments by the MCP proxy (#219).
+	ValueLabels []string `json:"value_labels,omitempty"`
+	// CanaryTriggered is true when a canary token planted in an untrusted
+	// tool output appeared in the call's arguments (#219).
+	CanaryTriggered bool `json:"canary_triggered,omitempty"`
 }
 
 // policyActor is the name rules and agent_scopes are matched against.

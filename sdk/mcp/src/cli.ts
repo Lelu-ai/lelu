@@ -424,6 +424,10 @@ async function main() {
     }
     const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
     const scanOutputs = flags["no-scan-output"] !== "true" && !["off", "false", "0", "no"].includes(scanEnv);
+    const canariesEnv = (process.env["LELU_CANARIES"] ?? "").trim().toLowerCase();
+    const canaries = flags["no-canaries"] !== "true" && !["off", "false", "0", "no"].includes(canariesEnv);
+    const valueLabelsEnv = (process.env["LELU_VALUE_LABELS"] ?? "").trim().toLowerCase();
+    const valueLabels = flags["no-value-labels"] !== "true" && !["off", "false", "0", "no"].includes(valueLabelsEnv);
     if (flags["allow-image-hosts"] === "true") {
       console.error("--allow-image-hosts needs a comma-separated list of hosts");
       process.exit(1);
@@ -478,6 +482,8 @@ async function main() {
           ...(confidence !== undefined ? { confidence } : {}),
           reviewTimeoutMs,
           scanOutputs,
+          canaries,
+          valueLabels,
           imageAllowlist,
           ...(injectCredentials.length > 0 ? { injectCredentials } : {}),
           ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),

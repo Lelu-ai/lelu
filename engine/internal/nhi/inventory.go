@@ -434,17 +434,30 @@ func scanShadowAgent(s scanner) (*NHIEntry, error) {
 	e.Scopes = []string{}
 
 	// Shadow agent timestamps are stored as strings by SQLite CURRENT_TIMESTAMP.
-	if t, err := time.Parse("2006-01-02 15:04:05", firstSeenRaw); err == nil {
-		e.CreatedAt = t.UTC()
+	if t, ok := parseShadowTime(firstSeenRaw); ok {
+		e.CreatedAt = t
 	} else {
 		e.CreatedAt = time.Now().UTC()
 	}
-	if t, err := time.Parse("2006-01-02 15:04:05", lastSeenRaw); err == nil {
-		e.LastSeen = t.UTC()
+	if t, ok := parseShadowTime(lastSeenRaw); ok {
+		e.LastSeen = t
 	} else {
 		e.LastSeen = time.Now().UTC()
 	}
 	return &e, nil
+}
+
+// parseShadowTime reads a shadow_agents TIMESTAMP column scanned into a
+// string. The sqlite3 driver parses a TIMESTAMP column into a time.Time, which
+// database/sql then formats as RFC 3339, so the CURRENT_TIMESTAMP layout alone
+// never matched and every shadow agent was reported as seen just now.
+func parseShadowTime(raw string) (time.Time, bool) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 func scanCredential(s scanner) (*NHIEntry, error) {

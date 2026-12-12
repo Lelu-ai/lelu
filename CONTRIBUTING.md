@@ -42,6 +42,7 @@ described in [SECURITY.md](SECURITY.md).
 | `platform/` | Control-plane API for the hosted dashboard. Uses Postgres. | Go |
 | `platform/ui/` | Next.js dashboard and the lelu-ai.com site. | Node 20+ |
 | `config/` | Sample YAML policy (`auth.yaml`) and Rego policies (`auth.rego`, `skills/*.rego`). | YAML, Rego |
+| `conformance/` | Shared decision conformance cases verified by the engine and every SDK ([`conformance/README.md`](conformance/README.md)). | JSON |
 | `examples/` | Runnable examples, one directory each. | |
 | `docs/` | Design notes, security roadmap, deployment guidance. | |
 
@@ -97,7 +98,9 @@ tests only run at release time today, so run them locally if you touch those.
    large one.
 3. Add or update tests for any change in behaviour. Changes to authentication,
    authorization decisions, the audit chain or the enforcement hooks must come
-   with tests.
+   with tests. New authorization decision features must add cases to
+   [`conformance/decisions/`](conformance/README.md) first so the engine and
+   all SDKs stay in agreement.
 4. Don't edit any `CHANGELOG.md`. The changelogs are written at release time
    from the conventional-commit titles (by release-please for the engine and
    the SDKs, and in the release commit for the plugin), so a hand-written

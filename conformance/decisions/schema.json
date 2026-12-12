@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lelu-ai.com/schemas/decision-conformance-v1.json",
+  "title": "Lelu Decision Conformance Suite",
+  "description": "Shared authorization decision conformance test cases verified by the Lelu engine and all SDKs (Go, TypeScript, Python, MCP).",
+  "type": "object",
+  "required": ["version", "suite", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "suite": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "description", "policy", "expected"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "policy": {
+            "type": "string",
+            "description": "YAML policy document loaded into the engine for this case."
+          },
+          "engine_config": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "allow_unverified_confidence": { "type": "boolean" },
+              "missing_signal_mode": {
+                "type": "string",
+                "enum": ["deny", "review", "allow"]
+              },
+              "legacy_compute": { "type": "boolean" },
+              "strict_request_fields": { "type": "boolean" }
+            }
+          },
+          "request": {
+            "type": "object",
+            "description": "JSON request object sent to POST /v1/agent/authorize."
+          },
+          "raw_body": {
+            "type": "string",
+            "description": "Raw HTTP request body for malformed JSON cases."
+          },
+          "expected": {
+            "type": "object",
+            "required": ["http_status", "decision"],
+            "additionalProperties": false,
+            "properties": {
+              "http_status": { "type": "integer", "minimum": 100, "maximum": 599 },
+              "decision": {
+                "type": "string",
+                "enum": ["allow", "deny", "human_review", "compute", "error"]
+              },
+              "allowed": { "type": "boolean" },
+              "engine_wire_allowed": {
+                "type": "boolean",
+                "description": "Optional override for engine wire `allowed` when it intentionally differs from semantic `allowed` (e.g. LELU_LEGACY_COMPUTE=true)."
+              },
+              "requires_human_review": { "type": "boolean" },
+              "computed": { "type": "boolean" },
+              "downgraded_scope": { "type": "string" },
+              "review_id_present": { "type": "boolean" },
+              "provider_signal_present": { "type": "boolean" },
+              "redirect": {
+                "type": ["object", "null"],
+                "required": ["tool"],
+                "additionalProperties": false,
+                "properties": {
+                  "tool": { "type": "string" },
+                  "args": { "type": "object" }
+                }
+              },
+              "reason_contains": { "type": "string" },
+              "error_contains": { "type": "string" }
+            }
+          },
+          "engine_response": {
+            "type": "object",
+            "description": "Canonical engine JSON response verified against the real engine and served by SDK conformance test harnesses."
+          }
+        }
+      }
+    }
+  }
+}

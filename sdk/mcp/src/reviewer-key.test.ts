@@ -2,9 +2,11 @@ import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, scryptSync } from "node:crypto";
 import { setReviewerKey } from "./reviewer-key.js";
-import { ensureLocalSecrets, reviewerKeyHashPath, reviewerKeyPath, reviewerEngineEnv } from "./local-engine.js";
+import {
+  ensureLocalSecrets, reviewerKeyHashPath, reviewerKeyPath, reviewerEngineEnv,
+} from "./local-engine.js";
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -36,7 +38,7 @@ describe("setReviewerKey", () => {
       }
 
       const after = await ensureLocalSecrets(home, {});
-      expect(after.reviewer).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), sha256: sha256(secret) });
+      expect(after.reviewer).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest: sha256(secret) });
       expect(reviewerEngineEnv(after.reviewer)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${sha256(secret)}` });
       // Starting again does not bring a plaintext key back.
       expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
@@ -63,6 +65,28 @@ describe("setReviewerKey", () => {
       expect(fs.readFileSync(reviewerKeyHashPath(home), "utf8").trim()).toBe(sha256("from-my-password-manager-123"));
     });
   });
+
+  it("writes a salted scrypt digest with --format scrypt, which start passes to the engine", async () => {
+    await withHome(async (home) => {
+      const secret = "correct horse battery staple";
+      await setReviewerKey({ home, secret, format: "scrypt" });
+      const stored = fs.readFileSync(reviewerKeyHashPath(home), "utf8").trim();
+      const m = /^scrypt\$131072\$8\$1\$([0-9a-f]{32})\$([0-9a-f]{64})$/.exec(stored);
+      expect(m, stored).not.toBeNull();
+      const [, salt, key] = m!;
+      const expected = scryptSync(secret, Buffer.from(salt!, "hex"), 32, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 });
+      expect(key).toBe(expected.toString("hex"));
+      expect(stored).not.toContain(sha256(secret));
+
+      const after = await ensureLocalSecrets(home, {});
+      expect(reviewerEngineEnv(after.reviewer)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${stored}` });
+
+      // A new salt each time, so equal secrets don't give equal digests.
+      await setReviewerKey({ home, secret, format: "scrypt" });
+      expect(fs.readFileSync(reviewerKeyHashPath(home), "utf8").trim()).not.toBe(stored);
+    });
+    // Three scrypt runs at N=2^17.
+  }, 60_000);
 
   it("refuses a supplied secret shorter than 16 characters", async () => {
     await withHome(async (home) => {

@@ -1,31 +1,71 @@
 import { db, ensureSchema } from "@/lib/db";
 import type { PlanChange } from "./paddle";
+import type { SelfServePlan } from "./plans";
+
+export type SqlTag = <T extends Record<string, unknown> = Record<string, unknown>>(
+  strings: TemplateStringsArray,
+  ...values: unknown[]
+) => PromiseLike<readonly T[]>;
+
+async function resolveSql(sqlClient?: SqlTag): Promise<SqlTag> {
+  if (sqlClient) return sqlClient;
+  await ensureSchema();
+  return db() as unknown as SqlTag;
+}
+
+// Records a server-created Paddle checkout transaction against the signed-in
+// user so the webhook can match the resulting subscription without trusting
+// browser-supplied custom_data.user_id.
+export async function recordCheckoutTransaction(
+  params: { transactionId: string; userId: string; plan: SelfServePlan },
+  sqlClient?: SqlTag,
+): Promise<void> {
+  const sql = await resolveSql(sqlClient);
+  await sql`
+    INSERT INTO lelu_paddle_checkout_transactions (transaction_id, user_id, plan)
+    VALUES (${params.transactionId}, ${params.userId}, ${params.plan})
+    ON CONFLICT (transaction_id) DO NOTHING
+  `;
+}
 
 // Applies a plan change from a billing webhook to lelu_users.
 //
 // Webhooks are retried and can arrive out of order, so the update only goes
 // through when this event is not older than the last one applied
-// (plan_event_at). Replaying the same event is therefore a no-op.
+// (plan_event_at). Replaying the same event is idempotent and older events are
+// ignored.
 //
-// The user is found by the id we put in the checkout's custom data, or, for a
-// later event with no custom data, by the Paddle customer id stored the first
-// time. Returns the number of users updated (0 means unmatched or stale).
-export async function applyPlanChange(provider: "paddle", change: PlanChange): Promise<number> {
-  await ensureSchema();
-  const sql = db();
+// User resolution NEVER trusts custom_data.user_id:
+//   1. Initial checkout events (subscription.created) carry transaction_id,
+//      which is looked up in lelu_paddle_checkout_transactions. Unknown
+//      transaction IDs are ignored and never linked to any user.
+//   2. Subsequent lifecycle events (activated, updated, past_due, paused,
+//      resumed, canceled) match the already-linked billing_subscription_id.
+//
+// Returns the number of users updated (0 means unmatched, unknown transaction,
+// or stale event).
+export async function applyPlanChange(
+  provider: "paddle",
+  change: PlanChange,
+  sqlClient?: SqlTag,
+): Promise<number> {
+  const sql = await resolveSql(sqlClient);
 
-  if (change.userId) {
-    // custom_data.user_id is set by the browser that opened the checkout, so it
-    // is a claim, not proof. Someone could pay for a subscription labelled with
-    // another user's id, then cancel it to downgrade that user, or move a
-    // paying user onto a cheaper plan and onto the payer's subscription (so
-    // the user's portal and plan changes would act on it). So an event is
-    // only applied when the user has no subscription recorded, is on Free
-    // (any earlier subscription has ended; downgrades excepted), or the event
-    // is for the subscription already recorded. Opening the checkout from a
-    // server-created transaction would close this entirely (see docs).
-    const isPaid = change.plan !== "free";
-    const rows = await sql`
+  if (change.transactionId) {
+    const txRows = await sql<{ user_id: string; subscription_id: string | null }>`
+      SELECT user_id, subscription_id
+      FROM lelu_paddle_checkout_transactions
+      WHERE transaction_id = ${change.transactionId}
+    `;
+    const tx = txRows[0];
+    if (!tx) return 0;
+
+    // A checkout transaction may only ever bind to one subscription.
+    if (tx.subscription_id && change.subscriptionId && tx.subscription_id !== change.subscriptionId) {
+      return 0;
+    }
+
+    const rows = await sql<{ id: string }>`
       UPDATE lelu_users
       SET plan = ${change.plan},
           plan_updated_at = NOW(),
@@ -33,27 +73,32 @@ export async function applyPlanChange(provider: "paddle", change: PlanChange): P
           billing_provider = ${provider},
           billing_customer_id = COALESCE(${change.customerId}, billing_customer_id),
           billing_subscription_id = COALESCE(${change.subscriptionId}, billing_subscription_id)
-      WHERE id = ${change.userId}
+      WHERE id = ${tx.user_id}
         AND (plan_event_at IS NULL OR plan_event_at <= ${change.occurredAt})
-        AND (
-          billing_subscription_id IS NULL
-          OR billing_subscription_id = ${change.subscriptionId}
-          OR (${isPaid} AND plan = 'free')
-        )
       RETURNING id
     `;
+
+    if (rows.length > 0 && change.subscriptionId) {
+      await sql`
+        UPDATE lelu_paddle_checkout_transactions
+        SET subscription_id = COALESCE(subscription_id, ${change.subscriptionId}),
+            completed_at = COALESCE(completed_at, NOW())
+        WHERE transaction_id = ${change.transactionId}
+      `;
+    }
+
     return rows.length;
   }
 
-  if (change.customerId) {
-    const rows = await sql`
+  if (change.subscriptionId) {
+    const rows = await sql<{ id: string }>`
       UPDATE lelu_users
       SET plan = ${change.plan},
           plan_updated_at = NOW(),
           plan_event_at = ${change.occurredAt},
-          billing_subscription_id = COALESCE(${change.subscriptionId}, billing_subscription_id)
+          billing_customer_id = COALESCE(${change.customerId}, billing_customer_id)
       WHERE billing_provider = ${provider}
-        AND billing_customer_id = ${change.customerId}
+        AND billing_subscription_id = ${change.subscriptionId}
         AND (plan_event_at IS NULL OR plan_event_at <= ${change.occurredAt})
       RETURNING id
     `;

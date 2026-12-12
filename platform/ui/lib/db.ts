@@ -86,6 +86,28 @@ async function applySchema(): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_lelu_users_billing_customer
       ON lelu_users (billing_provider, billing_customer_id) WHERE billing_customer_id IS NOT NULL
   `;
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_lelu_users_billing_subscription
+      ON lelu_users (billing_provider, billing_subscription_id) WHERE billing_subscription_id IS NOT NULL
+  `;
+
+  // Server-created Paddle checkout transactions. Binding transaction_id -> user_id
+  // on the server lets the webhook match a new subscription without trusting
+  // browser-supplied custom_data.user_id.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_paddle_checkout_transactions (
+      transaction_id  TEXT PRIMARY KEY,
+      user_id         TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      plan            TEXT NOT NULL,
+      subscription_id TEXT,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      completed_at    TIMESTAMPTZ
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_paddle_checkout_transactions_user
+      ON lelu_paddle_checkout_transactions (user_id, created_at DESC)
+  `;
 
   // Per-account monthly call volume (Enterprise, or a one-off arrangement).
   // NULL means the plan's own amount. See lib/billing/plans.ts.

@@ -29,9 +29,12 @@ export interface PaddleConfig {
 // Returns null when billing is not configured, so callers can answer 503 and
 // the dashboard can simply hide the upgrade button. `prices` comes from
 // priceIdsFromEnv in ./plans (passed in to keep this file import-free).
+// PADDLE_API_KEY is required because checkouts are created server-side via
+// POST /transactions.
 export function paddleConfig(prices: PriceIds | null, env: NodeJS.ProcessEnv = process.env): PaddleConfig | null {
   const clientToken = env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN;
-  if (!clientToken || !prices) return null;
+  const apiKey = env.PADDLE_API_KEY;
+  if (!clientToken || !apiKey || !prices) return null;
   const environment = env.PADDLE_ENVIRONMENT === "production" ? "production" : "sandbox";
   return { environment, clientToken, prices };
 }
@@ -103,10 +106,11 @@ function itemPriceIds(sub: Record<string, unknown>): string[] {
 }
 
 export interface PlanChange {
-  /** Our user id, from the checkout's custom data. Preferred match. */
-  userId: string | null;
-  /** Paddle customer id (ctm_...). Fallback match once a user has paid before. */
+  /** Paddle transaction id (txn_...) from subscription.created. Matched against server-created checkout transactions. */
+  transactionId: string | null;
+  /** Paddle customer id (ctm_...), stored for the billing portal and Paddle Retain. */
   customerId: string | null;
+  /** Paddle subscription id (sub_...). Matched for renewals, updates and cancellations. */
   subscriptionId: string | null;
   plan: Plan;
   /** When Paddle says the event happened; used to ignore stale or reordered events. */
@@ -150,8 +154,6 @@ export function planChangeFromEvent(
   const occurredAt = occurredRaw ? new Date(occurredRaw) : new Date(NaN);
   if (Number.isNaN(occurredAt.getTime())) return null;
 
-  const customData = sub.custom_data && typeof sub.custom_data === "object" ? (sub.custom_data as Record<string, unknown>) : {};
-
   // `canceled` and `paused` events always mean "not paying", whatever the
   // status field says; otherwise the status decides whether, and the price
   // decides which plan. A paying subscription with no known price grants
@@ -166,8 +168,11 @@ export function planChangeFromEvent(
     plan = known;
   }
 
+  // Intentionally ignore custom_data.user_id: the webhook resolves accounts
+  // only via server-stored transaction_id (on subscription.created) or via the
+  // already-linked billing_subscription_id on subsequent lifecycle events.
   return {
-    userId: str(customData.user_id),
+    transactionId: str(sub.transaction_id),
     customerId: str(sub.customer_id),
     subscriptionId: str(sub.id),
     plan,
@@ -177,6 +182,17 @@ export function planChangeFromEvent(
 }
 
 // ── API request bodies ───────────────────────────────────────────────────────
+
+// Body for POST /transactions when creating a checkout on the server.
+// `custom_data.user_id` is recorded for visibility in Paddle's dashboard only;
+// the webhook never trusts it to identify the account.
+export function checkoutTransactionRequest(priceId: string, userId: string, customerId?: string | null) {
+  return {
+    items: [{ price_id: priceId, quantity: 1 }],
+    ...(customerId ? { customer_id: customerId } : {}),
+    custom_data: { user_id: userId },
+  };
+}
 
 // Body for PATCH /subscriptions/{id} when a subscriber switches plans.
 // Upgrades take effect now and charge the prorated difference straight away;

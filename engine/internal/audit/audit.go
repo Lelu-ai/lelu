@@ -194,6 +194,21 @@ type Writer struct {
 	// See AddTap.
 	tapsMu sync.RWMutex
 	taps   []Tap
+
+	// Merkle tree and checkpoints (see checkpoint_writer.go). Touched only
+	// by the flush goroutine, except the counters.
+	tree               merkleFrontier
+	treeFirstSeq       uint64
+	treeHeadSeq        uint64
+	treeHeadHash       string
+	cpSinks            []CheckpointSink
+	cpEvery            int
+	cpInterval         time.Duration
+	lastCheckpointSize uint64
+	lastCheckpointAt   time.Time
+	pendingCps         []pendingCheckpoint
+	checkpoints        atomic.Uint64
+	checkpointErrs     atomic.Uint64
 }
 
 // Tap receives a copy of each audit event after the event has been written
@@ -265,6 +280,14 @@ type Config struct {
 	// (LELU_AUDIT_PAYLOAD_MODE). The zero value is full mode. Applied in Log,
 	// before the event is chained and signed. See payload.go.
 	Payload PayloadPolicy
+
+	// CheckpointSinks receive a signed checkpoint (see checkpoint.go) every
+	// CheckpointEvery events or CheckpointInterval, whichever comes first;
+	// zero turns that trigger off. With no sinks, no checkpoints are made.
+	// Checkpoints need a signer (SetSigner), like receipts.
+	CheckpointSinks    []CheckpointSink
+	CheckpointEvery    int
+	CheckpointInterval time.Duration
 }
 
 // chainState is the durable continuity record for a log. Small enough to
@@ -272,6 +295,11 @@ type Config struct {
 type chainState struct {
 	ChainHash string `json:"chain_hash"`
 	NextSeq   uint64 `json:"next_seq"`
+	// The Merkle tree over the events written so far, as its frontier (see
+	// merkle.go), so checkpoints after a restart cover the whole tree.
+	TreeSize     uint64   `json:"tree_size,omitempty"`
+	TreeFirstSeq uint64   `json:"tree_first_seq,omitempty"`
+	TreeFrontier []string `json:"tree_frontier,omitempty"`
 }
 
 // New creates and starts a Writer. Call Close() on shutdown to drain the queue.
@@ -305,7 +333,11 @@ func New(cfg ...Config) *Writer {
 		statePath:   c.StatePath,
 		signWorkers: c.SignWorkers,
 		payload:     c.Payload,
+		cpSinks:     c.CheckpointSinks,
+		cpEvery:     c.CheckpointEvery,
+		cpInterval:  c.CheckpointInterval,
 	}
+	w.lastCheckpointAt = time.Now()
 
 	seed := chainState{}
 	if c.StatePath != "" {
@@ -315,6 +347,9 @@ func New(cfg ...Config) *Writer {
 	}
 	w.seq.Store(seed.NextSeq)
 	w.startSeq, w.startHash = seed.NextSeq, seed.ChainHash
+	if seed.ChainHash != "" {
+		w.loadTree(seed)
+	}
 	w.start(seed.ChainHash)
 	return w
 }
@@ -909,7 +944,11 @@ func (w *Writer) persist(lastHash string) {
 	// NextSeq is read from the live counter, not from the last written
 	// event, so numbers burned by dropped events stay burned across a
 	// restart and the gap they left remains countable.
-	_ = saveChainState(w.statePath, chainState{ChainHash: lastHash, NextSeq: w.seq.Load()})
+	st := chainState{ChainHash: lastHash, NextSeq: w.seq.Load()}
+	if w.tree.size > 0 {
+		st.TreeSize, st.TreeFirstSeq, st.TreeFrontier = w.tree.size, w.treeFirstSeq, w.tree.encode()
+	}
+	_ = saveChainState(w.statePath, st)
 }
 
 // signBatch signs each prepared digest. Chaining is inherently sequential —
@@ -984,6 +1023,9 @@ func (w *Writer) start(seedHash string) {
 					_ = sy.Sync()
 				}
 				w.persist(lastHash)
+				// After the sync: a checkpoint must never commit to
+				// events that a crash could still lose.
+				w.publishCheckpoints()
 			}()
 
 			w.signerMu.RLock()
@@ -1060,6 +1102,7 @@ func (w *Writer) start(seedHash string) {
 					return
 				}
 				lastHash = chainHashes[i]
+				w.addLeaf(digests[i], prepared[i].Seq, chainHashes[i])
 			}
 		}
 
@@ -1068,6 +1111,7 @@ func (w *Writer) start(seedHash string) {
 			case e, ok := <-w.queue:
 				if !ok {
 					flush()
+					w.checkpointIfDue(time.Now(), true)
 					return
 				}
 				buf = append(buf, e)
@@ -1076,6 +1120,7 @@ func (w *Writer) start(seedHash string) {
 				}
 			case <-ticker.C:
 				flush()
+				w.checkpointIfDue(time.Now(), false)
 			}
 		}
 	}()

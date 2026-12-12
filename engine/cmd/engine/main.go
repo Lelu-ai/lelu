@@ -262,7 +262,21 @@ func main() {
 	if auditFile != nil {
 		auditCfg.Sink = auditFile
 	}
+	// LELU_AUDIT_CHECKPOINT_* publishes signed Merkle checkpoints outside the
+	// engine (#252). An invalid setting is fatal, like LELU_AUDIT_LOG_PATH.
+	auditLogPath := ""
+	if auditFile != nil {
+		auditLogPath = auditFile.Path()
+	}
+	auditCps, err := setupAuditCheckpoints(os.Getenv, auditLogPath)
+	if err != nil {
+		log.Fatalf("audit: %v", err)
+	}
+	auditCps.apply(&auditCfg)
 	auditWriter := audit.New(auditCfg)
+	for _, line := range auditCps.describe() {
+		log.Print(line)
+	}
 	if auditFile != nil {
 		for _, line := range describeAuditFile(auditFile, auditWriter) {
 			log.Print(line)
@@ -519,6 +533,8 @@ func main() {
 
 	h.Shutdown() // Shutdown handler components (e.g., ReputationManager)
 	auditWriter.Close()
+	// After the writer: its Close publishes a final checkpoint.
+	auditCps.close()
 	if auditFile != nil {
 		// After the writer: its final flush has reached the file.
 		if err := auditFile.Close(); err != nil {

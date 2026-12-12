@@ -24,6 +24,7 @@ platform/ui/.next/
 # Benchmark dataset cache (downloaded on demand, never commit)
 benchmark/.dataset/
 benchmark/RESULTS.json
+benchmark/injection/*-report.json
 
 # LaTeX build artifacts
 paper/*.aux

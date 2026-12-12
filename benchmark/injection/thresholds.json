@@ -1,0 +1,12 @@
+{
+  "go_engine": {
+    "min_detection_rate": 0.85,
+    "min_deny_rate": 0.70,
+    "max_fpr": 0.075,
+    "max_deny_fpr": 0.0
+  },
+  "ts_sandbox": {
+    "min_detection_rate": 0.40,
+    "max_fpr": 0.25
+  }
+}

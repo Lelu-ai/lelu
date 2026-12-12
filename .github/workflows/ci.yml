@@ -81,6 +81,55 @@ jobs:
           args: --timeout=5m
         continue-on-error: true
 
+  # ── Prompt-injection detection benchmark ────────────────────────────────────
+  injection-benchmark:
+    name: "Injection Detection — benchmark & regression gate"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.24"
+          cache-dependency-path: engine/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Run Go engine injection benchmark
+        working-directory: engine
+        run: |
+          go run ./cmd/injection-bench \
+            -corpus ../benchmark/injection/corpus.json \
+            -thresholds ../benchmark/injection/thresholds.json \
+            -out ../benchmark/injection/go-engine-report.json \
+            -markdown "$GITHUB_STEP_SUMMARY" \
+            -verbose
+
+      - name: Run hosted TypeScript sandbox injection benchmark
+        if: always()
+        run: |
+          node --experimental-strip-types benchmark/injection/run_ts.mjs \
+            --corpus benchmark/injection/corpus.json \
+            --thresholds benchmark/injection/thresholds.json \
+            --out benchmark/injection/ts-sandbox-report.json \
+            --markdown "$GITHUB_STEP_SUMMARY" \
+            --verbose
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: injection-benchmark-reports
+          path: |
+            benchmark/injection/go-engine-report.json
+            benchmark/injection/ts-sandbox-report.json
+          if-no-files-found: ignore
+
   # ── Go vulnerability scan ───────────────────────────────────────────────────
   govulncheck:
     name: "Go Engine — govulncheck"

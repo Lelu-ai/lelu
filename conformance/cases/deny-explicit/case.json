@@ -1,0 +1,18 @@
+{
+  "description": "An action the role lists under deny is denied, even at high confidence.",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "delete_invoices",
+    "confidence": 0.99
+  },
+  "expect": {
+    "decision": "deny",
+    "allowed": false,
+    "reason_contains": "delete_invoices"
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "action \"delete_invoices\" not in inherited role \"finance_agent\"",
+    "requires_human_review": false
+  }
+}

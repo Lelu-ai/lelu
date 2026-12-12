@@ -1,0 +1,21 @@
+{
+  "description": "A read_only downgrade still lets a read action run (#114).",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "view_invoices",
+    "confidence": 0.6
+  },
+  "expect": {
+    "decision": "allow",
+    "allowed": true,
+    "reason_contains": "downgraded to read_only",
+    "downgraded_scope": "read_only"
+  },
+  "engine_response": {
+    "allowed": true,
+    "reason": "confidence 60% downgraded to read_only (threshold 70%)",
+    "requires_human_review": false,
+    "downgraded_scope": "read_only",
+    "effective_scope": "read_only"
+  }
+}

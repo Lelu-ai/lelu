@@ -1,0 +1,13 @@
+version: "1.0"
+rules:
+  - id: review-git-push
+    actor: deploy_bot
+    match: git_push
+    decision: human_review
+    reason: "Pushes need a human approval"
+roles:
+  deployer:
+    allow: [read_issue, git_push]
+agent_scopes:
+  deploy_bot:
+    inherits: deployer

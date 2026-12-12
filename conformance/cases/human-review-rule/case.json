@@ -1,0 +1,18 @@
+{
+  "description": "A rule with decision: human_review holds the call for a human.",
+  "request": {
+    "actor": "deploy_bot",
+    "action": "git_push",
+    "confidence": 0.95
+  },
+  "expect": {
+    "decision": "human_review",
+    "allowed": false,
+    "reason_contains": "Pushes need a human approval"
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "Pushes need a human approval",
+    "requires_human_review": true
+  }
+}

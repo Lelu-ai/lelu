@@ -1,0 +1,21 @@
+{
+  "description": "A read_only downgrade stops a write action: allowed is false (#114).",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "update_invoice_note",
+    "confidence": 0.6
+  },
+  "expect": {
+    "decision": "deny",
+    "allowed": false,
+    "reason_contains": "is not a read action",
+    "downgraded_scope": "read_only"
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "confidence 60% downgraded to read_only (threshold 70%); \"update_invoice_note\" is not a read action, so it is denied",
+    "requires_human_review": false,
+    "downgraded_scope": "read_only",
+    "effective_scope": "read_only"
+  }
+}

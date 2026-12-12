@@ -66,6 +66,13 @@ jobs:
           REDIS_ADDR: "localhost:6379"
         run: go test -race -v -coverprofile=coverage.out ./...
 
+      # The shared decision cases live outside the engine module
+      # (conformance/cases), and Go's test cache does not notice changes to
+      # files outside the module, so run them uncached.
+      - name: Run conformance cases (uncached)
+        working-directory: engine
+        run: go test -count=1 -run TestConformanceCases ./internal/server
+
       - name: Upload coverage
         uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
         with:
@@ -195,6 +202,59 @@ jobs:
       - name: Type-check (mypy)
         working-directory: sdk/python
         run: mypy auth_pe --ignore-missing-imports
+
+  # ── Go SDK ───────────────────────────────────────────────────────────────────
+  sdk-go:
+    name: "Go SDK — test"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: sdk/go/go.mod
+          cache-dependency-path: sdk/go/go.sum
+
+      - name: Vet
+        working-directory: sdk/go
+        run: go vet ./...
+
+      # Includes the shared conformance cases (conformance/cases) and the
+      # tests that build and run a real engine from ../../engine. Both read
+      # files outside this module, which Go's test cache does not track, so
+      # run uncached.
+      - name: Run tests
+        working-directory: sdk/go
+        run: go test -race -count=1 ./...
+
+  # ── MCP server ───────────────────────────────────────────────────────────────
+  sdk-mcp:
+    name: "MCP server — test"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: sdk/mcp/package-lock.json
+
+      - name: Install dependencies
+        working-directory: sdk/mcp
+        run: npm ci
+
+      - name: Type-check
+        working-directory: sdk/mcp
+        run: npx tsc --noEmit
+
+      - name: Run tests
+        working-directory: sdk/mcp
+        run: npm test
 
   # ── Go Platform (control plane) ─────────────────────────────────────────────
   go-platform:

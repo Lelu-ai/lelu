@@ -135,7 +135,7 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 
 ## Examples
 
-[quickstart](examples/quickstart) · [langchain](examples/langchain) · [crewai](examples/crewai) · [semantic kernel](examples/semantic-kernel) · [strands](docs/integrations/strands.md) · [bedrock](examples/bedrock) · [agentgateway](examples/agentgateway)
+[quickstart](examples/quickstart) · [langchain](examples/langchain) · [crewai](examples/crewai) · [semantic kernel](examples/semantic-kernel) · [strands](docs/integrations/strands.md) · [goose](docs/integrations/goose.md) · [bedrock](examples/bedrock) · [agentgateway](examples/agentgateway)
 
 SDKs: [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) — which engine and SDK versions go together: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
 

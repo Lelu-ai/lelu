@@ -153,6 +153,10 @@ jobs:
         working-directory: sdk/typescript
         run: npm ci
 
+      - name: Audit shipped dependencies
+        working-directory: sdk/typescript
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Type-check
         working-directory: sdk/typescript
         run: npm run typecheck

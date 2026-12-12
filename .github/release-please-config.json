@@ -1,4 +1,6 @@
 {
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "separate-pull-requests": true,
   "packages": {
     "engine": {
       "component": "engine",
@@ -42,7 +44,7 @@
     }
   },
   "release-type": "simple",
-  "pull-request-title-pattern": "release${scope}: ${component} ${version}",
+  "pull-request-title-pattern": "release${scope}:${component} ${version}",
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
   "changelog-sections": [

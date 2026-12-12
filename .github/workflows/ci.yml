@@ -289,6 +289,17 @@ jobs:
       - name: Helm template (production values)
         run: helm template lelu ./helm/lelu -f ./helm/lelu/values-production.yaml > /tmp/lelu-prod.yaml
 
+  # ── Release Please config & changelog validation ─────────────────────────────
+  release-please-config:
+    name: "Release Please — config & changelog check"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Validate release-please config, manifest, and changelogs
+        run: python3 scripts/validate-release-please.py
+
   # ── Security scan ────────────────────────────────────────────────────────────
   security:
     name: "Security — Trivy scan"

@@ -17,7 +17,8 @@
     "test:oauth-link": "node scripts/oauth-link.test.mjs",
     "test:sso": "node scripts/sso.test.mjs",
     "test:security": "node scripts/security.test.mjs",
-    "test:audit": "node scripts/audit.test.mjs"
+    "test:audit": "node scripts/audit.test.mjs",
+    "test:vercel-ignore": "node scripts/vercel-ignore.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1076.0",

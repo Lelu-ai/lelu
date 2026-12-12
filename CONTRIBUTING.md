@@ -110,8 +110,27 @@ tests only run at release time today, so run them locally if you touch those.
 6. Fill in the template: what changed, why, which issue it closes, and the
    commands you ran.
 
-The Vercel check fails on pull requests from forks
-([#125](https://github.com/lelu-ai/lelu/issues/125)). You can ignore it.
+### Pull request checks
+
+Opening a pull request runs the following checks automatically:
+
+| Check | Workflow | What it runs |
+|---|---|---|
+| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Go engine (`go test -race`, `govulncheck`), Docker image build, TypeScript SDK, Python SDK (3.11 & 3.12), Go control plane, UI (`tsc` & `next build`), and Helm chart lint/template. |
+| **Shadow Detector Smoke Tests** | [`.github/workflows/shadow.yml`](.github/workflows/shadow.yml) | Go engine unit tests (`go test ./...`). |
+| **CodeQL** | [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) | Static analysis for Go, JavaScript/TypeScript, Python, and GitHub Actions. |
+| **Fuzz** | [`.github/workflows/fuzz.yml`](.github/workflows/fuzz.yml) | 30-second Go native fuzz targets when `engine/**` or `plugin-claude-code/daemon/**` changes. |
+| **Vercel** | [`platform/ui/vercel.json`](platform/ui/vercel.json) | Preview deployment for `platform/ui/`. Uses [`platform/ui/scripts/vercel-ignore.sh`](platform/ui/scripts/vercel-ignore.sh) as `ignoreCommand` to skip builds on fork pull requests and whenever `platform/ui/` is unchanged. |
+
+> **Maintainer note (Vercel project settings):** Vercel's GitHub App checks
+> team-authorization for fork pull requests before running `ignoreCommand`. To
+> prevent fork PRs from showing a failing authorization status, keep
+> **Settings → Git → Ignored Build Step** set to run `vercel.json` (default)
+> and disable or scope fork preview deployments in the Vercel dashboard
+> (**Settings → Git → Preview Deployments / Require authorization for preview
+> deployments from forks**). Production deploys on `main` are triggered via
+> [`.github/workflows/vercel-deploy.yml`](.github/workflows/vercel-deploy.yml)
+> only when `platform/ui/**` changes.
 
 ### Docs and claims
 

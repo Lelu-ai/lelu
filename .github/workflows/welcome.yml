@@ -56,7 +56,7 @@ jobs:
               : [
                   `Thanks for your first pull request, @${author}! A maintainer will review it.`,
                   '',
-                  `While you wait: make sure the tests for the parts you changed pass ([how](${guide}#run-the-tests)), and that the pull request links the issue it closes. The Vercel check fails on every pull request from a fork; you can ignore it.`,
+                  `While you wait: make sure the tests for the parts you changed pass ([how](${guide}#run-the-tests)), check what runs in CI ([PR checks](${guide}#pull-request-checks)), and make sure the pull request links the issue it closes.`,
                   '',
                   'Once this is merged you will be added to the contributors list in the README.',
                 ].join('\n');

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.1...go-sdk-v0.2.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **security:** resolve five CodeQL code scanning alerts ([#339](https://github.com/Lelu-ai/lelu/issues/339)) ([67e038e](https://github.com/Lelu-ai/lelu/commit/67e038e0f5286dd3fae7ac632b476808169df677))
+
 ## [0.2.1](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.0...go-sdk-v0.2.1) (2026-12-11)
 
 

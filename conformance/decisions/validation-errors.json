@@ -1,0 +1,131 @@
+{
+  "version": "1.0",
+  "suite": "validation-errors",
+  "cases": [
+    {
+      "id": "error-missing-actor",
+      "description": "Request omitting actor is rejected with HTTP 400",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "action": "view_invoices",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 400,
+        "decision": "error",
+        "error_contains": "\"actor\" is required"
+      },
+      "engine_response": {
+        "error": "\"actor\" is required (unless a verified X-Lelu-Agent-Token header is provided)"
+      }
+    },
+    {
+      "id": "error-misnamed-agent-id",
+      "description": "Request passing agent_id instead of actor is rejected with actionable HTTP 400",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "agent_id": "invoice_bot",
+        "action": "view_invoices",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 400,
+        "decision": "error",
+        "error_contains": "use \"actor\""
+      },
+      "engine_response": {
+        "error": "unknown field \"agent_id\": use \"actor\""
+      }
+    },
+    {
+      "id": "error-misnamed-tool-field",
+      "description": "Request passing tool instead of action is rejected with actionable HTTP 400",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "tool": "view_invoices",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 400,
+        "decision": "error",
+        "error_contains": "use \"action\""
+      },
+      "engine_response": {
+        "error": "unknown field \"tool\": use \"action\" (or \"mcp_tool\" for MCP tool metadata)"
+      }
+    },
+    {
+      "id": "error-nested-context-confidence",
+      "description": "Request passing context.confidence instead of top-level confidence is rejected with HTTP 400",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "view_invoices",
+        "context": {
+          "confidence": 0.95
+        }
+      },
+      "expected": {
+        "http_status": 400,
+        "decision": "error",
+        "error_contains": "top-level field"
+      },
+      "engine_response": {
+        "error": "unknown field \"context.confidence\": pass \"confidence\" (or \"confidence_signal\") as a top-level field"
+      }
+    },
+    {
+      "id": "error-malformed-json",
+      "description": "Malformed JSON body is rejected with HTTP 400",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "raw_body": "{not-valid-json",
+      "expected": {
+        "http_status": 400,
+        "decision": "error",
+        "error_contains": "invalid character"
+      },
+      "engine_response": {
+        "error": "invalid character 'n' looking for beginning of object key string"
+      }
+    },
+    {
+      "id": "error-strict-unknown-field",
+      "description": "Unknown field is rejected with HTTP 400 when LELU_STRICT_REQUEST_FIELDS=true",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true,
+        "strict_request_fields": true
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "view_invoices",
+        "confidence": 0.95,
+        "extra_field": 1
+      },
+      "expected": {
+        "http_status": 400,
+        "decision": "error",
+        "error_contains": "unknown field \"extra_field\""
+      },
+      "engine_response": {
+        "error": "unknown field \"extra_field\""
+      }
+    }
+  ]
+}

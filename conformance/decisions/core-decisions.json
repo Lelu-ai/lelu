@@ -1,0 +1,240 @@
+{
+  "version": "1.0",
+  "suite": "core-decisions",
+  "cases": [
+    {
+      "id": "allow-high-confidence-read",
+      "description": "Permitted read action with high self-reported confidence returns allow",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n    constraints:\n      - require_human_approval_if_confidence_below: 0.90\n      - hard_deny_if_confidence_below: 0.50\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "view_invoices",
+        "confidence": 0.95,
+        "resource": {
+          "id": "inv-42"
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "allow",
+        "allowed": true,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "provider_signal_present": false,
+        "redirect": null
+      },
+      "engine_response": {
+        "allowed": true,
+        "reason": "allowed: confidence 0.95 >= threshold 0.90",
+        "trace_id": "conf-allow-high-confidence-read",
+        "requires_human_review": false,
+        "confidence_used": 0.95,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "deny-unlisted-action",
+      "description": "Action not granted by policy is denied even with high confidence",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "delete_invoices",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "deny",
+        "allowed": false,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "redirect": null
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "action \"delete_invoices\" not permitted for actor \"invoice_bot\"",
+        "trace_id": "conf-deny-unlisted-action",
+        "requires_human_review": false,
+        "confidence_used": 0.95,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "deny-hard-confidence-floor",
+      "description": "Action below hard_deny_if_confidence_below threshold is denied without human review",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n    constraints:\n      - require_human_approval_if_confidence_below: 0.90\n      - hard_deny_if_confidence_below: 0.50\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "view_invoices",
+        "confidence": 0.30
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "deny",
+        "allowed": false,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "redirect": null,
+        "reason_contains": "hard-deny threshold (50%)"
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "confidence 30% is below hard-deny threshold (50%) — request blocked",
+        "trace_id": "conf-deny-hard-confidence-floor",
+        "requires_human_review": false,
+        "confidence_used": 0.30,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "human-review-confidence-band",
+      "description": "Confidence between hard deny and approval threshold requires human review with a review_id",
+      "policy": "version: \"1.0\"\nroles:\n  billing_ops:\n    allow: [approve_refunds]\nagent_scopes:\n  refund_bot:\n    inherits: billing_ops\n    constraints:\n      - require_human_approval_if_confidence_below: 0.90\n      - hard_deny_if_confidence_below: 0.50\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "refund_bot",
+        "action": "approve_refunds",
+        "confidence": 0.80,
+        "args": {
+          "amount": 250
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "human_review",
+        "allowed": false,
+        "requires_human_review": true,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": true,
+        "redirect": null
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "confidence 0.80 requires human approval (threshold 0.90)",
+        "trace_id": "conf-human-review-confidence-band",
+        "requires_human_review": true,
+        "review_id": "rev-conf-band-1",
+        "confidence_used": 0.80,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "human-review-explicit-rule",
+      "description": "Explicit policy rule with decision=human_review pauses the action and returns review_id",
+      "policy": "version: \"1.0\"\nrules:\n  - id: review-git-push\n    match: git_push\n    decision: human_review\n    reason: Pushes require human approval\nroles:\n  deployer:\n    allow: [git_push]\nagent_scopes:\n  deploy_bot:\n    inherits: deployer\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "deploy_bot",
+        "action": "git_push",
+        "confidence": 0.98
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "human_review",
+        "allowed": false,
+        "requires_human_review": true,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": true,
+        "redirect": null,
+        "reason_contains": "Pushes require human approval"
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "Pushes require human approval",
+        "trace_id": "conf-human-review-explicit-rule",
+        "requires_human_review": true,
+        "review_id": "rev-conf-rule-1",
+        "confidence_used": 0.98,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "deny-missing-confidence-signal",
+      "description": "Missing confidence signal under missing_signal_mode=deny denies the request",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n",
+      "engine_config": {
+        "allow_unverified_confidence": false,
+        "missing_signal_mode": "deny"
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "view_invoices"
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "deny",
+        "allowed": false,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "provider_signal_present": false,
+        "redirect": null
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "missing confidence signal",
+        "trace_id": "conf-deny-missing-confidence-signal",
+        "requires_human_review": false,
+        "confidence_used": 0,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "allow-provider-confidence-signal",
+      "description": "Well-formed provider confidence_signal allows action even when unverified confidence is disabled",
+      "policy": "version: \"1.0\"\nroles:\n  billing_reader:\n    allow: [view_invoices]\nagent_scopes:\n  invoice_bot:\n    inherits: billing_reader\n    constraints:\n      - require_human_approval_if_confidence_below: 0.90\n      - hard_deny_if_confidence_below: 0.50\n",
+      "engine_config": {
+        "allow_unverified_confidence": false,
+        "missing_signal_mode": "deny"
+      },
+      "request": {
+        "actor": "invoice_bot",
+        "action": "view_invoices",
+        "confidence_signal": {
+          "provider": "openai",
+          "token_logprobs": [-0.05, -0.05]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "allow",
+        "allowed": true,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "provider_signal_present": true,
+        "redirect": null
+      },
+      "engine_response": {
+        "allowed": true,
+        "reason": "allowed: provider signal confidence above threshold",
+        "trace_id": "conf-allow-provider-confidence-signal",
+        "requires_human_review": false,
+        "confidence_used": 0.9512,
+        "provider_signal_present": true
+      }
+    }
+  ]
+}

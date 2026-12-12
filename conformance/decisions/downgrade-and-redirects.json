@@ -1,0 +1,216 @@
+{
+  "version": "1.0",
+  "suite": "downgrade-and-redirects",
+  "cases": [
+    {
+      "id": "downgrade-read-only-allows-read",
+      "description": "Read action under read_only downgrade remains allowed with downgraded_scope=read_only (#114)",
+      "policy": "version: \"1.0\"\nroles:\n  notes_agent:\n    allow: [view_invoices, update_invoice_note]\nagent_scopes:\n  notes_bot:\n    inherits: notes_agent\n    constraints:\n      - require_human_approval_if_confidence_below: 0.90\n      - downgrade_to_read_only_if_confidence_below: 0.70\n      - hard_deny_if_confidence_below: 0.50\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "notes_bot",
+        "action": "view_invoices",
+        "confidence": 0.60
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "allow",
+        "allowed": true,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "read_only",
+        "review_id_present": false,
+        "redirect": null
+      },
+      "engine_response": {
+        "allowed": true,
+        "reason": "downgraded to read_only scope",
+        "trace_id": "conf-downgrade-read-only-allows-read",
+        "downgraded_scope": "read_only",
+        "requires_human_review": false,
+        "confidence_used": 0.60,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "downgrade-read-only-denies-write",
+      "description": "Write action under read_only downgrade reports allowed=false and downgraded_scope=read_only (#114)",
+      "policy": "version: \"1.0\"\nroles:\n  notes_agent:\n    allow: [view_invoices, update_invoice_note]\nagent_scopes:\n  notes_bot:\n    inherits: notes_agent\n    constraints:\n      - require_human_approval_if_confidence_below: 0.90\n      - downgrade_to_read_only_if_confidence_below: 0.70\n      - hard_deny_if_confidence_below: 0.50\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "notes_bot",
+        "action": "update_invoice_note",
+        "confidence": 0.60
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "deny",
+        "allowed": false,
+        "requires_human_review": false,
+        "computed": false,
+        "downgraded_scope": "read_only",
+        "review_id_present": false,
+        "redirect": null,
+        "reason_contains": "not a read action"
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "downgraded to read_only: \"update_invoice_note\" is not a read action",
+        "trace_id": "conf-downgrade-read-only-denies-write",
+        "downgraded_scope": "read_only",
+        "requires_human_review": false,
+        "confidence_used": 0.60,
+        "provider_signal_present": false
+      }
+    },
+    {
+      "id": "compute-redirect-modern",
+      "description": "Compute redirect rule reports allowed=false with redirect tool/args and SDK decision=compute (#115)",
+      "policy": "version: \"1.0\"\nrules:\n  - id: compute-redirect\n    match: view_production_report\n    decision: compute\n    reason: policy-compute-redirect\n    safe_tool: view_staging_report\n    safe_args:\n      env: staging\nroles: {}\nagent_scopes: {}\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "report_bot",
+        "action": "view_production_report",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "compute",
+        "allowed": false,
+        "requires_human_review": false,
+        "computed": true,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "redirect": {
+          "tool": "view_staging_report",
+          "args": {
+            "env": "staging"
+          }
+        },
+        "reason_contains": "policy-compute-redirect"
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "policy-compute-redirect",
+        "trace_id": "conf-compute-redirect-modern",
+        "requires_human_review": false,
+        "confidence_used": 0.95,
+        "provider_signal_present": false,
+        "redirect": {
+          "tool": "view_staging_report",
+          "args": {
+            "env": "staging"
+          }
+        },
+        "compute": true,
+        "safe_tool": "view_staging_report",
+        "safe_args": {
+          "env": "staging"
+        }
+      }
+    },
+    {
+      "id": "compute-redirect-legacy-flag",
+      "description": "Legacy engine compute response (allowed=true on wire) still maps to decision=compute and allowed=false in every SDK (#115)",
+      "policy": "version: \"1.0\"\nrules:\n  - id: compute-redirect\n    match: view_production_report\n    decision: compute\n    reason: policy-compute-redirect\n    safe_tool: view_staging_report\n    safe_args:\n      env: staging\nroles: {}\nagent_scopes: {}\n",
+      "engine_config": {
+        "allow_unverified_confidence": true,
+        "legacy_compute": true
+      },
+      "request": {
+        "actor": "report_bot",
+        "action": "view_production_report",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "compute",
+        "allowed": false,
+        "engine_wire_allowed": true,
+        "requires_human_review": false,
+        "computed": true,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "redirect": {
+          "tool": "view_staging_report",
+          "args": {
+            "env": "staging"
+          }
+        },
+        "reason_contains": "policy-compute-redirect"
+      },
+      "engine_response": {
+        "allowed": true,
+        "reason": "policy-compute-redirect",
+        "trace_id": "conf-compute-redirect-legacy-flag",
+        "requires_human_review": false,
+        "confidence_used": 0.95,
+        "provider_signal_present": false,
+        "redirect": {
+          "tool": "view_staging_report",
+          "args": {
+            "env": "staging"
+          }
+        },
+        "compute": true,
+        "safe_tool": "view_staging_report",
+        "safe_args": {
+          "env": "staging"
+        }
+      }
+    },
+    {
+      "id": "compute-redirect-agent-scope",
+      "description": "Agent-scoped compute rule redirects matched action to safe_tool with safe_args (#115)",
+      "policy": "version: \"1.0\"\nroles:\n  base:\n    allow: [\"*\"]\nagent_scopes:\n  deploy_bot:\n    inherits: base\n    compute:\n      - action: view_prod_*\n        safe_tool: view_sandbox\n        safe_args:\n          dry_run: true\n",
+      "engine_config": {
+        "allow_unverified_confidence": true
+      },
+      "request": {
+        "actor": "deploy_bot",
+        "action": "view_prod_logs",
+        "confidence": 0.95
+      },
+      "expected": {
+        "http_status": 200,
+        "decision": "compute",
+        "allowed": false,
+        "requires_human_review": false,
+        "computed": true,
+        "downgraded_scope": "",
+        "review_id_present": false,
+        "redirect": {
+          "tool": "view_sandbox",
+          "args": {
+            "dry_run": true
+          }
+        }
+      },
+      "engine_response": {
+        "allowed": false,
+        "reason": "compute redirect to view_sandbox",
+        "trace_id": "conf-compute-redirect-agent-scope",
+        "requires_human_review": false,
+        "confidence_used": 0.95,
+        "provider_signal_present": false,
+        "redirect": {
+          "tool": "view_sandbox",
+          "args": {
+            "dry_run": true
+          }
+        },
+        "compute": true,
+        "safe_tool": "view_sandbox",
+        "safe_args": {
+          "dry_run": true
+        }
+      }
+    }
+  ]
+}

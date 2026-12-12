@@ -196,6 +196,55 @@ jobs:
         working-directory: sdk/python
         run: mypy auth_pe --ignore-missing-imports
 
+  # ── Go SDK ──────────────────────────────────────────────────────────────────
+  sdk-go:
+    name: "Go SDK — test & conformance"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.24"
+          cache-dependency-path: sdk/go/go.sum
+
+      - name: Vet
+        working-directory: sdk/go
+        run: go vet ./...
+
+      - name: Run tests (race detector, includes decision conformance)
+        working-directory: sdk/go
+        run: go test -race -short -v ./...
+
+  # ── MCP SDK ─────────────────────────────────────────────────────────────────
+  sdk-mcp:
+    name: "MCP SDK — test & conformance"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: sdk/mcp/package-lock.json
+
+      - name: Install dependencies
+        working-directory: sdk/mcp
+        run: npm ci
+
+      - name: Run tests (includes decision conformance)
+        working-directory: sdk/mcp
+        run: npm test
+
+      - name: Build MCP server
+        working-directory: sdk/mcp
+        run: npm run build
+
   # ── Go Platform (control plane) ─────────────────────────────────────────────
   go-platform:
     name: "Go Platform — build & lint"

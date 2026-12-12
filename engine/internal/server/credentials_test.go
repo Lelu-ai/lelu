@@ -3,11 +3,14 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"golang.org/x/crypto/scrypt"
 )
 
 func TestParseCredentialConfig_Valid(t *testing.T) {
@@ -256,5 +259,149 @@ func TestParseCredentialConfig_StrictAuthWithOnlyReviewerHashes(t *testing.T) {
 	}
 	if _, err := ParseCredentialConfig(func(k string) string { return env[k] }, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// scryptEntryOf is the LELU_REVIEWER_KEY_HASHES scrypt digest of secret at the
+// cheapest parameters the engine accepts.
+func scryptEntryOf(t *testing.T, secret string) string {
+	t.Helper()
+	salt := []byte("0123456789abcdef")
+	key, err := scrypt.Key([]byte(secret), salt, 1<<14, 8, 1, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("scrypt$%d$8$1$%s$%s", 1<<14, hex.EncodeToString(salt), hex.EncodeToString(key))
+}
+
+// A reviewer configured by scrypt digest approves with the secret through
+// X-Lelu-Reviewer-Key (ResolveReviewer). Bearer resolution never runs scrypt,
+// and SHA-256 and plaintext reviewers keep working beside it.
+func TestParseCredentialConfig_ReviewerKeyScrypt(t *testing.T) {
+	const secret = "correct horse battery staple"
+	const shaSecret = "lelu_review_only-the-human-knows-this"
+	entry := scryptEntryOf(t, secret)
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "local:agent-secret-123456",
+		"LELU_REVIEWER_KEYS":       "bob:reviewer-secret-54321",
+		"LELU_REVIEWER_KEY_HASHES": "human:" + entry + ", carol:" + sha256HexOf(shaSecret),
+		"LELU_ADMIN_KEY":           "admin-secret-1234567890",
+		"LELU_STRICT_AUTH":         "true",
+	}
+	cfg, err := ParseCredentialConfig(func(k string) string { return env[k] }, true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	store := NewCredentialStore(cfg)
+	if got := strings.Join(store.ReviewerNames(), ","); got != "bob,carol,human" {
+		t.Fatalf("reviewer names = %q", got)
+	}
+
+	if name, ok := store.ResolveReviewer(secret); !ok || name != "human" {
+		t.Fatalf("ResolveReviewer(secret) = %q, %v", name, ok)
+	}
+	if p, ok := store.Resolve(secret); ok {
+		t.Fatalf("Resolve(secret) = %+v; Bearer must not check scrypt entries", p)
+	}
+	for _, wrong := range []string{entry, secret + "x", "Correct horse battery staple"} {
+		if _, ok := store.ResolveReviewer(wrong); ok {
+			t.Fatalf("ResolveReviewer(%q) accepted", wrong)
+		}
+	}
+	if name, ok := store.ResolveReviewer(shaSecret); !ok || name != "carol" {
+		t.Fatalf("SHA-256 reviewer = %q, %v", name, ok)
+	}
+	if name, ok := store.ResolveReviewer("reviewer-secret-54321"); !ok || name != "bob" {
+		t.Fatalf("plaintext reviewer = %q, %v", name, ok)
+	}
+	if p, ok := store.Resolve("agent-secret-123456"); !ok || p.Class != ClassAgent {
+		t.Fatalf("agent = %+v, %v", p, ok)
+	}
+}
+
+func TestParseCredentialConfig_ReviewerKeyScryptRejects(t *testing.T) {
+	salt := strings.Repeat("ab", 16)
+	key := strings.Repeat("cd", 32)
+	entry := func(n, r, p, s, k string) string {
+		return "alice:scrypt$" + n + "$" + r + "$" + p + "$" + s + "$" + k
+	}
+	many := make([]string, maxScryptEntries+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("r%d:scrypt$16384$8$1$%s$%s", i, salt, key)
+	}
+	cases := []struct {
+		name, value, wantErr string
+	}{
+		{"too few fields", "alice:scrypt$16384$8$1$" + salt, "must be scrypt$N$r$p"},
+		{"too many fields", entry("16384", "8", "1", salt, key) + "$00", "must be scrypt$N$r$p"},
+		{"N not a number", entry("x", "8", "1", salt, key), "decimal integers"},
+		{"N not canonical", entry("+16384", "8", "1", salt, key), "decimal integers"},
+		{"N too small", entry("8192", "8", "1", salt, key), "power of two"},
+		{"N too large", entry("262144", "8", "1", salt, key), "power of two"},
+		{"N not a power of two", entry("20000", "8", "1", salt, key), "power of two"},
+		{"r not 8", entry("16384", "16", "1", salt, key), "r must be 8"},
+		{"p zero", entry("16384", "8", "0", salt, key), "p must be 1 to 4"},
+		{"p too large", entry("16384", "8", "5", salt, key), "p must be 1 to 4"},
+		{"N*p too large", entry("131072", "8", "2", salt, key), "N*p at most"},
+		{"salt not hex", entry("16384", "8", "1", strings.Repeat("zz", 16), key), "salt must be"},
+		{"salt too short", entry("16384", "8", "1", "abcd", key), "salt must be"},
+		{"key too short", entry("16384", "8", "1", salt, "abcd"), "key must be"},
+		{"key missing", entry("16384", "8", "1", salt, ""), "key must be"},
+		{"too many scrypt entries", strings.Join(many, ","), "more than 8 scrypt entries"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{"LELU_REVIEWER_KEY_HASHES": tc.value}
+			_, err := ParseCredentialConfig(func(k string) string { return env[k] }, false)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), salt) {
+				t.Fatalf("error leaks the digest: %v", err)
+			}
+		})
+	}
+
+	// The largest accepted parameters still parse.
+	for _, ok := range []string{
+		entry("131072", "8", "1", salt, key),
+		entry("16384", "8", "4", salt, key),
+		entry("16384", "8", "1", strings.Repeat("ab", 64), strings.Repeat("CD", 64)),
+	} {
+		env := map[string]string{"LELU_REVIEWER_KEY_HASHES": ok}
+		if _, err := ParseCredentialConfig(func(k string) string { return env[k] }, false); err != nil {
+			t.Fatalf("%s: unexpected error: %v", ok, err)
+		}
+	}
+}
+
+// A scrypt reviewer whose secret is also another credential's is refused, as
+// for the other forms.
+func TestParseCredentialConfig_ReviewerKeyScryptCollision(t *testing.T) {
+	env := map[string]string{
+		"LELU_AGENT_KEYS":          "bot:shared-secret-12345678",
+		"LELU_REVIEWER_KEY_HASHES": "alice:" + scryptEntryOf(t, "shared-secret-12345678"),
+	}
+	_, err := ParseCredentialConfig(func(k string) string { return env[k] }, false)
+	if err == nil || !strings.Contains(err.Error(), "duplicate credential secret detected between reviewer:alice and agent:bot") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A digest written by `lelu-mcp reviewer-key --format scrypt` (Node's
+// crypto.scrypt, N=2^17) verifies here.
+func TestParseCredentialConfig_ReviewerKeyScryptFromLeluMCP(t *testing.T) {
+	const entry = "scrypt$131072$8$1$6c656c752d6d63702d746573742d73616c74$cc57e129dac7a9d118410286385c34f980faab5ff00b964785c3359aa9c5df3c"
+	env := map[string]string{"LELU_REVIEWER_KEY_HASHES": "human:" + entry}
+	cfg, err := ParseCredentialConfig(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	store := NewCredentialStore(cfg)
+	if name, ok := store.ResolveReviewer("correct horse battery staple"); !ok || name != "human" {
+		t.Fatalf("ResolveReviewer = %q, %v", name, ok)
+	}
+	if _, ok := store.ResolveReviewer("correct horse battery staplE"); ok {
+		t.Fatal("wrong secret accepted")
 	}
 }

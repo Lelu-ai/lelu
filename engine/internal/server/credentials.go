@@ -19,18 +19,22 @@ const minCredentialSecretLen = 16
 // CredentialEntry is a named static credential for agent or reviewer classes.
 //
 // A reviewer entry from LELU_REVIEWER_KEY_HASHES has no Secret, only
-// SecretSHA256: the engine then never holds the reviewer secret itself, so
-// whoever can read its environment or files (on a laptop, the agent it
-// guards) learns a digest that approves nothing.
+// SecretSHA256 or SecretScrypt: the engine then never holds the reviewer
+// secret itself, so whoever can read its environment or files (on a laptop,
+// the agent it guards) learns a digest that approves nothing.
 type CredentialEntry struct {
-	Name         string `json:"name"`
-	Secret       string `json:"secret"`
-	SecretSHA256 []byte `json:"-"`
+	Name         string        `json:"name"`
+	Secret       string        `json:"secret"`
+	SecretSHA256 []byte        `json:"-"`
+	SecretScrypt *scryptDigest `json:"-"`
 }
 
 // matches reports whether presented is this entry's secret, in constant time
 // for a given entry.
 func (e CredentialEntry) matches(presented string) bool {
+	if e.SecretScrypt != nil {
+		return e.SecretScrypt.matches(presented)
+	}
 	if e.SecretSHA256 != nil {
 		sum := sha256.Sum256([]byte(presented))
 		return subtle.ConstantTimeCompare(sum[:], e.SecretSHA256) == 1
@@ -38,7 +42,8 @@ func (e CredentialEntry) matches(presented string) bool {
 	return subtle.ConstantTimeCompare([]byte(presented), []byte(e.Secret)) == 1
 }
 
-// digest is the entry's secret as a SHA-256 digest, for collision checks.
+// digest is the entry's secret as a SHA-256 digest, for collision checks. Not
+// for scrypt entries, whose SHA-256 is unknown.
 func (e CredentialEntry) digest() []byte {
 	if e.SecretSHA256 != nil {
 		return e.SecretSHA256
@@ -104,6 +109,11 @@ func NewCredentialStore(cfg *CredentialConfig) *CredentialStore {
 
 // Resolve matches presented against all configured role-separated credentials
 // using constant-time comparison across every entry (no early return).
+//
+// Reviewers with a scrypt digest are skipped: Resolve runs on every Bearer
+// request, agents' included, and a slow hash there would cost each of them
+// (and any bogus token) a scrypt per entry. Those reviewers authenticate with
+// X-Lelu-Reviewer-Key, through ResolveReviewer.
 func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 	if s == nil || presented == "" {
 		return Principal{}, false
@@ -122,6 +132,9 @@ func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 		}
 	}
 	for _, r := range s.reviewers {
+		if r.SecretScrypt != nil {
+			continue
+		}
 		if r.matches(presented) {
 			out = Principal{
 				Class:          ClassReviewer,
@@ -158,6 +171,11 @@ func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 }
 
 // ResolveReviewer matches presented only against configured reviewer secrets.
+//
+// Plaintext and SHA-256 entries are all compared first. Only if none matches
+// are scrypt entries tried, one at a time (see scryptSlots), stopping at the
+// first match: the request does not say which reviewer it is, and there are
+// at most maxScryptEntries of them.
 func (s *CredentialStore) ResolveReviewer(presented string) (string, bool) {
 	if s == nil || presented == "" {
 		return "", false
@@ -165,12 +183,20 @@ func (s *CredentialStore) ResolveReviewer(presented string) (string, bool) {
 	name := ""
 	found := false
 	for _, r := range s.reviewers {
-		if r.matches(presented) {
+		if r.SecretScrypt == nil && r.matches(presented) {
 			name = r.Name
 			found = true
 		}
 	}
-	return name, found
+	if found {
+		return name, true
+	}
+	for _, r := range s.reviewers {
+		if r.SecretScrypt != nil && r.matches(presented) {
+			return r.Name, true
+		}
+	}
+	return "", false
 }
 
 // AgentNames returns the configured agent credential names (never secrets).
@@ -340,9 +366,11 @@ func parseNamedCredentialList(envName, raw string) ([]CredentialEntry, error) {
 }
 
 // parseReviewerKeyHashes parses LELU_REVIEWER_KEY_HASHES: comma-separated
-// name:<sha256 hex> pairs, where the hex is the SHA-256 digest of the reviewer
-// secret's UTF-8 bytes (printf %s "$SECRET" | sha256sum). The reviewer still
-// presents the secret itself; the engine only keeps its digest.
+// name:<digest> pairs. The digest is either the 64-hex SHA-256 of the reviewer
+// secret's UTF-8 bytes (printf %s "$SECRET" | sha256sum), or a salted
+// scrypt$N$r$p$<salt>$<key> digest (see credentials_scrypt.go), which a
+// secret that isn't random needs. The reviewer still presents the secret
+// itself; the engine only keeps its digest.
 func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
 	const envName = "LELU_REVIEWER_KEY_HASHES"
 	raw = strings.TrimSpace(raw)
@@ -352,6 +380,7 @@ func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
 	parts := strings.Split(raw, ",")
 	out := make([]CredentialEntry, 0, len(parts))
 	seenNames := make(map[string]bool, len(parts))
+	scryptEntries := 0
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -361,10 +390,23 @@ func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
 		name = strings.TrimSpace(name)
 		digestHex = strings.TrimSpace(digestHex)
 		if !ok || name == "" || digestHex == "" {
-			return nil, fmt.Errorf("%s contains a malformed entry (expected name:sha256hex)", envName)
+			return nil, fmt.Errorf("%s contains a malformed entry (expected name:sha256hex or name:scrypt$N$r$p$salt$key)", envName)
 		}
 		if seenNames[name] {
 			return nil, fmt.Errorf("%s contains duplicate credential name %q", envName, name)
+		}
+		if strings.HasPrefix(digestHex, scryptPrefix) {
+			d, err := parseScryptDigest(digestHex)
+			if err != nil {
+				return nil, fmt.Errorf("%s credential %q: %v", envName, name, err)
+			}
+			scryptEntries++
+			if scryptEntries > maxScryptEntries {
+				return nil, fmt.Errorf("%s holds more than %d scrypt entries", envName, maxScryptEntries)
+			}
+			seenNames[name] = true
+			out = append(out, CredentialEntry{Name: name, SecretScrypt: d})
+			continue
 		}
 		digest, err := hex.DecodeString(digestHex)
 		if err != nil || len(digest) != sha256.Size {
@@ -408,6 +450,38 @@ func validateNoSecretCollisions(cfg *CredentialConfig) error {
 		for j := i + 1; j < len(all); j++ {
 			if subtle.ConstantTimeCompare(all[i].digest, all[j].digest) == 1 {
 				return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", all[i].label, all[j].label)
+			}
+		}
+	}
+
+	// A scrypt reviewer entry is salted, so it can only be checked against
+	// secrets the engine holds in plaintext: one scrypt per pair, at start.
+	type labeledPlain struct{ label, secret string }
+	var plain []labeledPlain
+	for _, a := range cfg.Agents {
+		plain = append(plain, labeledPlain{"agent:" + a.Name, a.Secret})
+	}
+	for _, r := range cfg.Reviewers {
+		if r.Secret != "" {
+			plain = append(plain, labeledPlain{"reviewer:" + r.Name, r.Secret})
+		}
+	}
+	for _, pk := range cfg.ProxyKeys {
+		plain = append(plain, labeledPlain{"proxy:" + pk.Name, pk.Secret})
+	}
+	if cfg.AdminKey != "" {
+		plain = append(plain, labeledPlain{"admin", cfg.AdminKey})
+	}
+	if cfg.HasRoleKeys() && cfg.LegacyAPIKey != "" {
+		plain = append(plain, labeledPlain{"legacy:API_KEY", cfg.LegacyAPIKey})
+	}
+	for _, r := range cfg.Reviewers {
+		if r.SecretScrypt == nil {
+			continue
+		}
+		for _, p := range plain {
+			if r.SecretScrypt.matches(p.secret) {
+				return fmt.Errorf("duplicate credential secret detected between reviewer:%s and %s — secrets must be unique across and within classes", r.Name, p.label)
 			}
 		}
 	}

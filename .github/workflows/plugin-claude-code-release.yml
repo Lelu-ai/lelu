@@ -45,8 +45,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: plugin-claude-code/daemon/go.mod
-          cache-dependency-path: plugin-claude-code/daemon/go.sum
+          go-version-file: plugin-claude-code-src/daemon/go.mod
+          cache-dependency-path: plugin-claude-code-src/daemon/go.sum
 
       # The launcher downloads plugin-claude-code-v$LELU_PLUGIN_VERSION, and the
       # checker reads policies/defaults.json from the same plugin folder. A tag
@@ -70,7 +70,7 @@ jobs:
       # Build outside the repository: an untracked dist/ inside it makes Go
       # stamp every binary after the first with vcs.modified=true.
       - name: Build
-        working-directory: plugin-claude-code/daemon
+        working-directory: plugin-claude-code-src/daemon
         env:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}

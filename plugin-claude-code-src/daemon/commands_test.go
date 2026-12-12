@@ -12,7 +12,7 @@ import (
 // to run, from the ```bash block in commands/<name>.md.
 func modeCommand(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "commands", name+".md"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "plugin-claude-code", "commands", name+".md"))
 	if err != nil {
 		t.Fatal(err)
 	}

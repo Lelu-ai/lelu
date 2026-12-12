@@ -35,7 +35,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lelu-ai/lelu/plugin-claude-code/daemon"
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
 // codexInput mirrors Codex's pre-tool-use.command.input schema. tool_input is

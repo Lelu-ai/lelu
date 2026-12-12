@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	lelu "github.com/lelu-ai/lelu/plugin-claude-code/daemon"
+	lelu "github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
 // Fixtures follow codex-rs/hooks/schema/generated/pre-tool-use.command.input.schema.json
@@ -216,7 +216,7 @@ func TestCodexCannotCheck_ClosedBlocksAndOpenWarns(t *testing.T) {
 // shell analysis and path rules are the ones Claude Code gets.
 func newTestEngine(t *testing.T, shadow bool) *lelu.Engine {
 	t.Helper()
-	policy, err := lelu.LoadPolicySet("../../../policies/defaults.json")
+	policy, err := lelu.LoadPolicySet("../../../../plugin-claude-code/policies/defaults.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import "testing"
 
 func loadTestPolicy(t *testing.T) *PolicySet {
 	t.Helper()
-	ps, err := LoadPolicySet("../policies/defaults.json")
+	ps, err := LoadPolicySet("../../plugin-claude-code/policies/defaults.json")
 	if err != nil {
 		t.Fatalf("failed to load default policy set: %v", err)
 	}

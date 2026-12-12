@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lelu-ai/lelu/plugin-claude-code/daemon"
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
 func Main() {

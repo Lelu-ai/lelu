@@ -65,7 +65,7 @@ func FuzzAnalyzeCommand(f *testing.F) {
 		f.Add(s)
 	}
 
-	ps, err := LoadPolicySet("../policies/defaults.json")
+	ps, err := LoadPolicySet("../../plugin-claude-code/policies/defaults.json")
 	if err != nil {
 		f.Fatalf("load default policy: %v", err)
 	}

@@ -77,7 +77,7 @@ Run the tests for the part you changed before opening a pull request.
 | Part | Commands |
 |---|---|
 | Engine | `cd engine && go test -race ./...` |
-| Claude Code plugin | `cd plugin-claude-code/daemon && go test ./...` |
+| Claude Code plugin | `cd plugin-claude-code-src/daemon && go test ./...` |
 | TypeScript SDK | `cd sdk/typescript && npm ci && npm run typecheck && npm test` |
 | Python SDK | `cd sdk/python && pip install -e ".[dev]" && pytest && mypy auth_pe --ignore-missing-imports` |
 | Go SDK | `cd sdk/go && go test ./...` |
@@ -121,7 +121,7 @@ tests only run at release time today, so run them locally if you touch those.
 | `Docker — build check`, `Helm — lint & template` | every PR | Images build; the chart lints and renders |
 | `shadow-smoke` | every PR | Shadow-mode detector smoke tests |
 | `Analyze (go)`, `(javascript-typescript)`, `(python)`, `(actions)`, `CodeQL` | every PR | CodeQL code scanning |
-| `Fuzz…` (one per fuzz target) | PRs that touch `engine/` or `plugin-claude-code/daemon/` | Short fuzzing run |
+| `Fuzz…` (one per fuzz target) | PRs that touch `engine/` or `plugin-claude-code-src/daemon/` | Short fuzzing run |
 | `Security — Trivy scan` | pushes to `main` only | Shows as skipped on a PR |
 | `Vercel` | every PR; builds only if `platform/ui/` changed | Preview deploy of the website and dashboard |
 

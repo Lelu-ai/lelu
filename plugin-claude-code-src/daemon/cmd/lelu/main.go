@@ -15,8 +15,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lelu-ai/lelu/plugin-claude-code/daemon/internal/daemonmain"
-	"github.com/lelu-ai/lelu/plugin-claude-code/daemon/internal/hook"
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon/internal/daemonmain"
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon/internal/hook"
 )
 
 func main() {

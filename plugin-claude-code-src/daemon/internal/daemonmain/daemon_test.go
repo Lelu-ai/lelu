@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lelu-ai/lelu/plugin-claude-code/daemon"
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
 // roundTrip sends one request through handleConn over an in-memory pipe and

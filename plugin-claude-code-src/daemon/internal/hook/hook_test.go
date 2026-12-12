@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	lelu "github.com/lelu-ai/lelu/plugin-claude-code/daemon"
+	lelu "github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
 type fakeTimeoutErr struct{}
@@ -164,7 +164,7 @@ func TestAskDaemon_SpawnsAndRecoversWhenDaemonIsDown(t *testing.T) {
 	if err := os.MkdirAll(policyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	policyData, err := os.ReadFile("../../../policies/defaults.json")
+	policyData, err := os.ReadFile("../../../../plugin-claude-code/policies/defaults.json")
 	if err != nil {
 		t.Fatalf("reading real default policy for fixture: %v", err)
 	}

@@ -92,10 +92,10 @@ see [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md).
 |---|---|---|---|
 | T | The agent edits the plugin's own files, its hook settings or `.codex/hooks.json` to switch the hook off. | Guarded paths in [`policies/defaults.json`](../plugin-claude-code/policies/defaults.json) and self-protection checks ([#118](https://github.com/Lelu-ai/lelu/issues/118)); plugin files are checked at session start ([#145](https://github.com/Lelu-ai/lelu/issues/145)). | Covered for the hooked tools. |
 | T | The agent uses a tool the hook does not see (`MultiEdit`, `NotebookEdit`) or reads a secret with `Read`. | Every tool is hooked and unknown tools ask ([#145](https://github.com/Lelu-ai/lelu/issues/145)). | **Partly**: [#119](https://github.com/Lelu-ai/lelu/issues/119) is still open for the `Read` rule on secrets. |
-| T | A shell command hides a destructive operation (`rm -rf $HOME`, reversed flags, `bash -c '…'`). | Expansion-aware shell analysis ([expand.go](../plugin-claude-code/daemon/expand.go)). | **Partly**: the analyzer does not look inside a `bash -c` string or a script file. |
+| T | A shell command hides a destructive operation (`rm -rf $HOME`, reversed flags, `bash -c '…'`). | Expansion-aware shell analysis ([expand.go](../plugin-claude-code-src/daemon/expand.go)). | **Partly**: the analyzer does not look inside a `bash -c` string or a script file. |
 | T | Data leaves after a secret was read, each step allowed alone. | Session taint ([SESSION_TAINT.md](SESSION_TAINT.md)). | **Partly**: egress done by a program (`python -c 'requests…'`) is not seen. |
 | D | The daemon is down, so the hook cannot ask. | In enforce mode the Claude Code hook fails closed ([#144](https://github.com/Lelu-ai/lelu/issues/144)); shadow mode only warns. | Covered for Claude Code. **Codex** runs the tool if the hook itself crashes or times out unless the hook entry sets `onFailure: "block"`. |
-| E | Another local user talks to the daemon socket. | The socket lives in a `0700` data directory ([daemon.go](../plugin-claude-code/daemon/internal/daemonmain/daemon.go)). | Covered against other users; not against the same user. |
+| E | Another local user talks to the daemon socket. | The socket lives in a `0700` data directory ([daemon.go](../plugin-claude-code-src/daemon/internal/daemonmain/daemon.go)). | Covered against other users; not against the same user. |
 | R | No record of what the agent tried. | The daemon writes a local ledger. | Covered locally; the ledger is not signed. |
 
 ## 3. Agent ↔ MCP proxy ↔ upstream server

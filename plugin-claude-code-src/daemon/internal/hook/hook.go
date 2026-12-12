@@ -32,7 +32,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lelu-ai/lelu/plugin-claude-code/daemon"
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
 const dialTimeout = 300 * time.Millisecond
@@ -206,7 +206,7 @@ func cannotCheck(msg string, closed bool) hookOutput {
 	out := warningOutput(msg)
 	if closed {
 		out.HookSpecificOutput.PermissionDecision = "ask"
-		out.HookSpecificOutput.PermissionDecisionReason = "Lelu could not check this action, and it is enforcing, so it needs your approval: " + msg
+		out.HookSpecificOutput.PermissionDecisionReason = "Lelu could not check this action, and it is enforcing, so it is asking you first: " + msg
 	}
 	return out
 }

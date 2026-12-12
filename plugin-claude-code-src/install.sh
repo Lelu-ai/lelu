@@ -3,6 +3,10 @@
 # hook adapter and (re)starts the background daemon. Idempotent: safe to run
 # again after an update, won't touch an existing mode file or ledger.
 #
+# The plugin itself is ../plugin-claude-code; this script and the Go source
+# live outside it so the plugin folder holds only what Claude Code loads.
+# Binaries are built into the plugin folder (hooks/lelu-hook, bin/lelu-daemon).
+#
 # If a Go toolchain is on PATH, builds from the source sitting right next to
 # this script — always exactly the code you have checked out, whether that's
 # a git clone or a marketplace-cached copy. Only falls back to downloading a
@@ -12,11 +16,12 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_DIR="$(cd "$SCRIPT_DIR/../plugin-claude-code" && pwd)"
 DATA_DIR="${LELU_DATA_DIR:-${LELU_HOME:-$HOME/.lelu/claude-plugin}}"
 REPO="lelu-ai/lelu"
 TAG_PREFIX="plugin-claude-code-v"
 
-mkdir -p "$SCRIPT_DIR/bin"
+mkdir -p "$PLUGIN_DIR/bin"
 
 socket_path="$DATA_DIR/daemon.sock"
 if [ "$(uname -s)" = "Darwin" ]; then
@@ -30,8 +35,8 @@ fi
 build_from_source() {
   echo "==> Building lelu-hook and lelu-daemon from source"
   cd "$SCRIPT_DIR/daemon"
-  go build -o "$SCRIPT_DIR/hooks/lelu-hook" ./cmd/lelu-hook
-  go build -o "$SCRIPT_DIR/bin/lelu-daemon" ./cmd/lelu-daemon
+  go build -o "$PLUGIN_DIR/hooks/lelu-hook" ./cmd/lelu-hook
+  go build -o "$PLUGIN_DIR/bin/lelu-daemon" ./cmd/lelu-daemon
 }
 
 # download_prebuilt fetches lelu-daemon/lelu-hook for this OS/arch from the
@@ -115,10 +120,10 @@ download_prebuilt() {
   fi
   rm -f "$tmp_sums"
 
-  mv "$checksum_dir/$daemon_name" "$SCRIPT_DIR/bin/lelu-daemon"
-  mv "$checksum_dir/$hook_name" "$SCRIPT_DIR/hooks/lelu-hook"
+  mv "$checksum_dir/$daemon_name" "$PLUGIN_DIR/bin/lelu-daemon"
+  mv "$checksum_dir/$hook_name" "$PLUGIN_DIR/hooks/lelu-hook"
   rmdir "$checksum_dir"
-  chmod +x "$SCRIPT_DIR/bin/lelu-daemon" "$SCRIPT_DIR/hooks/lelu-hook"
+  chmod +x "$PLUGIN_DIR/bin/lelu-daemon" "$PLUGIN_DIR/hooks/lelu-hook"
 }
 
 if command -v go >/dev/null 2>&1; then
@@ -144,8 +149,8 @@ fi
 
 echo "==> Starting lelu-daemon"
 LELU_DATA_DIR="$DATA_DIR" \
-LELU_POLICY_PATH="$SCRIPT_DIR/policies/defaults.json" \
-  nohup "$SCRIPT_DIR/bin/lelu-daemon" >>"$DATA_DIR/daemon.log" 2>&1 &
+LELU_POLICY_PATH="$PLUGIN_DIR/policies/defaults.json" \
+  nohup "$PLUGIN_DIR/bin/lelu-daemon" >>"$DATA_DIR/daemon.log" 2>&1 &
 echo $! > "$PID_FILE"
 
 for _ in $(seq 1 30); do

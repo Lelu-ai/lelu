@@ -14,10 +14,11 @@
  *      policies can gate egress.
  *
  * Neither mechanism requires the client to send a session_id, and neither
- * stores raw secret bytes — only SHA-256 digests and bounded metadata.
+ * stores raw secret bytes — only per-instance keyed HMAC-SHA256 fingerprints
+ * and bounded metadata.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 
 export type ValueLabel = "untrusted" | "secret";
 
@@ -101,10 +102,6 @@ const SENSITIVE_SOURCE_RE =
   /(?:^|[\W_])(?:secret|secrets|vault|credential|credentials|password|passwords|keychain|ssh|id_rsa|id_ed25519)(?:$|[\W_])|\.env\b/i;
 
 const PLACEHOLDER_SECRET_RE = /^(?:\*+|x+|redacted|changeme|placeholder|example|dummy|your_[a-z0-9_]+|<[^>]+>)$/i;
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value, "utf8").digest("hex");
-}
 
 function isUsableSecret(s: string): boolean {
   const trimmed = s.trim();
@@ -256,9 +253,17 @@ export class DataflowTracker {
   private readonly maxChunks: number;
   private readonly maxChunksPerOutput: number;
 
+  // Per-instance ephemeral 256-bit key for in-memory chunk fingerprints so
+  // digests cannot be precomputed or reversed across processes.
+  private readonly fingerprintKey: Buffer = randomBytes(32);
+
   // Insertion-ordered Maps used as bounded LRU caches.
   private readonly canaries = new Map<string, CanaryRecord>();
   private readonly chunks = new Map<string, number>();
+
+  private fingerprint(value: string): string {
+    return createHmac("sha256", this.fingerprintKey).update(value, "utf8").digest("hex");
+  }
 
   constructor(opts: DataflowOptions = {}) {
     this.canariesEnabled = opts.canaries !== false;
@@ -327,13 +332,13 @@ export class DataflowTracker {
 
       for (const secret of extractSecretCandidates(text, sensitiveSource)) {
         if (indexed >= this.maxChunksPerOutput) break;
-        this.setChunk(sha256Hex(secret), LABEL_SECRET);
+        this.setChunk(this.fingerprint(secret), LABEL_SECRET);
         indexed++;
       }
 
       for (const chunk of extractUntrustedChunks(text)) {
         if (indexed >= this.maxChunksPerOutput) break;
-        this.setChunk(sha256Hex(chunk), LABEL_UNTRUSTED);
+        this.setChunk(this.fingerprint(chunk), LABEL_UNTRUSTED);
         indexed++;
       }
     }
@@ -392,7 +397,7 @@ export class DataflowTracker {
         // 1. Secret pattern matches.
         if ((matchedMask & LABEL_SECRET) === 0) {
           for (const secret of extractSecretCandidates(s, false)) {
-            const mask = this.chunks.get(sha256Hex(secret));
+            const mask = this.chunks.get(this.fingerprint(secret));
             if (mask !== undefined && (mask & LABEL_SECRET) !== 0) {
               matchedMask |= LABEL_SECRET;
               break;
@@ -406,7 +411,7 @@ export class DataflowTracker {
           for (const tok of s.split(/\s+/)) {
             const clean = tok.replace(/^["'`(<[{]+|["'`)>\]}.,;!?]+$/g, "");
             if (clean.length >= MIN_SECRET_LEN) {
-              const mask = this.chunks.get(sha256Hex(clean));
+              const mask = this.chunks.get(this.fingerprint(clean));
               if (mask !== undefined && (mask & LABEL_SECRET) !== 0) {
                 matchedMask |= LABEL_SECRET;
                 break;
@@ -417,7 +422,7 @@ export class DataflowTracker {
         if ((matchedMask & LABEL_SECRET) === 0) {
           for (const tok of s.split(/[\s"'`<>()[\]{},;=&?/:]+/)) {
             if (tok.length >= MIN_SECRET_LEN) {
-              const mask = this.chunks.get(sha256Hex(tok));
+              const mask = this.chunks.get(this.fingerprint(tok));
               if (mask !== undefined && (mask & LABEL_SECRET) !== 0) {
                 matchedMask |= LABEL_SECRET;
                 break;
@@ -429,7 +434,7 @@ export class DataflowTracker {
         // 3. Untrusted chunk shingles and long standalone tokens.
         if ((matchedMask & LABEL_UNTRUSTED) === 0) {
           for (const chunk of extractUntrustedChunks(s)) {
-            const mask = this.chunks.get(sha256Hex(chunk));
+            const mask = this.chunks.get(this.fingerprint(chunk));
             if (mask !== undefined) {
               matchedMask |= mask;
               if ((matchedMask & LABEL_UNTRUSTED) !== 0) break;

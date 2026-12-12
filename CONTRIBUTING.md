@@ -106,7 +106,10 @@ tests only run at release time today, so run them locally if you touch those.
 5. Title the pull request as a conventional commit, with the part you changed
    as the scope, e.g. `fix(engine): …`, `feat(sdk-python): …`,
    `docs(plugin): …`. Releases and their changelogs are built from these
-   titles, so make the title say what changed for a user.
+   titles, so make the title say what changed for a user. Maintainers squash-merge
+   pull requests into `main` so release-please sees one commit per PR (merge
+   commits repeat the PR title alongside the branch commit and duplicate entries
+   in `CHANGELOG.md`).
 6. Fill in the template: what changed, why, which issue it closes, and the
    commands you ran.
 

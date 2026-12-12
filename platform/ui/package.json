@@ -13,11 +13,13 @@
     "format": "biome format . --write",
     "typecheck": "tsc --noEmit",
     "test:billing": "node scripts/paddle-billing.test.mjs",
+    "test:billing-db": "node scripts/paddle-checkout-db.test.mjs",
     "test:engine-proxy": "node scripts/engine-proxy.test.mjs",
     "test:oauth-link": "node scripts/oauth-link.test.mjs",
     "test:sso": "node scripts/sso.test.mjs",
     "test:security": "node scripts/security.test.mjs",
-    "test:audit": "node scripts/audit.test.mjs"
+    "test:audit": "node scripts/audit.test.mjs",
+    "test:injection-benchmark": "node scripts/injection-benchmark.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1076.0",

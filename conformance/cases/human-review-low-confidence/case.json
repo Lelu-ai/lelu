@@ -1,0 +1,18 @@
+{
+  "description": "Confidence below require_human_approval_if_confidence_below sends the call to a human.",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "view_invoices",
+    "confidence": 0.8
+  },
+  "expect": {
+    "decision": "human_review",
+    "allowed": false,
+    "reason_contains": "requires human approval"
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "confidence 80% requires human approval (threshold 90%)",
+    "requires_human_review": true
+  }
+}

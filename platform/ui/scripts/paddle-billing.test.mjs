@@ -133,13 +133,13 @@ test("isPayingStatus: paying and grace states only", () => {
 
 const ev = (event_type, status, extra = {}, price = "pri_s") => ({
   event_type, occurred_at: "2026-11-18T10:00:00Z",
-  data: { id: "sub_1", customer_id: "ctm_1", status, custom_data: { user_id: "user-1" }, items: [{ price: { id: price } }], ...extra },
+  data: { id: "sub_1", customer_id: "ctm_1", transaction_id: "txn_1", status, custom_data: { user_id: "user-1" }, items: [{ price: { id: price } }], ...extra },
 });
 
-test("an active Starter subscription maps to a starter change for that user", () => {
+test("an active Starter subscription maps to a starter change for its transaction, ignoring custom_data", () => {
   const c = m.planChangeFromEvent(ev("subscription.created", "active"), forPrice);
   assert.deepEqual({ ...c, occurredAt: c.occurredAt.toISOString() }, {
-    userId: "user-1", customerId: "ctm_1", subscriptionId: "sub_1", plan: "starter",
+    transactionId: "txn_1", customerId: "ctm_1", subscriptionId: "sub_1", plan: "starter",
     occurredAt: "2026-11-18T10:00:00.000Z", eventType: "subscription.created",
   });
 });
@@ -162,9 +162,9 @@ test("subscription.canceled and subscription.paused are always free, whatever th
 });
 test("past_due keeps the user on their plan (grace period)", () =>
   assert.equal(m.planChangeFromEvent(ev("subscription.past_due", "past_due", {}, "pri_g"), forPrice).plan, "growth"));
-test("a later event without custom data still carries the customer id", () => {
-  const c = m.planChangeFromEvent(ev("subscription.updated", "active", { custom_data: null }), forPrice);
-  assert.equal(c.userId, null); assert.equal(c.customerId, "ctm_1");
+test("a later event without a transaction id still carries the customer id", () => {
+  const c = m.planChangeFromEvent(ev("subscription.updated", "active", { transaction_id: null }), forPrice);
+  assert.equal(c.transactionId, null); assert.equal(c.customerId, "ctm_1");
 });
 test("non-subscription events are ignored", () => {
   assert.equal(m.planChangeFromEvent(ev("transaction.completed", "completed"), forPrice), null);
@@ -197,6 +197,17 @@ test("changePlanRequest: upgrades charge now, downgrades credit the next bill", 
 });
 test("overageChargeRequest adds the blocks to the next renewal invoice", () => {
   assert.deepEqual(m.overageChargeRequest("pri_o", 7), { effective_from: "next_billing_period", items: [{ price_id: "pri_o", quantity: 7 }] });
+});
+
+test("createTransactionRequest: one unit of the plan's price, on the known customer if any", () => {
+  assert.deepEqual(m.createTransactionRequest("pri_s", null), { items: [{ price_id: "pri_s", quantity: 1 }] });
+  assert.deepEqual(m.createTransactionRequest("pri_g", "ctm_9"), { items: [{ price_id: "pri_g", quantity: 1 }], customer_id: "ctm_9" });
+});
+test("transactionIdFromResponse reads data.id only when it is a transaction id", () => {
+  assert.equal(m.transactionIdFromResponse({ data: { id: "txn_01h", status: "draft" } }), "txn_01h");
+  for (const bad of [null, "x", {}, { data: null }, { data: { id: "" } }, { data: { id: "sub_1" } }, { data: { id: 5 } }]) {
+    assert.equal(m.transactionIdFromResponse(bad), null, JSON.stringify(bad));
+  }
 });
 
 // ── checkout state (pricing page / dashboard) ──

@@ -103,6 +103,8 @@ Engine and dashboard environment (`.env`):
 LELU_STRICT_AUTH=true
 LELU_REQUIRE_VERIFIED_ACTOR=true
 LELU_AGENT_KEYS=support_bot:<random-16+-char-agent-secret>
+# SHA-256 hex of a random secret, or 'scrypt$N$r$p$<salt>$<key>' for one that
+# may be guessable (see DEPLOYMENT_SECURITY.md)
 LELU_REVIEWER_KEY_HASHES=alice:<sha256-hex-of-reviewer-secret>
 LELU_ADMIN_KEY=<random-16+-char-admin-secret>
 JWT_SIGNING_KEY=<random-32-byte-secret>

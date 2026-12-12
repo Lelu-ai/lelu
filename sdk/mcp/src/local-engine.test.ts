@@ -92,9 +92,20 @@ describe("resolveReviewerCredential", () => {
       const digest = reviewerSecretSha256("lelu_review_kept-by-the-human");
       fs.writeFileSync(reviewerKeyHashPath(home), `${digest.toUpperCase()}\n`);
       const r = await resolveReviewerCredential(home, {});
-      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), sha256: digest });
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest });
       expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
       expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+
+  it("passes a stored scrypt digest through as it is", async () => {
+    await withHome(async (home) => {
+      const digest = `scrypt$131072$8$1$${"ab".repeat(16)}$${"cd".repeat(32)}`;
+      fs.writeFileSync(reviewerKeyHashPath(home), `${digest}\n`);
+      const r = await resolveReviewerCredential(home, {});
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest });
+      expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
+      expect(reviewerKeyNotice(r, { home }).join("\n")).toMatch(/only its scrypt digest is on this machine/);
     });
   });
 
@@ -125,7 +136,7 @@ describe("reviewerKeyNotice", () => {
   });
 
   it("does not warn in hash or env mode, except about a plaintext key left behind", () => {
-    const hash = { kind: "hash", path: "/h/engine.reviewer.sha256", sha256: "a".repeat(64) } as const;
+    const hash = { kind: "hash", path: "/h/engine.reviewer.sha256", digest: "a".repeat(64) } as const;
     expect(reviewerKeyNotice(hash, { home: "/h" }).join("\n")).not.toMatch(/WARNING/);
     expect(reviewerKeyNotice(hash, { home: "/h", plaintextLeftover: true }).join("\n"))
       .toMatch(/WARNING: .*engine\.reviewer\.key is no longer used/);

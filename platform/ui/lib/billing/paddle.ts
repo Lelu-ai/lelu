@@ -103,8 +103,12 @@ function itemPriceIds(sub: Record<string, unknown>): string[] {
 }
 
 export interface PlanChange {
-  /** Our user id, from the checkout's custom data. Preferred match. */
-  userId: string | null;
+  /**
+   * The transaction that created the subscription (txn_...). Matched against
+   * the checkouts our server created (lelu_paddle_checkouts) to find the user.
+   * The checkout's custom_data is never used: the browser could set it.
+   */
+  transactionId: string | null;
   /** Paddle customer id (ctm_...). Fallback match once a user has paid before. */
   customerId: string | null;
   subscriptionId: string | null;
@@ -150,8 +154,6 @@ export function planChangeFromEvent(
   const occurredAt = occurredRaw ? new Date(occurredRaw) : new Date(NaN);
   if (Number.isNaN(occurredAt.getTime())) return null;
 
-  const customData = sub.custom_data && typeof sub.custom_data === "object" ? (sub.custom_data as Record<string, unknown>) : {};
-
   // `canceled` and `paused` events always mean "not paying", whatever the
   // status field says; otherwise the status decides whether, and the price
   // decides which plan. A paying subscription with no known price grants
@@ -167,7 +169,7 @@ export function planChangeFromEvent(
   }
 
   return {
-    userId: str(customData.user_id),
+    transactionId: str(sub.transaction_id),
     customerId: str(sub.customer_id),
     subscriptionId: str(sub.id),
     plan,
@@ -177,6 +179,28 @@ export function planChangeFromEvent(
 }
 
 // ── API request bodies ───────────────────────────────────────────────────────
+
+// Body for POST /transactions, the checkout our server creates for a plan.
+// The browser opens it by id (Paddle.Checkout.open({ transactionId })), so it
+// cannot change the price or say whose account the payment is for. A user who
+// has paid before is attached to their Paddle customer so Paddle does not make
+// a second one.
+export function createTransactionRequest(priceId: string, customerId: string | null) {
+  return {
+    items: [{ price_id: priceId, quantity: 1 }],
+    ...(customerId ? { customer_id: customerId } : {}),
+  };
+}
+
+// The transaction id (txn_...) from Paddle's answer to POST /transactions, or
+// null when the answer is not a transaction.
+export function transactionIdFromResponse(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const data = (body as Record<string, unknown>).data;
+  if (!data || typeof data !== "object") return null;
+  const id = str((data as Record<string, unknown>).id);
+  return id && id.startsWith("txn_") ? id : null;
+}
 
 // Body for PATCH /subscriptions/{id} when a subscriber switches plans.
 // Upgrades take effect now and charge the prorated difference straight away;

@@ -1,0 +1,12 @@
+version: "1.0"
+roles:
+  finance_agent:
+    allow: [view_invoices, update_invoice_note]
+    deny: [delete_invoices]
+agent_scopes:
+  invoice_bot:
+    inherits: finance_agent
+    constraints:
+      - require_human_approval_if_confidence_below: 0.90
+      - downgrade_to_read_only_if_confidence_below: 0.70
+      - hard_deny_if_confidence_below: 0.50

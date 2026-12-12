@@ -1,0 +1,18 @@
+{
+  "description": "Confidence below hard_deny_if_confidence_below denies an in-scope action.",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "view_invoices",
+    "confidence": 0.3
+  },
+  "expect": {
+    "decision": "deny",
+    "allowed": false,
+    "reason_contains": "hard-deny threshold"
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "confidence 30% is below hard-deny threshold (50%) — request blocked",
+    "requires_human_review": false
+  }
+}

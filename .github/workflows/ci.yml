@@ -338,6 +338,10 @@ jobs:
           npm run test:billing
           npm run test:billing-db
 
+      - name: Injection benchmark (fallback detector)
+        working-directory: platform/ui
+        run: npm run test:injection-benchmark
+
       - name: Build UI
         working-directory: platform/ui
         run: npm run build

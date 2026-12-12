@@ -45,7 +45,7 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, scryptSync } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as net from "node:net";
@@ -177,20 +177,37 @@ export interface LocalEngineSecrets {
   adminKey: string;
 }
 
+/** Digest formats accepted in LELU_REVIEWER_KEY_HASHES and engine.reviewer.sha256. */
+export type ReviewerDigestFormat = "sha256" | "scrypt";
+
+/**
+ * Default scrypt parameters matching the Go engine (N=32768, r=8, p=1,
+ * 16-byte random salt, 32-byte derived key, unpadded base64url).
+ */
+export const SCRYPT_PARAMS = {
+  N: 32768,
+  r: 8,
+  p: 1,
+  saltLen: 16,
+  keyLen: 32,
+  maxmem: 64 * 1024 * 1024,
+} as const;
+
 /**
  * Where the local engine's reviewer credential comes from.
  *
  * - "env": you set LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES; lelu-mcp
  *   passes them through and writes nothing.
- * - "hash": `lelu-mcp reviewer-key` left only the SHA-256 of the secret in
- *   engine.reviewer.sha256. The engine gets LELU_REVIEWER_KEY_HASHES, and the
- *   secret itself is nowhere on this machine for an agent to read.
+ * - "hash": `lelu-mcp reviewer-key` left only a digest (SHA-256 or scrypt) of
+ *   the secret in engine.reviewer.sha256. The engine gets
+ *   LELU_REVIEWER_KEY_HASHES, and the secret itself is nowhere on this machine
+ *   for an agent to read.
  * - "file": the default. The secret sits in engine.reviewer.key (0600), which
  *   any process running as this OS user can read, the agent included.
  */
 export type ReviewerCredential =
   | { kind: "env" }
-  | { kind: "hash"; path: string; sha256: string }
+  | { kind: "hash"; path: string; digest: string; format: ReviewerDigestFormat }
   | { kind: "file"; path: string; secret: string };
 
 /** Name the engine records as resolved_by for the generated reviewer key. */
@@ -201,7 +218,7 @@ export function reviewerKeyPath(home = leluHome()): string {
   return path.join(home, "engine.reviewer.key");
 }
 
-/** File in LELU_HOME that holds only the SHA-256 of the reviewer secret. */
+/** File in LELU_HOME that holds only the digest of the reviewer secret. */
 export function reviewerKeyHashPath(home = leluHome()): string {
   return path.join(home, "engine.reviewer.sha256");
 }
@@ -222,6 +239,55 @@ export function reviewerSecretSha256(secret: string): string {
 }
 
 /**
+ * Derives a salted, slow scrypt digest of the secret's UTF-8 bytes in the
+ * engine's versioned format: `scrypt$N$r$p$<base64url-salt>$<base64url-hash>`.
+ */
+export function reviewerSecretScrypt(secret: string, salt?: Buffer): string {
+  const saltBuf = salt ?? randomBytes(SCRYPT_PARAMS.saltLen);
+  const hash = scryptSync(secret, saltBuf, SCRYPT_PARAMS.keyLen, {
+    N: SCRYPT_PARAMS.N,
+    r: SCRYPT_PARAMS.r,
+    p: SCRYPT_PARAMS.p,
+    maxmem: SCRYPT_PARAMS.maxmem,
+  });
+  return `scrypt$${SCRYPT_PARAMS.N}$${SCRYPT_PARAMS.r}$${SCRYPT_PARAMS.p}$${saltBuf.toString("base64url")}$${hash.toString("base64url")}`;
+}
+
+/**
+ * Validates that a string is a well-formed, parameter-bounded scrypt digest
+ * (`scrypt$N$r$p$<base64url-salt>$<base64url-hash>`), matching the engine's bounds.
+ */
+export function isValidScryptDigest(raw: string): boolean {
+  const parts = raw.split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  const parsePosInt = (s: string): number | null => {
+    if (!/^[1-9][0-9]*$/.test(s)) return null;
+    const v = Number(s);
+    return Number.isSafeInteger(v) ? v : null;
+  };
+  const n = parsePosInt(parts[1]!);
+  const r = parsePosInt(parts[2]!);
+  const p = parsePosInt(parts[3]!);
+  if (n === null || r === null || p === null) return false;
+  if (n < 16384 || n > (1 << 20) || (n & (n - 1)) !== 0) return false;
+  if (r < 1 || r > 64) return false;
+  if (p < 1 || p > 16) return false;
+  if (128 * n * r > 128 * 1024 * 1024) return false;
+  if (n * r * p > (1 << 22)) return false;
+
+  const b64url = /^[A-Za-z0-9_-]+$/;
+  const saltStr = parts[4]!;
+  const hashStr = parts[5]!;
+  if (!b64url.test(saltStr) || !b64url.test(hashStr)) return false;
+  const salt = Buffer.from(saltStr, "base64url");
+  const hash = Buffer.from(hashStr, "base64url");
+  if (salt.toString("base64url") !== saltStr || hash.toString("base64url") !== hashStr) return false;
+  if (salt.length < 16 || salt.length > 64) return false;
+  if (hash.length < 32 || hash.length > 64) return false;
+  return true;
+}
+
+/**
  * Decides where the reviewer credential comes from (see ReviewerCredential)
  * and, in the default "file" mode, generates engine.reviewer.key on first run.
  */
@@ -235,20 +301,30 @@ export async function resolveReviewerCredential(
   const hashFile = reviewerKeyHashPath(home);
   let stored: string | undefined;
   try {
-    stored = (await fsp.readFile(hashFile, "utf8")).trim().toLowerCase();
+    stored = (await fsp.readFile(hashFile, "utf8")).trim();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
   if (stored !== undefined) {
     // Never fall back to a plaintext key because the hash file is damaged:
     // that would quietly put a readable secret back on disk.
-    if (!/^[0-9a-f]{64}$/.test(stored)) {
+    if (stored.startsWith("scrypt$")) {
+      if (!isValidScryptDigest(stored)) {
+        throw new Error(
+          `${hashFile} does not hold a valid scrypt digest (scrypt$N$r$p$salt$hash). ` +
+            `Run "npx lelu-mcp reviewer-key" in your own terminal to make a new reviewer secret.`,
+        );
+      }
+      return { kind: "hash", path: hashFile, digest: stored, format: "scrypt" };
+    }
+    const lower = stored.toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(lower)) {
       throw new Error(
-        `${hashFile} does not hold a SHA-256 digest (64 hex characters). ` +
+        `${hashFile} does not hold a valid SHA-256 digest (64 hex characters) or scrypt digest. ` +
           `Run "npx lelu-mcp reviewer-key" in your own terminal to make a new reviewer secret.`,
       );
     }
-    return { kind: "hash", path: hashFile, sha256: stored };
+    return { kind: "hash", path: hashFile, digest: lower, format: "sha256" };
   }
   const file = reviewerKeyPath(home);
   // The engine ignores reviewer secrets under 16 characters; this is 43+.
@@ -261,7 +337,7 @@ export function reviewerEngineEnv(reviewer: ReviewerCredential): Record<string, 
     case "env":
       return {};
     case "hash":
-      return { LELU_REVIEWER_KEY_HASHES: `${LOCAL_REVIEWER_NAME}:${reviewer.sha256}` };
+      return { LELU_REVIEWER_KEY_HASHES: `${LOCAL_REVIEWER_NAME}:${reviewer.digest}` };
     case "file":
       return { LELU_REVIEWER_KEYS: `${LOCAL_REVIEWER_NAME}:${reviewer.secret}` };
   }
@@ -281,8 +357,9 @@ export function reviewerKeyNotice(
     return ["Reviewer key  : from LELU_REVIEWER_KEYS / LELU_REVIEWER_KEY_HASHES"];
   }
   if (reviewer.kind === "hash") {
+    const label = reviewer.format === "scrypt" ? "scrypt digest" : "SHA-256";
     const lines = [
-      `Reviewer key  : only its SHA-256 is on this machine (${reviewer.path}); approve with the secret you saved`,
+      `Reviewer key  : only its ${label} is on this machine (${reviewer.path}); approve with the secret you saved`,
     ];
     if (opts.plaintextLeftover) {
       lines.push(
@@ -1463,11 +1540,17 @@ export async function startLocalEngine(opts: { preset?: string; auditFile?: stri
   } catch (err) {
     stop();
     if (secrets.reviewer.kind === "hash" && err instanceof Error) {
-      // Engines up to 0.4.2 don't know LELU_REVIEWER_KEY_HASHES and refuse to
-      // start without LELU_REVIEWER_KEYS.
-      err.message +=
-        ` If the engine said LELU_REVIEWER_KEYS is required, it predates LELU_REVIEWER_KEY_HASHES: ` +
-        `use a newer engine, or delete ${secrets.reviewer.path} to go back to a reviewer key file.`;
+      if (secrets.reviewer.format === "scrypt") {
+        err.message +=
+          ` If the engine rejected LELU_REVIEWER_KEY_HASHES, it predates scrypt reviewer digests: ` +
+          `upgrade the engine, re-run "npx lelu-mcp reviewer-key --format sha256", or delete ${secrets.reviewer.path}.`;
+      } else {
+        // Engines up to 0.4.2 don't know LELU_REVIEWER_KEY_HASHES and refuse to
+        // start without LELU_REVIEWER_KEYS.
+        err.message +=
+          ` If the engine said LELU_REVIEWER_KEYS is required, it predates LELU_REVIEWER_KEY_HASHES: ` +
+          `use a newer engine, or delete ${secrets.reviewer.path} to go back to a reviewer key file.`;
+      }
     }
     throw err;
   }

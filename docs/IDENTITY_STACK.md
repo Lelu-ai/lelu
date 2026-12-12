@@ -103,7 +103,9 @@ Engine and dashboard environment (`.env`):
 LELU_STRICT_AUTH=true
 LELU_REQUIRE_VERIFIED_ACTOR=true
 LELU_AGENT_KEYS=support_bot:<random-16+-char-agent-secret>
-LELU_REVIEWER_KEY_HASHES=alice:<sha256-hex-of-reviewer-secret>
+LELU_REVIEWER_KEY_HASHES=alice:scrypt$32768$8$1$<base64url-salt>$<base64url-hash>
+# Legacy 64-char hex SHA-256 format is also accepted for backward compatibility:
+# LELU_REVIEWER_KEY_HASHES=alice:<sha256-hex-of-reviewer-secret>
 LELU_ADMIN_KEY=<random-16+-char-admin-secret>
 JWT_SIGNING_KEY=<random-32-byte-secret>
 VAULT_KEY=<random-32-byte-hex>

@@ -7,7 +7,7 @@
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
- *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe]
+ *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
  * engine binary on first run (cached in ~/.lelu/bin), starts it locally with a
@@ -99,7 +99,7 @@ Usage:
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
-  npx lelu-mcp reviewer-key [--stdin] [--allow-pipe]
+  npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
@@ -146,11 +146,14 @@ Add command options (prints the config; notes on where it goes go to stderr):
 Reviewer key command: by default the local engine's reviewer secret is kept in
 ~/.lelu/engine.reviewer.key, which an agent running as your OS user can read
 and use to approve its own held calls. Run this in your own terminal to print a
-new secret once and keep only its SHA-256 in ~/.lelu/engine.reviewer.sha256
+new secret once and keep only its digest in ~/.lelu/engine.reviewer.sha256
 (the plaintext file is deleted). Restart lelu-mcp to apply it.
-  --stdin                 Hash a secret read from stdin (16+ chars) instead of
-                          generating one; nothing is printed
+  --stdin                 Hash a random secret read from stdin (16+ chars, high
+                          entropy) instead of generating one; nothing is printed
   --allow-pipe            Print the generated secret even when stdout is not a terminal
+  --format <fmt>          Digest format: sha256 | scrypt (default: sha256 for
+                          compatibility with older engines during rollout; use
+                          scrypt once your engine supports scrypt digests)
 
 Proxy command (enforcing): wraps another MCP server and authorizes every
 tools/call with the engine before forwarding it. Denied calls never reach the

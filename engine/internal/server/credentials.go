@@ -11,26 +11,205 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/scrypt"
 )
 
 const minCredentialSecretLen = 16
 
+const (
+	// ScryptDigestPrefix identifies a salted, slow scrypt digest in
+	// LELU_REVIEWER_KEY_HASHES:
+	//   name:scrypt$<N>$<r>$<p>$<salt>$<hash>
+	// where <salt> and <hash> are unpadded base64url (RFC 4648 §5,
+	// base64.RawURLEncoding).
+	ScryptDigestPrefix = "scrypt$"
+
+	// Default scrypt parameters for HashReviewerKeyScrypt.
+	// N=32768, r=8, p=1 uses 32 MiB RAM per derivation.
+	DefaultScryptN       = 32768
+	DefaultScryptR       = 8
+	DefaultScryptP       = 1
+	DefaultScryptSaltLen = 16
+	DefaultScryptKeyLen  = 32
+
+	// Parameter bounds enforced BEFORE invoking scrypt.Key to reject weak
+	// parameters and prevent memory/CPU DoS from malformed or excessive values.
+	minScryptN           = 16384   // 2^14
+	maxScryptN           = 1 << 20 // 2^20
+	minScryptR           = 1
+	maxScryptR           = 64
+	minScryptP           = 1
+	maxScryptP           = 16
+	maxScryptMemoryBytes = 128 << 20 // 128 MiB cap on 128 * N * r
+	maxScryptWorkFactor  = 1 << 22   // cap on N * r * p
+	minScryptSaltLen     = 16
+	maxScryptSaltLen     = 64
+	minScryptKeyLen      = 32
+	maxScryptKeyLen      = 64
+)
+
+// ScryptDigest holds parsed, validated scrypt parameters, salt, and derived
+// hash for a hashed reviewer credential.
+type ScryptDigest struct {
+	N    int
+	R    int
+	P    int
+	Salt []byte
+	Hash []byte
+}
+
+// ValidateScryptParams checks scrypt cost parameters and salt/hash lengths
+// before any expensive key derivation runs.
+func ValidateScryptParams(n, r, p, saltLen, keyLen int) error {
+	if n < minScryptN || n > maxScryptN || (n&(n-1)) != 0 {
+		return fmt.Errorf("scrypt N must be a power of 2 between %d and %d", minScryptN, maxScryptN)
+	}
+	if r < minScryptR || r > maxScryptR {
+		return fmt.Errorf("scrypt r must be between %d and %d", minScryptR, maxScryptR)
+	}
+	if p < minScryptP || p > maxScryptP {
+		return fmt.Errorf("scrypt p must be between %d and %d", minScryptP, maxScryptP)
+	}
+	if uint64(128)*uint64(n)*uint64(r) > maxScryptMemoryBytes {
+		return fmt.Errorf("scrypt memory cost (128*N*r) exceeds maximum of %d bytes", maxScryptMemoryBytes)
+	}
+	if uint64(n)*uint64(r)*uint64(p) > maxScryptWorkFactor {
+		return fmt.Errorf("scrypt work factor (N*r*p) exceeds maximum of %d", maxScryptWorkFactor)
+	}
+	if saltLen < minScryptSaltLen || saltLen > maxScryptSaltLen {
+		return fmt.Errorf("scrypt salt length must be between %d and %d bytes", minScryptSaltLen, maxScryptSaltLen)
+	}
+	if keyLen < minScryptKeyLen || keyLen > maxScryptKeyLen {
+		return fmt.Errorf("scrypt hash length must be between %d and %d bytes", minScryptKeyLen, maxScryptKeyLen)
+	}
+	return nil
+}
+
+// ParseScryptDigest parses and validates a versioned scrypt digest of the form:
+//
+//	scrypt$<N>$<r>$<p>$<base64url-salt>$<base64url-hash>
+//
+// Salt and hash use unpadded base64url (base64.RawURLEncoding). Errors never
+// echo the raw digest.
+func ParseScryptDigest(raw string) (*ScryptDigest, error) {
+	parts := strings.Split(raw, "$")
+	if len(parts) != 6 || parts[0] != "scrypt" {
+		return nil, fmt.Errorf("malformed scrypt digest (expected scrypt$N$r$p$salt$hash)")
+	}
+	n, err := parseStrictPositiveInt(parts[1])
+	if err != nil {
+		return nil, fmt.Errorf("invalid scrypt N parameter")
+	}
+	r, err := parseStrictPositiveInt(parts[2])
+	if err != nil {
+		return nil, fmt.Errorf("invalid scrypt r parameter")
+	}
+	p, err := parseStrictPositiveInt(parts[3])
+	if err != nil {
+		return nil, fmt.Errorf("invalid scrypt p parameter")
+	}
+	salt, err := base64.RawURLEncoding.Strict().DecodeString(parts[4])
+	if err != nil {
+		return nil, fmt.Errorf("invalid base64url scrypt salt")
+	}
+	hash, err := base64.RawURLEncoding.Strict().DecodeString(parts[5])
+	if err != nil {
+		return nil, fmt.Errorf("invalid base64url scrypt hash")
+	}
+	if err := ValidateScryptParams(n, r, p, len(salt), len(hash)); err != nil {
+		return nil, err
+	}
+	return &ScryptDigest{
+		N:    n,
+		R:    r,
+		P:    p,
+		Salt: salt,
+		Hash: hash,
+	}, nil
+}
+
+func parseStrictPositiveInt(s string) (int, error) {
+	if s == "" || s[0] < '1' || s[0] > '9' {
+		return 0, fmt.Errorf("not a canonical positive integer")
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v <= 0 || strconv.Itoa(v) != s {
+		return 0, fmt.Errorf("not a canonical positive integer")
+	}
+	return v, nil
+}
+
+// String encodes the digest as scrypt$N$r$p$<base64url-salt>$<base64url-hash>.
+func (d *ScryptDigest) String() string {
+	return fmt.Sprintf("scrypt$%d$%d$%d$%s$%s",
+		d.N, d.R, d.P,
+		base64.RawURLEncoding.EncodeToString(d.Salt),
+		base64.RawURLEncoding.EncodeToString(d.Hash),
+	)
+}
+
+// Matches reports whether presented matches this scrypt digest using
+// constant-time comparison. Parameters are re-validated before derivation.
+func (d *ScryptDigest) Matches(presented string) bool {
+	if d == nil {
+		return false
+	}
+	if err := ValidateScryptParams(d.N, d.R, d.P, len(d.Salt), len(d.Hash)); err != nil {
+		return false
+	}
+	derived, err := scrypt.Key([]byte(presented), d.Salt, d.N, d.R, d.P, len(d.Hash))
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare(derived, d.Hash) == 1
+}
+
+// HashReviewerKeyScrypt generates a random 16-byte salt and derives a versioned
+// scrypt digest (scrypt$N$r$p$<base64url-salt>$<base64url-hash>) for use in
+// LELU_REVIEWER_KEY_HASHES.
+func HashReviewerKeyScrypt(secret string) (string, error) {
+	if len(secret) < minCredentialSecretLen {
+		return "", fmt.Errorf("reviewer secret must be at least %d characters", minCredentialSecretLen)
+	}
+	salt := make([]byte, DefaultScryptSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return "", fmt.Errorf("generate scrypt salt: %w", err)
+	}
+	hash, err := scrypt.Key([]byte(secret), salt, DefaultScryptN, DefaultScryptR, DefaultScryptP, DefaultScryptKeyLen)
+	if err != nil {
+		return "", fmt.Errorf("derive scrypt digest: %w", err)
+	}
+	return (&ScryptDigest{
+		N:    DefaultScryptN,
+		R:    DefaultScryptR,
+		P:    DefaultScryptP,
+		Salt: salt,
+		Hash: hash,
+	}).String(), nil
+}
+
 // CredentialEntry is a named static credential for agent or reviewer classes.
 //
 // A reviewer entry from LELU_REVIEWER_KEY_HASHES has no Secret, only
-// SecretSHA256: the engine then never holds the reviewer secret itself, so
-// whoever can read its environment or files (on a laptop, the agent it
-// guards) learns a digest that approves nothing.
+// SecretScrypt or SecretSHA256: the engine then never holds the reviewer secret
+// itself, so whoever can read its environment or files (on a laptop, the agent
+// it guards) learns a digest that approves nothing.
 type CredentialEntry struct {
-	Name         string `json:"name"`
-	Secret       string `json:"secret"`
-	SecretSHA256 []byte `json:"-"`
+	Name         string        `json:"name"`
+	Secret       string        `json:"secret"`
+	SecretSHA256 []byte        `json:"-"`
+	SecretScrypt *ScryptDigest `json:"-"`
 }
 
 // matches reports whether presented is this entry's secret, in constant time
 // for a given entry.
 func (e CredentialEntry) matches(presented string) bool {
+	if e.SecretScrypt != nil {
+		return e.SecretScrypt.Matches(presented)
+	}
 	if e.SecretSHA256 != nil {
 		sum := sha256.Sum256([]byte(presented))
 		return subtle.ConstantTimeCompare(sum[:], e.SecretSHA256) == 1
@@ -38,8 +217,12 @@ func (e CredentialEntry) matches(presented string) bool {
 	return subtle.ConstantTimeCompare([]byte(presented), []byte(e.Secret)) == 1
 }
 
-// digest is the entry's secret as a SHA-256 digest, for collision checks.
+// digest is the entry's secret as a SHA-256 digest, for fast collision checks
+// across plaintext and legacy SHA-256 entries. Returns nil for scrypt entries.
 func (e CredentialEntry) digest() []byte {
+	if e.SecretScrypt != nil {
+		return nil
+	}
 	if e.SecretSHA256 != nil {
 		return e.SecretSHA256
 	}
@@ -103,7 +286,10 @@ func NewCredentialStore(cfg *CredentialConfig) *CredentialStore {
 }
 
 // Resolve matches presented against all configured role-separated credentials
-// using constant-time comparison across every entry (no early return).
+// using constant-time comparison across every entry. Fast credentials (agents,
+// proxy keys, admin key, plaintext and legacy SHA-256 reviewers) are evaluated
+// first with no early return; scrypt reviewers are only evaluated when no fast
+// credential matched, also with no early return across scrypt entries.
 func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 	if s == nil || presented == "" {
 		return Principal{}, false
@@ -122,6 +308,9 @@ func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 		}
 	}
 	for _, r := range s.reviewers {
+		if r.SecretScrypt != nil {
+			continue
+		}
 		if r.matches(presented) {
 			out = Principal{
 				Class:          ClassReviewer,
@@ -154,6 +343,22 @@ func (s *CredentialStore) Resolve(presented string) (Principal, bool) {
 			found = true
 		}
 	}
+	if found {
+		return out, true
+	}
+	for _, r := range s.reviewers {
+		if r.SecretScrypt == nil {
+			continue
+		}
+		if r.SecretScrypt.Matches(presented) {
+			out = Principal{
+				Class:          ClassReviewer,
+				CredentialName: r.Name,
+				CredentialID:   credentialID("reviewer", presented),
+			}
+			found = true
+		}
+	}
 	return out, found
 }
 
@@ -165,7 +370,22 @@ func (s *CredentialStore) ResolveReviewer(presented string) (string, bool) {
 	name := ""
 	found := false
 	for _, r := range s.reviewers {
+		if r.SecretScrypt != nil {
+			continue
+		}
 		if r.matches(presented) {
+			name = r.Name
+			found = true
+		}
+	}
+	if found {
+		return name, true
+	}
+	for _, r := range s.reviewers {
+		if r.SecretScrypt == nil {
+			continue
+		}
+		if r.SecretScrypt.Matches(presented) {
 			name = r.Name
 			found = true
 		}
@@ -340,9 +560,11 @@ func parseNamedCredentialList(envName, raw string) ([]CredentialEntry, error) {
 }
 
 // parseReviewerKeyHashes parses LELU_REVIEWER_KEY_HASHES: comma-separated
-// name:<sha256 hex> pairs, where the hex is the SHA-256 digest of the reviewer
-// secret's UTF-8 bytes (printf %s "$SECRET" | sha256sum). The reviewer still
-// presents the secret itself; the engine only keeps its digest.
+// name:<digest> pairs. Supported digest formats:
+//   - scrypt$<N>$<r>$<p>$<base64url-salt>$<base64url-hash> (recommended, salted & slow)
+//   - <64-char hex SHA-256> (legacy format, preserved for backward compatibility)
+//
+// The reviewer still presents the secret itself; the engine only keeps its digest.
 func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
 	const envName = "LELU_REVIEWER_KEY_HASHES"
 	raw = strings.TrimSpace(raw)
@@ -357,18 +579,27 @@ func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
 		if part == "" {
 			return nil, fmt.Errorf("%s contains an empty entry", envName)
 		}
-		name, digestHex, ok := strings.Cut(part, ":")
+		name, digestRaw, ok := strings.Cut(part, ":")
 		name = strings.TrimSpace(name)
-		digestHex = strings.TrimSpace(digestHex)
-		if !ok || name == "" || digestHex == "" {
-			return nil, fmt.Errorf("%s contains a malformed entry (expected name:sha256hex)", envName)
+		digestRaw = strings.TrimSpace(digestRaw)
+		if !ok || name == "" || digestRaw == "" {
+			return nil, fmt.Errorf("%s contains a malformed entry (expected name:digest)", envName)
 		}
 		if seenNames[name] {
 			return nil, fmt.Errorf("%s contains duplicate credential name %q", envName, name)
 		}
-		digest, err := hex.DecodeString(digestHex)
+		if strings.HasPrefix(digestRaw, ScryptDigestPrefix) {
+			sd, err := ParseScryptDigest(digestRaw)
+			if err != nil {
+				return nil, fmt.Errorf("%s credential %q has invalid scrypt digest: %w", envName, name, err)
+			}
+			seenNames[name] = true
+			out = append(out, CredentialEntry{Name: name, SecretScrypt: sd})
+			continue
+		}
+		digest, err := hex.DecodeString(digestRaw)
 		if err != nil || len(digest) != sha256.Size {
-			return nil, fmt.Errorf("%s credential %q must be a 64-character hex SHA-256 digest", envName, name)
+			return nil, fmt.Errorf("%s credential %q must be a scrypt$N$r$p$salt$hash digest or a 64-character hex SHA-256 digest", envName, name)
 		}
 		seenNames[name] = true
 		out = append(out, CredentialEntry{Name: name, SecretSHA256: digest})
@@ -377,14 +608,33 @@ func parseReviewerKeyHashes(raw string) ([]CredentialEntry, error) {
 }
 
 func validateNoSecretCollisions(cfg *CredentialConfig) error {
-	// Secrets are compared as SHA-256 digests, so a hashed reviewer entry is
-	// checked against the plaintext secrets too.
+	// Plaintext and legacy SHA-256 entries are compared by SHA-256 digest;
+	// scrypt entries are checked against every plaintext secret and against
+	// identical scrypt digests.
 	type labeledSecret struct {
 		label  string
 		digest []byte
 	}
+	type labeledPlaintext struct {
+		label  string
+		secret string
+	}
+	type labeledScrypt struct {
+		label  string
+		digest *ScryptDigest
+	}
 	var all []labeledSecret
+	var plaintexts []labeledPlaintext
+	var scrypts []labeledScrypt
+
 	add := func(label string, e CredentialEntry) {
+		if e.SecretScrypt != nil {
+			scrypts = append(scrypts, labeledScrypt{label: label, digest: e.SecretScrypt})
+			return
+		}
+		if e.Secret != "" {
+			plaintexts = append(plaintexts, labeledPlaintext{label: label, secret: e.Secret})
+		}
 		if e.Secret != "" || e.SecretSHA256 != nil {
 			all = append(all, labeledSecret{label: label, digest: e.digest()})
 		}
@@ -408,6 +658,21 @@ func validateNoSecretCollisions(cfg *CredentialConfig) error {
 		for j := i + 1; j < len(all); j++ {
 			if subtle.ConstantTimeCompare(all[i].digest, all[j].digest) == 1 {
 				return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", all[i].label, all[j].label)
+			}
+		}
+	}
+	for i := 0; i < len(scrypts); i++ {
+		for j := i + 1; j < len(scrypts); j++ {
+			a, b := scrypts[i].digest, scrypts[j].digest
+			if a.N == b.N && a.R == b.R && a.P == b.P &&
+				subtle.ConstantTimeCompare(a.Salt, b.Salt) == 1 &&
+				subtle.ConstantTimeCompare(a.Hash, b.Hash) == 1 {
+				return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", scrypts[i].label, scrypts[j].label)
+			}
+		}
+		for _, pt := range plaintexts {
+			if scrypts[i].digest.Matches(pt.secret) {
+				return fmt.Errorf("duplicate credential secret detected between %s and %s — secrets must be unique across and within classes", pt.label, scrypts[i].label)
 			}
 		}
 	}

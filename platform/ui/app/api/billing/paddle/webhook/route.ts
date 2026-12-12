@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
       // safe to acknowledge; the log line is for debugging a missing upgrade.
       console.warn("[billing/paddle/webhook] no user updated", {
         event: change.eventType,
-        hasUserId: !!change.userId,
+        transactionId: change.transactionId,
         customerId: change.customerId,
       });
     }

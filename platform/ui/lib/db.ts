@@ -110,6 +110,23 @@ async function applySchema(): Promise<void> {
     )
   `;
 
+  // Paddle checkouts created by our server (POST /api/billing/paddle/checkout),
+  // one row per transaction. The webhook finds the account a new subscription
+  // belongs to through the subscription's transaction_id, never through the
+  // checkout's custom_data, which the browser could set.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_paddle_checkouts (
+      transaction_id TEXT PRIMARY KEY,
+      user_id        TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      plan           TEXT NOT NULL,
+      price_id       TEXT NOT NULL,
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_paddle_checkouts_user ON lelu_paddle_checkouts (user_id)
+  `;
+
   // Backfill for databases created before OAuth-only (no password) users existed.
   await sql`
     ALTER TABLE lelu_users ALTER COLUMN password_hash DROP NOT NULL

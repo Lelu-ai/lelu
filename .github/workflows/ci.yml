@@ -323,6 +323,21 @@ jobs:
         working-directory: platform/ui
         run: npx tsc --noEmit
 
+      - name: Set up Postgres (runner-native, no Docker Hub pull)
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -c "CREATE USER lelu WITH PASSWORD 'lelu-ci-secret';"
+          sudo -u postgres psql -c "CREATE DATABASE lelu OWNER lelu;"
+
+      - name: Billing tests (unit, and against Postgres)
+        working-directory: platform/ui
+        env:
+          DATABASE_URL: "postgres://lelu:lelu-ci-secret@localhost:5432/lelu?sslmode=disable"
+          LELU_REQUIRE_DB_TESTS: "true"
+        run: |
+          npm run test:billing
+          npm run test:billing-db
+
       - name: Build UI
         working-directory: platform/ui
         run: npm run build

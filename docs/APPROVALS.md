@@ -144,6 +144,47 @@ bidi controls such as U+202E, Unicode tag characters (U+E0000–U+E007F) and
 other format or control characters. An address shown as
 `pat@example.com[U+200B]…` is not `pat@example.com`.
 
+#### Approving from Slack
+
+By default the Slack buttons are links to the API. With a Slack app they
+become real Approve and Deny buttons that decide the review where it was
+posted:
+
+1. Create a Slack app. Under **Interactivity & Shortcuts**, turn
+   interactivity on and set the Request URL to
+   `https://<your engine>/integrations/slack/interactions`. The engine must be
+   reachable from Slack.
+2. Under **Incoming Webhooks**, add a webhook for the review channel and set
+   it as `INCIDENT_WEBHOOK_URL`, with `INCIDENT_WEBHOOK_SLACK_MODE=true`.
+3. Set `LELU_SLACK_SIGNING_SECRET` to the app's signing secret (**Basic
+   Information**). This turns the buttons on.
+4. Map Slack users to reviewers: `LELU_SLACK_REVIEWERS=U012ABC=alice,U034DEF=bob`,
+   where each name is a reviewer in `LELU_REVIEWER_KEYS` or
+   `LELU_REVIEWER_KEY_HASHES`. Find a user's ID in their Slack profile under
+   **Copy member ID**.
+5. Optionally set `LELU_SLACK_TEAM_ID` so clicks from any other workspace are
+   refused.
+
+What happens on a click:
+
+- The engine checks Slack's request signature and refuses requests older than
+  five minutes, so a click can't be forged or replayed.
+  `/integrations/slack/interactions` needs no Lelu key, and answers 404 when
+  `LELU_SLACK_SIGNING_SECRET` is unset.
+- The click counts as the mapped reviewer's decision, exactly as if that
+  reviewer had called `POST /v1/queue/{id}/approve` or `deny` with their key:
+  the audit log, quorum (`approvals_required`) and reputation all apply. The
+  note records the Slack user ID.
+- A Slack user who isn't mapped, or is in another workspace, gets a message
+  only they can see, and nothing is decided.
+- Each button asks for confirmation. Once the review is decided, the buttons
+  are replaced with who decided it and when. A quorum vote keeps them for the
+  next reviewer.
+- Slack approves with scope `once`; use the API to create a standing grant.
+- The engine only posts message updates to `hooks.slack.com`.
+
+Teams messages keep link buttons for now.
+
 ### In the dashboard (self-hosted)
 
 A self-hosted dashboard can show the queue at `/reviews`: each pending call,

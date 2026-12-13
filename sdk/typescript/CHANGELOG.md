@@ -15,6 +15,24 @@
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 
+## [0.3.5](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.4...typescript-sdk-v0.3.5) (2026-12-13)
+
+
+### Features
+
+* **sdk:** expose provider signal, review why and deadlines in the TypeScript and Python SDKs ([#389](https://github.com/Lelu-ai/lelu/issues/389)) ([527fb1b](https://github.com/Lelu-ai/lelu/commit/527fb1b5d23d6036a41260f7cc7658f288788836))
+
+
+### Bug Fixes
+
+* **security:** resolve five CodeQL code scanning alerts ([#339](https://github.com/Lelu-ai/lelu/issues/339)) ([67e038e](https://github.com/Lelu-ai/lelu/commit/67e038e0f5286dd3fae7ac632b476808169df677))
+
+
+### Miscellaneous
+
+* **deps-dev:** bump typescript from 5.9.3 to 7.0.2 in /sdk/typescript ([#368](https://github.com/Lelu-ai/lelu/issues/368)) ([8115cf0](https://github.com/Lelu-ai/lelu/commit/8115cf0938b31b15dccf66b14ac705bef6504294))
+* **deps:** bump the npm-minor-and-patch group across 2 directories with 14 updates ([#369](https://github.com/Lelu-ai/lelu/issues/369)) ([b2af541](https://github.com/Lelu-ai/lelu/commit/b2af541e55de75bc343bb1a5bf013e3617573c27))
+
 ## [0.3.4](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.3...typescript-sdk-v0.3.4) (2026-12-11)
 
 

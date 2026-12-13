@@ -24,6 +24,28 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.5](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.4...engine-v0.4.5) (2026-12-13)
+
+
+### Features
+
+* **engine:** approve and deny reviews from Slack buttons ([#388](https://github.com/Lelu-ai/lelu/issues/388)) ([d2ec32a](https://github.com/Lelu-ai/lelu/commit/d2ec32a6fd7a76a5bdb4ccf46226cd291bd07355)), closes [#383](https://github.com/Lelu-ai/lelu/issues/383)
+* **engine:** per-rule review deadlines (review_sla) with breach flag and metric ([#385](https://github.com/Lelu-ai/lelu/issues/385)) ([1476fcb](https://github.com/Lelu-ai/lelu/commit/1476fcb1233ee8431848658ff8f45a2e0fef354d)), closes [#382](https://github.com/Lelu-ai/lelu/issues/382)
+* **engine:** policy test runner, provider-signal policy input, reviewer metrics ([#371](https://github.com/Lelu-ai/lelu/issues/371)) ([ad2bac1](https://github.com/Lelu-ai/lelu/commit/ad2bac1091a088723febe8052a89ab6280a0ed50))
+* replay-to-test cases, confidence source in the dashboard, why a review was flagged ([#384](https://github.com/Lelu-ai/lelu/issues/384)) ([5677d0a](https://github.com/Lelu-ai/lelu/commit/5677d0a528b9061abc13f622ad798d782eb2dfb2)), closes [#236](https://github.com/Lelu-ai/lelu/issues/236) [#253](https://github.com/Lelu-ai/lelu/issues/253) [#237](https://github.com/Lelu-ai/lelu/issues/237)
+
+
+### Bug Fixes
+
+* **security:** resolve five CodeQL code scanning alerts ([#339](https://github.com/Lelu-ai/lelu/issues/339)) ([67e038e](https://github.com/Lelu-ai/lelu/commit/67e038e0f5286dd3fae7ac632b476808169df677))
+* **server:** log effective auth mode when role-separated keys are configured ([#269](https://github.com/Lelu-ai/lelu/issues/269)) ([fd29459](https://github.com/Lelu-ai/lelu/commit/fd29459d1cc57e3378d9b8917f36bf38c5cd033d))
+
+
+### Miscellaneous
+
+* **deps:** bump github.com/open-policy-agent/opa in /engine ([#355](https://github.com/Lelu-ai/lelu/issues/355)) ([3874feb](https://github.com/Lelu-ai/lelu/commit/3874feb813195c40144945cd41aae668a01581f7))
+* **deps:** bump the go-engine group in /engine with 13 updates ([#354](https://github.com/Lelu-ai/lelu/issues/354)) ([d7d9307](https://github.com/Lelu-ai/lelu/commit/d7d93076a32b574175564610d2402dd7b732986b))
+
 ## [0.4.4](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.3...engine-v0.4.4) (2026-12-11)
 
 

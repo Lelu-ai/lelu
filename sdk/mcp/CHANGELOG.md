@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.5...lelu-mcp-v0.1.6) (2026-12-13)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump typescript from 5.9.3 to 7.0.2 in /sdk/mcp ([#366](https://github.com/Lelu-ai/lelu/issues/366)) ([b425df7](https://github.com/Lelu-ai/lelu/commit/b425df7708acc907f5d3d3d1955b5f8075a6a8c9))
+* **deps:** bump the npm-minor-and-patch group across 2 directories with 14 updates ([#369](https://github.com/Lelu-ai/lelu/issues/369)) ([b2af541](https://github.com/Lelu-ai/lelu/commit/b2af541e55de75bc343bb1a5bf013e3617573c27))
+
 ## [0.1.5](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.4...lelu-mcp-v0.1.5) (2026-12-11)
 
 

@@ -71,6 +71,35 @@ fingerprints.
 }
 ```
 
+### Why the call was held
+
+The item's `why` says which checks asked for the review and what the decision
+was based on, so a reviewer can tell a policy rule from a low confidence
+score, a risky action or a tainted session:
+
+```json
+"why": {
+  "checks": [
+    {"check": "policy", "outcome": "review", "reason": "reports go out only after a person checks them"},
+    {"check": "session_taint", "outcome": "review", "reason": "egress after a sensitive read in this session"}
+  ],
+  "confidence": 0.94,
+  "provider_signal_present": false,
+  "risk_score": 0.31,
+  "risk_criticality": 0.6
+}
+```
+
+`checks` lists every layer that returned something stricter than allow:
+`confidence`, `policy`, `risk`, `mcp_tool`, `session_taint`, `injection`, or
+`missing_signal` when the call sent no confidence (then `confidence_missing`
+is `true`). Each `outcome` is what that check alone asked for; the item exists
+because the strictest of them, after standing grants, was a review.
+`provider_signal_present` is `false` when the agent reported its confidence
+itself. A reason is engine text but can quote the call, so render it as
+untrusted. Items enqueued before this field existed, and tool-definition
+reviews, have no `why`.
+
 Two things can change the view, never the binding:
 
 - **Large arguments.** If the args are more than 64 KiB of JSON, the item

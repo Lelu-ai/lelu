@@ -52,6 +52,10 @@ Options:
   --jwks file|url            public keys for --verify
   --fail-on-new-deny         exit 1 if any replayed decision becomes deny
   --json                     print the full result as JSON
+  --emit-cases path          also write the replayed decisions as test cases for
+                             ` + "`lelu-cli policy test`" + `, expecting the outcome under --policy
+                             (one case per distinct request; see POLICY_TEST.md)
+  --emit-cases-limit n       at most n cases (default 200)
 
 Exit status: 0 replay ran, 1 new denials with --fail-on-new-deny or a log that
 failed --verify, 2 usage or input error.
@@ -91,10 +95,16 @@ func runPolicyReplay(args []string, stdout, stderr io.Writer, now time.Time) int
 	jwksSrc := fs.String("jwks", "", "")
 	failOnDeny := fs.Bool("fail-on-new-deny", false, "")
 	asJSON := fs.Bool("json", false, "")
+	emitCases := fs.String("emit-cases", "", "")
+	emitLimit := fs.Int("emit-cases-limit", 200, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return replayOK
 		}
+		return replayUsage
+	}
+	if *emitLimit < 1 {
+		fmt.Fprintln(stderr, "policy replay: --emit-cases-limit must be at least 1")
 		return replayUsage
 	}
 	if fs.NArg() > 0 {
@@ -175,6 +185,15 @@ func runPolicyReplay(args []string, stdout, stderr io.Writer, now time.Time) int
 		Deps:     deps,
 		Sim:      simulate.Evaluator{Gate: confidence.New()},
 	})
+
+	if *emitCases != "" {
+		n, err := writeReplayCases(*emitCases, *proposedPath, parsed.events, res.Items, *emitLimit)
+		if err != nil {
+			fmt.Fprintf(stderr, "policy replay: --emit-cases: %v\n", err)
+			return replayUsage
+		}
+		fmt.Fprintf(stderr, "policy replay: wrote %d test case(s) to %s\n", n, *emitCases)
+	}
 
 	if *asJSON {
 		out := struct {

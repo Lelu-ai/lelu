@@ -853,10 +853,12 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// A tainted egress is never covered by a standing grant: the grant was
 	// given for the action, not for sending data out after this read.
 	taintEscalated := false
+	taintOut, taintReason := outcomeAllow, ""
 	if o, reason, escalated := h.applySessionTaint(ctx, req, actorVerified, finalOutcome, finalReason, time.Now()); escalated {
 		finalOutcome, finalReason = o, reason
 		mcpEscalated = true
 		taintEscalated = true
+		taintOut, taintReason = o, reason
 	}
 	// A low-confidence prompt-injection hit (see checkPromptInjection) needs
 	// a human. Like the MCP layer it is about the request's content, not the
@@ -867,6 +869,18 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalReason = injectionReviewReason(*req.injectionReview)
 		}
 		mcpEscalated = true
+	}
+
+	// Every check that asked for something stricter than allow, for the
+	// review item's "why" (#237).
+	var whyChecks reviewChecks
+	whyChecks.add("confidence", confidenceOutcome(confDec), confDec.Reason)
+	whyChecks.add("policy", evaluatorOutcome(evalDec.Allowed, evalDec.RequiresHumanReview, evalDec.DowngradedScope), evalDec.Reason)
+	whyChecks.add("risk", riskDec.Outcome, riskDec.Reason)
+	whyChecks.add("mcp_tool", mcpOut, mcpReason)
+	whyChecks.add("session_taint", taintOut, taintReason)
+	if req.injectionReview != nil {
+		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 	}
 
 	// A standing grant (approvals.go) can stand in for a human on a
@@ -969,6 +983,14 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ApprovalsRequired = approvalsRequired
 		item.ActorVerified = actorVerified
 		item.GrantEligible = grantEligible
+		item.Why = &queue.ReviewWhy{
+			Checks:                whyChecks,
+			Confidence:            confidenceScore,
+			ProviderSignalPresent: providerSignalPresent,
+			RiskScore:             riskDec.Score,
+			RiskCriticality:       criticality,
+			RecentDenials:         anomalyCount,
+		}
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if errors.Is(err, queue.ErrPendingLimit) {
 			// The actor already has as many reviews waiting as it may.
@@ -1291,9 +1313,12 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		policyExplicitAllow &&
 		criticality < criticalityHigh
 
+	missingOut := outcomeDeny
 	switch h.confCfg.MissingSignalMode {
 	case MissingConfidenceReview:
+		missingOut = outcomeReview
 		if explicitAllowWithoutSignal {
+			missingOut = outcomeAllow
 			allowed = true
 			reason = policyReason + " (no confidence signal was supplied; allowed because a policy rule explicitly allows this action)"
 			break
@@ -1307,6 +1332,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 		requiresReview = true
 	case MissingConfidenceReadOnly:
+		missingOut = outcomeReadOnly
 		reason = "no confidence signal detected; scope downgraded to read_only" + missingSignalHint
 		downgradedScope = "read_only"
 	case MissingConfidenceDeny:
@@ -1339,12 +1365,14 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// Session taint, as on the main path: egress from a tainted session goes
 	// to review, and a sensitive read that may happen taints the session.
 	taintEscalated := false
+	taintOut, taintReason := outcomeAllow, ""
 	if allowed || requiresReview {
 		cur := outcomeAllow
 		if requiresReview {
 			cur = outcomeReview
 		}
 		if o, tr, escalated := h.applySessionTaint(ctx, req, req.actorVerified, cur, reason, time.Now()); escalated {
+			taintOut, taintReason = o, tr
 			taintEscalated = true
 			allowed = false
 			requiresReview = o == outcomeReview
@@ -1376,6 +1404,23 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		item.Reason = reason
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
+		// Why (#237): the missing-signal mode plus whatever else fired.
+		var whyChecks reviewChecks
+		whyChecks.add("missing_signal", missingOut, "no confidence signal was supplied (CONFIDENCE_MISSING_MODE="+string(h.confCfg.MissingSignalMode)+")")
+		if policyReview {
+			whyChecks.add("policy", outcomeReview, policyReason)
+		}
+		toolOut, toolReason := mcpOutcome(mcpRes)
+		whyChecks.add("mcp_tool", toolOut, toolReason)
+		if req.injectionReview != nil {
+			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
+		}
+		whyChecks.add("session_taint", taintOut, taintReason)
+		item.Why = &queue.ReviewWhy{
+			Checks:            whyChecks,
+			ConfidenceMissing: true,
+			RecentDenials:     h.anomaly.currentCount(req.Actor),
+		}
 		id, err := h.queue.EnqueueRequest(ctx, item)
 		if errors.Is(err, queue.ErrPendingLimit) {
 			allowed, requiresReview = false, false
@@ -1442,4 +1487,15 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 	}
 	// A compute redirect is not a plain allow, so it doesn't count here.
 	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute
+}
+
+// reviewChecks collects the checks that returned something stricter than
+// allow, for a review item's "why" (#237).
+type reviewChecks []queue.ReviewCheck
+
+func (c *reviewChecks) add(check string, o decisionOutcome, reason string) {
+	if o == outcomeAllow {
+		return
+	}
+	*c = append(*c, queue.ReviewCheck{Check: check, Outcome: o.String(), Reason: reason})
 }

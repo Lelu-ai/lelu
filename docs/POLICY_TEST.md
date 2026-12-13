@@ -64,6 +64,25 @@ of silently testing nothing.
 A full example is in
 [`engine/cmd/cli/testdata/policytest`](../engine/cmd/cli/testdata/policytest).
 
+## Cases from real traffic
+
+`policy replay --emit-cases` writes the decisions in an audit log as cases,
+each expecting its outcome under the replayed policy:
+
+```sh
+lelu-cli policy replay --audit audit.jsonl --policy config/auth.yaml \
+  --emit-cases policy-tests.yaml --since 168h
+lelu-cli policy test --policy config/auth.yaml --cases policy-tests.yaml
+```
+
+A comment above each case gives the trace ID and the decision the engine
+recorded, which can differ (the engine also applies the risk model and other
+checks replay doesn't run). Repeated requests become one case, and
+`--emit-cases-limit` caps the file (default 200). Only decisions replay could
+evaluate are written: one whose resource was redacted, or whose policy reads
+call arguments the log doesn't hold, would make a test that proves nothing.
+Review the file and keep the cases worth pinning before committing it.
+
 ## What it checks
 
 Like `policy replay`, the test runs the confidence gate and the policy only. The

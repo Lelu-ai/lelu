@@ -152,3 +152,8 @@ jobs:
 ```
 
 Add `--verify --jwks <url>` to check the log before trusting it.
+
+To pin specific decisions rather than compare against past traffic, write
+table-driven cases and run `lelu-cli policy test`; see
+[POLICY_TEST.md](POLICY_TEST.md).
+

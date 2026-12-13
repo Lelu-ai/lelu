@@ -26,8 +26,12 @@ import (
 //	actor    string                the agent name (the user ID on the human path)
 //	args     map(string, dyn)      the call's structured arguments, {} when none
 //	context  map(string, dyn)      tenant_id, acting_for, scope (strings),
-//	                               confidence (double) and resource
-//	                               (map(string, string))
+//	                               confidence (double), resource
+//	                               (map(string, string)) and
+//	                               provider_signal_present (bool: confidence
+//	                               came from a confidence_signal, not a
+//	                               self-reported number; always false on the
+//	                               human path)
 //
 // and three the engine derives from action and args to find SQL and shell
 // wherever it was sent (see codeargs.go): code_tool (bool), code_args
@@ -131,6 +135,9 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 			"scope":      req.Scope,
 			"confidence": req.Confidence,
 			"resource":   stringMap(req.Resource),
+			// Lets a rule require a provider signal for risky actions, e.g.
+			// when: '!context.provider_signal_present' → human_review (#253).
+			"provider_signal_present": req.ProviderSignalPresent,
 		},
 	}
 }
@@ -141,8 +148,9 @@ func humanWhenInput(req AuthRequest) whenInput {
 		actor:    req.UserID,
 		codeArgs: []string{},
 		context: map[string]interface{}{
-			"tenant_id": req.TenantID,
-			"resource":  stringMap(req.Resource),
+			"tenant_id":               req.TenantID,
+			"resource":                stringMap(req.Resource),
+			"provider_signal_present": false,
 		},
 	}
 }

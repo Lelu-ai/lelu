@@ -753,6 +753,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
 		TrustTier:   trustTier,
+		// Exposed to policy so a rule can require a provider signal (#253).
+		ProviderSignalPresent: providerSignalPresent,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {

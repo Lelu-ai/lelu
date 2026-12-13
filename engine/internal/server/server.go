@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rsa"
 	"crypto/subtle"
 	"database/sql"
@@ -94,7 +95,64 @@ var (
 		Name: "lelu_audit_write_errors_total",
 		Help: "Audit events that failed to reach the sink. The receipt chain does not advance past a failed write, so these are gaps too.",
 	}, func() float64 { return float64(globalAuditWriter.Load().writeErrors()) })
+
+	// Reviewer workload (#237): how much is waiting, how long decisions
+	// take, and who makes them.
+	reviewDecisionsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "lelu_review_decisions_total",
+		Help: "Human-review items resolved, by decision (approved, denied) and reviewer. reviewer is the reviewer credential's name, or \"unauthenticated\" when the resolver was self-asserted in resolved_by, so request bodies cannot create unbounded series.",
+	}, []string{"decision", "reviewer"})
+
+	reviewTimeToDecision = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "lelu_review_time_to_decision_seconds",
+		Help:    "Time from a call being held for human review to its final decision. A quorum item is decided when its last required approval arrives.",
+		Buckets: []float64{10, 30, 60, 300, 900, 1800, 3600, 4 * 3600, 24 * 3600, 7 * 24 * 3600},
+	}, []string{"decision"})
+
+	reviewQueuePending = promauto.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "lelu_review_queue_pending",
+		Help: "Human-review items waiting for a decision, across all tenants, read from the queue when scraped.",
+	}, func() float64 { return globalReviewQueue.Load().pending() })
 )
+
+// globalReviewQueue lets lelu_review_queue_pending read the live queue, for
+// the same reason as globalAuditWriter below.
+var globalReviewQueue atomic.Pointer[reviewQueueView]
+
+type reviewQueueView struct{ q *queue.Queue }
+
+// pending is the number of items waiting for review, or 0 without a queue or
+// when the queue cannot be read within the scrape budget.
+func (v *reviewQueueView) pending() float64 {
+	if v == nil || v.q == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	page, err := v.q.ListPendingPage(ctx, 1, 0)
+	if err != nil {
+		return 0
+	}
+	return float64(page.Total)
+}
+
+// recordReviewDecision updates the reviewer metrics for an item that has just
+// reached its final decision.
+func recordReviewDecision(item *queue.ReviewRequest, approved, reviewerAuthenticated bool, reviewer string, now time.Time) {
+	decision := "denied"
+	if approved {
+		decision = "approved"
+	}
+	if !reviewerAuthenticated || reviewer == "" {
+		reviewer = "unauthenticated"
+	}
+	reviewDecisionsTotal.WithLabelValues(decision, reviewer).Inc()
+	if item != nil && !item.EnqueuedAt.IsZero() {
+		if d := now.Sub(item.EnqueuedAt); d >= 0 {
+			reviewTimeToDecision.WithLabelValues(decision).Observe(d.Seconds())
+		}
+	}
+}
 
 // globalAuditWriter lets the package-level metric collectors above read the
 // live writer's counters. promauto registers at package init, before any
@@ -119,7 +177,10 @@ func (a *auditCounters) writeErrors() uint64 {
 	return a.w.WriteErrors()
 }
 
-func init() { globalAuditWriter.Store(&auditCounters{}) }
+func init() {
+	globalAuditWriter.Store(&auditCounters{})
+	globalReviewQueue.Store(&reviewQueueView{})
+}
 
 // ─── Handler ──────────────────────────────────────────────────────────────────
 
@@ -616,6 +677,7 @@ func New(
 
 	// Let the package-level audit metrics read this writer's counters.
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
+	globalReviewQueue.Store(&reviewQueueView{q: q})
 
 	// Off unless LELU_REVIEW_ESCALATE_AFTER is set (approvals.go).
 	h.startReviewEscalation()

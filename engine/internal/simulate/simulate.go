@@ -30,6 +30,14 @@ type Trace struct {
 	Scope      string             `json:"scope,omitempty"`
 	Confidence *float64           `json:"confidence,omitempty"`
 	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
+	// Args are the call's structured arguments, for policies whose rules
+	// read args (when: conditions, Rego input.args). Optional: without them
+	// such a rule sees {}.
+	Args map[string]interface{} `json:"args,omitempty"`
+	// ProviderSignalPresent simulates a confidence that came from a provider
+	// signal when only a confidence number is given (replay reads it from the
+	// audit event). A confidence_signal implies it.
+	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
 }
 
 // Decision is the simulated result.
@@ -123,6 +131,10 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 			Confidence: confidenceScore,
 			ActingFor:  tr.ActingFor,
 			Scope:      tr.Scope,
+			Args:       tr.Args,
+			// As in the engine: a submitted confidence_signal is a provider
+			// signal; a bare confidence number is self-reported.
+			ProviderSignalPresent: tr.Signal != nil || tr.ProviderSignalPresent,
 		})
 		if err != nil {
 			return Decision{}, err

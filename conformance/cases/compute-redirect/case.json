@@ -1,0 +1,35 @@
+{
+  "description": "A compute rule redirects to a safe tool: allowed is false and the redirect names the tool to run instead (#115).",
+  "request": {
+    "actor": "report_bot",
+    "action": "view_production_report",
+    "confidence": 0.95
+  },
+  "expect": {
+    "decision": "compute",
+    "allowed": false,
+    "reason_contains": "served from staging",
+    "redirect": {
+      "tool": "view_staging_report",
+      "args": {
+        "env": "staging"
+      }
+    }
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "Production reports are served from staging",
+    "requires_human_review": false,
+    "redirect": {
+      "tool": "view_staging_report",
+      "args": {
+        "env": "staging"
+      }
+    },
+    "compute": true,
+    "safe_tool": "view_staging_report",
+    "safe_args": {
+      "env": "staging"
+    }
+  }
+}

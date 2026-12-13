@@ -6,6 +6,8 @@
 
 * **Reviewers can be configured by digest with `LELU_REVIEWER_KEY_HASHES`** ([#220](https://github.com/Lelu-ai/lelu/issues/220)). `name:<sha256 hex>` pairs, where the hex is the SHA-256 of the reviewer's secret. The reviewer presents the secret as before, in `X-Lelu-Reviewer-Key` or as a Bearer token; the engine keeps only the digest, so reading its environment or config files does not let anyone approve a review. It combines with `LELU_REVIEWER_KEYS` (a name may appear in only one) and satisfies `LELU_STRICT_AUTH=true`. `lelu-mcp reviewer-key` uses it to keep the local reviewer secret off the agent's machine.
 
+* **`LELU_REVIEWER_KEY_HASHES` accepts salted scrypt digests** ([#340](https://github.com/Lelu-ai/lelu/issues/340)). Besides `name:<sha256 hex>`, an entry may be `name:scrypt$N$r$p$<salt hex>$<key hex>`, so a reviewer secret that isn't random can't be recovered quickly from the engine's environment. Parameters outside N a power of two from 2^14 to 2^17, r = 8, p 1 to 4 with N·p at most 2^17, and more than 8 scrypt entries, are refused at start. A scrypt reviewer presents the secret in `X-Lelu-Reviewer-Key`; Bearer resolution, which runs on every request, never computes scrypt, and scrypt checks run one at a time. `lelu-mcp reviewer-key --format scrypt` writes this form.
+
 * **MCP tool-definition pinning, description injection scanning, and server typosquatting guard** ([#147](https://github.com/Lelu-ai/lelu/issues/147)). The engine now pins canonical SHA-256 hashes over every model- and policy-visible MCP tool field (`name`, `title`, `description`, `inputSchema`, `outputSchema`, and `annotations` including `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, and unknown keys) with sorted keys and whitespace-normalized prose so cosmetic reordering does not trigger false reviews. Real definition changes route calls to `human_review` until accepted (via `POST /v1/queue/{id}/approve` or `POST /v1/mcp/tools/accept` with `expected_hash` and `LELU_REVIEWER_KEYS` when configured) and write signed audit records containing `old_hash`, `new_hash`, `changed_fields`, and `severity`. Untrusted MCP annotations never relax a decision (they can only tighten it, e.g. `destructiveHint: true` -> `human_review`), and loosening annotations counts as `high`-severity drift. Tool descriptions, titles, schemas, and annotations are scanned for prompt injection (`injection.DetectToolDefinition`), and incoming server names within edit distance 1 or confusable with a trusted server are held for `human_review`. Added `POST /v1/mcp/tools/check`, `GET /v1/mcp/tools`, `POST /v1/mcp/tools/accept`, `POST /v1/mcp/servers/trust`, `GET /v1/mcp/servers`, and optional `mcp_tool` support on `POST /v1/agent/authorize`.
 
 ### Security Fixes
@@ -72,26 +74,22 @@
 
 ### Bug Fixes
 
-* **api:** validate authorize request fields ([#240](https://github.com/Lelu-ai/lelu/issues/240)) ([885894f](https://github.com/Lelu-ai/lelu/commit/885894f1303c4b195647d3ff7f19deb1c26f1de3))
 * **api:** validate authorize request fields ([#240](https://github.com/Lelu-ai/lelu/issues/240)) ([8f52c03](https://github.com/Lelu-ai/lelu/commit/8f52c03d0854316603acf6381a0055f084aef402))
 * **auth:** use constant-time collision check and writable dev credential fallback ([b94cc7a](https://github.com/Lelu-ai/lelu/commit/b94cc7ae1cc2b6504b7b971bacd7fc5263355d2c))
 * **engine:** answer a rate-limited call with a denial and Retry-After ([0c77c11](https://github.com/Lelu-ai/lelu/commit/0c77c11b9e5f1e4d171568076db58953b29e52b3)), closes [#239](https://github.com/Lelu-ai/lelu/issues/239)
 * **engine:** apply the Slack, Teams and PagerDuty webhook settings ([752c5b8](https://github.com/Lelu-ai/lelu/commit/752c5b859130582e84672b1edc24f6485868975a))
 * **engine:** block on a full audit buffer by default ([633ee48](https://github.com/Lelu-ai/lelu/commit/633ee480d5f48a4d0b5b4b383c9d683bc13e49fb)), closes [#241](https://github.com/Lelu-ai/lelu/issues/241)
-* **injection:** scan argument keys and fold enclosed alphanumerics ([#248](https://github.com/Lelu-ai/lelu/issues/248)) ([14fc7e5](https://github.com/Lelu-ai/lelu/commit/14fc7e550370badef7d1db5988c0e86ced42eb3a))
 * **injection:** scan argument keys and fold enclosed alphanumerics ([#248](https://github.com/Lelu-ai/lelu/issues/248)) ([1c57381](https://github.com/Lelu-ai/lelu/commit/1c57381f5a3327e851e2e91383a54f78fc2ab41d))
 * **policy:** check SQL and shell in every argument, and review non-read-only code calls ([cd92a2f](https://github.com/Lelu-ai/lelu/commit/cd92a2f0042977a3619f4ba0d21eb3b7aad68bde)), closes [#246](https://github.com/Lelu-ai/lelu/issues/246)
 * **security:** bind agent rate limits to credential ID, scope agent token mint/revoke, and consolidate reviewer store ([10c2dde](https://github.com/Lelu-ai/lelu/commit/10c2dde27c37e1c740143c6059a83ec03ea45d2c))
 * **security:** enforce role-separated auth, review ownership, and block unauthenticated once approvals ([b716ab8](https://github.com/Lelu-ai/lelu/commit/b716ab8331f06585a3d6528f4ddc99e6d0afaed6))
 * **security:** implement role-separated credentials and authorization ([#127](https://github.com/Lelu-ai/lelu/issues/127)) ([0501531](https://github.com/Lelu-ai/lelu/commit/050153149dcc4e872377d0a4274f6d11339b72b9))
 * SQL/shell argument rules, denial-shaped 429, audit backpressure by default ([fd2d56b](https://github.com/Lelu-ai/lelu/commit/fd2d56b3190c31d4be28d297a1c4ccc0895fd651))
-* **sqlite:** maintain WAL checkpoint size ([#243](https://github.com/Lelu-ai/lelu/issues/243)) ([67025c5](https://github.com/Lelu-ai/lelu/commit/67025c58c8c432baf91526d70ba65abea9436eb4))
 * **sqlite:** maintain WAL checkpoint size ([#243](https://github.com/Lelu-ai/lelu/issues/243)) ([c35e99a](https://github.com/Lelu-ai/lelu/commit/c35e99aa2249eefe2e6412b53b4bebeca94ea8d3))
 
 
 ### Documentation
 
-* **policy:** clarify Rego replaces YAML configuration ([#242](https://github.com/Lelu-ai/lelu/issues/242)) ([4ca4c0f](https://github.com/Lelu-ai/lelu/commit/4ca4c0f7ae923e708d9c7eeb037cfc7083ed7a7b))
 * **policy:** clarify Rego replaces YAML configuration ([#242](https://github.com/Lelu-ai/lelu/issues/242)) ([b7e3585](https://github.com/Lelu-ai/lelu/commit/b7e3585bc789953ff48d7da8702744e81e0a721d))
 
 ## [0.4.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.0...engine-v0.4.1) (2026-12-05)
@@ -100,28 +98,21 @@
 ### Features
 
 * **cli:** add `lelu-cli audit verify` to check receipt chains and signatures ([6eac15a](https://github.com/Lelu-ai/lelu/commit/6eac15a0d98be238ed2672974a62dac91f983553))
-* **cli:** add `lelu-cli policy replay` to test a policy against real audit history ([37905f3](https://github.com/Lelu-ai/lelu/commit/37905f3b9d5fb08a9129dc352d2d467eb592768c))
 * **cli:** add `lelu-cli policy replay` to test a policy against real audit history ([f7ee06e](https://github.com/Lelu-ai/lelu/commit/f7ee06e76d478ae38457fe72819d0709efe42f8f))
-* compliance pack: threat model, OWASP Agentic mapping, EU AI Act notes and `lelu-cli audit evidence` ([1bc61d4](https://github.com/Lelu-ai/lelu/commit/1bc61d433832ce1e51637fea8d70959cbe0980ca))
 * compliance pack: threat model, OWASP Agentic mapping, EU AI Act notes and `lelu-cli audit evidence` ([9023f3c](https://github.com/Lelu-ai/lelu/commit/9023f3c07e7de26907e77247ec012793ee293767)), closes [#152](https://github.com/Lelu-ai/lelu/issues/152)
 * **config:** deny destructive SQL and shell arguments for cloud agents ([264b8ee](https://github.com/Lelu-ai/lelu/commit/264b8ee516c6d26fb055b72d1c9a110d06e63828))
 * **engine:** add LELU_AUDIT_PAYLOAD_MODE to keep tool-call payloads out of the audit log ([a451871](https://github.com/Lelu-ai/lelu/commit/a451871e1306fe7a465e6e20c9c02980ff9289da))
-* **engine:** argument-aware `when:` conditions on YAML rules, using CEL ([9e4f07a](https://github.com/Lelu-ai/lelu/commit/9e4f07a5ba386d6768eb8d9705f086a5554a75cc))
 * **engine:** argument-aware `when:` conditions on YAML rules, using CEL ([ae2a505](https://github.com/Lelu-ai/lelu/commit/ae2a5053965ed01aadb6609a5a74a96555215602)), closes [#143](https://github.com/Lelu-ai/lelu/issues/143)
 * **engine:** close session-taint escapes and add external taint endpoint ([8a4f75f](https://github.com/Lelu-ai/lelu/commit/8a4f75f9eec8f957701a6914e9d061c0484f8f7e))
 * **engine:** decode encoded injections and flag exfil, authority and non-English overrides ([cd394c6](https://github.com/Lelu-ai/lelu/commit/cd394c618810ce7dc51ab99c6bfc84ac4dd34da0))
-* **engine:** export the audit log to SIEMs as OCSF, Splunk HEC, Elastic or OTLP logs ([76285ba](https://github.com/Lelu-ai/lelu/commit/76285ba3f49c969716671d9007305b7ecc8924dc))
 * **engine:** export the audit log to SIEMs as OCSF, Splunk HEC, Elastic or OTLP logs ([290d975](https://github.com/Lelu-ai/lelu/commit/290d975e9d2de292cbfc8aa9564fc6ed36fb6340))
-* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
 * **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
-* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
 * session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
 
 
 ### Bug Fixes
 
 * **config:** send oversized SQL and shell arguments to review, not deny ([8b4fed7](https://github.com/Lelu-ai/lelu/commit/8b4fed702a8bbf85c057590a106fbbb44cb01955))
-* **engine:** let TENANT_AUTH_RATE_LIMIT=0 and TENANT_MINT_RATE_LIMIT=0 disable the limit ([511da07](https://github.com/Lelu-ai/lelu/commit/511da074c14150e5ebfe005dcae146ded422e1ad))
 * **engine:** let TENANT_AUTH_RATE_LIMIT=0 and TENANT_MINT_RATE_LIMIT=0 disable the limit ([bbf86d0](https://github.com/Lelu-ai/lelu/commit/bbf86d010738523ce3f24eb4f6c0389dc5a86db3)), closes [#195](https://github.com/Lelu-ai/lelu/issues/195)
 * **engine:** normalize action names, harden the injection screen ([9e24f97](https://github.com/Lelu-ai/lelu/commit/9e24f97293f147ab65bd6ac735ad3dab0561111c))
 * **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
@@ -165,7 +156,6 @@
 
 ### Miscellaneous
 
-* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
 * release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
 
 ## [0.3.1](https://github.com/Lelu-ai/lelu/compare/engine-v0.3.0...engine-v0.3.1) (2026-11-21)
@@ -370,7 +360,6 @@ Most of the security work in this release came from an external trust-boundary r
 ### Miscellaneous
 
 * **branding:** finalize Prism naming across repo ([d33b53c](https://github.com/lelu-ai/lelu/commit/d33b53ca1a5f2d9da5d82b3113f4e927f3168d1f))
-* release main ([f1dfe74](https://github.com/lelu-ai/lelu/commit/f1dfe74e67498f3e1a05d8a56cfc02cc55c073db))
 * release main ([9fb4e99](https://github.com/lelu-ai/lelu/commit/9fb4e992820e42a821988f2c7735d339cadfde48))
 * Update SDK exports and engine dependencies ([9a03031](https://github.com/lelu-ai/lelu/commit/9a030315168a6d74fa4c1a0496cf45990987462a))
 * upgrade Go to 1.23 and gRPC to v1.69.4 to fix CVE-2026-33186 ([7197c58](https://github.com/lelu-ai/lelu/commit/7197c5827a1bc3635444b3ee8012e5e1d0bb89e5))

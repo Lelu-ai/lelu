@@ -5,39 +5,48 @@
 package uuid
 
 import (
+	"encoding/hex"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/open-policy-agent/opa/v1/util"
 )
 
-const (
-	BILLION = 1000000000
-)
+const BILLION = 1000000000
 
 // New Create a version 4 random UUID
 func New(r io.Reader) (string, error) {
-	bs := make([]byte, 16)
-	n, err := io.ReadFull(r, bs)
-	if n != len(bs) || err != nil {
+	var arr [52]byte     // arr, same buffer for both src (16) and dst (36)
+	src := arr[:16]      // src, bytes to encode
+	dst := arr[16:16:52] // dst, to encode, len 0, cap 36 (for appending)
+
+	n, err := io.ReadFull(r, src)
+	if n != 16 || err != nil {
 		return "", err
 	}
-	bs[8] = bs[8]&^0xc0 | 0x80
-	bs[6] = bs[6]&^0xf0 | 0x40
-	return fmt.Sprintf("%x-%x-%x-%x-%x", bs[0:4], bs[4:6], bs[6:8], bs[8:10], bs[10:]), nil
+	src[8] = src[8]&^0xc0 | 0x80
+	src[6] = src[6]&^0xf0 | 0x40
+
+	dst = append(hex.AppendEncode(dst, src[:4]), '-')
+	dst = append(hex.AppendEncode(dst, src[4:6]), '-')
+	dst = append(hex.AppendEncode(dst, src[6:8]), '-')
+	dst = append(hex.AppendEncode(dst, src[8:10]), '-')
+
+	return util.ByteSliceToString(hex.AppendEncode(dst, src[10:])), nil
 }
 
 // Parse will use the google/uuid library to parse the string into a uuid
 // if parsing fails, it will return an empty map. It will fill the map
 // with some decoded values with fillMap
 // ref: https://datatracker.ietf.org/doc/html/rfc4122
-func Parse(s string) (map[string]interface{}, error) {
+func Parse(s string) (map[string]any, error) {
 	uuid, err := uuid.Parse(s)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]interface{}, getVersionLen(int(uuid.Version())))
+	out := make(map[string]any, getVersionLen(int(uuid.Version())))
 	fillMap(out, uuid)
 	return out, nil
 }
@@ -46,7 +55,7 @@ func Parse(s string) (map[string]interface{}, error) {
 // Version 1-2 has decodable values that could be of use, version 4 is random,
 // and version 3,5 is not feasible to extract data. Generated with either MD5 or SHA1 hash
 // ref: https://datatracker.ietf.org/doc/html/rfc4122 about creation of UUIDs
-func fillMap(m map[string]interface{}, u uuid.UUID) {
+func fillMap(m map[string]any, u uuid.UUID) {
 	m["version"] = int(u.Version())
 	m["variant"] = u.Variant().String()
 	switch version := m["version"]; version {
@@ -86,7 +95,7 @@ func byteDecimalToHexMAC(bytes []byte, sep string) string {
 	hexs.Grow((l * 3) - 1) // 1 byte -> 2 hexes + 1 separator (if one char)
 
 	for i, b := range bytes {
-		hexs.WriteString(fmt.Sprintf("%02x", b))
+		fmt.Fprintf(&hexs, "%02x", b)
 		if i < l-1 {
 			hexs.WriteString(sep)
 		}

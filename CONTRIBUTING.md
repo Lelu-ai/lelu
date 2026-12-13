@@ -77,7 +77,7 @@ Run the tests for the part you changed before opening a pull request.
 | Part | Commands |
 |---|---|
 | Engine | `cd engine && go test -race ./...` |
-| Claude Code plugin | `cd plugin-claude-code/daemon && go test ./...` |
+| Claude Code plugin | `cd plugin-claude-code-src/daemon && go test ./...` |
 | TypeScript SDK | `cd sdk/typescript && npm ci && npm run typecheck && npm test` |
 | Python SDK | `cd sdk/python && pip install -e ".[dev]" && pytest && mypy auth_pe --ignore-missing-imports` |
 | Go SDK | `cd sdk/go && go test ./...` |
@@ -86,9 +86,10 @@ Run the tests for the part you changed before opening a pull request.
 | Control plane | `cd platform && go test ./...` |
 | Dashboard | `cd platform/ui && npm ci && npm run typecheck && npm run lint` |
 
-CI runs the engine, TypeScript SDK, Python SDK, control-plane and dashboard
-checks on every pull request. The plugin, Go SDK, MCP server and OpenClaw
-tests only run at release time today, so run them locally if you touch those.
+CI runs the engine, TypeScript SDK, Python SDK, Go SDK, MCP server,
+control-plane and dashboard checks on every pull request. The Claude Code
+plugin unit tests and OpenClaw tests only run at release time today, so run
+them locally if you touch those.
 
 ## Open a pull request
 
@@ -110,27 +111,26 @@ tests only run at release time today, so run them locally if you touch those.
 6. Fill in the template: what changed, why, which issue it closes, and the
    commands you ran.
 
-### Pull request checks
+### Checks on your pull request
 
-Opening a pull request runs the following checks automatically:
-
-| Check | Workflow | What it runs |
+| Check | Runs | What it does |
 |---|---|---|
-| **CI** | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Go engine (`go test -race`, `govulncheck`), Docker image build, TypeScript SDK, Python SDK (3.11 & 3.12), Go control plane, UI (`tsc` & `next build`), and Helm chart lint/template. |
-| **Shadow Detector Smoke Tests** | [`.github/workflows/shadow.yml`](.github/workflows/shadow.yml) | Go engine unit tests (`go test ./...`). |
-| **CodeQL** | [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) | Static analysis for Go, JavaScript/TypeScript, Python, and GitHub Actions. |
-| **Fuzz** | [`.github/workflows/fuzz.yml`](.github/workflows/fuzz.yml) | 30-second Go native fuzz targets when `engine/**` or `plugin-claude-code/daemon/**` changes. |
-| **Vercel** | [`platform/ui/vercel.json`](platform/ui/vercel.json) | Preview deployment for `platform/ui/`. Uses [`platform/ui/scripts/vercel-ignore.sh`](platform/ui/scripts/vercel-ignore.sh) as `ignoreCommand` to skip builds on fork pull requests and whenever `platform/ui/` is unchanged. |
+| `Go Engine — test & lint`, `Go Engine — govulncheck` | every PR | Engine build, tests with `-race`, conformance cases, and golangci-lint; govulncheck |
+| `Go Platform — build & lint` | every PR | Control-plane build, tests with `-race` (against Postgres), and golangci-lint |
+| `TypeScript SDK — test`, `Python SDK — test (3.11)`, `(3.12)` | every PR | TypeScript SDK audit, type-check, tests and build; Python SDK tests and mypy |
+| `Go SDK — test`, `MCP server — test` | every PR | Go SDK `go vet` and `-race` tests (including conformance); MCP server type-check and tests |
+| `UI — Trace Explorer build check` | every PR | Dashboard type-check, billing and injection-benchmark tests, and `next build` |
+| `Docker — build check`, `Helm — lint & template` | every PR | Engine Docker image builds; Helm chart lints and renders |
+| `shadow-smoke` | every PR | Shadow-mode detector smoke tests (`engine` unit tests) |
+| `Analyze (go)`, `(javascript-typescript)`, `(python)`, `(actions)`, `CodeQL` | every PR | CodeQL code scanning |
+| `Fuzz…` (one per fuzz target) | PRs that touch `engine/`, `plugin-claude-code-src/daemon/`, or `.github/workflows/fuzz.yml` | Short fuzzing run (30s per target) |
+| `Security — Trivy scan` | pushes to `main` only | Shows as skipped on a PR |
+| `Vercel` | every PR; builds only if `platform/ui/` changed | Preview deploy of the website and dashboard |
 
-> **Maintainer note (Vercel project settings):** Vercel's GitHub App checks
-> team-authorization for fork pull requests before running `ignoreCommand`. To
-> prevent fork PRs from showing a failing authorization status, keep
-> **Settings → Git → Ignored Build Step** set to run `vercel.json` (default)
-> and disable or scope fork preview deployments in the Vercel dashboard
-> (**Settings → Git → Preview Deployments / Require authorization for preview
-> deployments from forks**). Production deploys on `main` are triggered via
-> [`.github/workflows/vercel-deploy.yml`](.github/workflows/vercel-deploy.yml)
-> only when `platform/ui/**` changes.
+On a pull request from a fork, the `Vercel` status says "Authorization
+required to deploy" and shows as failing. That is Vercel's fork protection
+waiting for a maintainer, not a problem with your change, and you can ignore
+it ([#125](https://github.com/lelu-ai/lelu/issues/125)).
 
 ### Docs and claims
 

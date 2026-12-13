@@ -241,6 +241,28 @@ does, so it can't report for you.
 | Revoke a grant | `revokeGrant(id)` | `revoke_grant(id)` |
 | Report execution | `reportExecution(review, report)` | `report_execution(review, status, ...)` |
 
+## Reviewer metrics
+
+`/metrics` (authenticated unless `LELU_METRICS_PUBLIC=true`) reports reviewer
+workload:
+
+| Metric | Type | What it shows |
+|---|---|---|
+| `lelu_review_queue_pending` | gauge | Items waiting for a decision, all tenants, read from the queue when scraped |
+| `lelu_review_decisions_total{decision,reviewer}` | counter | Final decisions (`approved`, `denied`) per reviewer |
+| `lelu_review_time_to_decision_seconds{decision}` | histogram | Time from the call being held to its final decision |
+
+`reviewer` is the name of the reviewer credential that resolved the item
+(`LELU_REVIEWER_KEYS` / `LELU_REVIEWER_KEY_HASHES`). A resolver named only in
+the request's `resolved_by` is counted as `unauthenticated`, so request bodies
+can't create new series. A quorum item counts once, when its last required
+approval arrives; earlier votes don't count. Items that expire undecided are
+not counted as decisions.
+
+Example alert on a growing queue: `lelu_review_queue_pending > 20 for 15m`.
+Median time to decision:
+`histogram_quantile(0.5, sum by (le) (rate(lelu_review_time_to_decision_seconds_bucket[1h])))`.
+
 ## Limits
 
 - Redis-backed queues use a short per-item lock for quorum votes; the Redis

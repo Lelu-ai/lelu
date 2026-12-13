@@ -29,6 +29,10 @@ const (
 
 const policyUsage = `Usage:
   lelu-cli policy replay --audit <audit.jsonl|-> --policy <proposed.yaml|.rego> [options]
+  lelu-cli policy test --policy <policy.yaml|.rego> --cases <cases.yaml> [options]
+
+` + "`policy test`" + ` runs table-driven cases against a policy; see
+` + "`lelu-cli policy test --help`" + `. The rest of this text covers replay.
 
 Replays the authorization decisions in an audit log against a proposed policy
 and reports what would change. Use it before enforcing a policy you ran in
@@ -64,6 +68,8 @@ func runPolicy(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "replay":
 		return runPolicyReplay(args[1:], stdout, stderr, time.Now())
+	case "test":
+		return runPolicyTest(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown policy subcommand %q\n\n%s", args[0], policyUsage)
 		return replayUsage

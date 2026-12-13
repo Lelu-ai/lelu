@@ -123,3 +123,26 @@ queue.Queue.Enqueue()         ← queue package
 ## Known gaps
 
 None currently open for this pipeline. The three previously listed here — `ExternalAuditor.Audit()` returning a hardcoded score, the Anthropic signal path reusing OpenAI's log-prob branch, and the external audit pipeline not being called from `server.go` — are all resolved as of 2026-08-01.
+
+## Requiring a provider signal in policy
+
+A confidence number the agent sends itself (`confidence`, accepted only with
+`CONFIDENCE_ALLOW_UNVERIFIED=true`) is weaker evidence than one the engine
+extracts from a provider's log-probs (`confidence_signal`). The response says
+which one was used (`provider_signal_present`), and policy can act on it:
+`context.provider_signal_present` in a `when:` condition,
+`input.provider_signal_present` in Rego.
+
+```yaml
+rules:
+  - id: wire-needs-provider-signal
+    match: "wire_transfer*"
+    when: "!context.provider_signal_present"
+    decision: human_review
+    reason: self-reported confidence on a wire transfer
+```
+
+The flag records that a well-formed signal was submitted. The engine doesn't
+call the provider, so it is not proof the log-probs came from a real response
+(#253).
+

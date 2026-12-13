@@ -90,9 +90,13 @@ export function agentDecisionStatus(d: EngineAgentDecision): AgentDecisionStatus
 
 /** Shapes the engine response for the agent, keeping every field it can act on. */
 export function formatAgentDecision(d: EngineAgentDecision): Record<string, unknown> {
+  const status = agentDecisionStatus(d);
   return {
-    status:                agentDecisionStatus(d),
-    allowed:               d.allowed,
+    status,
+    // Derived from status so an older engine's legacy compute redirect
+    // (allowed: true, compute: true) never reports allowed: true to an agent
+    // that only checks `allowed`.
+    allowed:               status === "ALLOWED",
     requires_human_review: d.requires_human_review,
     reason:                d.reason,
     // Handle for lelu_get_review. trace_id identifies the audit record only.

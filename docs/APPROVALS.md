@@ -144,6 +144,29 @@ bidi controls such as U+202E, Unicode tag characters (U+E0000–U+E007F) and
 other format or control characters. An address shown as
 `pat@example.com[U+200B]…` is not `pat@example.com`.
 
+### In the dashboard (self-hosted)
+
+A self-hosted dashboard can show the queue at `/reviews`: each pending call,
+why it was held (`why`), its deadline (`due_at`, and "Overdue" once
+`sla_breached`), and its arguments, with Approve once and Deny buttons. It is
+off by default:
+
+| Variable | Meaning |
+|---|---|
+| `LELU_DASHBOARD_REVIEW_QUEUE=on` | Turns the page and its API (`/api/reviews`) on. Only dashboard admins (`ADMIN_EMAILS`, or the SSO admin role) can open it; everyone else gets a 404 |
+| `LELU_API_KEY` | The engine's static admin key, which the dashboard already uses. It lists every tenant's reviews, which is why the page is admin-only |
+| `LELU_DASHBOARD_REVIEWER_KEY` | A reviewer key from the engine's `LELU_REVIEWER_KEYS`. Approvals and denials are sent with it, so the engine records that reviewer as the resolver; the note says which admin clicked. Without it the page is read-only |
+
+Keep it off on a multi-tenant deployment: the page shows every tenant's
+queue to the dashboard's admins. The hosted cloud doesn't serve the review
+queue.
+
+Everything the agent controls is shown as text, never markup, and characters
+a reader wouldn't see (zero-width, bidi controls, Unicode tags) are written
+out as `[U+XXXX]`, with a warning on the item, as in the chat messages above.
+Long arguments are collapsed. The dashboard approves with scope `once` only;
+use the API to create a standing grant.
+
 ## Standing grants: approve once, for a while
 
 Approving every call one by one doesn't scale. When you approve, you can also

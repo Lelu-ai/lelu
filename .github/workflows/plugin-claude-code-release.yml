@@ -114,7 +114,7 @@ jobs:
         run: sha256sum lelu-daemon-* lelu-hook-* lelu-linux-* lelu-darwin-* > SHA256SUMS.txt
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             binaries/lelu-daemon-*

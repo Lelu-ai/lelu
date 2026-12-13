@@ -229,7 +229,11 @@ class LeluInstance:
 
             if method == "GET" and segments == ["queue"]:
                 result = await self.api.list_pending_reviews()
-                await _send_json(send, 200, result.model_dump(mode="json"))
+                # total only when the engine reported it, so the body is
+                # unchanged against older engines.
+                await _send_json(
+                    send, 200, result.model_dump(mode="json", exclude={"total"} if result.total is None else None)
+                )
                 return
 
             if (

@@ -91,6 +91,9 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		// Dataflow signals attached by the MCP proxy (#219).
 		"value_labels":     codeArgsOrEmpty(req.ValueLabels),
 		"canary_triggered": req.CanaryTriggered,
+		// True when confidence came from a confidence_signal rather than a
+		// self-reported number (#253).
+		"provider_signal_present": req.ProviderSignalPresent,
 	}
 	return r.evaluate(ctx, input)
 }

@@ -28,7 +28,11 @@ import (
 //	context  map(string, dyn)      tenant_id, acting_for, scope (strings),
 //	                               confidence (double), resource
 //	                               (map(string, string)), value_labels
-//	                               (list(string)) and canary_triggered (bool)
+//	                               (list(string)), canary_triggered (bool),
+//	                               and provider_signal_present (bool: confidence
+//	                               came from a confidence_signal, not a
+//	                               self-reported number; always false on the
+//	                               human path)
 //
 // and three the engine derives from action and args to find SQL and shell
 // wherever it was sent (see codeargs.go): code_tool (bool), code_args
@@ -134,6 +138,9 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 			"resource":         stringMap(req.Resource),
 			"value_labels":     codeArgsOrEmpty(req.ValueLabels),
 			"canary_triggered": req.CanaryTriggered,
+			// Lets a rule require a provider signal for risky actions, e.g.
+			// when: '!context.provider_signal_present' → human_review (#253).
+			"provider_signal_present": req.ProviderSignalPresent,
 		},
 	}
 }
@@ -144,10 +151,11 @@ func humanWhenInput(req AuthRequest) whenInput {
 		actor:    req.UserID,
 		codeArgs: []string{},
 		context: map[string]interface{}{
-			"tenant_id":        req.TenantID,
-			"resource":         stringMap(req.Resource),
-			"value_labels":     []string{},
-			"canary_triggered": false,
+			"tenant_id":               req.TenantID,
+			"resource":                stringMap(req.Resource),
+			"value_labels":            []string{},
+			"canary_triggered":        false,
+			"provider_signal_present": false,
 		},
 	}
 }

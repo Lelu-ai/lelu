@@ -22,7 +22,6 @@
 
 ### Miscellaneous
 
-* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
 * release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
 
 ## [0.1.3](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.2...lelu-openclaw-v0.1.3) (2026-11-27)

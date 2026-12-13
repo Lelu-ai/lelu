@@ -49,7 +49,7 @@ updates:
 
   - package-ecosystem: gomod
     directories:
-      - /plugin-claude-code/daemon
+      - /plugin-claude-code-src/daemon
       - /sdk/go
     schedule:
       interval: weekly

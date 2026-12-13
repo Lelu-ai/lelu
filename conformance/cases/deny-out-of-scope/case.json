@@ -1,0 +1,18 @@
+{
+  "description": "An action outside the actor's scope is denied.",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "drop_database",
+    "confidence": 0.99
+  },
+  "expect": {
+    "decision": "deny",
+    "allowed": false,
+    "reason_contains": "drop_database"
+  },
+  "engine_response": {
+    "allowed": false,
+    "reason": "action \"drop_database\" not in inherited role \"finance_agent\"",
+    "requires_human_review": false
+  }
+}

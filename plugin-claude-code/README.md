@@ -2,7 +2,7 @@
 
 Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks every tool call before it runs and stops the ones you would never have approved:
 
-- **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. ([benchmark](benchmarks/report.md))
+- **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
 - **Risky git**: force-pushes ask you first.
 - **Your secrets**: reading, searching or copying `~/.ssh`, `~/.aws/credentials`, `.env` and similar files asks you first, and editing protected files is blocked. Rules match whole file and folder names, so `app.environment.ts`, `docs/setup.ssh.md` and `.env.example` are left alone ([details](#which-paths-are-checked)).
 - **Data leaving your machine**: `WebFetch` to a site you haven't approved asks you first, and so does piping a download straight into a shell (`curl … | sh`).
@@ -37,7 +37,7 @@ The checker is a compiled Go program, so it is not in the plugin folder. When a 
 
 - The download runs in the background, so your session starts straight away. In shadow mode, tool calls go through while it finishes; in enforce mode they wait for it.
 - It connects only to `github.com` and `release-assets.githubusercontent.com`, over HTTPS, once per plugin version. Nothing is uploaded.
-- The file is built from [`daemon/`](daemon) by [this workflow](../.github/workflows/plugin-claude-code-release.yml), which also publishes a build provenance attestation for each release file. The attestation covers the downloaded `.gz` file, not the unpacked `lelu`, so verify the `.gz` and check that it unpacks to the file you have (use your OS and CPU in the file name):
+- The file is built from [`plugin-claude-code-src/daemon/`](https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code-src/daemon) by [this workflow](https://github.com/Lelu-ai/lelu/blob/main/.github/workflows/plugin-claude-code-release.yml), which also publishes a build provenance attestation for each release file. The attestation covers the downloaded `.gz` file, not the unpacked `lelu`, so verify the `.gz` and check that it unpacks to the file you have (use your OS and CPU in the file name):
 
   ```bash
   gh release download plugin-claude-code-v<version> -R Lelu-ai/lelu -p 'lelu-linux-amd64.gz'
@@ -45,7 +45,7 @@ The checker is a compiled Go program, so it is not in the plugin folder. When a 
   gzip -dc lelu-linux-amd64.gz | cmp - ~/.lelu/claude-plugin/bin/<version>/lelu && echo same
   ```
 
-  The separate `lelu-daemon-<os>-<arch>` and `lelu-hook-<os>-<arch>` files on the release, which `install.sh` uses, are attested too and can be verified directly.
+  The separate `lelu-daemon-<os>-<arch>` and `lelu-hook-<os>-<arch>` files on the release, which `plugin-claude-code-src/install.sh` uses, are attested too and can be verified directly.
 - If the download fails, it retries after 10 minutes. It needs `curl` or `wget`, `sha256sum` or `shasum`, and `gzip`.
 
 The plugin stores its ledger, mode, socket, daemon log, your own rules (`policy.local.json`) and the downloaded checker in
@@ -59,7 +59,7 @@ Build from source and load the plugin straight from your checkout, so nothing is
 
 ```bash
 git clone https://github.com/lelu-ai/lelu.git && cd lelu
-./plugin-claude-code/install.sh        # builds hooks/lelu-hook and bin/lelu-daemon with Go, starts the daemon
+./plugin-claude-code-src/install.sh    # builds hooks/lelu-hook and bin/lelu-daemon with Go, starts the daemon
 claude --plugin-dir ./plugin-claude-code
 ```
 
@@ -144,7 +144,7 @@ If the daemon can't be reached, the checker hasn't been downloaded yet, or the h
 
 Set `LELU_FAIL_CLOSED=1` to always ask, or `LELU_FAIL_CLOSED=0` to never ask, whatever the mode.
 
-If the downloaded checker goes missing, the launcher downloads it again on the next tool call or session start. If that keeps failing, reinstall the plugin with `/plugin install lelu@lelu`. For a plugin built from a checkout, run `./plugin-claude-code/install.sh` again.
+If the downloaded checker goes missing, the launcher downloads it again on the next tool call or session start. If that keeps failing, reinstall the plugin with `/plugin install lelu@lelu`. For a plugin built from a checkout, run `./plugin-claude-code-src/install.sh` again.
 
 ## The mode file
 
@@ -176,7 +176,7 @@ The daemon and its rules don't depend on Claude Code. `lelu-hook --codex` reads 
 
    ```bash
    git clone https://github.com/lelu-ai/lelu.git && cd lelu
-   ./plugin-claude-code/install.sh
+   ./plugin-claude-code-src/install.sh
    ```
 
 2. Add the hook to `~/.codex/hooks.json` (or `.codex/hooks.json` in a project), with the absolute path to your checkout:
@@ -232,6 +232,6 @@ Differences from Claude Code:
 
 ## How it's built
 
-A Go daemon (`daemon/`) behind a local unix socket — no CGO, no database server, an append-only JSONL ledger instead. `hooks/lelu-hook.sh` installs the binaries (see above) and runs `lelu-hook`, the thin adapter that handles every tool call; if the daemon is down it tries to self-start it first, and otherwise follows [When Lelu can't check an action](#when-lelu-cant-check-an-action). `install.sh` verifies downloaded binaries against the release's `SHA256SUMS.txt` and only reports success once the daemon's socket is up.
+A Go daemon (`plugin-claude-code-src/daemon/` in the repository) behind a local unix socket — no CGO, no database server, an append-only JSONL ledger instead. `hooks/lelu-hook.sh` installs the binaries (see above) and runs `lelu-hook`, the thin adapter that handles every tool call; if the daemon is down it tries to self-start it first, and otherwise follows [When Lelu can't check an action](#when-lelu-cant-check-an-action). `plugin-claude-code-src/install.sh` verifies downloaded binaries against the release's `SHA256SUMS.txt` and only reports success once the daemon's socket is up.
 
 MIT, same license as the rest of this repo.

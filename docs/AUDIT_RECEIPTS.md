@@ -47,6 +47,7 @@ lelu-cli audit verify audit.jsonl \
 | `--state <path>` | The chain state file (`LELU_AUDIT_STATE_PATH`, default `audit-chain.json` next to the database). The command reads the high-water mark from it. |
 | `--high-water N` | The high-water mark given directly, instead of `--state`. |
 | `--genesis-prev-hash <hash>` | Verify a later segment of a log on its own. Pass the chain hash the segment continues from. |
+| `--checkpoints <file\|url>` | Signed checkpoints held outside the engine. Reports truncation and rewrites against them, and the last proven event. Needs `--jwks`. See [Checkpoints](#checkpoints). |
 | `--no-signatures` | Check only sequence gaps and order, for a log that was never signed. Edits cannot be detected in this mode. |
 | `--json` | Print the full report as JSON. |
 
@@ -79,7 +80,9 @@ chain state file.
 Without `--state` or `--high-water`, the command prints
 `Tail: NOT CHECKED` and the result is "no problems found, but the log is not
 certified complete". Keep a copy of the state file somewhere the engine host
-cannot rewrite if you need to prove that nothing was cut from the end.
+cannot rewrite if you need to prove that nothing was cut from the end, or
+publish [checkpoints](#checkpoints), which the engine sends out of reach as
+it runs.
 
 ### Lines that are not events
 
@@ -133,6 +136,143 @@ before.
   file open, so renaming the file while the engine runs does not move the
   writes: they follow the renamed file. To start a new file, stop the engine,
   move the old file away and start the engine again.
+
+## Checkpoints
+
+Signatures and the hash chain prove that a log was not changed relative to
+itself. They cannot stop someone who holds the engine's signing key: they can
+edit or cut the tail of the log, re-sign everything after the change, and the
+chain verifies again. A **checkpoint** closes that gap. Every N events or T
+seconds the engine signs a commitment to the log so far and sends it outside
+the engine. A checkpoint that has already left cannot be re-signed along with
+the log, so anyone holding it can later prove the log still contains exactly
+what the engine committed to.
+
+### Turning them on
+
+Checkpoints are off until you give them a destination. A checkpoint is only
+worth something somewhere the engine's operator cannot rewrite it, so the
+engine does not invent a default location for them.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LELU_AUDIT_CHECKPOINT_PATH` | unset | Append-only JSONL file of checkpoints. Created `0600`, appended to across restarts, and locked like the audit log file. It must not be the audit log file. Put it on storage the engine host cannot rewrite (a different host, a mount with append-only or object-lock semantics), or ship it off the host as it is written. |
+| `LELU_AUDIT_CHECKPOINT_URL` | unset | Webhook: each checkpoint is `POST`ed on its own as `application/json`. Requires https unless the host is loopback or `LELU_SIEM_ALLOW_HTTP=true`. Delivery is in the background and retried (3 retries with backoff on network errors, 408, 429 and 5xx); a checkpoint that still fails is counted and logged. Uses `LELU_SIEM_TIMEOUT` and `LELU_SIEM_INSECURE_SKIP_VERIFY`. |
+| `LELU_AUDIT_CHECKPOINT_HEADERS` | unset | Extra webhook headers, `k1=v1,k2=v2` with URL-encoded values, for example `Authorization=Bearer%20<token>`. Never logged. |
+| `LELU_AUDIT_CHECKPOINT_EVERY` | `1000` | Make a checkpoint after every N events. `0` turns this trigger off. |
+| `LELU_AUDIT_CHECKPOINT_INTERVAL` | `60s` | Make a checkpoint when this much time has passed since the last one and new events were written. `0` turns this trigger off. |
+
+Whichever trigger comes first wins, and the engine also makes a checkpoint at
+shutdown. With the defaults, someone holding the key can rewrite at most about
+a minute (or 1,000 events) of history before a checkpoint covers it, and the
+cost is one extra signature per thousand events. An invalid value stops the
+engine at startup. The startup log says where checkpoints go:
+`audit: signed checkpoints every 1000 events or 1m0s to /mnt/worm/checkpoints.jsonl (LELU_AUDIT_CHECKPOINT_PATH)`.
+
+A checkpoint is made only after the events it covers have been written and
+synced to the audit sink, so a crash cannot leave a checkpoint pointing at
+events that were never stored. A failing checkpoint destination never affects
+the audit log or a decision.
+
+### Format
+
+One JSON object per checkpoint:
+
+```json
+{"type":"lelu.audit.checkpoint.v1","seq":1000,"head_hash":"q3J…","tree_size":1000,
+ "merkle_root":"0Xc…","first_seq":1,"time":"2026-12-12T10:00:00Z",
+ "kid":"x1Yb…","signature":"Kf9…"}
+```
+
+| Field | Meaning |
+|---|---|
+| `seq`, `head_hash` | The last event covered: its sequence number and chain hash (the `prev_hash` of the event after it). |
+| `tree_size`, `merkle_root` | How many events the tree covers, and the root of an [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962#section-2.1) Merkle tree over them. |
+| `first_seq` | The sequence number of the tree's first event. `1` for a chain the engine started; later when the tree started after the chain did (an engine upgraded from a version without checkpoints). |
+| `time` | When the checkpoint was made. |
+| `kid`, `signature` | RS256, with the same key as the receipts, over the SHA-256 of the JSON of every other field in the order shown. `type` is signed too, so a checkpoint signature cannot be passed off as a receipt signature. |
+
+The Merkle tree follows RFC 6962 §2.1. A leaf is
+`SHA-256(0x00 || d)`, where `d` is the event's 32-byte chain digest (the
+SHA-256 its receipt signature signs); an interior node is
+`SHA-256(0x01 || left || right)`. Leaves are the signed events in the order
+they were written, so dropped events (sequence gaps) are not leaves, and
+`tree_size` can be smaller than `seq`. Hashes are unpadded base64url, like
+chain hashes. The engine keeps the tree's compact state (one hash per set bit
+of the tree size) in the chain state file, so the tree continues across
+restarts.
+
+### Checking a log against checkpoints
+
+```bash
+lelu-cli audit verify audit.jsonl \
+  --jwks http://localhost:8080/.well-known/jwks.json \
+  --checkpoints /mnt/worm/checkpoints.jsonl
+```
+
+`--checkpoints` also takes an `https` URL (or `http` on `localhost`). For each
+checkpoint, the command checks its signature, finds the tree's first event in
+the log, recomputes the Merkle root over `tree_size` events from there and
+checks that the last of them is the event the checkpoint names.
+
+| Result | Meaning |
+|---|---|
+| `ok` | The log contains exactly the events the checkpoint committed to. |
+| `TRUNCATED` | The log has fewer events than the checkpoint covers. Events were cut from the end, even if the chain verifies. |
+| `REWRITTEN` | The log has enough events, but not the ones the checkpoint committed to. The report narrows the change down: `changed: an event after seq 4000, up to seq 5000`, from the newest earlier checkpoint that still matches. |
+| `bad_signature` | The checkpoint does not verify against the JWKS. It proves nothing. |
+| `tree_start_missing` | The log does not contain the tree's first event: the head was cut, or the file is a later segment. |
+
+Any of the last four fails the run (exit `1`). The report ends with the last
+proven event:
+`Last proven event: seq 5000 (tree size 5000); 37 event(s) after it are not yet covered by a checkpoint`.
+Everything up to that event is the event the engine committed to before the
+checkpoint left it. Events after it are protected only by the chain until the
+next checkpoint. With `--json`, the per-checkpoint results are under
+`checkpoint_report`.
+
+### Proving one event
+
+An inclusion proof shows that one event is in the log a checkpoint committed
+to, without handing over the log. It is about 20 hashes for a million events.
+
+```bash
+lelu-cli audit prove audit.jsonl --seq 4242 \
+  --checkpoints /mnt/worm/checkpoints.jsonl --jwks jwks.json --out proof-4242.json
+```
+
+By default the proof is against the newest checkpoint that covers the event;
+`--tree-size N` picks a specific one, for example the one the other party
+already holds. The command refuses to write a proof when the log no longer
+matches the checkpoint. The proof file holds the event, its position, the
+hashes and the checkpoint.
+
+The other party checks it with the engine's public key alone:
+
+```bash
+lelu-cli audit verify-proof proof-4242.json --jwks jwks.json \
+  --checkpoints checkpoints-we-hold.jsonl
+```
+
+This checks the checkpoint's signature, the event's receipt signature, and
+that the event and the hashes reproduce the checkpoint's root. Pass
+`--checkpoints` with checkpoints obtained independently (from the webhook
+receiver or the checkpoint store, not from the party presenting the proof):
+the proof's checkpoint must be one of them. Without it, a key holder could
+make up a checkpoint for the occasion.
+
+### What checkpoints do not cover
+
+- Events after the newest checkpoint. Lower `LELU_AUDIT_CHECKPOINT_EVERY` or
+  `LELU_AUDIT_CHECKPOINT_INTERVAL` to shrink that window.
+- A destination the attacker also controls. A checkpoint file on the engine
+  host's own disk can be rewritten together with the log; it only helps once
+  it is copied somewhere else.
+- Consistency proofs between two checkpoints (RFC 6962 §2.1.2) are not
+  produced. A verifier with the log does not need them: every checkpoint is
+  checked against the log directly.
+- Object storage with a retention lock and a public transparency log (for
+  example Sigstore Rekor) are not built in. The webhook can feed either.
 
 ## Receipt format
 
@@ -321,8 +461,10 @@ is treated as payload like any other call.
 - The JWKS should come from somewhere the attacker does not control. If the
   same person can rewrite both the log and the key the engine publishes, they
   can re-sign a forged log.
-- Proving that nothing was cut from the end requires a high-water mark that
-  was stored outside the attacker's reach.
+- Proving that nothing was cut from the end requires a high-water mark or
+  [checkpoints](#checkpoints) stored outside the attacker's reach. Someone
+  holding the signing key can rewrite and re-sign the log after the newest
+  checkpoint they cannot reach.
 - `--no-signatures` proves only that no sequence numbers are missing. Anyone
   with write access to the file can edit events without detection.
 - `LELU_AUDIT_BLOCK_ON_FULL=false` (the default is `true`) lets the engine drop

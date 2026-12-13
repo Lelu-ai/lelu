@@ -1,0 +1,25 @@
+# Example policy for `lelu-cli policy test` (see cases.yaml).
+version: "1.0"
+rules:
+  - id: large-external-refund
+    match: "refund*"
+    when: args.amount > 500 && !args.recipient.endsWith("@corp.com")
+    decision: human_review
+    reason: large external refund needs approval
+  - id: wire-needs-provider-signal
+    match: "wire_transfer"
+    when: "!context.provider_signal_present"
+    decision: human_review
+    reason: self-reported confidence on a wire transfer
+  - id: no-prod-database
+    match: "*"
+    when: has(args.database) && args.database == "prod"
+    decision: deny
+    reason: no prod database
+roles:
+  billing_agent:
+    allow: [refund_payment, wire_transfer, view_reports]
+    deny: [delete_*]
+agent_scopes:
+  billing_bot:
+    inherits: billing_agent

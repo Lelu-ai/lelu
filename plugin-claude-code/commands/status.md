@@ -1,15 +1,17 @@
 ---
 description: What Lelu caught — current mode, risky actions it stopped (or would have, in shadow mode), and the latest ones
-allowed-tools: Bash(cat:*), Bash(grep:*), Bash(tail:*), Bash(wc:*)
+allowed-tools: Read, Grep
 ---
 
-Show the user what Lelu has been doing. The data directory is `${LELU_DATA_DIR:-${LELU_HOME:-$HOME/.lelu/claude-plugin}}`.
+Show the user what Lelu has been doing. Use only the Read and Grep tools.
 
-The ledger (`ledger.jsonl` there) logs every tool call and can be large, so **do not read the whole file**. Use these commands instead:
+The data directory is `.lelu/claude-plugin` in the user's home directory, unless the user set `LELU_DATA_DIR` (or `LELU_HOME`) to another folder. Use the full path, with the home directory written out. If the files below are not there and the user may have moved the data directory, ask them where it is rather than guessing.
 
-- Mode: `cat <data dir>/mode`. Lelu ignores case and whitespace in this file: `enforce` (or `Enforce`, `ENFORCE`, with spaces or a newline) means enforce, and `shadow` means shadow. A missing file means shadow, the default. **Anything else, including an empty file, is not recognised**: Lelu runs in shadow mode and blocks nothing.
-- Totals: `wc -l <ledger>`, `grep -c '"outcome":"deny"' <ledger>` and `grep -c '"outcome":"ask"' <ledger>`.
-- The latest catches: `grep -v '"outcome":"allow"' <ledger> | tail -n 5`.
+The ledger (`ledger.jsonl` in the data directory) logs every tool call and can be large, so **do not read the whole file**. Instead:
+
+- Mode: Read `mode` in the data directory. Lelu ignores case and whitespace in this file: `enforce` (or `Enforce`, `ENFORCE`, with spaces or a newline) means enforce, and `shadow` means shadow. A missing file means shadow, the default. **Anything else, including an empty file, is not recognised**: Lelu runs in shadow mode and blocks nothing.
+- Totals: Grep the ledger in count mode for `^` (every line, so every checked call), for `"outcome":"deny"` and for `"outcome":"ask"`.
+- The latest catches: Grep the ledger in content mode with line numbers for `"outcome":"(deny|ask)"`, and keep the last 5 lines of the result.
 
 Each line looks like `{"ts":"...","tool":"Bash","command":"...","file_path":"...","path":"...","glob":"...","url":"...","outcome":"deny","rule":"recursive-force-delete","reason":"...","shadow":true}`. `path` and `glob` are what a `Grep` or `Glob` call searched. `"shadow":true` means Lelu was in shadow mode: it only recorded the decision and let the call through, except for a `self-protection` ask, which asks in shadow mode too.
 

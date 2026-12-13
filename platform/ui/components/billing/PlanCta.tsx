@@ -61,8 +61,8 @@ export default function PlanCta({ plan, label, primary = true }: { plan: SelfSer
         } else {
           await openCheckout(config, plan, () => void done());
         }
-      } catch {
-        say("Could not open the checkout. Please try again.");
+      } catch (err) {
+        say(err instanceof Error && err.message ? err.message : "Could not open the checkout. Please try again.");
       } finally {
         setBusy(false);
       }

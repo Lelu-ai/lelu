@@ -36,6 +36,8 @@ const auditUsage = `Usage:
   lelu-cli audit verify <audit.jsonl|-> --jwks <file|url> [options]
   lelu-cli audit evidence --audit <audit.jsonl|-> --out <dir|bundle.zip> [options]
                             (see: lelu-cli audit evidence --help)
+  lelu-cli audit prove <audit.jsonl|-> --seq N --checkpoints <file|url> [options]
+  lelu-cli audit verify-proof <proof.json|-> --jwks <file|url> [--checkpoints <file|url>]
 
 Checks a Lelu audit log: every receipt signature, every hash-chain link, the
 order of sequence numbers, gaps between them and, with --high-water or
@@ -48,11 +50,19 @@ Options:
   --state path              read the high-water mark from the chain state file (audit-chain.json)
   --genesis-prev-hash hash  prev_hash the first event must carry, when verifying a later segment
                             on its own (default "": the log starts at the beginning)
+  --checkpoints file|url    signed checkpoints held outside the engine (LELU_AUDIT_CHECKPOINT_PATH);
+                            reports truncation and rewrites against them, and the last proven event
   --no-signatures           count gaps and reordering only, for a log that was never signed
   --json                    print the full report as JSON
 
 Exit status: 0 nothing wrong found, 1 verification failed, 2 usage or input error.
-Without --high-water or --state, events deleted from the end cannot be detected.
+Without --high-water, --state or --checkpoints, events deleted from the end cannot be detected.
+
+audit prove writes an inclusion proof for one event against a checkpoint
+(--tree-size N picks one; default: the newest that covers the event; --out
+file, default stdout; --jwks checks the checkpoint first). audit verify-proof
+checks such a proof without the log; with --checkpoints, the proof's
+checkpoint must also be one of those, obtained independently.
 `
 
 // runAudit dispatches `lelu-cli audit <subcommand>`.
@@ -69,6 +79,10 @@ func runAudit(args []string, stdout, stderr io.Writer) int {
 		return runAuditVerify(args[1:], stdout, stderr)
 	case "evidence":
 		return runAuditEvidence(args[1:], stdout, stderr)
+	case "prove":
+		return runAuditProve(args[1:], stdout, stderr)
+	case "verify-proof":
+		return runAuditVerifyProof(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown audit subcommand %q\n\n%s", args[0], auditUsage)
 		return exitUsage
@@ -85,6 +99,7 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 	genesis := fs.String("genesis-prev-hash", "", "")
 	noSigs := fs.Bool("no-signatures", false, "")
 	asJSON := fs.Bool("json", false, "")
+	checkpointsSrc := fs.String("checkpoints", "", "")
 
 	// Accept flags before and after the file argument: the flag package stops
 	// at the first positional, so parse again over whatever follows it.
@@ -125,6 +140,10 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "audit verify: --jwks and --no-signatures are mutually exclusive")
 		return exitUsage
 	}
+	if *checkpointsSrc != "" && *noSigs {
+		fmt.Fprintln(stderr, "audit verify: --checkpoints needs --jwks: checkpoints are signed")
+		return exitUsage
+	}
 
 	opts := audit.VerifyOptions{GenesisPrevHash: *genesis, SkipSignatures: *noSigs}
 	switch {
@@ -158,9 +177,20 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	var cpRep *audit.CheckpointReport
+	if *checkpointsSrc != "" {
+		cps, err := loadCheckpoints(*checkpointsSrc)
+		if err != nil {
+			fmt.Fprintf(stderr, "audit verify: %v\n", err)
+			return exitUsage
+		}
+		r := audit.VerifyCheckpoints(parsed.events, cps, keys)
+		cpRep = &r
+	}
+
 	rep := audit.VerifyLog(parsed.events, keys, opts)
 	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 ||
-		len(rep.OutOfOrder) > 0 || rep.Truncated > 0
+		len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || (cpRep != nil && cpRep.Failed > 0)
 
 	if *asJSON {
 		out := struct {
@@ -171,7 +201,8 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 			NonJSONLines   int      `json:"non_json_lines,omitempty"`
 			WriterErrors   []string `json:"writer_errors,omitempty"`
 			audit.ChainReport
-		}{positional[0], !failed, rep.Complete() && !*noSigs, *noSigs, parsed.nonJSON, parsed.writerErrors, rep}
+			Checkpoints *audit.CheckpointReport `json:"checkpoint_report,omitempty"`
+		}{positional[0], !failed, rep.Complete() && !*noSigs, *noSigs, parsed.nonJSON, parsed.writerErrors, rep, cpRep}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
@@ -179,7 +210,7 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	} else {
-		printReport(stdout, positional[0], rep, parsed, *noSigs)
+		printReport(stdout, positional[0], rep, parsed, *noSigs, cpRep)
 	}
 	if failed {
 		return exitFailed
@@ -308,7 +339,7 @@ var reasonText = map[string]string{
 	audit.ReasonUnencodable:  "event could not be canonicalized",
 }
 
-func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, noSigs bool) {
+func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, noSigs bool, cpRep *audit.CheckpointReport) {
 	fmt.Fprintf(w, "Audit log: %s\n", file)
 	fmt.Fprintf(w, "Events:    %d\n", rep.Events)
 	if noSigs {
@@ -383,7 +414,12 @@ func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, n
 		fmt.Fprintf(w, "Warning: skipped %d line(s) that are not JSON objects\n", p.nonJSON)
 	}
 
-	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 || len(rep.OutOfOrder) > 0 || rep.Truncated > 0
+	if cpRep != nil {
+		printCheckpointReport(w, *cpRep)
+	}
+
+	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 || len(rep.OutOfOrder) > 0 || rep.Truncated > 0 ||
+		(cpRep != nil && cpRep.Failed > 0)
 	switch {
 	case failed:
 		fmt.Fprintln(w, "\nResult: FAILED")

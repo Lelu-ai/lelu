@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -207,6 +208,17 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		}
 	}
 
+	status, out := h.resolveReview(r.Context(), item, id, approve, req, resolvedBy, reviewerAuthenticated)
+	writeJSON(w, status, out)
+}
+
+// resolveReview applies an approval or denial by resolvedBy to item and
+// records it: audit log, calibration, reputation, MCP pin registry, metrics
+// and any standing grant. It returns the HTTP status and JSON body for the
+// result. The caller has established who is resolving and whether that is
+// an authenticated reviewer; the API (handleQueueResolve) and the Slack
+// buttons (slack_interactions.go) both resolve through here.
+func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, id string, approve bool, req resolveRequest, resolvedBy string, reviewerAuthenticated bool) (int, map[string]any) {
 	// Captured before resolving so the calibrate stage can train on this real
 	// reviewer outcome (approved ⇒ the action was safe).
 	rawConfidence := item.ConfidenceScore
@@ -215,43 +227,39 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	var vote queue.VoteResult
 	if approve {
 		if msg, code := checkApproval(item, req, reviewerAuthenticated); code != 0 {
-			writeError(w, code, msg)
-			return
+			return code, errorBody(msg)
 		}
-		vote, err = h.queue.ApproveVote(r.Context(), id, resolvedBy, req.Note)
+		vote, err = h.queue.ApproveVote(ctx, id, resolvedBy, req.Note)
 	} else {
-		err = h.queue.Deny(r.Context(), id, resolvedBy, req.Note)
+		err = h.queue.Deny(ctx, id, resolvedBy, req.Note)
 	}
 	if err != nil {
 		if errors.Is(err, queue.ErrDuplicateApprover) {
-			writeError(w, http.StatusConflict, "you have already approved this item; it needs approvals from other reviewers")
-			return
+			return http.StatusConflict, errorBody("you have already approved this item; it needs approvals from other reviewers")
 		}
 		// A resolution that lost the race must not report success. Reporting
 		// {"success":true} to a reviewer whose denial was overwritten by a
 		// concurrent approval is the specific failure this distinguishes.
 		if errors.Is(err, queue.ErrAlreadyResolved) {
-			current, cerr := h.queue.Get(r.Context(), id)
+			current, cerr := h.queue.Get(ctx, id)
 			status := ""
 			if cerr == nil {
 				status = string(current.Status)
 			}
-			writeJSON(w, http.StatusConflict, map[string]any{
+			return http.StatusConflict, map[string]any{
 				"success":        false,
 				"error":          "this item was already resolved; your decision was not applied",
 				"current_status": status,
-			})
-			return
+			}
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return http.StatusBadRequest, errorBody(err.Error())
 	}
 
 	// A quorum vote that doesn't complete the quorum leaves the item pending:
 	// record the vote and stop. Nothing below may run until the item is
 	// actually resolved.
 	if approve && !vote.Approved {
-		h.audit.LogEngineDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
+		h.audit.LogEngineDecision(ctx, item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
 			map[string]string{
 				"review_id":          id,
 				"reviewed_actor":     item.Actor,
@@ -260,15 +268,14 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 				"approvals_required": strconv.Itoa(vote.Required),
 			},
 			true, fmt.Sprintf("human_review %s: approval %d of %d by %s: %s", id, vote.Count, vote.Required, resolvedBy, req.Note), rawConfidence, 0, req.Note)
-		writeJSON(w, http.StatusOK, map[string]any{
+		return http.StatusOK, map[string]any{
 			"success":                true,
 			"status":                 string(queue.StatusPending),
 			"approvals":              vote.Count,
 			"approvals_required":     vote.Required,
 			"resolved_by":            resolvedBy,
 			"reviewer_authenticated": reviewerAuthenticated,
-		})
-		return
+		}
 	}
 
 	h.confCalibrator.RecordReview(rawConfidence, approve)
@@ -282,7 +289,7 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	if approve {
 		verb, past = "approve", "approved"
 	}
-	h.audit.LogEngineDecision(r.Context(), item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
+	h.audit.LogEngineDecision(ctx, item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
 		map[string]string{
 			"review_id":              id,
 			"reviewed_actor":         item.Actor,
@@ -296,7 +303,7 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	// an agent approve its own items under another name and raise its own
 	// score. The calibrator above still takes claimed verdicts.
 	if item.ReputationActor != "" && reviewerAuthenticated && h.reputationMgr != nil {
-		if err := h.reputationMgr.RecordDecision(r.Context(), item.ReputationActor, "autonomous", rawConfidence, approve, "review:"+verb); err != nil {
+		if err := h.reputationMgr.RecordDecision(ctx, item.ReputationActor, "autonomous", rawConfidence, approve, "review:"+verb); err != nil {
 			log.Printf("failed to record review verdict for reputation: %v", err)
 		}
 	}
@@ -304,15 +311,15 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	// If this review item was raised for an MCP tool definition drift or
 	// server typosquat, propagate the human resolution to the pin registry.
 	if h.mcpTools != nil {
-		principal, _ := principalFromContext(r.Context())
+		principal, _ := principalFromContext(ctx)
 		if approve {
-			if acc, found, aerr := h.mcpTools.AcceptByReviewID(r.Context(), item.TenantID, principal.IsStaticAdminKey, id, resolvedBy); aerr != nil {
+			if acc, found, aerr := h.mcpTools.AcceptByReviewID(ctx, item.TenantID, principal.IsStaticAdminKey, id, resolvedBy); aerr != nil {
 				log.Printf("mcp tool accept on review %s failed: %v", id, aerr)
 			} else if found {
 				h.logMCPToolAccepted(acc, id, reviewerAuthenticated)
 			}
 		} else {
-			if _, rerr := h.mcpTools.RejectByReviewID(r.Context(), item.TenantID, principal.IsStaticAdminKey, id); rerr != nil {
+			if _, rerr := h.mcpTools.RejectByReviewID(ctx, item.TenantID, principal.IsStaticAdminKey, id); rerr != nil {
 				log.Printf("mcp tool reject on review %s failed: %v", id, rerr)
 			}
 		}
@@ -328,14 +335,14 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		resp["approvals_required"] = vote.Required
 		// The approval stands even if the grant can't be stored; say so
 		// rather than failing a decision that has already been recorded.
-		if grant, gerr := h.createGrantFromApproval(r.Context(), item, req, resolvedBy); gerr != nil {
+		if grant, gerr := h.createGrantFromApproval(ctx, item, req, resolvedBy); gerr != nil {
 			log.Printf("standing grant for review %s failed: %v", id, gerr)
 			resp["grant_error"] = gerr.Error()
 		} else if grant != nil {
 			resp["grant"] = grant
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return http.StatusOK, resp
 }
 
 // handleQueueRedeem re-checks an approval against the payload actually about
@@ -480,3 +487,5 @@ func (h *Handler) handleQueueWait(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+func errorBody(msg string) map[string]any { return map[string]any{"error": msg} }

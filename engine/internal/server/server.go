@@ -203,6 +203,10 @@ type Handler struct {
 	// security_audit.go.
 	securityAudit *securityAuditCoalescer
 
+	// slack handles the Slack approve and deny buttons; nil unless
+	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go, #383).
+	slack *slackInteractions
+
 	// escalateAfter is LELU_REVIEW_ESCALATE_AFTER, the default review SLA
 	// for items whose rule sets none; 0 when unset (#382).
 	escalateAfter time.Duration
@@ -690,6 +694,7 @@ func New(
 
 	// Escalates reviews past their deadline: the rule's review_sla, or
 	// LELU_REVIEW_ESCALATE_AFTER (approvals.go, #382).
+	h.slack = slackInteractionsFromEnv(h.slackReviewerNames())
 	h.escalateAfter = reviewEscalateAfter()
 	h.startReviewEscalation()
 
@@ -834,6 +839,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	mux.HandleFunc("POST /v1/queue/{id}/deny", h.handleQueueDeny)
 	mux.HandleFunc("POST /v1/queue/{id}/redeem", h.handleQueueRedeem)
 	mux.HandleFunc("POST /v1/queue/{id}/executed", h.handleQueueExecuted)
+	mux.HandleFunc("POST "+slackInteractionsPath, h.handleSlackInteraction)
 	mux.HandleFunc("GET /v1/grants", h.handleGrantList)
 	mux.HandleFunc("DELETE /v1/grants/{id}", h.handleGrantRevoke)
 
@@ -1042,6 +1048,13 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 			r.URL.Path == "/oauth/token" ||
 			r.URL.Path == "/oauth/revoke" ||
 			r.URL.Path == "/oauth/introspect" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Slack's button callbacks carry no Lelu credential; the handler
+		// authenticates them by Slack's request signature instead, and
+		// answers 404 when LELU_SLACK_SIGNING_SECRET is unset.
+		if r.URL.Path == slackInteractionsPath {
 			next.ServeHTTP(w, r)
 			return
 		}

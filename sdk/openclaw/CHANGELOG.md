@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.5...lelu-openclaw-v0.1.6) (2026-12-13)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump typescript from 5.9.3 to 7.0.2 in /sdk/openclaw ([#367](https://github.com/Lelu-ai/lelu/issues/367)) ([acbdcf3](https://github.com/Lelu-ai/lelu/commit/acbdcf3c467e9859372e874b314c26039c1c4510))
+* **deps:** bump the npm-minor-and-patch group across 2 directories with 14 updates ([#369](https://github.com/Lelu-ai/lelu/issues/369)) ([b2af541](https://github.com/Lelu-ai/lelu/commit/b2af541e55de75bc343bb1a5bf013e3617573c27))
+
 ## [0.1.5](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.4...lelu-openclaw-v0.1.5) (2026-12-11)
 
 

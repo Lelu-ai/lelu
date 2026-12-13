@@ -272,6 +272,7 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	}
 
 	h.confCalibrator.RecordReview(rawConfidence, approve)
+	recordReviewDecision(item, approve, reviewerAuthenticated, resolvedBy, time.Now())
 
 	// The resolution is a decision in its own right and goes in the signed
 	// audit log, naming the resolver. Previously only the later redeem was

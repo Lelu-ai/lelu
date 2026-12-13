@@ -46,6 +46,13 @@ type AgentAuthRequest struct {
 	// TrustTier is the agent's current graduated-autonomy tier
 	// ("supervised" | "assisted" | "autonomous"), used by `min_trust`.
 	TrustTier string `json:"trust_tier,omitempty"`
+	// ProviderSignalPresent is true when Confidence came from a submitted
+	// confidence_signal (provider log-probs) rather than a self-reported
+	// number. Policies read it as context.provider_signal_present (when:) or
+	// input.provider_signal_present (Rego) to require a provider signal for
+	// high-risk actions (#253). It is a shape check, not proof the log-probs
+	// came from a real provider response.
+	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
 }
 
 // policyActor is the name rules and agent_scopes are matched against.

@@ -409,6 +409,7 @@ export class LeluClient {
       input_hash?: string;
       output_hash?: string;
       policy_digest?: string;
+      provider_signal_present?: boolean;
     }>("/v1/agent/authorize", body);
 
     // A compute decision redirects to a safe alternative. Current engines
@@ -460,6 +461,9 @@ export class LeluClient {
       ...(data.input_hash    !== undefined ? { inputHash:    data.input_hash    } : {}),
       ...(data.output_hash   !== undefined ? { outputHash:   data.output_hash   } : {}),
       ...(data.policy_digest !== undefined ? { policyDigest: data.policy_digest } : {}),
+      ...(typeof data.provider_signal_present === "boolean"
+        ? { providerSignalPresent: data.provider_signal_present }
+        : {}),
     };
   }
 
@@ -611,8 +615,9 @@ export class LeluClient {
 
   // ── Human review queue ─────────────────────────────────────────────────────
 
-  async listQueue(): Promise<{ items: ReviewQueueItem[]; count: number }> {
-    return this.get<{ items: ReviewQueueItem[]; count: number }>("/v1/queue/pending");
+  async listQueue(): Promise<{ items: ReviewQueueItem[]; count: number; total?: number }> {
+    // `total` counts every pending item; `items` is the newest page.
+    return this.get<{ items: ReviewQueueItem[]; count: number; total?: number }>("/v1/queue/pending");
   }
 
   async getQueueItem(id: string): Promise<ReviewQueueItem> {

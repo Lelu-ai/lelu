@@ -27,8 +27,9 @@ import (
 //	args     map(string, dyn)      the call's structured arguments, {} when none
 //	context  map(string, dyn)      tenant_id, acting_for, scope (strings),
 //	                               confidence (double), resource
-//	                               (map(string, string)) and
-//	                               provider_signal_present (bool: confidence
+//	                               (map(string, string)), value_labels
+//	                               (list(string)), canary_triggered (bool),
+//	                               and provider_signal_present (bool: confidence
 //	                               came from a confidence_signal, not a
 //	                               self-reported number; always false on the
 //	                               human path)
@@ -130,11 +131,13 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 		codeArgs:     code,
 		codeArgsSize: size,
 		context: map[string]interface{}{
-			"tenant_id":  req.TenantID,
-			"acting_for": req.ActingFor,
-			"scope":      req.Scope,
-			"confidence": req.Confidence,
-			"resource":   stringMap(req.Resource),
+			"tenant_id":        req.TenantID,
+			"acting_for":       req.ActingFor,
+			"scope":            req.Scope,
+			"confidence":       req.Confidence,
+			"resource":         stringMap(req.Resource),
+			"value_labels":     codeArgsOrEmpty(req.ValueLabels),
+			"canary_triggered": req.CanaryTriggered,
 			// Lets a rule require a provider signal for risky actions, e.g.
 			// when: '!context.provider_signal_present' → human_review (#253).
 			"provider_signal_present": req.ProviderSignalPresent,
@@ -150,6 +153,8 @@ func humanWhenInput(req AuthRequest) whenInput {
 		context: map[string]interface{}{
 			"tenant_id":               req.TenantID,
 			"resource":                stringMap(req.Resource),
+			"value_labels":            []string{},
+			"canary_triggered":        false,
 			"provider_signal_present": false,
 		},
 	}

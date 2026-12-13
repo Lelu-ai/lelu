@@ -115,6 +115,16 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const canaryReviewReason = "canary token from untrusted tool output appeared in call arguments; human review required"
+
+// reviewBlockedFromStandingGrant reports whether a human_review decision was
+// triggered by an untrusted-content or security-layer escalation (MCP tool
+// guard, prompt injection, session taint, or canary token) that a standing
+// grant must never auto-approve.
+func reviewBlockedFromStandingGrant(mcpOut decisionOutcome, injectionReview, taintEscalated, canaryTriggered bool) bool {
+	return mcpOut != outcomeAllow || injectionReview || taintEscalated || canaryTriggered
+}
+
 // ─── Agent Authorize ─────────────────────────────────────────────────────────
 
 type agentAuthorizeRequest struct {
@@ -135,6 +145,12 @@ type agentAuthorizeRequest struct {
 	// description, inputSchema, outputSchema, annotations) for pinning, drift
 	// detection, description injection scanning, and server typosquat checks.
 	MCPTool *mcptools.ToolDefinition `json:"mcp_tool,omitempty"`
+	// ValueLabels carries dataflow labels ("untrusted", "secret") detected
+	// in call arguments by the MCP proxy (#219).
+	ValueLabels []string `json:"value_labels,omitempty"`
+	// CanaryTriggered is true when a proxy canary token from an untrusted
+	// tool output appeared in the call's arguments (#219).
+	CanaryTriggered bool `json:"canary_triggered,omitempty"`
 
 	// injectionReview is set by checkPromptInjection when the screen found a
 	// low-confidence injection signal. The request still goes through the
@@ -755,6 +771,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		TrustTier:   trustTier,
 		// Exposed to policy so a rule can require a provider signal (#253).
 		ProviderSignalPresent: providerSignalPresent,
+		ValueLabels:           req.ValueLabels,
+		CanaryTriggered:       req.CanaryTriggered,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -869,6 +887,17 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		mcpEscalated = true
 	}
 
+	// Canary token dataflow escalation (#219): a canary token planted by the
+	// MCP proxy in an untrusted tool output appeared in this call's arguments.
+	// Route to human review and never let a standing grant bypass it.
+	if req.CanaryTriggered {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = canaryReviewReason
+		}
+		mcpEscalated = true
+	}
+
 	// A standing grant (approvals.go) can stand in for a human on a
 	// human_review outcome only (never a deny or read_only) and only when the
 	// review isn't one a grant must not cover.
@@ -876,7 +905,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(
+		reviewBlockedFromStandingGrant(mcpOut, req.injectionReview != nil, taintEscalated, req.CanaryTriggered),
+		anomalyCount,
+		approvalsRequired,
+	)
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
@@ -1352,13 +1385,31 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
-	// Same standing-grant rule as the main path. A tainted egress is never
-	// covered by a standing grant.
+	// Canary token dataflow escalation (#219): mirror the main path so missing
+	// confidence can never bypass canary escalation or let a standing grant
+	// auto-approve it. Never relaxes an existing deny.
+	if req.CanaryTriggered {
+		if allowed || downgradedScope != "" {
+			allowed = false
+			downgradedScope = ""
+			requiresReview = true
+			reason = canaryReviewReason
+		} else if requiresReview && !policyReview && mcpOut == outcomeAllow && !taintEscalated {
+			reason = canaryReviewReason + " (no confidence signal was supplied)"
+		}
+	}
+
+	// Same standing-grant rule as the main path. A tainted egress or canary
+	// escalation is never covered by a standing grant.
 	approvalsRequired := 0
 	if policyReview {
 		approvalsRequired = policyApprovals
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	grantEligible := grantableReview(
+		reviewBlockedFromStandingGrant(mcpOut, req.injectionReview != nil, taintEscalated, req.CanaryTriggered),
+		h.anomaly.currentCount(req.Actor),
+		approvalsRequired,
+	)
 	if requiresReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, req.actorVerified); g != nil {
 			requiresReview = false
@@ -1421,15 +1472,17 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		return false, false, "", 0, false
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:    req.TenantID,
-		Actor:       req.Actor,
-		Action:      req.Action,
-		Resource:    req.Resource,
-		Confidence:  1.0,
-		ActingFor:   req.ActingFor,
-		Scope:       req.Scope,
-		Args:        req.Args,
-		PolicyScope: req.policyScope,
+		TenantID:        req.TenantID,
+		Actor:           req.Actor,
+		Action:          req.Action,
+		Resource:        req.Resource,
+		Confidence:      1.0,
+		ActingFor:       req.ActingFor,
+		Scope:           req.Scope,
+		Args:            req.Args,
+		PolicyScope:     req.policyScope,
+		ValueLabels:     req.ValueLabels,
+		CanaryTriggered: req.CanaryTriggered,
 	})
 	if err != nil || dec == nil {
 		return false, false, "", 0, false

@@ -22,6 +22,13 @@ var knownAgentAuthorizeFields = map[string]bool{
 	"session_id":        true,
 	"args":              true,
 	"mcp_tool":          true,
+	"value_labels":      true,
+	"canary_triggered":  true,
+}
+
+var allowedValueLabels = map[string]bool{
+	"untrusted": true,
+	"secret":    true,
 }
 
 // decodeAndValidateAgentAuthorizeRequest decodes an agentAuthorizeRequest and
@@ -79,6 +86,17 @@ func decodeAndValidateAgentAuthorizeRequest(r *http.Request, hasIdentityReg bool
 	hasVerifiedToken := hasIdentityReg && strings.TrimSpace(r.Header.Get("X-Lelu-Agent-Token")) != ""
 	if strings.TrimSpace(req.Actor) == "" && !hasVerifiedToken {
 		return agentAuthorizeRequest{}, `"actor" is required (unless a verified X-Lelu-Agent-Token header is provided)`
+	}
+	if len(req.ValueLabels) > 32 {
+		return agentAuthorizeRequest{}, `"value_labels" may contain at most 32 entries`
+	}
+	for _, lbl := range req.ValueLabels {
+		if len(lbl) > 64 {
+			return agentAuthorizeRequest{}, `each entry in "value_labels" must be at most 64 bytes`
+		}
+		if !allowedValueLabels[lbl] {
+			return agentAuthorizeRequest{}, fmt.Sprintf(`invalid "value_labels" entry %q: must be one of "untrusted", "secret"`, lbl)
+		}
 	}
 
 	return req, ""

@@ -346,6 +346,10 @@ jobs:
         working-directory: platform/ui
         run: npm run test:injection-benchmark
 
+      - name: Review queue tests
+        working-directory: platform/ui
+        run: npm run test:review-queue
+
       - name: Build UI
         working-directory: platform/ui
         run: npm run build

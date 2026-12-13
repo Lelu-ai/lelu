@@ -19,7 +19,8 @@
     "test:sso": "node scripts/sso.test.mjs",
     "test:security": "node scripts/security.test.mjs",
     "test:audit": "node scripts/audit.test.mjs",
-    "test:injection-benchmark": "node scripts/injection-benchmark.test.mjs"
+    "test:injection-benchmark": "node scripts/injection-benchmark.test.mjs",
+    "test:review-queue": "node scripts/review-queue.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1187.0",

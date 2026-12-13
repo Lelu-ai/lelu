@@ -64,8 +64,6 @@ updates:
   - package-ecosystem: npm
     directories:
       - /sdk/typescript
-      - /sdk/mcp
-      - /sdk/openclaw
       - /platform/ui
     schedule:
       interval: weekly
@@ -75,6 +73,28 @@ updates:
       prefix-development: chore(deps-dev)
     groups:
       npm-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # lelu-mcp and lelu-openclaw build with tsup, whose type-declaration step
+  # uses the TypeScript compiler API that TypeScript 7 no longer has. The
+  # 7.0.2 bump (#366, #367) broke their release builds, so TypeScript stays
+  # on 5.x here until tsup supports 7.
+  - package-ecosystem: npm
+    directories:
+      - /sdk/mcp
+      - /sdk/openclaw
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+      prefix-development: chore(deps-dev)
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+    groups:
+      npm-sdk-plugins-minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
 

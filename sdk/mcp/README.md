@@ -209,6 +209,8 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 | `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model, so it reports the same number for every call. **With the default `1`, confidence thresholds in your policy never trigger: the confidence gate does nothing.** Only policy rules and the risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides (in local mode that routes every call to review) |
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
+| `--no-canaries` | canaries on | Disable planting and detecting canary tokens in untrusted tool/resource outputs. Also `LELU_CANARIES=off` |
+| `--no-value-labels` | labels on | Disable tracking `"untrusted"` / `"secret"` value-label fingerprints across tool outputs and call arguments. Also `LELU_VALUE_LABELS=off` |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
 | `--inject-credential <spec>` | | Inject a stored vault credential into upstream `Authorization`/custom headers (`provider:header=Name[:raw]`) or stdio env (`provider:env=VAR`) only after the call is allowed, using `LELU_PROXY_KEY` (`--proxy-api-key`). **Security boundary:** if `lelu-mcp proxy` runs as the same OS user as an agent with shell access, the agent can read `LELU_PROXY_KEYS` from the proxy's config or environment and fetch tokens for its own allowed calls. To keep raw tokens fully away from the agent, run the proxy as a separate OS user or on another host |
 | `--user-id <id>` | `default` | User identity for `--inject-credential` (also sent as `acting_for` on authorize requests) |
@@ -318,6 +320,38 @@ server sends before the model sees it:
 The proxy sends a random `session_id`, generated once per proxy process, with
 every authorization, so the engine's `session_rules` (egress after a
 sensitive read goes to review) work for proxied servers.
+
+### Canary tokens, value labels, and engine compatibility
+
+In addition to session taint, the proxy tracks tool-output dataflow without
+needing a client-supplied `session_id`:
+
+- **Canary tokens.** Each wrapped tool or resource output carries a unique
+  `canary="lelu-canary-…"` marker. If that marker reappears in a later tool
+  call's arguments, the proxy attaches `canary_triggered: true` to the
+  authorize request so the engine routes the call to human review (and never
+  lets a standing grant auto-approve it).
+- **Value labels.** The proxy keeps ephemeral, per-process HMAC-SHA256
+  fingerprints of detected secrets and untrusted text chunks in memory (never
+  raw secret bytes). When matching bytes reappear in a later call's arguments,
+  the proxy attaches `value_labels` (`"secret"`, `"untrusted"`) so YAML `when:`
+  and Rego policies can gate egress.
+
+**Engine compatibility (`LELU_STRICT_REQUEST_FIELDS=true`):**
+Engines up through `engine-v0.4.4` do not recognize `value_labels` or
+`canary_triggered`. When an older engine runs with
+`LELU_STRICT_REQUEST_FIELDS=true`, it rejects requests carrying those fields
+with HTTP `400` (`unknown field`), and `lelu-mcp proxy` **fails closed**
+(blocks the call) on any call where value labels or a canary token were
+detected. The proxy fails closed deliberately: it never silently drops
+security-relevant dataflow signals or allows a call whose authorization
+request the engine rejected.
+
+For staged rollouts against an existing engine running
+`LELU_STRICT_REQUEST_FIELDS=true`, upgrade the engine first before sending
+dataflow fields, or temporarily disable them on the proxy with
+`--no-canaries --no-value-labels` (or `LELU_CANARIES=off` and
+`LELU_VALUE_LABELS=off`) until the engine is upgraded.
 
 When an output scan flags a tool result, resource or prompt, the proxy logs
 it and tells the engine once per session with

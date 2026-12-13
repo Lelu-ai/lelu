@@ -69,6 +69,13 @@ const MIN_UNTRUSTED_CHUNK_LEN = 24;
 const MIN_SECRET_LEN = 8;
 const MAX_ARG_STRINGS = 1_000;
 const MAX_WALK_DEPTH = 16;
+const MAX_KV_KEY_LEN = 256;
+
+/**
+ * Maximum characters scanned per text input during secret and untrusted-chunk
+ * extraction. Bounds per-output CPU time linearly even on huge tool payloads.
+ */
+export const MAX_SCAN_INPUT_CHARS = 256 * 1024;
 
 // Known credential / secret patterns.
 const SECRET_PATTERNS: readonly RegExp[] = [
@@ -87,21 +94,145 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{35}\b/g,
   // JWTs
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  // Connection strings with embedded user:pass@host
-  /\b[a-z][a-z0-9+.-]*:\/\/[^:\s/@"'<>]+:([^@\s/"'<>]+)@[^\s"'<>]+/gi,
+  // Connection strings with embedded user:pass@host (scheme bounded to avoid backtracking)
+  /\b[a-z][a-z0-9+.-]{1,23}:\/\/[^:\s/@"'<>]+:([^@\s/"'<>]+)@[^\s"'<>]+/gi,
 ];
 
-const PEM_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{16,}?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const PEM_BLOCK_RE =
+  /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]{16,16384}?-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g;
 
-// Key-value assignments where the key name clearly indicates a secret.
-const KV_SECRET_RE =
-  /(?:^|[\s,;{("'\\])(?:[A-Za-z0-9_.-]*?(?:secret|password|passwd|api_?key|auth_?token|access_?token|private_?key|client_?secret|credential)[A-Za-z0-9_.-]*)\s*["']?\s*[:=]\s*["']?([^\s"',;}\])]{8,})["']?/gi;
+// Key-name matchers used by the linear-time KV scanner below.
+const SECRET_KEY_KEYWORD_RE =
+  /(?:secret|password|passwd|api_?key|auth_?token|access_?token|private_?key|client_?secret|credential)/i;
+const GENERIC_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{1,63}$/;
 
 // Tool or resource source names that strongly indicate secret material.
 const SENSITIVE_SOURCE_RE =
   /(?:^|[\W_])(?:secret|secrets|vault|credential|credentials|password|passwords|keychain|ssh|id_rsa|id_ed25519)(?:$|[\W_])|\.env\b/i;
 
 const PLACEHOLDER_SECRET_RE = /^(?:\*+|x+|redacted|changeme|placeholder|example|dummy|your_[a-z0-9_]+|<[^>]+>)$/i;
+
+function isAsciiSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+}
+
+function isKeyChar(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 48 && code <= 57) || // 0-9
+    code === 95 || // _
+    code === 46 || // .
+    code === 45 // -
+  );
+}
+
+function isQuote(code: number): boolean {
+  return code === 34 || code === 39; // " or '
+}
+
+function isKeyBoundary(code: number): boolean {
+  return (
+    isAsciiSpace(code) ||
+    code === 44 || // ,
+    code === 59 || // ;
+    code === 123 || // {
+    code === 40 || // (
+    code === 34 || // "
+    code === 39 || // '
+    code === 92 // \
+  );
+}
+
+function isValueStop(code: number): boolean {
+  return (
+    isAsciiSpace(code) ||
+    code === 34 || // "
+    code === 39 || // '
+    code === 44 || // ,
+    code === 59 || // ;
+    code === 125 || // }
+    code === 93 || // ]
+    code === 41 // )
+  );
+}
+
+/**
+ * Single-pass O(n) scanner for `key: value` and `key=value` pairs.
+ * Replaces backtracking regexes that exhibited quadratic runtime on long
+ * whitespace runs or repeated keyword tokens.
+ */
+function scanKvSecrets(input: string, sensitiveSource: boolean, add: (raw: string) => void): void {
+  const n = input.length;
+  let i = 0;
+
+  while (i < n) {
+    const c = input.charCodeAt(i);
+    if (!isKeyChar(c)) {
+      i++;
+      continue;
+    }
+
+    const atBoundary = i === 0 || isKeyBoundary(input.charCodeAt(i - 1));
+    const keyStart = i;
+    while (i < n && isKeyChar(input.charCodeAt(i))) {
+      i++;
+    }
+    if (!atBoundary) {
+      continue;
+    }
+
+    const keyEnd = i;
+
+    // Optional whitespace, optional closing quote, optional whitespace before `:` or `=`.
+    while (i < n && isAsciiSpace(input.charCodeAt(i))) {
+      i++;
+    }
+    if (i < n && isQuote(input.charCodeAt(i))) {
+      i++;
+      while (i < n && isAsciiSpace(input.charCodeAt(i))) {
+        i++;
+      }
+    }
+
+    if (i >= n) break;
+    const sep = input.charCodeAt(i);
+    if (sep !== 58 /* : */ && sep !== 61 /* = */) {
+      // Not a key-value separator; continue scanning from current `i` without
+      // rewinding so total work remains strictly O(n).
+      continue;
+    }
+    i++; // consume `:` or `=`
+
+    const keyLen = keyEnd - keyStart;
+    if (keyLen > MAX_KV_KEY_LEN) {
+      continue;
+    }
+
+    const key = input.slice(keyStart, keyEnd);
+    const matchesKey =
+      SECRET_KEY_KEYWORD_RE.test(key) || (sensitiveSource && GENERIC_KEY_RE.test(key));
+    if (!matchesKey) {
+      continue;
+    }
+
+    // Optional whitespace and optional opening quote before the value.
+    while (i < n && isAsciiSpace(input.charCodeAt(i))) {
+      i++;
+    }
+    if (i < n && isQuote(input.charCodeAt(i))) {
+      i++;
+    }
+
+    const valStart = i;
+    while (i < n && !isValueStop(input.charCodeAt(i))) {
+      i++;
+    }
+    if (i - valStart >= MIN_SECRET_LEN) {
+      add(input.slice(valStart, i));
+    }
+  }
+}
 
 function isUsableSecret(s: string): boolean {
   const trimmed = s.trim();
@@ -116,6 +247,7 @@ function isUsableSecret(s: string): boolean {
  * values and substantial tokens are also treated as secrets.
  */
 export function extractSecretCandidates(text: string, sensitiveSource = false): string[] {
+  const input = text.length > MAX_SCAN_INPUT_CHARS ? text.slice(0, MAX_SCAN_INPUT_CHARS) : text;
   const out = new Set<string>();
   const add = (raw: string) => {
     const trimmed = raw.trim();
@@ -125,38 +257,30 @@ export function extractSecretCandidates(text: string, sensitiveSource = false): 
   for (const re of SECRET_PATTERNS) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
+    while ((m = re.exec(input)) !== null) {
       add(m[0]);
       // Capture group 1 (e.g. password in connection string) if present.
       if (m[1]) add(m[1]);
     }
   }
 
-  PEM_BLOCK_RE.lastIndex = 0;
-  let pem: RegExpExecArray | null;
-  while ((pem = PEM_BLOCK_RE.exec(text)) !== null) {
-    add(pem[0]);
-    for (const line of pem[0].split(/\r?\n/)) {
-      const t = line.trim();
-      if (t.length >= 24 && !t.startsWith("-----")) add(t);
+  if (input.includes("PRIVATE KEY-----")) {
+    PEM_BLOCK_RE.lastIndex = 0;
+    let pem: RegExpExecArray | null;
+    while ((pem = PEM_BLOCK_RE.exec(input)) !== null) {
+      add(pem[0]);
+      for (const line of pem[0].split(/\r?\n/)) {
+        const t = line.trim();
+        if (t.length >= 24 && !t.startsWith("-----")) add(t);
+      }
     }
   }
 
-  KV_SECRET_RE.lastIndex = 0;
-  let kv: RegExpExecArray | null;
-  while ((kv = KV_SECRET_RE.exec(text)) !== null) {
-    if (kv[1]) add(kv[1]);
-  }
+  scanKvSecrets(input, sensitiveSource, add);
 
   if (sensitiveSource) {
-    // Generic KEY=VALUE lines or JSON string values in a secret source.
-    const genericKv = /(?:^|[\s,;{])["']?[A-Za-z_][A-Za-z0-9_.-]{1,63}["']?\s*[:=]\s*["']?([^\s"',;}\])]{8,})["']?/g;
-    let gm: RegExpExecArray | null;
-    while ((gm = genericKv.exec(text)) !== null) {
-      if (gm[1]) add(gm[1]);
-    }
     // Single-value secret outputs (e.g. `read_secret` returning just the token).
-    const trimmed = text.trim();
+    const trimmed = input.trim();
     if (trimmed.length >= MIN_SECRET_LEN && !/\s/.test(trimmed)) {
       add(trimmed);
     }
@@ -170,7 +294,8 @@ export function extractSecretCandidates(text: string, sensitiveSource = false): 
  * from `text` for "untrusted" dataflow matching.
  */
 export function extractUntrustedChunks(text: string): string[] {
-  const normalized = text.toLowerCase().replace(/\s+/g, " ").trim();
+  const input = text.length > MAX_SCAN_INPUT_CHARS ? text.slice(0, MAX_SCAN_INPUT_CHARS) : text;
+  const normalized = input.toLowerCase().replace(/\s+/g, " ").trim();
   if (!normalized) return [];
   const words = normalized.split(" ");
   const out: string[] = [];
@@ -261,6 +386,11 @@ export class DataflowTracker {
   private readonly canaries = new Map<string, CanaryRecord>();
   private readonly chunks = new Map<string, number>();
 
+  // Fingerprints are ephemeral in-memory identifiers keyed with a randomly
+  // generated per-process HMAC key (never persisted or used as password
+  // hashes). They exist solely for keyed in-memory set-membership checks on
+  // the hot path, so slow password-hashing KDFs (scrypt/Argon2) are
+  // intentionally not used here.
   private fingerprint(value: string): string {
     return createHmac("sha256", this.fingerprintKey).update(value, "utf8").digest("hex");
   }

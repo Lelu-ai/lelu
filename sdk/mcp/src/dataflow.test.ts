@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
-import { DataflowTracker } from "./dataflow.js";
+import { DataflowTracker, extractSecretCandidates, MAX_SCAN_INPUT_CHARS } from "./dataflow.js";
 import {
   gateToolCall,
   screenResourceResult,
@@ -159,6 +159,68 @@ describe("DataflowTracker unit tests", () => {
     expect(df.inspectArgs({ x: secrets[0] }).valueLabels).toEqual([]);
     expect(df.inspectArgs({ x: secrets[secrets.length - 1] }).valueLabels).toContain("secret");
   });
+
+  it("extracts KV secrets across JSON, YAML, env, and sensitiveSource formats", () => {
+    const text = [
+      '{"api_key": "tok_json_1234567890", "clientSecret": "cli_sec_abcdefghij"}',
+      "db.password: 'yaml_pass_987654321'",
+      "AUTH_TOKEN=env_tok_qwertyuiop",
+      "other_key=not_a_secret_unless_sensitive",
+    ].join("\n");
+
+    const normal = extractSecretCandidates(text, false);
+    expect(normal).toContain("tok_json_1234567890");
+    expect(normal).toContain("cli_sec_abcdefghij");
+    expect(normal).toContain("yaml_pass_987654321");
+    expect(normal).toContain("env_tok_qwertyuiop");
+    expect(normal).not.toContain("not_a_secret_unless_sensitive");
+
+    const sensitive = extractSecretCandidates(text, true);
+    expect(sensitive).toContain("not_a_secret_unless_sensitive");
+  });
+
+  it("caps per-input scanning length at MAX_SCAN_INPUT_CHARS", () => {
+    const prefix = "a".repeat(MAX_SCAN_INPUT_CHARS + 64);
+    const trailingSecret = "DATABASE_PASSWORD=BeyondCapSecret99999";
+    const found = extractSecretCandidates(`${prefix}\n${trailingSecret}`, false);
+    expect(found).not.toContain("BeyondCapSecret99999");
+  });
+});
+
+describe("DataflowTracker adversarial performance regressions", () => {
+  const SIZES = [10 * 1024, 20 * 1024, 40 * 1024] as const;
+  const MAX_40KB_MS = 500;
+
+  const payloads: Array<{ name: string; build: (n: number) => string }> = [
+    { name: "secret followed by spaces", build: (n) => " secret" + " ".repeat(n) },
+    { name: "repeated secret keyword", build: (n) => " " + "secret".repeat(Math.floor(n / 6)) },
+    { name: "large whitespace runs", build: (n) => "secret" + " \t\n".repeat(Math.floor(n / 3)) },
+    { name: "space-separated secret keywords", build: (n) => "secret ".repeat(Math.floor(n / 7)) },
+    { name: "malformed quoted KV sequences", build: (n) => '{"secret" '.repeat(Math.floor(n / 10)) },
+    { name: "malformed key=value sequences", build: (n) => 'api_key=":" '.repeat(Math.floor(n / 12)) },
+    { name: "repeated dotted tokens", build: (n) => "a.".repeat(Math.floor(n / 2)) },
+  ];
+
+  for (const sensitiveSource of [false, true]) {
+    for (const { name, build } of payloads) {
+      it(`scans ${name} (sensitiveSource=${sensitiveSource}) in bounded linear time up to 40KB`, () => {
+        const timings: number[] = [];
+        for (const size of SIZES) {
+          const input = build(size);
+          const start = performance.now();
+          const res = extractSecretCandidates(input, sensitiveSource);
+          const elapsed = performance.now() - start;
+          expect(Array.isArray(res)).toBe(true);
+          timings.push(elapsed);
+        }
+        // Even 40 KB must stay far under the generous CI bound.
+        expect(timings[2]!).toBeLessThan(MAX_40KB_MS);
+        // Linear scaling guard: 40 KB must not blow up quadratically vs 10 KB.
+        const baseline = Math.max(timings[0]!, 1);
+        expect(timings[2]!).toBeLessThan(baseline * 16 + 50);
+      });
+    }
+  }
 });
 
 describe("Proxy dataflow integration (no client session_id required)", () => {

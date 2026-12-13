@@ -26,6 +26,11 @@ var knownAgentAuthorizeFields = map[string]bool{
 	"canary_triggered":  true,
 }
 
+var allowedValueLabels = map[string]bool{
+	"untrusted": true,
+	"secret":    true,
+}
+
 // decodeAndValidateAgentAuthorizeRequest decodes an agentAuthorizeRequest and
 // rejects common field misnamings (e.g. agent_id instead of actor,
 // context.confidence instead of top-level confidence, tool instead of action)
@@ -88,6 +93,9 @@ func decodeAndValidateAgentAuthorizeRequest(r *http.Request, hasIdentityReg bool
 	for _, lbl := range req.ValueLabels {
 		if len(lbl) > 64 {
 			return agentAuthorizeRequest{}, `each entry in "value_labels" must be at most 64 bytes`
+		}
+		if !allowedValueLabels[lbl] {
+			return agentAuthorizeRequest{}, fmt.Sprintf(`invalid "value_labels" entry %q: must be one of "untrusted", "secret"`, lbl)
 		}
 	}
 

@@ -10,8 +10,9 @@ Checks:
    - Includes ${scope}, ${component}, and ${version} (prevents runtime warnings).
    - No double-space formatting bug before ${component} when component-no-space is false.
    - Round-trips cleanly for every configured package component and version.
-   - Multi-package configs without a root "." package must not rely on a grouped PR title
-     pattern that either omits required placeholders or breaks merge-time parsing.
+   - Multi-package configs in combined mode accept release-please's default grouped title
+     ('chore: release ${branch}') without a root "." package, and reject custom
+     group-pull-request-title-pattern values that fail merge-time parsing.
 5. No duplicate bullet entries within the same version section of any managed CHANGELOG.md.
 """
 
@@ -182,29 +183,31 @@ def validate_changelog(changelog_path: Path, rel_display: str, errors: list[str]
                 seen[normalized] = lineno
 
 
-def main() -> int:
+def validate_repo(
+    root: Path,
+    config_path: Path | None = None,
+    manifest_path: Path | None = None,
+) -> list[str]:
     errors: list[str] = []
+    cfg_path = config_path or (root / ".github" / "release-please-config.json")
+    man_path = manifest_path or (root / ".github" / "release-please-manifest.json")
 
     try:
-        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        config = json.loads(cfg_path.read_text(encoding="utf-8"))
     except Exception as exc:
-        print(f"ERROR: failed to parse {CONFIG_PATH.relative_to(ROOT)}: {exc}", file=sys.stderr)
-        return 1
+        return [f"failed to parse {cfg_path.relative_to(root)}: {exc}"]
 
     try:
-        manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        manifest = json.loads(man_path.read_text(encoding="utf-8"))
     except Exception as exc:
-        print(f"ERROR: failed to parse {MANIFEST_PATH.relative_to(ROOT)}: {exc}", file=sys.stderr)
-        return 1
+        return [f"failed to parse {man_path.relative_to(root)}: {exc}"]
 
     if not isinstance(config, dict):
         errors.append(".github/release-please-config.json must be a JSON object")
     if not isinstance(manifest, dict):
         errors.append(".github/release-please-manifest.json must be a JSON object")
     if errors:
-        for err in errors:
-            print(f"ERROR: {err}", file=sys.stderr)
-        return 1
+        return errors
 
     unknown_root = sorted(set(config.keys()) - VALID_ROOT_KEYS)
     if unknown_root:
@@ -213,9 +216,7 @@ def main() -> int:
     packages = config.get("packages")
     if not isinstance(packages, dict) or not packages:
         errors.append("release-please-config.json must define a non-empty 'packages' object")
-        for err in errors:
-            print(f"ERROR: {err}", file=sys.stderr)
-        return 1
+        return errors
 
     config_pkgs = set(packages.keys())
     manifest_pkgs = set(manifest.keys())
@@ -229,7 +230,13 @@ def main() -> int:
 
     root_pattern = config.get("pull-request-title-pattern", DEFAULT_PR_TITLE_PATTERN)
     root_no_space = bool(config.get("component-no-space", False))
-    validate_title_pattern(root_pattern, "pull-request-title-pattern", root_no_space, errors)
+    if not isinstance(root_pattern, str) or not root_pattern.strip():
+        errors.append(
+            f"pull-request-title-pattern must be a non-empty string, got {root_pattern!r}"
+        )
+        root_pattern = DEFAULT_PR_TITLE_PATTERN
+    else:
+        validate_title_pattern(root_pattern, "pull-request-title-pattern", root_no_space, errors)
 
     separate_prs = config.get("separate-pull-requests")
     if separate_prs is None:
@@ -237,17 +244,56 @@ def main() -> int:
 
     if not separate_prs and len(packages) > 1:
         group_pattern = config.get("group-pull-request-title-pattern", MANIFEST_PR_TITLE_PATTERN)
-        validate_title_pattern(
-            group_pattern, "group-pull-request-title-pattern", root_no_space, errors
-        )
-        if "." not in packages:
-            rendered = render_title(group_pattern, "main", None, None, root_no_space)
-            regex = compile_title_regex(group_pattern, root_no_space)
-            if not regex.match(rendered):
+        if not isinstance(group_pattern, str) or not group_pattern.strip():
+            errors.append(
+                f"group-pull-request-title-pattern must be a non-empty string, got {group_pattern!r}"
+            )
+        else:
+            if not root_no_space and " ${component}" in group_pattern:
                 errors.append(
-                    f"Grouped PR title {rendered!r} (from {group_pattern!r} without a '.' root "
-                    "package) does not match its own parse regex; release-please will fail with "
-                    "'Bad pull request title' on merge. Set 'separate-pull-requests': true."
+                    f"group-pull-request-title-pattern ({group_pattern!r}) has a space before "
+                    "${component} while component-no-space is false; release-please prepends a "
+                    "space automatically, producing a double space in PR titles"
+                )
+            if "." in packages and isinstance(packages["."], dict):
+                root_pkg_cfg = packages["."]
+                root_component = (
+                    root_pkg_cfg.get("component") or root_pkg_cfg.get("package-name") or None
+                )
+                raw_root_ver = manifest.get(".")
+                root_version = (
+                    raw_root_ver
+                    if isinstance(raw_root_ver, str) and SEMVER_RE.match(raw_root_ver)
+                    else "0.1.0"
+                )
+            else:
+                root_component = None
+                root_version = None
+
+            rendered = render_title(
+                group_pattern, "main", root_component, root_version, root_no_space
+            )
+            regex = compile_title_regex(group_pattern, root_no_space)
+            match = regex.match(rendered)
+            if not match or not regex.groupindex:
+                if "." not in packages:
+                    errors.append(
+                        f"Grouped PR title {rendered!r} (from {group_pattern!r} without a '.' root "
+                        "package) does not match its own parse regex; release-please will fail with "
+                        "'Bad pull request title' on merge. Omit 'group-pull-request-title-pattern' "
+                        f"(defaults to {MANIFEST_PR_TITLE_PATTERN!r}) or use a pattern that does not "
+                        "require a root package version."
+                    )
+                else:
+                    errors.append(
+                        f"Grouped PR title {rendered!r} (from {group_pattern!r}) does not match "
+                        "its own parse regex; release-please will fail with 'Bad pull request title' "
+                        "on merge."
+                    )
+            elif "branch" in regex.groupindex and match.group("branch") != "main":
+                errors.append(
+                    f"Parsed branch {match.group('branch')!r} != 'main' for grouped PR title "
+                    f"{rendered!r}"
                 )
 
     for pkg_path, pkg_cfg in packages.items():
@@ -259,7 +305,7 @@ def main() -> int:
         if unknown_pkg:
             errors.append(f"Unknown key(s) in package {pkg_path!r}: {unknown_pkg}")
 
-        pkg_dir = ROOT / pkg_path
+        pkg_dir = root / pkg_path
         if not pkg_dir.is_dir():
             errors.append(f"Package directory does not exist: {pkg_path}")
 
@@ -271,12 +317,25 @@ def main() -> int:
         pkg_pattern = pkg_cfg.get("pull-request-title-pattern", root_pattern)
         pkg_no_space = bool(pkg_cfg.get("component-no-space", root_no_space))
         if "pull-request-title-pattern" in pkg_cfg:
-            validate_title_pattern(
-                pkg_pattern, f"packages[{pkg_path!r}].pull-request-title-pattern", pkg_no_space, errors
-            )
+            if not isinstance(pkg_pattern, str) or not pkg_pattern.strip():
+                errors.append(
+                    f"packages[{pkg_path!r}].pull-request-title-pattern must be a non-empty string"
+                )
+                pkg_pattern = root_pattern
+            else:
+                validate_title_pattern(
+                    pkg_pattern,
+                    f"packages[{pkg_path!r}].pull-request-title-pattern",
+                    pkg_no_space,
+                    errors,
+                )
 
-        component = pkg_cfg.get("component") or pkg_cfg.get("package-name") or pkg_path
-        rendered = render_title(pkg_pattern, "main", component, version, pkg_no_space)
+        component = (
+            pkg_cfg.get("component")
+            or pkg_cfg.get("package-name")
+            or ("" if pkg_path == "." else pkg_path)
+        )
+        rendered = render_title(pkg_pattern, "main", component or None, version, pkg_no_space)
         regex = compile_title_regex(pkg_pattern, pkg_no_space)
         match = regex.match(rendered)
         if not match:
@@ -284,35 +343,44 @@ def main() -> int:
                 f"Rendered PR title {rendered!r} for {pkg_path!r} does not match pattern {pkg_pattern!r}"
             )
         else:
-            if match.group("branch") != "main":
+            if "branch" in regex.groupindex and match.group("branch") != "main":
                 errors.append(
                     f"Parsed branch {match.group('branch')!r} != 'main' for title {rendered!r}"
                 )
-            if match.group("component") != component:
+            if "component" in regex.groupindex and (match.group("component") or "") != component:
                 errors.append(
                     f"Parsed component {match.group('component')!r} != {component!r} for title {rendered!r}"
                 )
-            if match.group("version") != version:
+            if "version" in regex.groupindex and match.group("version") != version:
                 errors.append(
                     f"Parsed version {match.group('version')!r} != {version!r} for title {rendered!r}"
                 )
 
         changelog_rel = pkg_cfg.get("changelog-path", "CHANGELOG.md")
         changelog_file = pkg_dir / changelog_rel
-        validate_changelog(changelog_file, f"{pkg_path}/{changelog_rel}", errors)
+        changelog_display = changelog_rel if pkg_path == "." else f"{pkg_path}/{changelog_rel}"
+        validate_changelog(changelog_file, changelog_display, errors)
 
         for extra in pkg_cfg.get("extra-files", []):
             extra_rel = extra["path"] if isinstance(extra, dict) else extra
             extra_file = pkg_dir / extra_rel
+            extra_display = extra_rel if pkg_path == "." else f"{pkg_path}/{extra_rel}"
             if not extra_file.is_file():
-                errors.append(f"Missing extra-file for {pkg_path!r}: {pkg_path}/{extra_rel}")
+                errors.append(f"Missing extra-file for {pkg_path!r}: {extra_display}")
 
+    return errors
+
+
+def main() -> int:
+    errors = validate_repo(ROOT, CONFIG_PATH, MANIFEST_PATH)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         print(f"\nValidation failed with {len(errors)} error(s).", file=sys.stderr)
         return 1
 
+    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    packages = config.get("packages", {})
     print(
         f"OK: release-please config, manifest ({len(packages)} packages), "
         "title patterns, and changelogs are valid."

@@ -582,6 +582,7 @@ class LeluClient:
             would_have_allowed=data.get("would_have_allowed"),
             would_have_reason=data.get("would_have_reason"),
             would_have_requires_human_review=data.get("would_have_requires_human_review"),
+            provider_signal_present=data.get("provider_signal_present"),
         )
 
     async def authorize_tool(self, req: AuthorizeRequest) -> AuthDecision:
@@ -645,7 +646,7 @@ class LeluClient:
         await self._raise_for_status(resp)
         data = resp.json()
         items = [ReviewItem(**i) for i in (data.get("items") or [])]
-        return ListReviewsResult(items=items, count=data.get("count", len(items)))
+        return ListReviewsResult(items=items, count=data.get("count", len(items)), total=data.get("total"))
 
     async def get_review(self, review_id: str) -> ReviewItem:
         """Fetch one review item by ID."""

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -84,6 +85,10 @@ type Decision struct {
 	// ApprovalsRequired is the number of distinct reviewers a human_review
 	// decision needs, from the matched rule. 0 means one.
 	ApprovalsRequired int `json:"approvals_required,omitempty"`
+	// ReviewSLA is how long a human_review decision from the matched rule may
+	// wait for a decision before it escalates (review_sla). 0 means the
+	// engine default, LELU_REVIEW_ESCALATE_AFTER (#382).
+	ReviewSLA time.Duration `json:"-"`
 }
 
 // ─── Policy Schema ────────────────────────────────────────────────────────────
@@ -122,12 +127,35 @@ type PatternRule struct {
 	// MinTrust optionally requires a minimum agent trust tier
 	// (supervised | assisted | autonomous) before this rule permits an action.
 	MinTrust string `yaml:"min_trust,omitempty"`
+	// ReviewSLA is how long a human_review from this rule may wait for a
+	// decision before it is escalated, as a duration such as "30m" (#382).
+	ReviewSLA string `yaml:"review_sla,omitempty"`
 
 	when *whenCondition // compiled When, set when the policy loads
 }
 
 // maxApprovalsRequired caps approvals_required.
 const maxApprovalsRequired = 10
+
+// review_sla bounds. The escalation loop checks about every 15 seconds, so a
+// shorter SLA could not be kept; reviews expire after 7 days anyway
+// (queue.PendingMaxAge), so a longer one would never fire.
+const (
+	minReviewSLA = time.Minute
+	maxReviewSLA = 7 * 24 * time.Hour
+)
+
+// ruleReviewSLA is a validated rule's review_sla, or 0 when unset.
+func ruleReviewSLA(r PatternRule) time.Duration {
+	if r.ReviewSLA == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(r.ReviewSLA)
+	if err != nil {
+		return 0
+	}
+	return d
+}
 
 // Policy is the top-level schema for auth.yaml.
 type Policy struct {
@@ -299,6 +327,15 @@ func validatePolicy(p *Policy) error {
 		}
 		if r.ApprovalsRequired > 1 && r.Decision != "human_review" {
 			return fmt.Errorf("rules[%d] (%q): approvals_required only applies to decision human_review", i, r.ID)
+		}
+		if r.ReviewSLA != "" {
+			if r.Decision != "human_review" {
+				return fmt.Errorf("rules[%d] (%q): review_sla only applies to decision human_review", i, r.ID)
+			}
+			d, err := time.ParseDuration(r.ReviewSLA)
+			if err != nil || d < minReviewSLA || d >= maxReviewSLA {
+				return fmt.Errorf("rules[%d] (%q): review_sla %q must be a duration from %s to under %s, such as 30m", i, r.ID, r.ReviewSLA, minReviewSLA, maxReviewSLA)
+			}
 		}
 	}
 	// Compute rules under an agent scope need a safe tool just as much as
@@ -580,7 +617,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		case "deny":
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "human_review":
-			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired}, nil
+			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired, ReviewSLA: ruleReviewSLA(rule)}, nil
 		case "compute":
 			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}

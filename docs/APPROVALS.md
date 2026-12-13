@@ -229,13 +229,34 @@ rules:
   `decision: human_review`; the policy is rejected otherwise.
 - The quorum holds even when the caller sends no confidence signal.
 
-## Escalation
+## Escalation and review deadlines
 
-Set `LELU_REVIEW_ESCALATE_AFTER` (a duration such as `30m`) to raise a
-`review.escalated` incident event once for each review still pending after
-that long. It goes to the configured incident webhook (Slack, Teams,
-PagerDuty) and to the audit log. Reviews still expire after 7 days with no
-decision, which is the auto-deny.
+A review can have a deadline. A `human_review` rule sets its own with
+`review_sla`, a duration from `1m` to under `168h`:
+
+```yaml
+rules:
+  - id: payments
+    match: "pay_*"
+    decision: human_review
+    review_sla: 30m
+```
+
+Without one, the item uses `LELU_REVIEW_ESCALATE_AFTER` (a duration such as
+`2h`), the engine-wide default. With neither, it has no deadline.
+
+- The item carries `due_at`, set when it is enqueued, and `sla_breached: true`
+  while it is still pending past `due_at`.
+- Once past `due_at`, the engine raises one `review.escalated` incident event
+  for the item, to the configured incident webhook (Slack, Teams, PagerDuty)
+  and the audit log, and counts it in `lelu_review_sla_breaches_total`.
+- The engine checks about every 15 seconds, so an escalation can arrive up to
+  that long after the deadline.
+- Items enqueued before `due_at` existed fall back to enqueue time plus
+  `LELU_REVIEW_ESCALATE_AFTER`.
+
+Reviews still expire after 7 days with no decision, which is the auto-deny.
+`review_sla` is read from YAML rules; Rego decisions use the default.
 
 ## Execution receipts
 
@@ -280,6 +301,7 @@ workload:
 | `lelu_review_queue_pending` | gauge | Items waiting for a decision, all tenants, read from the queue when scraped |
 | `lelu_review_decisions_total{decision,reviewer}` | counter | Final decisions (`approved`, `denied`) per reviewer |
 | `lelu_review_time_to_decision_seconds{decision}` | histogram | Time from the call being held to its final decision |
+| `lelu_review_sla_breaches_total` | counter | Reviews escalated for passing their deadline (see [Escalation and review deadlines](#escalation-and-review-deadlines)) |
 
 `reviewer` is the name of the reviewer credential that resolved the item
 (`LELU_REVIEWER_KEYS` / `LELU_REVIEWER_KEY_HASHES`). A resolver named only in

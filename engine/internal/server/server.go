@@ -109,6 +109,11 @@ var (
 		Buckets: []float64{10, 30, 60, 300, 900, 1800, 3600, 4 * 3600, 24 * 3600, 7 * 24 * 3600},
 	}, []string{"decision"})
 
+	reviewSLABreachesTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "lelu_review_sla_breaches_total",
+		Help: "Reviews still pending past their deadline (the rule's review_sla, or LELU_REVIEW_ESCALATE_AFTER). Each item counts once, when it is escalated.",
+	})
+
 	reviewQueuePending = promauto.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "lelu_review_queue_pending",
 		Help: "Human-review items waiting for a decision, across all tenants, read from the queue when scraped.",
@@ -197,6 +202,10 @@ type Handler struct {
 	// which an unauthenticated caller can trigger at will. See
 	// security_audit.go.
 	securityAudit *securityAuditCoalescer
+
+	// escalateAfter is LELU_REVIEW_ESCALATE_AFTER, the default review SLA
+	// for items whose rule sets none; 0 when unset (#382).
+	escalateAfter time.Duration
 
 	queue     *queue.Queue
 	apiKey    string
@@ -679,7 +688,9 @@ func New(
 	globalAuditWriter.Store(&auditCounters{w: auditWriter})
 	globalReviewQueue.Store(&reviewQueueView{q: q})
 
-	// Off unless LELU_REVIEW_ESCALATE_AFTER is set (approvals.go).
+	// Escalates reviews past their deadline: the rule's review_sla, or
+	// LELU_REVIEW_ESCALATE_AFTER (approvals.go, #382).
+	h.escalateAfter = reviewEscalateAfter()
 	h.startReviewEscalation()
 
 	return h, nil

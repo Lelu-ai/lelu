@@ -191,6 +191,12 @@ agent_scopes:
             denies it. This needs named reviewer keys (<code className={CODE}>LELU_REVIEWER_KEYS</code>). See{" "}
             <Link href="/docs/approvals" className="underline underline-offset-2">Approvals</Link>.
           </p>
+          <p className={`${PARA} mt-3`}>
+            It can also set a deadline, <code className={CODE}>review_sla: 30m</code> (from 1m to under 168h). The
+            review item then carries <code className={CODE}>due_at</code>, reads{" "}
+            <code className={CODE}>sla_breached: true</code> once it is late, and is escalated to your incident webhook.
+            Rules without one use <code className={CODE}>LELU_REVIEW_ESCALATE_AFTER</code>.
+          </p>
         </section>
 
         <section id="session-taint">

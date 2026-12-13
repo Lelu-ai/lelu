@@ -983,6 +983,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ApprovalsRequired = approvalsRequired
 		item.ActorVerified = actorVerified
 		item.GrantEligible = grantEligible
+		item.DueAt = h.reviewDueAt(evalDec.ReviewSLA, time.Now())
 		item.Why = &queue.ReviewWhy{
 			Checks:                whyChecks,
 			Confidence:            confidenceScore,
@@ -1279,7 +1280,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow, policySLA := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
 		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
@@ -1404,6 +1405,11 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		item.Reason = reason
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
+		if policyReview {
+			item.DueAt = h.reviewDueAt(policySLA, time.Now())
+		} else {
+			item.DueAt = h.reviewDueAt(0, time.Now())
+		}
 		// Why (#237): the missing-signal mode plus whatever else fired.
 		var whyChecks reviewChecks
 		whyChecks.add("missing_signal", missingOut, "no confidence signal was supplied (CONFIDENCE_MISSING_MODE="+string(h.confCfg.MissingSignalMode)+")")
@@ -1461,9 +1467,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration) {
 	if h.eval == nil {
-		return false, false, "", 0, false
+		return false, false, "", 0, false, 0
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:    req.TenantID,
@@ -1477,16 +1483,16 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		PolicyScope: req.policyScope,
 	})
 	if err != nil || dec == nil {
-		return false, false, "", 0, false
+		return false, false, "", 0, false, 0
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason, dec.ApprovalsRequired, false
+		return false, true, dec.Reason, dec.ApprovalsRequired, false, dec.ReviewSLA
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason, 0, false
+		return true, false, dec.Reason, 0, false, 0
 	}
 	// A compute redirect is not a plain allow, so it doesn't count here.
-	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute
+	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute, 0
 }
 
 // reviewChecks collects the checks that returned something stricter than

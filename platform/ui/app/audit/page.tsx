@@ -292,6 +292,8 @@ export default async function AuditPage({
               decision: e.decision,
               reason: e.reason,
               confidence_score: e.confidence,
+              trust_tier: e.trust_tier ?? undefined,
+              provider_signal_present: e.provider_signal_present,
               latency_ms: e.latency_ms,
               created_at: e.created_at,
             }))}

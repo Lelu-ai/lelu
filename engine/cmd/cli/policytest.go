@@ -71,20 +71,20 @@ type policyTestFile struct {
 }
 
 type policyTestCase struct {
-	Name                  string                 `yaml:"name" json:"name"`
-	Kind                  string                 `yaml:"kind" json:"kind"`
-	TenantID              string                 `yaml:"tenant_id" json:"tenant_id"`
-	UserID                string                 `yaml:"user_id" json:"user_id"`
-	Actor                 string                 `yaml:"actor" json:"actor"`
+	Name                  string                 `yaml:"name,omitempty" json:"name"`
+	Kind                  string                 `yaml:"kind,omitempty" json:"kind"`
+	TenantID              string                 `yaml:"tenant_id,omitempty" json:"tenant_id"`
+	UserID                string                 `yaml:"user_id,omitempty" json:"user_id"`
+	Actor                 string                 `yaml:"actor,omitempty" json:"actor"`
 	Action                string                 `yaml:"action" json:"action"`
-	Resource              map[string]string      `yaml:"resource" json:"resource"`
-	Args                  map[string]interface{} `yaml:"args" json:"args"`
-	ActingFor             string                 `yaml:"acting_for" json:"acting_for"`
-	Scope                 string                 `yaml:"scope" json:"scope"`
-	Confidence            *float64               `yaml:"confidence" json:"confidence"`
-	ProviderSignalPresent bool                   `yaml:"provider_signal_present" json:"provider_signal_present"`
+	Resource              map[string]string      `yaml:"resource,omitempty" json:"resource"`
+	Args                  map[string]interface{} `yaml:"args,omitempty" json:"args"`
+	ActingFor             string                 `yaml:"acting_for,omitempty" json:"acting_for"`
+	Scope                 string                 `yaml:"scope,omitempty" json:"scope"`
+	Confidence            *float64               `yaml:"confidence,omitempty" json:"confidence"`
+	ProviderSignalPresent bool                   `yaml:"provider_signal_present,omitempty" json:"provider_signal_present"`
 	Expect                string                 `yaml:"expect" json:"expect"`
-	ReasonContains        string                 `yaml:"reason_contains" json:"reason_contains"`
+	ReasonContains        string                 `yaml:"reason_contains,omitempty" json:"reason_contains"`
 }
 
 // policyTestResult is one case's outcome, also the --json shape.

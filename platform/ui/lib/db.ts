@@ -267,6 +267,13 @@ async function applySchema(): Promise<void> {
     )
   `;
 
+  // Columns added after the table was first created; CREATE TABLE IF NOT
+  // EXISTS does not add them to an existing table.
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS trust_tier TEXT`;
+  // True when the engine's confidence came from a provider signal (log-probs),
+  // false when it was self-reported; NULL for rows written before (#253).
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS provider_signal_present BOOLEAN`;
+
   await sql`
     CREATE INDEX IF NOT EXISTS idx_lelu_audit_user ON lelu_audit_events (user_id, created_at DESC)
   `;

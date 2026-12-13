@@ -375,6 +375,7 @@ export async function POST(req: NextRequest) {
     mode,
     inputHash,
     outputHash,
+    ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
   });
 
   const response = {

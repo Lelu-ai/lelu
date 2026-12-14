@@ -41,6 +41,7 @@
  */
 
 import { runAdd } from "./add.js";
+import { runDoctor, runInit } from "./init.js";
 import { runStdio, runHttp } from "./server.js";
 import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
@@ -97,6 +98,8 @@ lelu-mcp — Model Context Protocol server for Lelu
 Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp add [target] [options]
+  npx lelu-mcp init [--write] [--undo] [--preset <name>]
+  npx lelu-mcp doctor [--engine-url <url>]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
@@ -263,7 +266,7 @@ async function main() {
     process.exit(command ? 0 : 1);
   }
 
-  if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key") {
+  if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key" && command !== "init" && command !== "doctor") {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
@@ -273,6 +276,34 @@ async function main() {
   const upstreamArgv = command === "proxy" && dashDash >= 0 ? args.slice(dashDash + 1) : [];
   const optionArgv = command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1);
   const flags = parseArgs(optionArgv);
+
+  if (command === "init") {
+    try {
+      await runInit({
+        preset: flags["preset"],
+        engineUrl: flags["engine-url"] ?? process.env["LELU_ENGINE_URL"],
+        hasApiKey: Boolean(flags["api-key"] ?? process.env["LELU_API_KEY"]),
+        write: flags["write"] === "true",
+        undo: flags["undo"] === "true",
+      });
+      process.exit(0);
+    } catch (err) {
+      console.error(`[lelu-mcp] init: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+  }
+
+  if (command === "doctor") {
+    try {
+      await runDoctor({
+        engineUrl: flags["engine-url"] ?? process.env["LELU_ENGINE_URL"],
+      });
+      process.exit(0);
+    } catch (err) {
+      console.error(`[lelu-mcp] doctor: ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+  }
 
   // The proxy's upstream: a command to start, or a remote server's URL.
   // Checked before an engine is started, so a bad URL fails fast.

@@ -46,6 +46,7 @@ export default function DocsSecurityLimits() {
 
       <Section title="More">
         <P>
+          <A href="/docs/guides/identity-stack">Identity stack architectures</A> ·{" "}
           <A href={`${GITHUB}/docs/SECURITY_ROADMAP.md`}>Security roadmap</A> ·{" "}
           <A href={`${GITHUB}/docs/THREAT_MODEL.md`}>Threat model</A> ·{" "}
           <A href={`${GITHUB}/docs/OWASP_AGENTIC.md`}>OWASP agentic Top 10 mapping</A> ·{" "}

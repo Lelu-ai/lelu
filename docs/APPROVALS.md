@@ -28,6 +28,23 @@ proposed ──► approved ──► redeemed ──► executed
 
 Each step is written to the signed audit log.
 
+## Queue limits
+
+- **Repeats share one review.** While a review is pending, an identical
+  request gets the same `review_id` instead of a new queue item. Identical
+  means same account, actor and fingerprint, and the same approval terms
+  (agent credential, verified actor, `approvals_required`, grant
+  eligibility). Once the review is approved, denied or expired, the next
+  request opens a new one. Callers that share a review share its single
+  redemption: the first redeem runs, later ones get `approval has already
+  been redeemed` and must ask again.
+- **Pending reviews are capped per actor.** An actor may have
+  `LELU_QUEUE_MAX_PENDING_PER_ACTOR` reviews (default `100`, `0` for no
+  limit) pending in one account. Past that, a request that would need a new
+  review is denied, with a reason naming the limit, and the denial is
+  audited like any other. A repeat of a review already pending still gets
+  its `review_id`.
+
 ## What a reviewer sees
 
 `GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the
@@ -53,6 +70,35 @@ fingerprints.
   "status": "pending"
 }
 ```
+
+### Why the call was held
+
+The item's `why` says which checks asked for the review and what the decision
+was based on, so a reviewer can tell a policy rule from a low confidence
+score, a risky action or a tainted session:
+
+```json
+"why": {
+  "checks": [
+    {"check": "policy", "outcome": "review", "reason": "reports go out only after a person checks them"},
+    {"check": "session_taint", "outcome": "review", "reason": "egress after a sensitive read in this session"}
+  ],
+  "confidence": 0.94,
+  "provider_signal_present": false,
+  "risk_score": 0.31,
+  "risk_criticality": 0.6
+}
+```
+
+`checks` lists every layer that returned something stricter than allow:
+`confidence`, `policy`, `risk`, `mcp_tool`, `session_taint`, `injection`, or
+`missing_signal` when the call sent no confidence (then `confidence_missing`
+is `true`). Each `outcome` is what that check alone asked for; the item exists
+because the strictest of them, after standing grants, was a review.
+`provider_signal_present` is `false` when the agent reported its confidence
+itself. A reason is engine text but can quote the call, so render it as
+untrusted. Items enqueued before this field existed, and tool-definition
+reviews, have no `why`.
 
 Two things can change the view, never the binding:
 
@@ -97,6 +143,70 @@ reader would not see are written out as `[U+XXXX]`: zero-width characters,
 bidi controls such as U+202E, Unicode tag characters (U+E0000–U+E007F) and
 other format or control characters. An address shown as
 `pat@example.com[U+200B]…` is not `pat@example.com`.
+
+#### Approving from Slack
+
+By default the Slack buttons are links to the API. With a Slack app they
+become real Approve and Deny buttons that decide the review where it was
+posted:
+
+1. Create a Slack app. Under **Interactivity & Shortcuts**, turn
+   interactivity on and set the Request URL to
+   `https://<your engine>/integrations/slack/interactions`. The engine must be
+   reachable from Slack.
+2. Under **Incoming Webhooks**, add a webhook for the review channel and set
+   it as `INCIDENT_WEBHOOK_URL`, with `INCIDENT_WEBHOOK_SLACK_MODE=true`.
+3. Set `LELU_SLACK_SIGNING_SECRET` to the app's signing secret (**Basic
+   Information**). This turns the buttons on.
+4. Map Slack users to reviewers: `LELU_SLACK_REVIEWERS=U012ABC=alice,U034DEF=bob`,
+   where each name is a reviewer in `LELU_REVIEWER_KEYS` or
+   `LELU_REVIEWER_KEY_HASHES`. Find a user's ID in their Slack profile under
+   **Copy member ID**.
+5. Optionally set `LELU_SLACK_TEAM_ID` so clicks from any other workspace are
+   refused.
+
+What happens on a click:
+
+- The engine checks Slack's request signature and refuses requests older than
+  five minutes, so a click can't be forged or replayed.
+  `/integrations/slack/interactions` needs no Lelu key, and answers 404 when
+  `LELU_SLACK_SIGNING_SECRET` is unset.
+- The click counts as the mapped reviewer's decision, exactly as if that
+  reviewer had called `POST /v1/queue/{id}/approve` or `deny` with their key:
+  the audit log, quorum (`approvals_required`) and reputation all apply. The
+  note records the Slack user ID.
+- A Slack user who isn't mapped, or is in another workspace, gets a message
+  only they can see, and nothing is decided.
+- Each button asks for confirmation. Once the review is decided, the buttons
+  are replaced with who decided it and when. A quorum vote keeps them for the
+  next reviewer.
+- Slack approves with scope `once`; use the API to create a standing grant.
+- The engine only posts message updates to `hooks.slack.com`.
+
+Teams messages keep link buttons for now.
+
+### In the dashboard (self-hosted)
+
+A self-hosted dashboard can show the queue at `/reviews`: each pending call,
+why it was held (`why`), its deadline (`due_at`, and "Overdue" once
+`sla_breached`), and its arguments, with Approve once and Deny buttons. It is
+off by default:
+
+| Variable | Meaning |
+|---|---|
+| `LELU_DASHBOARD_REVIEW_QUEUE=on` | Turns the page and its API (`/api/reviews`) on. Only dashboard admins (`ADMIN_EMAILS`, or the SSO admin role) can open it; everyone else gets a 404 |
+| `LELU_API_KEY` | The engine's static admin key, which the dashboard already uses. It lists every tenant's reviews, which is why the page is admin-only |
+| `LELU_DASHBOARD_REVIEWER_KEY` | A reviewer key from the engine's `LELU_REVIEWER_KEYS`. Approvals and denials are sent with it, so the engine records that reviewer as the resolver; the note says which admin clicked. Without it the page is read-only |
+
+Keep it off on a multi-tenant deployment: the page shows every tenant's
+queue to the dashboard's admins. The hosted cloud doesn't serve the review
+queue.
+
+Everything the agent controls is shown as text, never markup, and characters
+a reader wouldn't see (zero-width, bidi controls, Unicode tags) are written
+out as `[U+XXXX]`, with a warning on the item, as in the chat messages above.
+Long arguments are collapsed. The dashboard approves with scope `once` only;
+use the API to create a standing grant.
 
 ## Standing grants: approve once, for a while
 
@@ -183,13 +293,34 @@ rules:
   `decision: human_review`; the policy is rejected otherwise.
 - The quorum holds even when the caller sends no confidence signal.
 
-## Escalation
+## Escalation and review deadlines
 
-Set `LELU_REVIEW_ESCALATE_AFTER` (a duration such as `30m`) to raise a
-`review.escalated` incident event once for each review still pending after
-that long. It goes to the configured incident webhook (Slack, Teams,
-PagerDuty) and to the audit log. Reviews still expire after 7 days with no
-decision, which is the auto-deny.
+A review can have a deadline. A `human_review` rule sets its own with
+`review_sla`, a duration from `1m` to under `168h`:
+
+```yaml
+rules:
+  - id: payments
+    match: "pay_*"
+    decision: human_review
+    review_sla: 30m
+```
+
+Without one, the item uses `LELU_REVIEW_ESCALATE_AFTER` (a duration such as
+`2h`), the engine-wide default. With neither, it has no deadline.
+
+- The item carries `due_at`, set when it is enqueued, and `sla_breached: true`
+  while it is still pending past `due_at`.
+- Once past `due_at`, the engine raises one `review.escalated` incident event
+  for the item, to the configured incident webhook (Slack, Teams, PagerDuty)
+  and the audit log, and counts it in `lelu_review_sla_breaches_total`.
+- The engine checks about every 15 seconds, so an escalation can arrive up to
+  that long after the deadline.
+- Items enqueued before `due_at` existed fall back to enqueue time plus
+  `LELU_REVIEW_ESCALATE_AFTER`.
+
+Reviews still expire after 7 days with no decision, which is the auto-deny.
+`review_sla` is read from YAML rules; Rego decisions use the default.
 
 ## Execution receipts
 
@@ -223,6 +354,29 @@ does, so it can't report for you.
 | List grants | `listGrants({ activeOnly })` | `list_grants(active_only=...)` |
 | Revoke a grant | `revokeGrant(id)` | `revoke_grant(id)` |
 | Report execution | `reportExecution(review, report)` | `report_execution(review, status, ...)` |
+
+## Reviewer metrics
+
+`/metrics` (authenticated unless `LELU_METRICS_PUBLIC=true`) reports reviewer
+workload:
+
+| Metric | Type | What it shows |
+|---|---|---|
+| `lelu_review_queue_pending` | gauge | Items waiting for a decision, all tenants, read from the queue when scraped |
+| `lelu_review_decisions_total{decision,reviewer}` | counter | Final decisions (`approved`, `denied`) per reviewer |
+| `lelu_review_time_to_decision_seconds{decision}` | histogram | Time from the call being held to its final decision |
+| `lelu_review_sla_breaches_total` | counter | Reviews escalated for passing their deadline (see [Escalation and review deadlines](#escalation-and-review-deadlines)) |
+
+`reviewer` is the name of the reviewer credential that resolved the item
+(`LELU_REVIEWER_KEYS` / `LELU_REVIEWER_KEY_HASHES`). A resolver named only in
+the request's `resolved_by` is counted as `unauthenticated`, so request bodies
+can't create new series. A quorum item counts once, when its last required
+approval arrives; earlier votes don't count. Items that expire undecided are
+not counted as decisions.
+
+Example alert on a growing queue: `lelu_review_queue_pending > 20 for 15m`.
+Median time to decision:
+`histogram_quantile(0.5, sum by (le) (rate(lelu_review_time_to_decision_seconds_bucket[1h])))`.
 
 ## Limits
 

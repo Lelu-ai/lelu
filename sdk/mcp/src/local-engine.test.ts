@@ -6,6 +6,8 @@ import { PassThrough } from "node:stream";
 import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
+  reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, resolveReviewerCredential,
+  resolveAuditFile, engineSupportsAuditFile, auditFileUnsupportedMessage, AUDIT_FILE_MIN_ENGINE_VERSION,
 } from "./local-engine.js";
 
 describe("ensureLocalSecrets", () => {
@@ -46,22 +48,99 @@ describe("ensureLocalSecrets", () => {
   it("generates a reviewer key the engine accepts, 0600, distinct from the API key, and reuses it", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-secrets-"));
     try {
-      const first = await ensureLocalSecrets(home);
+      const first = await ensureLocalSecrets(home, {});
+      if (first.reviewer.kind !== "file") throw new Error(`expected file mode, got ${first.reviewer.kind}`);
       // The engine ignores reviewer secrets under 16 characters and splits
       // LELU_REVIEWER_KEYS on "," and ":", so the secret must contain neither.
-      expect(first.reviewerKey).toMatch(/^lelu_review_[A-Za-z0-9_-]{43,}$/);
-      expect(first.reviewerKey).not.toBe(first.apiKey);
+      expect(first.reviewer.secret).toMatch(/^lelu_review_[A-Za-z0-9_-]{43,}$/);
+      expect(first.reviewer.secret).not.toBe(first.apiKey);
       expect(LOCAL_REVIEWER_NAME).toMatch(/^[a-z]+$/);
 
       const p = reviewerKeyPath(home);
       expect(p).toBe(path.join(home, "engine.reviewer.key"));
-      expect(fs.readFileSync(p, "utf8").trim()).toBe(first.reviewerKey);
+      expect(first.reviewer.path).toBe(p);
+      expect(fs.readFileSync(p, "utf8").trim()).toBe(first.reviewer.secret);
       if (process.platform !== "win32") expect(fs.statSync(p).mode & 0o777).toBe(0o600);
 
-      expect((await ensureLocalSecrets(home)).reviewerKey).toBe(first.reviewerKey);
+      expect((await ensureLocalSecrets(home, {})).reviewer).toEqual(first.reviewer);
+      expect(reviewerEngineEnv(first.reviewer)).toEqual({ LELU_REVIEWER_KEYS: `human:${first.reviewer.secret}` });
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("resolveReviewerCredential", () => {
+  const withHome = async (fn: (home: string) => Promise<void>) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-reviewer-"));
+    try { await fn(home); } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  };
+
+  it("writes no reviewer file when you set LELU_REVIEWER_KEYS or LELU_REVIEWER_KEY_HASHES", async () => {
+    for (const env of [{ LELU_REVIEWER_KEYS: "me:my-own-reviewer-secret" }, { LELU_REVIEWER_KEY_HASHES: `me:${"a".repeat(64)}` }]) {
+      await withHome(async (home) => {
+        const r = await resolveReviewerCredential(home, env);
+        expect(r).toEqual({ kind: "env" });
+        expect(reviewerEngineEnv(r)).toEqual({});
+        expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+      });
+    }
+  });
+
+  it("uses only the stored digest when engine.reviewer.sha256 exists, and writes no plaintext key", async () => {
+    await withHome(async (home) => {
+      const digest = reviewerSecretSha256("lelu_review_kept-by-the-human");
+      fs.writeFileSync(reviewerKeyHashPath(home), `${digest.toUpperCase()}\n`);
+      const r = await resolveReviewerCredential(home, {});
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest });
+      expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
+      expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+
+  it("passes a stored scrypt digest through as it is", async () => {
+    await withHome(async (home) => {
+      const digest = `scrypt$131072$8$1$${"ab".repeat(16)}$${"cd".repeat(32)}`;
+      fs.writeFileSync(reviewerKeyHashPath(home), `${digest}\n`);
+      const r = await resolveReviewerCredential(home, {});
+      expect(r).toEqual({ kind: "hash", path: reviewerKeyHashPath(home), digest });
+      expect(reviewerEngineEnv(r)).toEqual({ LELU_REVIEWER_KEY_HASHES: `human:${digest}` });
+      expect(reviewerKeyNotice(r, { home }).join("\n")).toMatch(/only its scrypt digest is on this machine/);
+    });
+  });
+
+  it("refuses a damaged digest file instead of falling back to a plaintext key", async () => {
+    await withHome(async (home) => {
+      fs.writeFileSync(reviewerKeyHashPath(home), "not-a-digest\n");
+      await expect(resolveReviewerCredential(home, {})).rejects.toThrow(/SHA-256 digest/);
+      expect(fs.existsSync(reviewerKeyPath(home))).toBe(false);
+    });
+  });
+});
+
+describe("reviewerKeyNotice", () => {
+  it("warns in file mode that the agent's user can read the key, and names the fix", () => {
+    const lines = reviewerKeyNotice({ kind: "file", path: "/h/.lelu/engine.reviewer.key", secret: "lelu_review_SECRET" }, { home: "/h/.lelu", fileMode: 0o100600 });
+    const text = lines.join("\n");
+    expect(text).toContain("/h/.lelu/engine.reviewer.key");
+    expect(text).toMatch(/WARNING: the reviewer key file is readable by this OS user/);
+    expect(text).toContain("npx lelu-mcp reviewer-key");
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toMatch(/other users/);
+  });
+
+  it("also warns when other users can read the key file", () => {
+    const text = reviewerKeyNotice({ kind: "file", path: "/k", secret: "s" }, { home: "/h", fileMode: 0o100644 }).join("\n");
+    expect(text).toMatch(/readable by other users \(mode 644\)/);
+    expect(text).toContain("chmod 600 /k");
+  });
+
+  it("does not warn in hash or env mode, except about a plaintext key left behind", () => {
+    const hash = { kind: "hash", path: "/h/engine.reviewer.sha256", digest: "a".repeat(64) } as const;
+    expect(reviewerKeyNotice(hash, { home: "/h" }).join("\n")).not.toMatch(/WARNING/);
+    expect(reviewerKeyNotice(hash, { home: "/h", plaintextLeftover: true }).join("\n"))
+      .toMatch(/WARNING: .*engine\.reviewer\.key is no longer used/);
+    expect(reviewerKeyNotice({ kind: "env" }).join("\n")).not.toMatch(/WARNING/);
   });
 });
 
@@ -166,6 +245,17 @@ describe("starterPolicy", () => {
       expect(re.test(p), p).toBe(false);
     }
     expect(starterPolicy("coding-agent", "x")).toContain("id: review-secret-path");
+  });
+
+  // #224: "*delete*" and "*drop*" stay substring matches (so "deleteall" and
+  // "droptable" are denied) but skip "undelete_*" and "dropdown_*".
+  it("carves undelete and dropdown out of the destructive denies", () => {
+    for (const preset of POLICY_PRESETS) {
+      const yaml = starterPolicy(preset, "x");
+      expect(yaml).toContain(`- id: deny-delete\n    match: "*delete*"\n    except: ["undelete", "undelete_*"]\n    decision: deny\n`);
+      expect(yaml).toContain(`- id: deny-drop\n    match: "*drop*"\n    except: ["dropdown", "dropdown_*"]\n    decision: deny\n`);
+      expect(yaml).toContain(`- id: deny-wipe\n    match: "*wipe*"\n    decision: deny\n`);
+    }
   });
 
   it("names the policy file in the default-deny reason", () => {
@@ -297,5 +387,66 @@ describe("relayLines", () => {
     stream.destroy();
     await new Promise((resolve) => stream.once("close", resolve));
     expect(lines).toEqual(["partial"]);
+  });
+});
+
+describe("resolveAuditFile", () => {
+  const cwd = path.resolve(os.tmpdir(), "work");
+
+  it("is undefined when neither the flag nor LELU_AUDIT_LOG_PATH is set", () => {
+    expect(resolveAuditFile(undefined, {}, cwd)).toBeUndefined();
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "  " }, cwd)).toBeUndefined();
+  });
+
+  it("makes a relative path absolute against the current directory", () => {
+    expect(resolveAuditFile("logs/audit.jsonl", {}, cwd)).toBe(path.join(cwd, "logs", "audit.jsonl"));
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "audit.jsonl" }, cwd)).toBe(path.join(cwd, "audit.jsonl"));
+  });
+
+  it("keeps an absolute path, and the flag wins over the variable", () => {
+    const abs = path.resolve(os.tmpdir(), "elsewhere", "audit.jsonl");
+    expect(resolveAuditFile(abs, { LELU_AUDIT_LOG_PATH: "from-env.jsonl" }, cwd)).toBe(abs);
+  });
+
+  // An MCP host that starts lelu-mcp from a JSON config does not expand "~".
+  it("expands a leading ~ to the home directory, for the flag and the variable", () => {
+    const home = path.resolve(os.tmpdir(), "home", "pat");
+    expect(resolveAuditFile("~/.lelu/audit.jsonl", {}, cwd, home)).toBe(path.join(home, ".lelu", "audit.jsonl"));
+    expect(resolveAuditFile(undefined, { LELU_AUDIT_LOG_PATH: "~/.lelu/audit.jsonl" }, cwd, home)).toBe(path.join(home, ".lelu", "audit.jsonl"));
+    expect(resolveAuditFile("~", {}, cwd, home)).toBe(home);
+  });
+
+  it("leaves ~ alone when it is not the leading path element", () => {
+    const home = path.resolve(os.tmpdir(), "home", "pat");
+    expect(resolveAuditFile("~sam/audit.jsonl", {}, cwd, home)).toBe(path.join(cwd, "~sam", "audit.jsonl"));
+    expect(resolveAuditFile("logs/~/audit.jsonl", {}, cwd, home)).toBe(path.join(cwd, "logs", "~", "audit.jsonl"));
+    expect(resolveAuditFile("audit~.jsonl", {}, cwd, home)).toBe(path.join(cwd, "audit~.jsonl"));
+  });
+
+  it("rejects a flag with no value", () => {
+    expect(() => resolveAuditFile("true", {}, cwd)).toThrow(/--audit-file needs a file path/);
+    expect(() => resolveAuditFile(" ", {}, cwd)).toThrow(/--audit-file needs a file path/);
+  });
+});
+
+describe("engineSupportsAuditFile", () => {
+  it("accepts the first release with the setting, newer ones, and source builds", () => {
+    for (const v of [AUDIT_FILE_MIN_ENGINE_VERSION, "0.4.5", "0.5.0", "1.0.0", "v0.4.4", "engine-v0.4.4", "dev"]) {
+      expect(engineSupportsAuditFile(v), v).toBe(true);
+    }
+  });
+
+  it("refuses older releases, prereleases of the first one, and versions it cannot read", () => {
+    for (const v of ["0.4.3", "0.3.9", "0.4.4-rc.1", "test", "", undefined]) {
+      expect(engineSupportsAuditFile(v), String(v)).toBe(false);
+    }
+  });
+
+  it("the error names the version found, the version needed and the file", () => {
+    const msg = auditFileUnsupportedMessage("0.4.2", "/var/log/audit.jsonl");
+    expect(msg).toContain("reports version 0.4.2");
+    expect(msg).toContain(`engine ${AUDIT_FILE_MIN_ENGINE_VERSION} or newer`);
+    expect(msg).toContain("/var/log/audit.jsonl");
+    expect(auditFileUnsupportedMessage(undefined, "a")).toContain("did not report a version");
   });
 });

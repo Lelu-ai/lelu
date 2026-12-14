@@ -74,7 +74,8 @@ export default function DocsQuickStart() {
             <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">lelu-mcp start</code> generates one and keeps it in{" "}
             <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">~/.lelu/engine.reviewer.key</code>; send it in the{" "}
             <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">X-Lelu-Reviewer-Key</code> header to approve or deny. For your own engine, set{" "}
-            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_REVIEWER_KEYS=name:secret</code>. Never give a reviewer key to the agent.
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">LELU_REVIEWER_KEYS=name:secret</code>. Never give a reviewer key to the agent. An agent that runs shell commands as you can read that file; run{" "}
+            <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx -y lelu-mcp reviewer-key</code> in your own terminal to keep only a hash of the secret on the machine.
           </p>
         </div>
       </section>

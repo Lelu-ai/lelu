@@ -62,7 +62,7 @@ describe("gateToolCall justify flow", () => {
       },
     );
     expect(retry.isError).toBeUndefined();
-    expect(callTool).toHaveBeenCalledWith("export_csv", { table: "orders" }, undefined);
+    expect(callTool).toHaveBeenCalledWith("export_csv", { table: "orders" }, undefined, undefined);
     expect(authorize).toHaveBeenLastCalledWith(
       expect.objectContaining({
         justification: "Ticket FIN-402",

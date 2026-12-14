@@ -106,6 +106,8 @@ export async function POST(req: NextRequest) {
         compute?: boolean;
         confidence_used?: number;
         policy_digest?: string;
+        trust_tier?: string;
+        provider_signal_present?: boolean;
         error?: string;
       } & Record<string, unknown>)
     | null;
@@ -156,6 +158,10 @@ export async function POST(req: NextRequest) {
     inputHash: sha256({ tool: engineBody.action, args: engineBody.args }),
     outputHash: sha256({ traceId, decision, reason }),
     ...(data.policy_digest ? { policyDigest: data.policy_digest } : {}),
+    ...(data.trust_tier ? { trustTier: data.trust_tier } : {}),
+    ...(typeof data.provider_signal_present === "boolean"
+      ? { providerSignalPresent: data.provider_signal_present }
+      : {}),
   });
 
   return NextResponse.json(data);

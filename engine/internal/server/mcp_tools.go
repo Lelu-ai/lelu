@@ -327,6 +327,86 @@ type mcpToolCheckResponse struct {
 	Typosquat           *mcptools.TyposquatResult `json:"typosquat,omitempty"`
 }
 
+type mcpToolsVisibleRequest struct {
+	TenantID string   `json:"tenant_id,omitempty"`
+	Actor    string   `json:"actor"`
+	Server   string   `json:"server,omitempty"`
+	Tools    []string `json:"tools"`
+}
+
+type mcpHiddenTool struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+type mcpToolsVisibleResponse struct {
+	Visible      []string        `json:"visible"`
+	Hidden       []mcpHiddenTool `json:"hidden,omitempty"`
+	PolicyDigest string          `json:"policy_digest,omitempty"`
+}
+
+func (h *Handler) handleMCPToolsVisible(w http.ResponseWriter, r *http.Request) {
+	var req mcpToolsVisibleRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if principal, ok := principalFromContext(r.Context()); ok && !principal.IsStaticAdminKey && principal.UserID != "" {
+		req.TenantID = principal.UserID
+	}
+	actor := strings.TrimSpace(req.Actor)
+	if actor == "" {
+		actor = "mcp-client"
+	}
+
+	visible := make([]string, 0, len(req.Tools))
+	var hidden []mcpHiddenTool
+	var policyDigest string
+	if h.eval != nil {
+		policyDigest = h.eval.PolicyDigest()
+	}
+
+	for _, name := range req.Tools {
+		if h.eval != nil {
+			if denied, reason, pd := h.eval.IsAlwaysDenied(actor, name); denied {
+				if pd != "" {
+					policyDigest = pd
+				}
+				hidden = append(hidden, mcpHiddenTool{Name: name, Reason: reason})
+				continue
+			}
+		}
+		visible = append(visible, name)
+	}
+
+	if len(hidden) > 0 && h.audit != nil {
+		hiddenNames := make([]string, len(hidden))
+		for i, ht := range hidden {
+			hiddenNames[i] = ht.Name
+		}
+		res := map[string]string{"hidden_tools": strings.Join(hiddenNames, ",")}
+		if req.Server != "" {
+			res["server"] = req.Server
+		}
+		h.audit.Log(audit.Event{
+			TenantID:     req.TenantID,
+			TraceID:      audit.NewTraceID(),
+			Actor:        actor,
+			Action:       "mcp:tools/list",
+			Resource:     res,
+			Decision:     "filtered",
+			Reason:       fmt.Sprintf("hid %d always-denied tool(s) from tools/list", len(hidden)),
+			PolicyDigest: policyDigest,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, mcpToolsVisibleResponse{
+		Visible:      visible,
+		Hidden:       hidden,
+		PolicyDigest: policyDigest,
+	})
+}
+
 func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if h.mcpTools == nil {
@@ -396,7 +476,10 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 				ToolHash string `json:"tool_hash"`
 			}{req.TenantID, res.Server, res.ToolName, res.ToolHash}),
 		})
-		if qerr != nil {
+		if errors.Is(qerr, queue.ErrPendingLimit) {
+			res.Decision = mcptools.DecisionDenied
+			res.Reason = h.pendingLimitReason()
+		} else if qerr != nil {
 			log.Printf("mcp tool review enqueue error (%s/%s): %v", res.Server, res.ToolName, qerr)
 		} else {
 			reviewID = id

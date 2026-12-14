@@ -34,6 +34,8 @@ lelu-cli policy replay --audit audit.jsonl --policy policy.proposed.yaml
 | `--verify --jwks <file\|url>` | Check the log's signatures and hash chain first, as `lelu-cli audit verify` does. A damaged log is still replayed, and the exit status is 1. |
 | `--fail-on-new-deny` | Exit 1 if any decision would become `deny`. |
 | `--json` | Print the full result, including every event, as JSON. |
+| `--emit-cases <path>` | Also write the replayed decisions as test cases for [`lelu-cli policy test`](POLICY_TEST.md), each expecting its outcome under `--policy`. Repeated requests become one case. |
+| `--emit-cases-limit <n>` | At most `n` cases. Default 200. |
 
 Exit status: `0` the replay ran; `1` new denials with `--fail-on-new-deny`,
 or a log that failed `--verify`; `2` a usage or input error.
@@ -152,3 +154,8 @@ jobs:
 ```
 
 Add `--verify --jwks <url>` to check the log before trusting it.
+
+To pin specific decisions rather than compare against past traffic, write
+table-driven cases and run `lelu-cli policy test`; see
+[POLICY_TEST.md](POLICY_TEST.md).
+

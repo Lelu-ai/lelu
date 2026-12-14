@@ -81,7 +81,7 @@ function invalidTrace(t: unknown, i: number): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const limited = simulatorByIp.check(clientIp(request.headers));
+  const limited = await simulatorByIp.checkShared(clientIp(request.headers));
   if (!limited.allowed) return rateLimitedResponse(limited);
 
   try {

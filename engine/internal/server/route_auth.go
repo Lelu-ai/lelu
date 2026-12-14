@@ -28,6 +28,10 @@ var routePolicies = map[string]RoutePolicy{
 	"POST /oauth/token":                           {Public: true},
 	"POST /oauth/revoke":                          {Public: true},
 	"POST /oauth/introspect":                      {Public: true},
+	// Slack approve/deny buttons: no Lelu credential, authenticated by
+	// Slack's request signature in the handler, and 404 unless
+	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go).
+	"POST /integrations/slack/interactions": {Public: true},
 
 	// ── Metrics (admin by default; public only when LELU_METRICS_PUBLIC=true) ─
 	"GET /metrics": {AllowedClasses: []CredentialClass{ClassAdmin}},
@@ -39,6 +43,7 @@ var routePolicies = map[string]RoutePolicy{
 	"POST /v1/sessions/{session_id}/taint": {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
 	"POST /v1/scan/output":                 {AllowedClasses: []CredentialClass{ClassAgent}},
 	"POST /v1/mcp/tools/check":             {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
+	"POST /v1/mcp/tools/visible":           {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
 
 	// ── Human approval queue & standing grants ───────────────────────────────
 	"GET /v1/queue/pending":        {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}},
@@ -69,6 +74,7 @@ var routePolicies = map[string]RoutePolicy{
 	// ── OAuth Token Vault (admin only) ───────────────────────────────────────
 	"POST /v1/vault/store":        {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/vault/token":         {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"POST /v1/vault/inject":       {AllowedClasses: []CredentialClass{ClassProxy, ClassAdmin}},
 	"DELETE /v1/vault/credential": {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/vault/list":          {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/vault/providers":     {AllowedClasses: []CredentialClass{ClassAdmin}},

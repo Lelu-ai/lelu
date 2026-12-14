@@ -24,13 +24,18 @@ without the plan buttons. Self-hosted engines are not affected.
 ## How it works
 
 ```
-Pricing "Choose Starter"  ->  Paddle.js overlay checkout (that plan's price,
-                              user email, custom data { user_id })
+Pricing "Choose Starter"  ->  POST /api/billing/paddle/checkout { plan }
+                              -> POST /transactions with that plan's price
+                              -> transaction id stored in lelu_paddle_checkouts
+                                 against the signed-in user
+                              -> Paddle.js overlay: Checkout.open({ transactionId })
 Pricing "Choose Growth"   ->  same, or for a current subscriber:
   (already subscribed)        POST /api/billing/paddle/change-plan
                               -> PATCH /subscriptions/{id} with the new price
 Paddle                    ->  POST /api/billing/paddle/webhook (subscription.*)
-Webhook                   ->  verifies Paddle-Signature, then sets
+Webhook                   ->  verifies Paddle-Signature, finds the user by the
+                              subscription's transaction_id (or, later, by the
+                              stored Paddle customer id), then sets
                               lelu_users.plan from the subscription's price
 Authorize calls           ->  checkQuota(): Free stops at its limit,
                               paid plans continue
@@ -63,6 +68,17 @@ reported under `needsReview` instead of being retried. To bill a month by hand:
 Events are applied in order of Paddle's `occurred_at`; a retried or older event
 cannot overwrite a newer plan.
 
+Which account a subscription belongs to: the checkout is created on the server
+for the signed-in user, and its transaction id is stored in
+`lelu_paddle_checkouts`. The browser only receives that id, so it can neither
+change the price nor claim the payment for another account. `subscription.created`
+carries the transaction id, and the webhook gives the subscription to the user
+who created that checkout; the checkout's `custom_data` is ignored. Later events
+are matched by the Paddle customer id stored then. A new checkout still does
+not replace a different subscription the user is paying for (only one that
+has ended, leaving them on Free), and the checkout route answers 409 to a paying
+subscriber, who switches plans in place instead.
+
 ## Set up in the sandbox (no approval needed)
 
 1. Create a sandbox account at https://sandbox-vendors.paddle.com/signup. Sandbox
@@ -76,7 +92,12 @@ cannot overwrite a newer plan.
    If you already have the old $20 "Pro" price, use it as Starter (or keep it
    as `PADDLE_PRICE_ID` so existing subscribers stay recognised as Starter).
 3. **Developer tools > Authentication**: create a client-side token (starts with
-   `test_` in the sandbox) and, for the billing portal, an API key.
+   `test_` in the sandbox) and an API key. The API key creates checkouts, so it
+   needs write access to transactions (and to subscriptions, for plan switching
+   and overage, and customer portal sessions).
+   **Checkout > Checkout settings**: set a default payment link (for example
+   `https://<your-domain>/pricing`). Paddle refuses to create a transaction
+   without one.
 4. **Developer tools > Notifications**: add a destination pointing at
    `https://<your-domain>/api/billing/paddle/webhook`, subscribe to the
    `subscription.*` events, and copy its secret (`pdl_ntfset_...`). For local
@@ -91,7 +112,7 @@ cannot overwrite a newer plan.
    | `PADDLE_PRICE_ID_GROWTH` | the Growth price (leave unset to offer Starter only) |
    | `PADDLE_PRICE_ID_OVERAGE` | the overage price (leave unset to turn overage billing off) |
    | `PADDLE_WEBHOOK_SECRET` | the notification destination secret |
-   | `PADDLE_API_KEY` | billing portal, plan switching and overage charges |
+   | `PADDLE_API_KEY` | checkout, billing portal, plan switching and overage charges (required: without it there is no checkout) |
    | `CRON_SECRET` | any long random string; Vercel Cron sends it to the overage job |
 
 6. Sign in, open **/pricing**, click **Choose Starter**, and pay with the
@@ -111,14 +132,18 @@ Paddle supports sellers and payouts in your country before you rely on it.
 Switch `PADDLE_ENVIRONMENT` to `production` and replace every sandbox value
 (`test_` token, price, secret and API key) with the live one.
 
-## Known limitation
+## Tests
 
-The checkout is opened in the browser, so the `user_id` in its custom data is a
-claim the browser makes. `lib/billing/plan.ts` limits the damage: a downgrade is
-only accepted from the subscription already recorded for that user. Creating the
-transaction on the server (the Paddle API's `POST /transactions` with
-`custom_data`) and opening the checkout from its ID would remove the issue
-entirely; it needs `PADDLE_API_KEY` on the checkout path.
+- `npm run test:billing`: plans, signature checks and event mapping (no network,
+  no database).
+- `npm run test:billing-db`: checkout creation and webhook matching against a
+  real Postgres (`DATABASE_URL`), with Paddle's API stubbed. It skips without
+  `DATABASE_URL`; CI runs it against the runner's Postgres.
+
+Checkouts opened in the browser before checkouts moved to the server carry no
+stored transaction: a `subscription.created` from one of them matches only an
+account that already has that Paddle customer id. Match any such stragglers by
+hand from the Paddle dashboard.
 
 ## Existing Stripe routes
 

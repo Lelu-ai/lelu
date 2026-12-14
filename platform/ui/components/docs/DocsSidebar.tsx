@@ -155,6 +155,7 @@ const sections: NavSection[] = [
     ),
     items: [
       { href: "/docs/guides/production", label: "Self-Hosting" },
+      { href: "/docs/guides/identity-stack", label: "Identity Stack" },
       { href: "/docs/docker", label: "Docker" },
       { href: "/docs/scaling", label: "High Availability" },
     ],

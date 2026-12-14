@@ -19,6 +19,7 @@ Usage:
   lelu-cli audit verify <audit.jsonl> --jwks <file|url>   (see: lelu-cli audit help)
   lelu-cli audit evidence --audit <audit.jsonl> --out <dir|bundle.zip>   (see: lelu-cli audit help)
   lelu-cli policy replay --audit <audit.jsonl> --policy <proposed>   (see: lelu-cli policy help)
+  lelu-cli policy test --policy <policy> --cases <cases.yaml>   (see: lelu-cli policy test --help)
 
 Options:
   -policy string

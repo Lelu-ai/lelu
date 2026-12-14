@@ -2,7 +2,9 @@
 
 Your team can sign in to the Lelu dashboard with your identity provider
 (IdP) over OpenID Connect. The same settings map OIDC bearer tokens to roles
-on the Platform API.
+on the Platform API. For how Lelu's runtime authorization engine fits alongside
+your IdP, workload identity (SPIFFE, cloud OIDC, secret brokers) and policy
+engines (OPA/Rego, Cedar), see [IDENTITY_STACK.md](IDENTITY_STACK.md).
 
 **Not supported yet:** SAML and SCIM. Accounts are created when someone first
 signs in (just-in-time provisioning), not pushed from your directory, and are

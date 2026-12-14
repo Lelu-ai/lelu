@@ -50,6 +50,28 @@ export default function DocsAuditTrail() {
           Review approvals, redemptions, standing grants and execution reports are written to the same log, so a
           review reads as proposed, approved, redeemed and executed.
         </P>
+        <P>
+          Security events go to the same log too. None of them contains a key, token or vault credential; a rejected
+          credential is identified by a short SHA-256 fingerprint.
+        </P>
+        <Table
+          head={["Action", "Written when"]}
+          rows={[
+            [<C key="1">auth:failed</C>, "A request had no valid credential (401). actor is the fingerprint of the presented credential, or anonymous."],
+            [<C key="2">ratelimit:exceeded</C>, "A request was refused by the rate limiter (429)."],
+            [<C key="3">token:mint, token:revoke</C>, "A capability token was minted or revoked. The token itself is never logged."],
+            [<C key="4">agent:register, agent:suspend, agent:revoke, agent:token_issue</C>, "An agent identity was registered, suspended or revoked, or issued a workload token."],
+            [<C key="5">vault:store, vault:read, vault:revoke, vault:list</C>, "A vault credential was stored, read, revoked or listed. A refused cross-account read or revoke is logged as denied."],
+          ]}
+        />
+        <Note>
+          <p>
+            Anyone who can reach the engine can cause 401s and 429s, so those two are coalesced: the first from a source
+            (client address for 401, credential for 429) in each minute is written in full, and later ones in that
+            minute are counted and written as one summary event with <C>suppressed_count</C>. A flood of bad requests
+            adds a bounded number of events instead of one per request.
+          </p>
+        </Note>
       </Section>
 
       <Section title="Verify a log" id="verify">

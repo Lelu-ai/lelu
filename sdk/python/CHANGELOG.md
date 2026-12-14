@@ -9,6 +9,34 @@
 * **Clear errors for non-JSON and 404/501 responses.** An HTML page from a server that does not serve an endpoint (the hosted cloud does not serve the review queue) now raises `AuthEngineError` saying `<METHOD> <path> returned HTTP <status> with a non-JSON body (<content-type>)` instead of a JSON decode error or the whole page, and a JSON 404/501 names the request and status with the server's `error` message. The error has new `method`, `path`, `content_type` and `body_preview` (at most 100 characters) attributes.
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.5](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.4...python-sdk-v0.5.5) (2026-12-13)
+
+
+### Features
+
+* **sdk:** expose provider signal, review why and deadlines in the TypeScript and Python SDKs ([#389](https://github.com/Lelu-ai/lelu/issues/389)) ([527fb1b](https://github.com/Lelu-ai/lelu/commit/527fb1b5d23d6036a41260f7cc7658f288788836))
+
+## [0.5.4](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.3...python-sdk-v0.5.4) (2026-12-11)
+
+
+### Miscellaneous
+
+* **deps:** update opentelemetry-instrumentation requirement ([#300](https://github.com/Lelu-ai/lelu/issues/300)) ([3c5d60a](https://github.com/Lelu-ai/lelu/commit/3c5d60a47ef14e0417554ebf36efd56aaab40976))
+* **deps:** update opentelemetry-sdk requirement in /sdk/python ([#299](https://github.com/Lelu-ai/lelu/issues/299)) ([e57179d](https://github.com/Lelu-ai/lelu/commit/e57179dadbc9fb9641823290b1b9fc3f62b7af0f))
+* **deps:** update orjson requirement in /sdk/python ([#298](https://github.com/Lelu-ai/lelu/issues/298)) ([97c82b6](https://github.com/Lelu-ai/lelu/commit/97c82b6a45edf1e58b3701d6c1609da15a7cac59))
+* **deps:** update pytest-cov requirement in /sdk/python ([#297](https://github.com/Lelu-ai/lelu/issues/297)) ([ee68760](https://github.com/Lelu-ai/lelu/commit/ee68760300882efa4bfa744f06f4699751ad839d))
+
+## [0.5.3](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.2...python-sdk-v0.5.3) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Python and Go clients no longer default to the cloud when only an API key is given. Pass base_url / BaseURL (or set LELU_BASE_URL) explicitly.
+
+### Bug Fixes
+
+* **sdk:** an API key alone no longer selects the cloud; add a compatibility page ([#136](https://github.com/Lelu-ai/lelu/issues/136)) ([241ae90](https://github.com/Lelu-ai/lelu/commit/241ae906ac641b8bed6798574abacf9015e08541))
+
 ## [0.5.2](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.1...python-sdk-v0.5.2) (2026-12-07)
 
 
@@ -21,9 +49,7 @@
 
 ### Features
 
-* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
 * **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
-* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
 * session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
 
 
@@ -64,7 +90,6 @@
 
 ### Miscellaneous
 
-* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
 * release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
 
 ## [0.4.43](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.4.42...python-sdk-v0.4.43) (2026-11-27)
@@ -332,7 +357,6 @@ Requires engine ≥ 0.1.1 for the confidence-verification and review-ID fixes to
 * **branding:** finalize Prism naming across repo ([d33b53c](https://github.com/lelu-ai/lelu/commit/d33b53ca1a5f2d9da5d82b3113f4e927f3168d1f))
 * bump Python SDK to v0.2.0 for PyPI publication ([ce4a35b](https://github.com/lelu-ai/lelu/commit/ce4a35b52f85ddabab595a9a5db8ecf2cbb07726))
 * bump version to 0.0.5 and add author information ([0ffd3d8](https://github.com/lelu-ai/lelu/commit/0ffd3d8aaa22bb4fa035f760aa9fb52a2a333f8c))
-* release main ([f1dfe74](https://github.com/lelu-ai/lelu/commit/f1dfe74e67498f3e1a05d8a56cfc02cc55c073db))
 * release main ([9fb4e99](https://github.com/lelu-ai/lelu/commit/9fb4e992820e42a821988f2c7735d339cadfde48))
 * rename Python package to prism-engine ([1974a0f](https://github.com/lelu-ai/lelu/commit/1974a0f59d4c796de4fed6a115cfff85d7802568))
 * **sdk:** rename npm package references to prism ([5313e3c](https://github.com/lelu-ai/lelu/commit/5313e3c6bca43713848b1ac455f1da16fc19491a))

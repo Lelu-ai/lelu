@@ -1,6 +1,6 @@
 {
   "name": "lelu-openclaw",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "description": "Lelu guard for OpenClaw: blocks dangerous tool calls (rm -rf ~, disk wipes) and asks you before risky ones (sudo, force-push, sending email, publishing).",
   "author": "Abenezer Getachew",
   "license": "MIT",
@@ -55,9 +55,9 @@
     }
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^26.6.11",
     "tsup": "^8.0.0",
-    "typescript": "^5.4.0",
+    "typescript": "~5.9.3",
     "vitest": "^3.2.6"
   },
   "openclaw": {

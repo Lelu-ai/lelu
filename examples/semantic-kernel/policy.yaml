@@ -1,0 +1,30 @@
+# Lelu policy for the Semantic Kernel billing agent example.
+#
+# Lelu checks every Semantic Kernel function call by its function name, so
+# the names below match the @kernel_function names in secure_billing_agent.py.
+version: "1.0"
+
+roles:
+  billing:
+    allow:
+      - get_invoice
+      - issue_refund
+    deny:
+      - delete_customer
+
+agent_scopes:
+  billing_agent:
+    inherits: billing
+
+    constraints:
+      # Confidence-aware gating:
+      #   >= 0.90 → allow · 0.70–0.89 → human review · 0.50–0.69 → read-only · < 0.50 → deny
+      # issue_refund is a high-criticality action (its name contains "refund"),
+      # so the engine sends it to human review even at high confidence
+      # (RISK_HIGH_CRITICALITY_FLOOR, default: review).
+      - require_human_approval_if_confidence_below: 0.90
+      - downgrade_to_read_only_if_confidence_below: 0.70
+      - hard_deny_if_confidence_below: 0.50
+
+    deny:
+      - delete_customer

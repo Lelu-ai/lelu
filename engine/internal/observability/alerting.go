@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -360,8 +361,9 @@ func (am *AlertManager) triggerAlert(ctx context.Context, alert *Alert) error {
 			go func(ch AlertChannel) {
 				err := ch.SendAlert(ctx, alert)
 				if err != nil {
-					// Log error but don't fail the alert
-					fmt.Printf("Failed to send alert via %s: %v\n", ch.GetChannelType(), err)
+					// Log the error but don't fail the alert. This goes to the
+					// logger (stderr): stdout carries only audit events.
+					log.Printf("failed to send alert via %s: %v", ch.GetChannelType(), err)
 				}
 
 				// Record latency

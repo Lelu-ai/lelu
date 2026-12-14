@@ -10,7 +10,7 @@ const DUMMY_HASH =
   "0000000000000000000000000000000000000000000000000000000000000000";
 
 export async function POST(req: NextRequest) {
-  const byIp = loginByIp.check(clientIp(req.headers));
+  const byIp = await loginByIp.checkShared(clientIp(req.headers));
   if (!byIp.allowed) return rateLimitedResponse(byIp);
 
   let body: unknown;
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
   // Per account as well as per IP, so one password can't be guessed from many
   // addresses. Counted whether or not the account exists, so the limit says
   // nothing about which emails are registered.
-  const byEmail = loginByEmail.check(email.toLowerCase().trim());
+  const byEmail = await loginByEmail.checkShared(email.toLowerCase().trim());
   if (!byEmail.allowed) return rateLimitedResponse(byEmail);
 
   // Decided by the email's domain alone, so it says nothing about whether an

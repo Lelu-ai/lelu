@@ -121,7 +121,8 @@ export function secureTool<TArgs = unknown, TResult = unknown>(
           context: { ...(confidence !== undefined ? { confidence } : {}), actingFor },
         });
       } catch (err) {
-        // Fail open with a structured denial so the model can handle it.
+        // Fail closed: if the check itself fails, deny the call, and return the
+        // denial as a structured result so the model can handle it.
         return {
           allowed: false,
           reason: `Lelu authorization check failed: ${String(err)}`,

@@ -345,13 +345,42 @@ func (h *Handler) handleQueueExecuted(w http.ResponseWriter, r *http.Request) {
 
 // ─── Escalation ───────────────────────────────────────────────────────────────
 
-// escalateOverdueReviews sends one review.escalated incident event, and an
-// audit record, for each pending review older than after. It returns the IDs
-// it escalated. Each item escalates once (queue.MarkEscalated).
-func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duration) []string {
-	if h.queue == nil || after <= 0 {
+// reviewDueAt is when a review enqueued now should be decided by: the rule's
+// review_sla, else the engine default; nil when neither is set (#382).
+func (h *Handler) reviewDueAt(ruleSLA time.Duration, now time.Time) *time.Time {
+	sla := ruleSLA
+	if sla <= 0 {
+		sla = h.escalateAfter
+	}
+	if sla <= 0 {
 		return nil
 	}
+	due := now.Add(sla)
+	return &due
+}
+
+// itemDueAt is an item's deadline: its DueAt, or, for an item enqueued
+// before DueAt existed, enqueue time plus after. ok is false when it has none.
+func itemDueAt(item queue.ReviewRequest, after time.Duration) (due time.Time, ok bool) {
+	if item.DueAt != nil {
+		return *item.DueAt, true
+	}
+	if after > 0 {
+		return item.EnqueuedAt.Add(after), true
+	}
+	return time.Time{}, false
+}
+
+// escalateOverdueReviews sends one review.escalated incident event, and an
+// audit record, for each pending review past its deadline: its DueAt (set
+// from the rule's review_sla or the default when it was enqueued), or, for
+// older items, enqueue time plus after. It returns the IDs it escalated.
+// Each item escalates once (queue.MarkEscalated).
+func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duration) []string {
+	if h.queue == nil {
+		return nil
+	}
+	now := time.Now()
 	var escalated []string
 	const pageSize = 200
 	for offset := int64(0); offset < 50*pageSize; offset += pageSize {
@@ -361,8 +390,9 @@ func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duratio
 			return escalated
 		}
 		for _, item := range page.Items {
-			age := time.Since(item.EnqueuedAt)
-			if age < after || item.EscalatedAt != nil {
+			age := now.Sub(item.EnqueuedAt)
+			due, ok := itemDueAt(item, after)
+			if !ok || now.Before(due) || item.EscalatedAt != nil {
 				continue
 			}
 			won, err := h.queue.MarkEscalated(ctx, item.ID)
@@ -374,8 +404,9 @@ func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duratio
 				continue
 			}
 			escalated = append(escalated, item.ID)
-			reason := fmt.Sprintf("review %s has waited %s without a decision: %s", item.ID, age.Round(time.Second), item.Reason)
-			resource := map[string]string{"review_id": item.ID, "pending_for": age.Round(time.Second).String()}
+			reviewSLABreachesTotal.Inc()
+			reason := fmt.Sprintf("review %s has waited %s without a decision, past its deadline of %s: %s", item.ID, age.Round(time.Second), due.UTC().Format(time.RFC3339), item.Reason)
+			resource := map[string]string{"review_id": item.ID, "pending_for": age.Round(time.Second).String(), "due_at": due.UTC().Format(time.RFC3339)}
 			// item.Reason is the original decision's reason, which can quote
 			// the call's payload; hash mode drops it whole.
 			h.audit.LogEngineDecision(ctx, item.TenantID, item.Actor, "review:escalated", resource, false, reason, item.ConfidenceScore, 0, item.Reason)
@@ -408,21 +439,25 @@ func (h *Handler) escalateOverdueReviews(ctx context.Context, after time.Duratio
 	return escalated
 }
 
-// startReviewEscalation runs escalateOverdueReviews in the background when
-// LELU_REVIEW_ESCALATE_AFTER is set. It runs for the life of the process.
+// startReviewEscalation runs escalateOverdueReviews in the background
+// whenever there is a queue: a rule's review_sla can set a deadline even when
+// LELU_REVIEW_ESCALATE_AFTER is unset. It runs for the life of the process.
 func (h *Handler) startReviewEscalation() {
-	after := reviewEscalateAfter()
-	if after <= 0 || h.queue == nil {
+	if h.queue == nil {
 		return
 	}
-	interval := after / 4
-	if interval > 30*time.Second {
-		interval = 30 * time.Second
+	after := h.escalateAfter
+	// Checked often enough to keep the shortest review_sla (one minute).
+	interval := 15 * time.Second
+	if after > 0 && after/4 < interval {
+		interval = after / 4
 	}
 	if interval < time.Second {
 		interval = time.Second
 	}
-	log.Printf("review escalation: pending reviews older than %s raise review.escalated", after)
+	if after > 0 {
+		log.Printf("review escalation: reviews pending past their review_sla, or %s without one, raise review.escalated", after)
+	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()

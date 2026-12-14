@@ -117,14 +117,15 @@ func TestAuthorizeRedirectKeepsStateAsOneParameter(t *testing.T) {
 }
 
 // The redirect_uri may already carry what the client uses to correlate the
-// response, and a fragment must survive the merge.
-func TestAuthorizeRedirectPreservesRegisteredQueryAndFragment(t *testing.T) {
-	const redirectURI = "https://app.example.com/callback?tenant=t1#section"
+// response. (A registered fragment is refused outright; see
+// TestAuthorizeRefusesUnsafeStoredRedirect.)
+func TestAuthorizeRedirectPreservesRegisteredQuery(t *testing.T) {
+	const redirectURI = "https://app.example.com/callback?tenant=t1"
 	_, h := newAuthorizeTestServer(t, redirectURI)
 
 	rec := authorize(t, h, url.Values{
 		"client_id":             {"test-client"},
-		"redirect_uri":          {"https://app.example.com/callback?tenant=t1#section"},
+		"redirect_uri":          {"https://app.example.com/callback?tenant=t1"},
 		"response_type":         {"code"},
 		"code_challenge":        {"challenge"},
 		"code_challenge_method": {"S256"},
@@ -142,9 +143,6 @@ func TestAuthorizeRedirectPreservesRegisteredQueryAndFragment(t *testing.T) {
 	}
 	if got := loc.Query().Get("state"); got != "abc" {
 		t.Fatalf("state is %q, want abc", got)
-	}
-	if loc.Fragment != "section" {
-		t.Fatalf("fragment is %q, want section", loc.Fragment)
 	}
 	if loc.Query().Get("code") == "" {
 		t.Fatal("no code in the redirect")
@@ -216,5 +214,57 @@ func TestAuthorizeRedirectCarriesTheIssuedCode(t *testing.T) {
 func TestAuthorizeRefusesAnUnparseableRedirect(t *testing.T) {
 	if _, err := withQuery("://nope", url.Values{"code": {"c"}}); err == nil {
 		t.Fatal("a redirect_uri that does not parse must be refused")
+	}
+}
+
+// The redirect goes to the client's registered redirect_uri, never to the one in
+// the request: a redirect_uri the client did not register, including one that
+// differs from a registered URI only by a suffix, is refused with no redirect.
+func TestAuthorizeRefusesUnregisteredRedirectURI(t *testing.T) {
+	_, h := newAuthorizeTestServer(t, "https://app.example.com/callback")
+
+	for _, requested := range []string{
+		"https://evil.example.net/callback",
+		"https://app.example.com/callback/../../evil",
+		"https://app.example.com/callback?next=https://evil.example.net",
+	} {
+		t.Run(requested, func(t *testing.T) {
+			rec := authorize(t, h, url.Values{
+				"client_id":             {"test-client"},
+				"redirect_uri":          {requested},
+				"response_type":         {"code"},
+				"code_challenge":        {"challenge"},
+				"code_challenge_method": {"S256"},
+				"state":                 {"abc"},
+			})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if loc := rec.Header().Get("Location"); loc != "" {
+				t.Fatalf("redirected to %q for an unregistered redirect_uri", loc)
+			}
+		})
+	}
+}
+
+// With no redirect_uri in the request, the client's first registered one is used.
+func TestAuthorizeWithoutRedirectURIUsesRegisteredOne(t *testing.T) {
+	_, h := newAuthorizeTestServer(t, "https://app.example.com/callback")
+
+	rec := authorize(t, h, url.Values{
+		"client_id":             {"test-client"},
+		"response_type":         {"code"},
+		"code_challenge":        {"challenge"},
+		"code_challenge_method": {"S256"},
+	})
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status %d, want 302: %s", rec.Code, rec.Body.String())
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loc.Scheme + "://" + loc.Host + loc.Path; got != "https://app.example.com/callback" {
+		t.Fatalf("redirected to %q, want the registered callback", got)
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -80,6 +81,17 @@ type hookOutput struct {
 }
 
 func Main() {
+	for _, a := range os.Args[1:] {
+		switch a {
+		case "--version", "-v":
+			fmt.Println("lelu-hook", daemon.Version)
+			return
+		case "--help", "-h":
+			fmt.Fprintln(os.Stderr, "usage: lelu-hook [--codex] [--version] [--help]")
+			return
+		}
+	}
+
 	// `lelu-hook --codex` (or `lelu hook --codex`) speaks Codex CLI's hook
 	// format instead; see codex.go.
 	for _, a := range os.Args[1:] {
@@ -188,12 +200,9 @@ func decisionFor(resp daemon.Response) hookOutput {
 		out.PermissionDecision = "ask"
 		out.PermissionDecisionReason = resp.Reason
 	default:
-		// No rule fired (or shadow mode reported what it would have done).
-		// Leave PermissionDecision empty so Claude Code's own prompt,
-		// permission rules and auto-mode classifier still apply.
-		if resp.Shadow && resp.Reason != "" {
-			out.AdditionalContext = resp.Reason
-		}
+		// No rule fired, or shadow mode recorded what it would have done in the
+		// ledger. Leave PermissionDecision and AdditionalContext empty so
+		// Claude Code works identically in shadow mode without steering the model.
 	}
 
 	return hookOutput{HookSpecificOutput: out}

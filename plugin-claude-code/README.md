@@ -22,6 +22,21 @@ Inside Claude Code:
 
 That's all. No account and no cloud service: decisions are made and logged on your machine, in about 20 ms per tool call.
 
+## Uninstall
+
+Inside Claude Code:
+
+```
+/plugin uninstall lelu@lelu
+```
+
+The background daemon and local data directory outlive `/plugin uninstall`, so stop the daemon and remove the data directory if you want a clean removal:
+
+```bash
+pkill -x lelu-daemon || true
+rm -rf ~/.lelu/claude-plugin   # or "$LELU_DATA_DIR" if set
+```
+
 ## Commands
 
 | Command | What it does |

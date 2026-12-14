@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -17,6 +18,17 @@ import (
 )
 
 func Main() {
+	for _, a := range os.Args[1:] {
+		switch a {
+		case "--version", "-v":
+			fmt.Println("lelu-daemon", daemon.Version)
+			return
+		case "--help", "-h":
+			fmt.Fprintln(os.Stderr, "usage: lelu-daemon [--version] [--help]")
+			return
+		}
+	}
+
 	dataDir := dataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		log.Fatalf("lelu-daemon: creating data dir: %v", err)

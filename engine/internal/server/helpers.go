@@ -45,7 +45,7 @@ type rateLimitedResponse struct {
 	Error             string `json:"error"`
 }
 
-const rateLimitedMessage = "rate limit exceeded for tenant"
+const rateLimitedMessage = "rate limit exceeded for credential"
 
 // writeRateLimited answers a rate-limited call with 429, a Retry-After header
 // (whole seconds, at least 1) and a denial-shaped body.

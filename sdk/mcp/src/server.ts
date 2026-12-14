@@ -149,7 +149,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
 
   const server = new McpServer({
     name:    "lelu",
-    version: "1.0.0",
+    version: "0.1.6",
   });
 
   // ── Tool: agent_authorize ──────────────────────────────────────────────────

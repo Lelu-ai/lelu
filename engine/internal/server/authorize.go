@@ -1096,6 +1096,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ProviderSignalPresent:         providerSignalPresent,
 		ActorVerified:                 actorVerified,
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
+		ShadowMode:                    h.mode == EnforcementModeShadow,
+		ReviewID:                      reviewID,
 		Reason:                        finalReason,
 		DowngradedScope:               downgradedScope,
 		LatencyMS:                     totalLatency,

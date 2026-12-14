@@ -262,6 +262,10 @@ async function main() {
     printHelp();
     process.exit(command ? 0 : 1);
   }
+  if (command === "--version" || command === "-v") {
+    console.log("lelu-mcp 0.1.6");
+    process.exit(0);
+  }
 
   if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key") {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);

@@ -13,7 +13,7 @@ func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeRes
 	if h.mode != EnforcementModeShadow {
 		return resp
 	}
-	h.shadow.record(outcomeFrom(resp.Allowed || resp.Redirect != nil, resp.RequiresHumanReview))
+	h.shadow.record(outcomeFrom(resp.Allowed, resp.RequiresHumanReview))
 	resp.ShadowMode = true
 	resp.WouldHaveAllowed = boolPtr(resp.Allowed)
 	resp.WouldHaveReason = resp.Reason

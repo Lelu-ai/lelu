@@ -82,9 +82,12 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"reviewer_credentials":   h.hasReviewerCredentials(),
 		"authenticated_reviewer": h.hasReviewerCredentials(),
 	}
+	hasRoleKeys := h.credStore != nil && h.credStore.HasRoleKeys()
 	deps["auth_mode"] = map[string]any{
 		"platform_keys": h.keyVerify != nil,
-		"static_admin":  h.keyVerify == nil,
+		"static_admin":  h.keyVerify == nil && !h.strictAuth && h.apiKey != "",
+		"role_keys":     hasRoleKeys,
+		"strict":        h.strictAuth,
 	}
 	deps["rate_limiting"] = map[string]any{"enabled": h.rateLimit.Enabled()}
 
@@ -101,6 +104,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":  overall,
 		"service": "lelu-engine",
 		"version": Version,
+		"mode":    h.mode,
 	}
 	if len(deps) > 0 {
 		payload["dependencies"] = deps

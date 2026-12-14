@@ -66,7 +66,14 @@ func main() {
 	tenantID := envOr("TENANT_ID", "default")
 	allowUnverifiedConfidence := envOr("CONFIDENCE_ALLOW_UNVERIFIED", "false") == "true"
 	missingConfidenceMode := server.ParseMissingConfidenceMode(envOr("CONFIDENCE_MISSING_MODE", "deny"))
-	enforcementMode := server.ParseEnforcementMode(envOr("LELU_MODE", "enforce"))
+	rawMode := envOr("LELU_MODE", "enforce")
+	switch strings.ToLower(strings.TrimSpace(rawMode)) {
+	case "", "enforce", "shadow", "observe", "observation":
+	default:
+		log.Printf("WARNING: unrecognized LELU_MODE=%q — defaulting to enforce (valid values: enforce, shadow)", rawMode)
+	}
+	enforcementMode := server.ParseEnforcementMode(rawMode)
+	log.Printf("enforcement mode: %s", enforcementMode)
 	otelEnabled := envOr("OTEL_ENABLED", "false") == "true"
 	otelEndpoint := envOr("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317")
 	otelSampleRate := parseFloatOr(envOr("OTEL_SAMPLE_RATE", "1.0"), 1.0)

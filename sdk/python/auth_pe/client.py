@@ -408,22 +408,28 @@ class LeluClient:
         timeout: float = 5.0,
         api_key: str | None = None,
     ) -> None:
-        resolved_key = api_key or os.environ.get("LELU_API_KEY")
         resolved_url = base_url or os.environ.get("LELU_BASE_URL")
+        env_key = os.environ.get("LELU_API_KEY")
 
+        # An API key alone never selects the cloud: sending actions and context
+        # to a hosted service just because a key is set would be a silent
+        # data-flow decision. To use the cloud, pass ``base_url`` (or set
+        # ``LELU_BASE_URL``) explicitly. This matches the TypeScript SDK.
         if resolved_url is None:
-            if resolved_key:
-                # Default to cloud when any lelu_sk_* key is provided
-                resolved_url = LELU_CLOUD_URL
+            # Zero-config: with no explicit target, connect to the engine
+            # `lelu-mcp` is already running here (recorded in ~/.lelu), else
+            # the default local address.
+            local = discover_local_engine()
+            if local.base_url:
+                resolved_url = local.base_url
+                # Key precedence: an explicit api_key, then the discovered
+                # engine's own recorded key, then LELU_API_KEY.
+                resolved_key = api_key or local.api_key or env_key
             else:
-                # Zero-config: with no explicit target, connect to the engine
-                # `lelu-mcp` is already running here (recorded in ~/.lelu).
-                local = discover_local_engine()
-                if local.base_url:
-                    resolved_url = local.base_url
-                    resolved_key = local.api_key
-                else:
-                    resolved_url = "http://localhost:8080"
+                resolved_url = "http://localhost:8080"
+                resolved_key = api_key or env_key
+        else:
+            resolved_key = api_key or env_key
         resolved_url = resolved_url.rstrip("/")
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
@@ -576,6 +582,7 @@ class LeluClient:
             would_have_allowed=data.get("would_have_allowed"),
             would_have_reason=data.get("would_have_reason"),
             would_have_requires_human_review=data.get("would_have_requires_human_review"),
+            provider_signal_present=data.get("provider_signal_present"),
         )
 
     async def authorize_tool(self, req: AuthorizeRequest) -> AuthDecision:
@@ -639,7 +646,7 @@ class LeluClient:
         await self._raise_for_status(resp)
         data = resp.json()
         items = [ReviewItem(**i) for i in (data.get("items") or [])]
-        return ListReviewsResult(items=items, count=data.get("count", len(items)))
+        return ListReviewsResult(items=items, count=data.get("count", len(items)), total=data.get("total"))
 
     async def get_review(self, review_id: str) -> ReviewItem:
         """Fetch one review item by ID."""

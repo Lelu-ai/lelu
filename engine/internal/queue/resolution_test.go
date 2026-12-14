@@ -2,6 +2,7 @@ package queue_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -145,10 +146,12 @@ func TestListPendingPageForTenant_OnlyThatTenant(t *testing.T) {
 
 	var mine []string
 	for i := 0; i < 3; i++ {
-		id, err := q.Enqueue(ctx, "acct-a", "bot", "action", nil, 0.5, "reason", "", "fp")
+		// Distinct fingerprints: identical pending requests share one item.
+		fp := fmt.Sprintf("fp-%d", i)
+		id, err := q.Enqueue(ctx, "acct-a", "bot", "action", nil, 0.5, "reason", "", fp)
 		require.NoError(t, err)
 		mine = append(mine, id)
-		_, err = q.Enqueue(ctx, "acct-b", "bot", "action", nil, 0.5, "reason", "", "fp")
+		_, err = q.Enqueue(ctx, "acct-b", "bot", "action", nil, 0.5, "reason", "", fp)
 		require.NoError(t, err)
 	}
 	require.NoError(t, q.Approve(ctx, mine[0], "human", ""))

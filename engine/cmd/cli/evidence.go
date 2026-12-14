@@ -65,6 +65,7 @@ const (
 	kindGrantRevoke      = "grant_revoke"
 	kindPolicyUpdate     = "policy_update"
 	kindMCP              = "mcp"
+	kindSecurity         = "security"
 )
 
 var (
@@ -88,6 +89,8 @@ func classifyEvent(e audit.Event) string {
 		return kindGrantRevoke
 	case strings.HasPrefix(e.Action, "mcp:"):
 		return kindMCP
+	case audit.IsSecurityAction(e.Action):
+		return kindSecurity
 	case redeemReasonRE.MatchString(e.Reason):
 		return kindRedemption
 	default:
@@ -558,6 +561,9 @@ func evidenceSummary(o evidenceOptions, verified, complete bool, rep audit.Chain
 
 	b.WriteString("## Decisions\n\n")
 	fmt.Fprintf(&b, "%d events in the window; %d authorize decisions.\n\n", c.Events, c.ByKind[kindAuthorize])
+	if n := c.ByKind[kindSecurity]; n > 0 {
+		fmt.Fprintf(&b, "%d security event(s): failed authentication, rate-limit rejections, token mints, agent registry and vault access (kind %q in events.csv). They are not authorize decisions and are not counted below.\n\n", n, kindSecurity)
+	}
 	b.WriteString("| Decision | Count |\n|---|---|\n")
 	for _, k := range sortedKeys(c.ByDecision) {
 		fmt.Fprintf(&b, "| %s | %d |\n", k, c.ByDecision[k])

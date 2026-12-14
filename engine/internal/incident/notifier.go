@@ -18,6 +18,11 @@ type Config struct {
 	// SlackMode formats the outbound payload as a Slack Block Kit message with
 	// Approve / Deny buttons. Set INCIDENT_WEBHOOK_SLACK_MODE=true to enable.
 	SlackMode bool
+	// SlackInteractive sends real Approve / Deny buttons that post back to the
+	// engine (POST /integrations/slack/interactions) instead of links. It needs
+	// a Slack app with interactivity on; the engine turns it on when
+	// LELU_SLACK_SIGNING_SECRET is set (#383).
+	SlackInteractive bool
 	// TeamsMode formats the outbound payload as a Microsoft Teams Adaptive Card.
 	// Set INCIDENT_WEBHOOK_TEAMS_MODE=true to enable.
 	TeamsMode bool
@@ -79,6 +84,7 @@ type Notifier struct {
 	pagerDutyMode       bool
 	pagerDutyRoutingKey string
 	enginePublicURL     string
+	slackInteractive    bool
 }
 
 func New(cfg Config) *Notifier {
@@ -89,6 +95,7 @@ func New(cfg Config) *Notifier {
 		webhookURL:          strings.TrimSpace(cfg.WebhookURL),
 		client:              &http.Client{Timeout: cfg.Timeout},
 		slackMode:           cfg.SlackMode,
+		slackInteractive:    cfg.SlackInteractive,
 		teamsMode:           cfg.TeamsMode,
 		pagerDutyMode:       cfg.PagerDutyMode,
 		pagerDutyRoutingKey: strings.TrimSpace(cfg.PagerDutyRoutingKey),
@@ -100,6 +107,7 @@ func New(cfg Config) *Notifier {
 //   - INCIDENT_WEBHOOK_URL
 //   - INCIDENT_WEBHOOK_TIMEOUT_MS   (default 2000; non-positive or invalid uses the default)
 //   - INCIDENT_WEBHOOK_SLACK_MODE   ("true" / "1" to enable)
+//   - LELU_SLACK_SIGNING_SECRET     (set: Slack buttons post back to the engine)
 //   - INCIDENT_WEBHOOK_TEAMS_MODE   ("true" / "1" to enable)
 //   - INCIDENT_WEBHOOK_PAGERDUTY_MODE   ("true" / "1" to enable)
 //   - PAGERDUTY_ROUTING_KEY         (required for PagerDuty mode)
@@ -116,6 +124,7 @@ func ConfigFromEnv() Config {
 		WebhookURL:          os.Getenv("INCIDENT_WEBHOOK_URL"),
 		Timeout:             timeout,
 		SlackMode:           envBool("INCIDENT_WEBHOOK_SLACK_MODE"),
+		SlackInteractive:    strings.TrimSpace(os.Getenv("LELU_SLACK_SIGNING_SECRET")) != "",
 		TeamsMode:           envBool("INCIDENT_WEBHOOK_TEAMS_MODE"),
 		PagerDutyMode:       envBool("INCIDENT_WEBHOOK_PAGERDUTY_MODE"),
 		PagerDutyRoutingKey: os.Getenv("PAGERDUTY_ROUTING_KEY"),
@@ -148,7 +157,7 @@ func (n *Notifier) Notify(ctx context.Context, event Event) error {
 	var payload any = event
 	switch {
 	case n.slackMode:
-		payload = FormatSlack(event, n.enginePublicURL)
+		payload = formatSlack(event, n.enginePublicURL, n.slackInteractive)
 	case n.teamsMode:
 		payload = FormatTeams(event, n.enginePublicURL)
 	case n.pagerDutyMode:

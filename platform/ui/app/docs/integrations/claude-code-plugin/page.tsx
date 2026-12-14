@@ -44,6 +44,21 @@ export default function DocsClaudeCodePlugin() {
         </section>
 
         <section>
+          <h2 id="tools" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Which tools are checked</h2>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            The hook runs before every tool call. <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Bash</code> commands are analysed for destructive and
+            credential-touching actions. <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Edit</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Write</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">MultiEdit</code> and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">NotebookEdit</code> are
+            denied on a protected path (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">.env</code> files, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.ssh</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">.git</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.aws/credentials</code>) and ask
+            on Lelu&apos;s own files. <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Read</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Grep</code> and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Glob</code> ask before reading a credential, key or env
+            file, including <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.ssh</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.aws</code> and Lelu&apos;s keys in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.lelu</code>. Templates such as 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">.env.example</code> are not matched. Paths are checked after <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~</code>, relative paths, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">..</code> and
+            symlinks are resolved. MCP tools are allowed unless the session has read a secret; put 
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp proxy</code> in front of an MCP server to check each of its calls. Details in the 
+            <a href="https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code#which-tools-are-checked" className="underline hover:text-zinc-900 dark:hover:text-white">plugin README</a>.
+          </p>
+        </section>
+
+        <section>
           <h2 id="session-taint" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Reading a secret, then sending data out</h2>
           <p className="text-zinc-600 dark:text-zinc-400">
             After a session reads a sensitive file (an <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">.env</code> file, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.ssh</code>,

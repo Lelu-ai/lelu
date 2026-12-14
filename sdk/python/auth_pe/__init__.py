@@ -69,7 +69,9 @@ from .models import (
     VaultTokenResult,
     VaultCredentialSummary,
     # Human review queue
+    ReviewCheck,
     ReviewItem,
+    ReviewWhy,
     StandingGrant,
     ExecutionReport,
     ListReviewsResult,
@@ -157,7 +159,9 @@ __all__ = [
     # Error
     "AuthEngineError",
     # Human review queue
+    "ReviewCheck",
     "ReviewItem",
+    "ReviewWhy",
     "StandingGrant",
     "ExecutionReport",
     "ListReviewsResult",

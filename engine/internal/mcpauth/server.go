@@ -159,31 +159,45 @@ func validateRedirectURI(raw string) error {
 	if raw == "" {
 		return fmt.Errorf("redirect_uri must not be empty")
 	}
+	if problem := redirectURIProblem(raw); problem != "" {
+		return fmt.Errorf("redirect_uri %q %s", raw, problem)
+	}
+	return nil
+}
+
+// redirectURIProblem is validateRedirectURI's rule set, returning what is wrong
+// with raw as a phrase without the URI itself, or "" when raw is acceptable. The
+// startup audit of stored clients uses it to log a reason next to a truncated
+// URI rather than repeating an arbitrarily long value.
+func redirectURIProblem(raw string) string {
+	if raw == "" {
+		return "must not be empty"
+	}
 	if strings.Contains(raw, "*") {
-		return fmt.Errorf("redirect_uri %q must not contain a wildcard", raw)
+		return "must not contain a wildcard"
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("redirect_uri %q is not a valid URL", raw)
+		return "is not a valid URL"
 	}
 	if u.Fragment != "" || strings.Contains(raw, "#") {
-		return fmt.Errorf("redirect_uri %q must not contain a fragment", raw)
+		return "must not contain a fragment"
 	}
 	if u.Scheme == "" {
-		return fmt.Errorf("redirect_uri %q must be an absolute URL with a scheme", raw)
+		return "must be an absolute URL with a scheme"
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":
-		return nil
+		return ""
 	case "http":
 		if !isLoopbackHost(u.Host) {
-			return fmt.Errorf("redirect_uri %q must use https, unless it points at localhost or 127.0.0.1", raw)
+			return "must use https, unless it points at localhost or 127.0.0.1"
 		}
-		return nil
+		return ""
 	case "javascript", "data", "file", "vbscript", "blob":
-		return fmt.Errorf("redirect_uri %q uses a scheme that is not allowed", raw)
+		return "uses a scheme that is not allowed"
 	}
-	return nil
+	return ""
 }
 
 // isLoopbackHost reports whether host (with an optional port) is loopback.
@@ -348,19 +362,38 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate redirect_uri is registered.
-	if redirectURI != "" && !containsString(client.RedirectURIs, redirectURI) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "redirect_uri not registered")
-		return
+	// Validate redirect_uri is registered, then use the registered copy rather
+	// than the request's: the URL the browser is sent to comes from the
+	// client's registration, never from the query string.
+	effectiveRedirect := ""
+	if redirectURI != "" {
+		registered, ok := registeredRedirectURI(client.RedirectURIs, redirectURI)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_request", "redirect_uri not registered")
+			return
+		}
+		effectiveRedirect = registered
+	} else if len(client.RedirectURIs) > 0 {
+		effectiveRedirect = client.RedirectURIs[0]
+	}
+
+	// A client registered before registration validated redirect URIs may
+	// still hold one that registration now refuses (javascript:, plain http to
+	// a remote host, a wildcard, a fragment). Being registered does not make it
+	// a safe place to send a code. RFC 6749 §4.1.2.1: when the redirect URI is
+	// invalid the server must not redirect to it, so this answers the user
+	// agent directly and issues no code.
+	if effectiveRedirect != "" {
+		if err := validateRedirectURI(effectiveRedirect); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request",
+				"the registered redirect_uri is no longer allowed; re-register the client with a valid redirect_uri")
+			return
+		}
 	}
 
 	// Issue authorization code (short-lived, single-use).
 	code := generateSecret(24)
 	expires := time.Now().UTC().Add(5 * time.Minute)
-	effectiveRedirect := redirectURI
-	if effectiveRedirect == "" && len(client.RedirectURIs) > 0 {
-		effectiveRedirect = client.RedirectURIs[0]
-	}
 
 	_, err = s.db.ExecContext(r.Context(), `
 		INSERT INTO oauth_codes
@@ -1079,6 +1112,17 @@ func generateSecret(n int) string {
 
 func secureCompare(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// registeredRedirectURI returns the registered entry equal to requested, so a
+// caller redirects to the stored value instead of the request's copy.
+func registeredRedirectURI(registered []string, requested string) (string, bool) {
+	for _, uri := range registered {
+		if uri == requested {
+			return uri, true
+		}
+	}
+	return "", false
 }
 
 func containsString(slice []string, s string) bool {

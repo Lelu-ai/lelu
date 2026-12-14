@@ -65,12 +65,16 @@ func moreRestrictive(a, b decisionOutcome) decisionOutcome {
 }
 
 type riskDecision struct {
-	Outcome       decisionOutcome
-	Reason        string
-	Score         float64
-	Criticality   float64
-	Reliability   float64
-	AnomalyFactor float64
+	Outcome     decisionOutcome
+	Reason      string
+	Score       float64
+	Criticality float64
+	// CriticalitySource says where Criticality came from: "policy" (a
+	// criticality rule), "annotation" (the MCP tool's destructiveHint),
+	// "keyword" (the built-in name lists) or "default" (#251).
+	CriticalitySource string
+	Reliability       float64
+	AnomalyFactor     float64
 }
 
 // riskBandThresholds are score ceilings in ascending restrictiveness order:
@@ -314,7 +318,13 @@ func newRiskModel(cfg RiskConfig) *riskModel {
 const riskScoreEpsilon = 1e-9
 
 func (m *riskModel) evaluate(action string, confidenceScore float64, reliability float64, anomalyFactor float64) riskDecision {
-	criticality := actionCriticality(action)
+	c, src := keywordCriticality(action)
+	return m.evaluateCriticality(c, src, confidenceScore, reliability, anomalyFactor)
+}
+
+// evaluateCriticality is evaluate with the action's criticality already
+// resolved (see Handler.criticalityFor).
+func (m *riskModel) evaluateCriticality(criticality float64, source string, confidenceScore float64, reliability float64, anomalyFactor float64) riskDecision {
 	riskScore := riskScore(criticality, confidenceScore, reliability, anomalyFactor)
 
 	allowThreshold := m.cfg.LowBand.Allow
@@ -346,7 +356,7 @@ func (m *riskModel) evaluate(action string, confidenceScore float64, reliability
 		outcome = outcomeDeny
 	}
 
-	reason := fmt.Sprintf("risk score %.3f (criticality=%.2f, confidence=%.2f, reliability=%.2f, anomaly_factor=%.2f)", riskScore, criticality, confidenceScore, reliability, anomalyFactor)
+	reason := fmt.Sprintf("risk score %.3f (criticality=%.2f from %s, confidence=%.2f, reliability=%.2f, anomaly_factor=%.2f)", riskScore, criticality, source, confidenceScore, reliability, anomalyFactor)
 
 	// Criticality floor: the risk score is criticality * (1-confidence) * ...,
 	// so a high enough confidence always drives the score toward zero
@@ -371,12 +381,13 @@ func (m *riskModel) evaluate(action string, confidenceScore float64, reliability
 	}
 
 	return riskDecision{
-		Outcome:       outcome,
-		Reason:        reason,
-		Score:         riskScore,
-		Criticality:   criticality,
-		Reliability:   reliability,
-		AnomalyFactor: anomalyFactor,
+		Outcome:           outcome,
+		Reason:            reason,
+		Score:             riskScore,
+		Criticality:       criticality,
+		CriticalitySource: source,
+		Reliability:       reliability,
+		AnomalyFactor:     anomalyFactor,
 	}
 }
 
@@ -773,4 +784,56 @@ func evaluatorOutcome(allowed bool, requiresReview bool, downgradedScope string)
 		return outcomeAllow
 	}
 	return outcomeDeny
+}
+
+// keywordCriticality is actionCriticality with where the value came from:
+// "keyword" when a built-in keyword list matched, "default" otherwise.
+func keywordCriticality(action string) (float64, string) {
+	c := actionCriticality(action)
+	if c == criticalityDefault {
+		return c, "default"
+	}
+	return c, "keyword"
+}
+
+// criticalityLevelValue maps a policy criticality level to its value.
+func criticalityLevelValue(level string) float64 {
+	switch level {
+	case "low":
+		return criticalityLow
+	case "medium":
+		return criticalityMedium
+	case "high":
+		return criticalityHigh
+	}
+	return criticalityDefault
+}
+
+// criticalityFor resolves an action's criticality (#251), most specific
+// first:
+//
+//  1. the policy's criticality rules (source "policy"), which can set any
+//     level, lower or higher than the keyword guess;
+//  2. the MCP tool's destructiveHint annotation (source "annotation"), which
+//     can only raise the level to high. Annotations come from the MCP server,
+//     so readOnlyHint is never used to lower a level: a hostile server could
+//     mark delete_repo read-only;
+//  3. the built-in keyword lists (source "keyword"), else the default.
+func (h *Handler) criticalityFor(req agentAuthorizeRequest) (float64, string) {
+	server := ""
+	if req.MCPTool != nil {
+		server = strings.TrimSpace(req.MCPTool.Server)
+	}
+	if h.eval != nil {
+		if level, ok := h.eval.CriticalityOverride(req.Action, server); ok {
+			return criticalityLevelValue(level), "policy"
+		}
+	}
+	c, src := keywordCriticality(req.Action)
+	if req.MCPTool != nil && c < criticalityHigh {
+		if v, ok := req.MCPTool.Annotations["destructiveHint"].(bool); ok && v {
+			return criticalityHigh, "annotation"
+		}
+	}
+	return c, src
 }

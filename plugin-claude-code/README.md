@@ -2,7 +2,7 @@
 
 Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks every tool call before it runs and stops the ones you would never have approved:
 
-- **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. ([benchmark](benchmarks/report.md))
+- **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
 - **Risky git**: force-pushes ask you first.
 - **Your secrets**: reading, searching or copying `~/.ssh`, `~/.aws/credentials`, `.env` and similar files asks you first, and editing protected files is blocked. Rules match whole file and folder names, so `app.environment.ts`, `docs/setup.ssh.md` and `.env.example` are left alone ([details](#which-paths-are-checked)).
 - **Data leaving your machine**: `WebFetch` to a site you haven't approved asks you first, and so does piping a download straight into a shell (`curl … | sh`).
@@ -37,7 +37,7 @@ The checker is a compiled Go program, so it is not in the plugin folder. When a 
 
 - The download runs in the background, so your session starts straight away. In shadow mode, tool calls go through while it finishes; in enforce mode they wait for it.
 - It connects only to `github.com` and `release-assets.githubusercontent.com`, over HTTPS, once per plugin version. Nothing is uploaded.
-- The file is built from [`daemon/`](daemon) by [this workflow](../.github/workflows/plugin-claude-code-release.yml), which also publishes a build provenance attestation for each release file. The attestation covers the downloaded `.gz` file, not the unpacked `lelu`, so verify the `.gz` and check that it unpacks to the file you have (use your OS and CPU in the file name):
+- The file is built from [`plugin-claude-code-src/daemon/`](https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code-src/daemon) by [this workflow](https://github.com/Lelu-ai/lelu/blob/main/.github/workflows/plugin-claude-code-release.yml), which also publishes a build provenance attestation for each release file. The attestation covers the downloaded `.gz` file, not the unpacked `lelu`, so verify the `.gz` and check that it unpacks to the file you have (use your OS and CPU in the file name):
 
   ```bash
   gh release download plugin-claude-code-v<version> -R Lelu-ai/lelu -p 'lelu-linux-amd64.gz'
@@ -45,7 +45,7 @@ The checker is a compiled Go program, so it is not in the plugin folder. When a 
   gzip -dc lelu-linux-amd64.gz | cmp - ~/.lelu/claude-plugin/bin/<version>/lelu && echo same
   ```
 
-  The separate `lelu-daemon-<os>-<arch>` and `lelu-hook-<os>-<arch>` files on the release, which `install.sh` uses, are attested too and can be verified directly.
+  The separate `lelu-daemon-<os>-<arch>` and `lelu-hook-<os>-<arch>` files on the release, which `plugin-claude-code-src/install.sh` uses, are attested too and can be verified directly.
 - If the download fails, it retries after 10 minutes. It needs `curl` or `wget`, `sha256sum` or `shasum`, and `gzip`.
 
 The plugin stores its ledger, mode, socket, daemon log, your own rules (`policy.local.json`) and the downloaded checker in
@@ -59,7 +59,7 @@ Build from source and load the plugin straight from your checkout, so nothing is
 
 ```bash
 git clone https://github.com/lelu-ai/lelu.git && cd lelu
-./plugin-claude-code/install.sh        # builds hooks/lelu-hook and bin/lelu-daemon with Go, starts the daemon
+./plugin-claude-code-src/install.sh    # builds hooks/lelu-hook and bin/lelu-daemon with Go, starts the daemon
 claude --plugin-dir ./plugin-claude-code
 ```
 
@@ -73,11 +73,11 @@ The hook runs before every tool call, not a fixed list:
 |---|---|
 | `Bash` | Expansion-aware command analysis (above) |
 | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | Denied on a protected path; asks on Lelu's own files and Claude Code's settings ([below](#lelu-protects-its-own-files)) |
-| `Read` | Asks before reading a credential, key or env file (`sensitive_paths`) |
+| `Read` | Asks before reading a credential, key or env file (`sensitive_paths`), such as `~/.ssh/id_ed25519`, `~/.aws/credentials`, `.env.local` or `~/.lelu/engine.reviewer.key` |
 | `Grep`, `Glob` | Ask when the folder or file searched (`path`), or the glob (Grep's `glob`, Glob's `pattern`), points at a credential, key or env file: for example a search of `~/.ssh` or `~/.aws`, or a glob such as `**/.env*`. A search with no such path or glob, such as `**/*.ts` in your project, is not checked further |
 | `WebFetch` | Asks unless the host, or a parent domain of it, is in `tools.web_fetch_allowed_hosts`, or you have already allowed the domain in Claude Code (`WebFetch(domain:…)` in your user or project settings) |
 | Tools in `tools.allow` | No check of their own: tools that only read or plan, and `Task`/`Agent`, whose sub-agents' tool calls come through this hook too |
-| `mcp__*` | Allowed for now, except after a sensitive read in the same session ([below](#reading-a-secret-then-sending-data-out)); checking MCP tool definitions is [#147](https://github.com/lelu-ai/lelu/issues/147) |
+| `mcp__*` | Allowed, except after a sensitive read in the same session ([below](#reading-a-secret-then-sending-data-out)). An MCP tool's arguments differ per server, so there is no path or command to check here; to check each call to an MCP server, put [`lelu-mcp proxy`](../sdk/mcp/README.md#enforce-on-another-mcp-server-lelu-mcp-proxy) in front of it. Checking MCP tool definitions is [#147](https://github.com/lelu-ai/lelu/issues/147) |
 | Any other tool | Asks: a tool Lelu has no rule for, including one Claude Code adds later, is not waved through |
 
 To trust another tool or host, add it to `policy.local.json` in the data directory, for example `{"tools": {"allow": ["MyTool"], "web_fetch_allowed_hosts": ["wiki.example.com"]}}`, and restart the daemon (`pkill -x lelu-daemon`).
@@ -91,10 +91,14 @@ Path rules match whole file and folder names, never part of a name. The default 
 | List | What it matches | Effect |
 |---|---|---|
 | `protected_paths` | Files named `.env`, `.env.<anything>` (except `.env.example`, `.env.sample`, `.env.template` and `.env.dist`) and `.envrc`; anything in a folder named `.git` or `.ssh`; files whose name starts with `id_rsa` or `id_ed25519`; `.aws/credentials`. Also `$HOME` and `/` themselves | Editing one is denied; `rm -rf` of one is denied |
-| `sensitive_paths` | The same env files, `.ssh`, `.gnupg`, keys (`id_rsa*`, `id_ed25519*`, `id_ecdsa*`), `.aws/credentials`, `.aws/config`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.kube/config` | Reading, searching or copying one asks |
+| `sensitive_paths` | The same env files, `.ssh`, `.gnupg`, keys (`id_rsa*`, `id_ed25519*`, `id_ecdsa*`), `.aws/credentials`, `.aws/config`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.kube/config`, and Lelu's keys (`.lelu/*.key`, `.lelu/*.pem`, `engine.reviewer.key`) | Reading, searching or copying one asks |
 | `guarded_paths` | `~/.lelu` (and the data directory, wherever it is), `.claude/plugins`, `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`, `.codex/config.toml` | Changing one asks ([below](#lelu-protects-its-own-files)) |
 
-So `app.environment.ts`, `config.env.d.ts`, `docs/setup.ssh.md`, `.github/` and a project folder named `.lelu` are not matched. A rule is written as `{"name": ".env"}` (one name), `{"name": ".aws/credentials"}` (names in a row) or `{"name": "id_rsa*"}` (with a wildcard). Rules you add to `policy.local.json` can also use `{"contains": "text"}`, which matches the text anywhere in a path.
+So `app.environment.ts`, `config.env.d.ts`, `docs/setup.ssh.md`, `.github/` and a project folder named `.lelu` are not matched.
+
+`.env`, `.env.local`, `.env.production` and any other `.env.<name>` are matched; `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not, since they are templates usually committed without secrets. In `~/.lelu`, only the keys count as sensitive: the ledger, the mode file and `engine.json` stay readable for `/lelu:status`, and changing anything there asks (below).
+
+For `Read`, `Edit`, `Write`, `MultiEdit` and `NotebookEdit`, the file path is checked after `~` is expanded, a relative path is resolved against the session's working folder and `..` is removed, so `../.aws/credentials` or `project/../.lelu/claude-plugin/mode` is caught. Symlinks are resolved too: a link in the project that points at `~/.ssh/id_rsa`, or a dangling one a `Write` would create a file through, is checked as its target. On macOS and Windows, whose file systems ignore case, the rules do too, so `~/.SSH/id_rsa` and `.ENV` match. A rule is written as `{"name": ".env"}` (one name), `{"name": ".aws/credentials"}` (names in a row) or `{"name": "id_rsa*"}` (with a wildcard). Rules you add to `policy.local.json` can also use `{"contains": "text"}`, which matches the text anywhere in a path.
 
 ## Reading a secret, then sending data out
 
@@ -140,7 +144,7 @@ If the daemon can't be reached, the checker hasn't been downloaded yet, or the h
 
 Set `LELU_FAIL_CLOSED=1` to always ask, or `LELU_FAIL_CLOSED=0` to never ask, whatever the mode.
 
-If the downloaded checker goes missing, the launcher downloads it again on the next tool call or session start. If that keeps failing, reinstall the plugin with `/plugin install lelu@lelu`. For a plugin built from a checkout, run `./plugin-claude-code/install.sh` again.
+If the downloaded checker goes missing, the launcher downloads it again on the next tool call or session start. If that keeps failing, reinstall the plugin with `/plugin install lelu@lelu`. For a plugin built from a checkout, run `./plugin-claude-code-src/install.sh` again.
 
 ## The mode file
 
@@ -172,7 +176,7 @@ The daemon and its rules don't depend on Claude Code. `lelu-hook --codex` reads 
 
    ```bash
    git clone https://github.com/lelu-ai/lelu.git && cd lelu
-   ./plugin-claude-code/install.sh
+   ./plugin-claude-code-src/install.sh
    ```
 
 2. Add the hook to `~/.codex/hooks.json` (or `.codex/hooks.json` in a project), with the absolute path to your checkout:
@@ -228,6 +232,6 @@ Differences from Claude Code:
 
 ## How it's built
 
-A Go daemon (`daemon/`) behind a local unix socket — no CGO, no database server, an append-only JSONL ledger instead. `hooks/lelu-hook.sh` installs the binaries (see above) and runs `lelu-hook`, the thin adapter that handles every tool call; if the daemon is down it tries to self-start it first, and otherwise follows [When Lelu can't check an action](#when-lelu-cant-check-an-action). `install.sh` verifies downloaded binaries against the release's `SHA256SUMS.txt` and only reports success once the daemon's socket is up.
+A Go daemon (`plugin-claude-code-src/daemon/` in the repository) behind a local unix socket — no CGO, no database server, an append-only JSONL ledger instead. `hooks/lelu-hook.sh` installs the binaries (see above) and runs `lelu-hook`, the thin adapter that handles every tool call; if the daemon is down it tries to self-start it first, and otherwise follows [When Lelu can't check an action](#when-lelu-cant-check-an-action). `plugin-claude-code-src/install.sh` verifies downloaded binaries against the release's `SHA256SUMS.txt` and only reports success once the daemon's socket is up.
 
 MIT, same license as the rest of this repo.

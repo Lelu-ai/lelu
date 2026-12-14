@@ -9,86 +9,114 @@ import (
 	"time"
 )
 
-func authorizeResponse() map[string]any {
-	return map[string]any{
-		"requestId": "req-123",
-		"tool":      "view",
-		"decision":  "allow",
-		"reason":    "ok",
-		"rule":      "default-allow",
-		"latencyMs": 1.5,
-		"mode":      "live",
-		"timestamp": "2024-01-01T00:00:00Z",
-	}
+// engineServer answers POST /v1/agent/authorize with resp and records the
+// request body it got.
+func engineServer(t *testing.T, resp map[string]any, got *map[string]any) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/agent/authorize" {
+			t.Errorf("unexpected route: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if got != nil {
+			_ = json.NewDecoder(r.Body).Decode(got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
 }
 
 func TestAuthorize(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/authorize" {
-			t.Fatalf("unexpected route: %s %s", r.Method, r.URL.Path)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(authorizeResponse())
-	}))
-	defer ts.Close()
+	var body map[string]any
+	ts := engineServer(t, map[string]any{
+		"allowed":                 true,
+		"reason":                  "ok",
+		"trace_id":                "trace-123",
+		"requires_human_review":   false,
+		"confidence_used":         0.91,
+		"provider_signal_present": true,
+		"effective_scope":         "billing",
+		"policy_digest":           "sha256:abc",
+	}, &body)
 
 	c := NewClient(ClientConfig{BaseURL: ts.URL})
-	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "view"})
+	res, err := c.Authorize(context.Background(), AuthorizeRequest{
+		Tool:      "view",
+		Actor:     "invoice_bot",
+		Resource:  map[string]string{"invoice": "42"},
+		Args:      map[string]interface{}{"id": 42},
+		Signal:    &ConfidenceSignal{Provider: "openai", TokenLogProbs: []float64{-0.05, -0.1}},
+		ActingFor: "alice",
+		Scope:     "billing",
+		SessionID: "s-1",
+	})
 	if err != nil {
 		t.Fatalf("authorize failed: %v", err)
 	}
-	if !res.Allowed() {
+	if !res.Allowed() || res.Decision != "allow" {
 		t.Fatalf("expected allowed, got decision=%s", res.Decision)
 	}
-	if res.RequestID != "req-123" {
-		t.Fatalf("unexpected request id: %s", res.RequestID)
+	if res.RequestID != "trace-123" || res.TraceID != "trace-123" {
+		t.Fatalf("unexpected request/trace id: %s / %s", res.RequestID, res.TraceID)
+	}
+	if res.ConfidenceUsed != 0.91 || !res.ProviderSignalPresent || res.EffectiveScope != "billing" || res.PolicyDigest != "sha256:abc" {
+		t.Fatalf("engine fields not mapped: %+v", res)
+	}
+	if res.Rule != "engine" || res.Mode != "live" || res.Tool != "view" {
+		t.Fatalf("unexpected rule/mode/tool: %s/%s/%s", res.Rule, res.Mode, res.Tool)
+	}
+
+	if body["action"] != "view" || body["actor"] != "invoice_bot" || body["acting_for"] != "alice" ||
+		body["scope"] != "billing" || body["session_id"] != "s-1" {
+		t.Fatalf("unexpected body: %v", body)
+	}
+	if _, ok := body["tool"]; ok {
+		t.Fatalf("tool must be sent as action, body: %v", body)
+	}
+	if _, ok := body["confidence"]; ok {
+		t.Fatalf("confidence must not be sent when unset, body: %v", body)
+	}
+	if r, _ := body["resource"].(map[string]any); r["invoice"] != "42" {
+		t.Fatalf("resource not sent: %v", body)
+	}
+	sig, _ := body["confidence_signal"].(map[string]any)
+	if sig["provider"] != "openai" || len(sig["token_logprobs"].([]any)) != 2 {
+		t.Fatalf("confidence_signal not sent in the engine's shape: %v", body)
+	}
+	if _, ok := sig["entropy"]; ok {
+		t.Fatalf("unset signal fields must be omitted: %v", sig)
 	}
 }
 
 func TestAuthorize_Deny(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"requestId": "req-456",
-			"tool":      "delete_db",
-			"decision":  "deny",
-			"reason":    "not permitted",
-			"rule":      "deny-all",
-			"latencyMs": 0.5,
-			"mode":      "live",
-			"timestamp": "2024-01-01T00:00:00Z",
-		})
-	}))
-	defer ts.Close()
+	ts := engineServer(t, map[string]any{
+		"allowed": false, "reason": "not permitted", "trace_id": "trace-456",
+	}, nil)
 
 	c := NewClient(ClientConfig{BaseURL: ts.URL})
 	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "delete_db"})
 	if err != nil {
 		t.Fatalf("authorize failed: %v", err)
 	}
-	if res.Allowed() {
-		t.Fatalf("expected denied")
+	if res.Allowed() || res.Decision != "deny" {
+		t.Fatalf("expected denied, got %s", res.Decision)
 	}
 	if res.RequiresHumanReview() {
 		t.Fatalf("expected not human review")
 	}
+	if res.Reason != "not permitted" {
+		t.Fatalf("unexpected reason: %s", res.Reason)
+	}
 }
 
 func TestAuthorize_HumanReview(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"requestId": "req-789",
-			"tool":      "wire_transfer",
-			"decision":  "human_review",
-			"reason":    "high risk action",
-			"rule":      "require-review",
-			"latencyMs": 1.0,
-			"mode":      "live",
-			"timestamp": "2024-01-01T00:00:00Z",
-		})
-	}))
-	defer ts.Close()
+	ts := engineServer(t, map[string]any{
+		"allowed": false, "requires_human_review": true, "reason": "high risk action",
+		"trace_id": "trace-789", "review_id": "rev-1",
+	}, nil)
 
 	c := NewClient(ClientConfig{BaseURL: ts.URL})
 	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "wire_transfer"})
@@ -98,36 +126,71 @@ func TestAuthorize_HumanReview(t *testing.T) {
 	if res.Allowed() {
 		t.Fatalf("expected not allowed")
 	}
-	if !res.RequiresHumanReview() {
-		t.Fatalf("expected human review")
+	if !res.RequiresHumanReview() || res.ReviewID != "rev-1" {
+		t.Fatalf("expected human review with review id, got %s %q", res.Decision, res.ReviewID)
+	}
+}
+
+func TestAuthorize_Compute(t *testing.T) {
+	cases := []struct {
+		name     string
+		resp     map[string]any
+		decision string
+		safeTool string
+	}{
+		{"redirect", map[string]any{"allowed": false, "redirect": map[string]any{"tool": "read_only", "args": map[string]any{"x": 1}}}, "compute", "read_only"},
+		{"legacy compute", map[string]any{"allowed": true, "compute": true, "safe_tool": "read_only"}, "compute", "read_only"},
+		{"no safe tool", map[string]any{"allowed": true, "compute": true, "reason": "r"}, "deny", ""},
+		{"safe_tool echoed on review", map[string]any{"requires_human_review": true, "safe_tool": "x"}, "human_review", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := engineServer(t, tc.resp, nil)
+			res, err := NewClient(ClientConfig{BaseURL: ts.URL}).Authorize(context.Background(), AuthorizeRequest{Tool: "write"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Decision != tc.decision {
+				t.Fatalf("decision = %s, want %s", res.Decision, tc.decision)
+			}
+			if res.Allowed() {
+				t.Fatalf("a %s decision must not be Allowed()", tc.decision)
+			}
+			got := ""
+			if res.SafeTool != nil {
+				got = *res.SafeTool
+			}
+			if got != tc.safeTool {
+				t.Fatalf("safe tool = %q, want %q", got, tc.safeTool)
+			}
+		})
+	}
+}
+
+func TestAuthorize_Validation(t *testing.T) {
+	c := NewClient(ClientConfig{BaseURL: "http://127.0.0.1:1"})
+	if _, err := c.Authorize(context.Background(), AuthorizeRequest{}); err == nil {
+		t.Fatal("expected an error for a missing tool")
+	}
+	bad := 1.5
+	if _, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "x", Confidence: &bad}); err == nil {
+		t.Fatal("expected an error for confidence > 1")
 	}
 }
 
 func TestAgentAuthorize(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// AgentAuthorize now internally calls POST /api/v1/authorize
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/authorize" {
-			t.Fatalf("unexpected route: %s %s", r.Method, r.URL.Path)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"requestId": "req-456",
-			"tool":      "approve_refunds",
-			"decision":  "allow",
-			"reason":    "allowed",
-			"rule":      "agent-policy",
-			"latencyMs": 2.0,
-			"mode":      "live",
-			"timestamp": "2024-01-01T00:00:00Z",
-		})
-	}))
-	defer ts.Close()
+	var body map[string]any
+	ts := engineServer(t, map[string]any{
+		"allowed": true, "reason": "allowed", "trace_id": "trace-456",
+		"downgraded_scope": "read",
+	}, &body)
 
 	c := NewClient(ClientConfig{BaseURL: ts.URL})
 	res, err := c.AgentAuthorize(context.Background(), AgentAuthRequest{
 		Actor:      "invoice_bot",
 		Action:     "approve_refunds",
 		Confidence: 0.95,
+		Resource:   map[string]string{"refund": "7"},
 	})
 	if err != nil {
 		t.Fatalf("agent authorize failed: %v", err)
@@ -138,8 +201,14 @@ func TestAgentAuthorize(t *testing.T) {
 	if res.ConfidenceUsed != 0.95 {
 		t.Fatalf("unexpected confidence_used: %v", res.ConfidenceUsed)
 	}
-	if res.TraceID != "req-456" {
-		t.Fatalf("unexpected trace id: %s", res.TraceID)
+	if res.TraceID != "trace-456" || res.DowngradedScope == nil || *res.DowngradedScope != "read" {
+		t.Fatalf("unexpected trace/downgrade: %+v", res)
+	}
+	if body["actor"] != "invoice_bot" || body["action"] != "approve_refunds" || body["confidence"] != 0.95 {
+		t.Fatalf("actor, action and confidence must be sent: %v", body)
+	}
+	if r, _ := body["resource"].(map[string]any); r["refund"] != "7" {
+		t.Fatalf("resource not sent: %v", body)
 	}
 }
 
@@ -293,16 +362,28 @@ func TestEngineError(t *testing.T) {
 }
 
 func TestNewClient_DefaultURL(t *testing.T) {
+	// No lelu-mcp engine recorded, whatever runs on this machine.
+	t.Setenv("LELU_HOME", t.TempDir())
+
 	// No API key → localhost
 	c := NewClient(ClientConfig{})
 	if c.baseURL != "http://localhost:8080" {
 		t.Fatalf("expected localhost, got %s", c.baseURL)
 	}
 
-	// With API key → cloud URL
+	// With an API key alone the default is still the local engine, not the cloud.
 	c2 := NewClient(ClientConfig{APIKey: "lelu_sk_test_123"})
-	if c2.baseURL != LeluCloudURL {
-		t.Fatalf("expected cloud URL %s, got %s", LeluCloudURL, c2.baseURL)
+	if c2.baseURL != "http://localhost:8080" {
+		t.Fatalf("expected localhost for a key with no BaseURL, got %s", c2.baseURL)
+	}
+	if c2.apiKey != "lelu_sk_test_123" {
+		t.Fatalf("the caller's API key must be kept, got %q", c2.apiKey)
+	}
+
+	// The cloud is reachable only by asking for it.
+	cloud := NewClient(ClientConfig{BaseURL: LeluCloudURL, APIKey: "lelu_sk_test_123"})
+	if cloud.baseURL != LeluCloudURL {
+		t.Fatalf("expected cloud URL %s with explicit BaseURL, got %s", LeluCloudURL, cloud.baseURL)
 	}
 
 	// Explicit base URL overrides default

@@ -8,7 +8,7 @@
 # Why a download: the checker is a compiled Go program, too large to keep in
 # the plugin folder. The release workflow
 # (.github/workflows/plugin-claude-code-release.yml) builds it from
-# plugin-claude-code/daemon and publishes it on the GitHub release
+# plugin-claude-code-src/daemon and publishes it on the GitHub release
 # plugin-claude-code-v$LELU_PLUGIN_VERSION as one gzip file per OS and CPU,
 # about 1.5 MB. This script downloads the file for this machine, checks it
 # against the release's SHA256SUMS.txt, unpacks it into
@@ -53,7 +53,7 @@ failed="$data_dir/bin/.download-$LELU_PLUGIN_VERSION.failed"
 problem=""
 
 # mode_value prints the mode file's content in lower case with whitespace
-# removed, so "Enforce" and "enforce\n" both print "enforce". It prints
+# removed, so "Enforce" and "enforce" with a newline both print "enforce". It prints
 # nothing if there is no mode file. The daemon reads the file the same way.
 mode_value() {
   [ -f "$data_dir/mode" ] || return 0
@@ -71,10 +71,12 @@ fail_closed() {
 }
 
 # ask routes the current tool call to the user, with $1 as the reason, and
-# exits. Messages are fixed text with no double quotes or backslashes, so
-# they need no JSON escaping.
+# exits. It prints the whole JSON answer with one echo. Messages are fixed
+# text with no double quotes or backslashes, so they need no JSON escaping
+# and echo prints them unchanged. Everything else the script runs sends its
+# output to /dev/null or into a variable, never to standard output.
 ask() {
-  printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Lelu could not check this action, and it is enforcing, so it needs your approval: %s"}}\n' "$1" "$1"
+  echo '{"systemMessage":"'"$1"'","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Lelu could not check this action, and it is enforcing, so it is asking you first: '"$1"'"}}'
   exit 0
 }
 
@@ -89,12 +91,11 @@ recently_failed() {
 }
 
 fetch() { # fetch URL FILE
-  if command -v curl >/dev/null 2>&1; then
+  if command -v curl >/dev/null 2>/dev/null; then
     # No overall time limit, so a slow link still finishes; give up only if
     # the transfer stalls below 1 KB/s for a minute.
-    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 \
-      --speed-limit 1024 --speed-time 60 --retry 2 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 2 -o "$2" "$1"
+  elif command -v wget >/dev/null 2>/dev/null; then
     wget -q --https-only --timeout=60 --tries=3 -O "$2" "$1"
   else
     return 1
@@ -102,9 +103,9 @@ fetch() { # fetch URL FILE
 }
 
 sha256_of() { # sha256_of FILE
-  if command -v sha256sum >/dev/null 2>&1; then
+  if command -v sha256sum >/dev/null 2>/dev/null; then
     sha256sum "$1" | cut -d ' ' -f 1
-  elif command -v shasum >/dev/null 2>&1; then
+  elif command -v shasum >/dev/null 2>/dev/null; then
     shasum -a 256 "$1" | cut -d ' ' -f 1
   else
     return 1
@@ -148,12 +149,12 @@ download_release() {
   case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=darwin ;;
-    *) problem="Lelu has no prebuilt checker for this OS. Build it with plugin-claude-code/install.sh."; return 1 ;;
+    *) problem="Lelu has no prebuilt checker for this OS. Build it with plugin-claude-code-src/install.sh."; return 1 ;;
   esac
   case "$(uname -m)" in
     x86_64 | amd64) arch=amd64 ;;
     arm64 | aarch64) arch=arm64 ;;
-    *) problem="Lelu has no prebuilt checker for this CPU. Build it with plugin-claude-code/install.sh."; return 1 ;;
+    *) problem="Lelu has no prebuilt checker for this CPU. Build it with plugin-claude-code-src/install.sh."; return 1 ;;
   esac
   mkdir -p "$data_dir/bin" || { problem="Lelu could not create its data directory."; return 1; }
 
@@ -207,10 +208,10 @@ download_release() {
 # hook that started it returns at once.
 start_background_download() {
   lock_owner_alive && return 0
-  if command -v setsid >/dev/null 2>&1; then
-    setsid sh "$0" download </dev/null >/dev/null 2>&1 &
+  if command -v setsid >/dev/null 2>/dev/null; then
+    setsid sh "$0" download </dev/null >/dev/null 2>/dev/null &
   else
-    nohup sh "$0" download </dev/null >/dev/null 2>&1 &
+    nohup sh "$0" download </dev/null >/dev/null 2>/dev/null &
   fi
 }
 
@@ -228,10 +229,10 @@ plugin_files_changed() {
 "
   done
   if [ ! -f "$record" ]; then
-    mkdir -p "$data_dir" && printf '%s' "$current" >"$record"
+    mkdir -p "$data_dir" && echo "$current" >"$record"
     return 1
   fi
-  [ "$(cat "$record")" != "$(printf '%s' "$current")" ]
+  [ "$(cat "$record")" != "$(echo "$current")" ]
 }
 
 # changed_data_files prints which of the user's Lelu files, the mode file and
@@ -254,11 +255,11 @@ changed_data_files() {
   if [ -f "$record" ]; then
     for f in mode policy.local.json; do
       old=$(awk -v f="$f" '$2 == f { print $1 }' "$record")
-      new=$(printf '%s' "$current" | awk -v f="$f" '$2 == f { print $1 }')
-      [ "$old" != "$new" ] && printf '%s\n' "$f"
+      new=$(echo "$current" | awk -v f="$f" '$2 == f { print $1 }')
+      [ "$old" != "$new" ] && echo "$f"
     done
   fi
-  mkdir -p "$data_dir" && printf '%s' "$current" >"$record"
+  mkdir -p "$data_dir" && echo "$current" >"$record"
 }
 
 local_build=""
@@ -315,7 +316,7 @@ case "$mode" in
     for f in $(changed_data_files); do
       case "$f" in
         mode) messages="$messages Lelu's mode file changed since the last session; Lelu is now in $mode_name. If you did not change it, run /lelu:enforce or /lelu:shadow to set the mode you want." ;;
-        policy.local.json) messages="$messages Your Lelu rules file (policy.local.json in the Lelu data directory) changed since the last session. If you did not change it, check it: a rule there can make Lelu allow more." ;;
+        policy.local.json) messages="$messages Your Lelu rules file (policy.local.json in the Lelu data directory) changed since the last session. If you did not change it, check it: a rule there can loosen what Lelu checks." ;;
       esac
     done
     case "$current_mode" in
@@ -324,7 +325,7 @@ case "$mode" in
       *) messages="$messages Lelu's mode file says neither enforce nor shadow, so Lelu is in shadow mode and blocks nothing. Run /lelu:enforce to turn blocking on, or /lelu:shadow to keep shadow mode." ;;
     esac
     messages="${messages# }"
-    [ -n "$messages" ] && printf '{"systemMessage":"%s"}\n' "$messages"
+    [ -n "$messages" ] && echo '{"systemMessage":"'"$messages"'"}'
     exit 0
     ;;
 esac

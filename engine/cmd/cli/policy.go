@@ -29,6 +29,10 @@ const (
 
 const policyUsage = `Usage:
   lelu-cli policy replay --audit <audit.jsonl|-> --policy <proposed.yaml|.rego> [options]
+  lelu-cli policy test --policy <policy.yaml|.rego> --cases <cases.yaml> [options]
+
+` + "`policy test`" + ` runs table-driven cases against a policy; see
+` + "`lelu-cli policy test --help`" + `. The rest of this text covers replay.
 
 Replays the authorization decisions in an audit log against a proposed policy
 and reports what would change. Use it before enforcing a policy you ran in
@@ -48,6 +52,10 @@ Options:
   --jwks file|url            public keys for --verify
   --fail-on-new-deny         exit 1 if any replayed decision becomes deny
   --json                     print the full result as JSON
+  --emit-cases path          also write the replayed decisions as test cases for
+                             ` + "`lelu-cli policy test`" + `, expecting the outcome under --policy
+                             (one case per distinct request; see POLICY_TEST.md)
+  --emit-cases-limit n       at most n cases (default 200)
 
 Exit status: 0 replay ran, 1 new denials with --fail-on-new-deny or a log that
 failed --verify, 2 usage or input error.
@@ -64,6 +72,8 @@ func runPolicy(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "replay":
 		return runPolicyReplay(args[1:], stdout, stderr, time.Now())
+	case "test":
+		return runPolicyTest(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown policy subcommand %q\n\n%s", args[0], policyUsage)
 		return replayUsage
@@ -85,10 +95,16 @@ func runPolicyReplay(args []string, stdout, stderr io.Writer, now time.Time) int
 	jwksSrc := fs.String("jwks", "", "")
 	failOnDeny := fs.Bool("fail-on-new-deny", false, "")
 	asJSON := fs.Bool("json", false, "")
+	emitCases := fs.String("emit-cases", "", "")
+	emitLimit := fs.Int("emit-cases-limit", 200, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return replayOK
 		}
+		return replayUsage
+	}
+	if *emitLimit < 1 {
+		fmt.Fprintln(stderr, "policy replay: --emit-cases-limit must be at least 1")
 		return replayUsage
 	}
 	if fs.NArg() > 0 {
@@ -169,6 +185,15 @@ func runPolicyReplay(args []string, stdout, stderr io.Writer, now time.Time) int
 		Deps:     deps,
 		Sim:      simulate.Evaluator{Gate: confidence.New()},
 	})
+
+	if *emitCases != "" {
+		n, err := writeReplayCases(*emitCases, *proposedPath, parsed.events, res.Items, *emitLimit)
+		if err != nil {
+			fmt.Fprintf(stderr, "policy replay: --emit-cases: %v\n", err)
+			return replayUsage
+		}
+		fmt.Fprintf(stderr, "policy replay: wrote %d test case(s) to %s\n", n, *emitCases)
+	}
 
 	if *asJSON {
 		out := struct {

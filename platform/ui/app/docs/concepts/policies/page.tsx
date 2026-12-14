@@ -127,6 +127,34 @@ agent_scopes:
           </p>
         </section>
 
+        <section id="except">
+          <h2 className={H2}>Matching and exceptions: except:</h2>
+          <p className={PARA}>
+            Action names are matched case-insensitively, with lookalike characters folded and camelCase split into
+            snake_case, so <code className={CODE}>*delete*</code> matches <code className={CODE}>DeleteUser</code> and{" "}
+            <code className={CODE}>delete-user</code>. A <code className={CODE}>*</code> pattern matches substrings, not
+            whole words: <code className={CODE}>*drop*</code> denies <code className={CODE}>droptable</code>, which
+            word matching would let through, but it also denies <code className={CODE}>dropdown_select</code>. A
+            rule&apos;s <code className={CODE}>except</code> list names the actions it skips even though{" "}
+            <code className={CODE}>match</code> fits; they go on to the rules below.
+          </p>
+          <Snippet file="policy.yaml">{`rules:
+  - id: no-deletes
+    match: "*delete*"
+    except: ["undelete", "undelete_*"]   # undelete_backup is not denied here
+    decision: deny
+  - id: no-drops
+    match: "*drop*"
+    except: ["dropdown", "dropdown_*"]   # drop_table, droptable still denied
+    decision: deny`}</Snippet>
+          <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
+            <li>Exceptions are matched the same way as <code className={CODE}>match</code>, and an exception covers the whole name: <code className={CODE}>undelete_*</code> also skips <code className={CODE}>undelete_then_delete_all</code>. Keep them narrow.</li>
+            <li>An empty exception, or one that matches every action such as <code className={CODE}>*</code>, is rejected when the policy loads.</li>
+            <li>The policy lint (engine startup and <code className={CODE}>POST /v1/policy/validate</code>) warns about an exact-name exception the rule&apos;s <code className={CODE}>match</code> never matches, since it can never apply, and about exceptions with capitals or non-ASCII letters, showing the form they match as.</li>
+            <li><code className={CODE}>except</code> is a field of top-level rules. Role and agent-scope <code className={CODE}>deny</code> lists don&apos;t have it, so put a pattern that needs exceptions in a rule with an <code className={CODE}>actor</code>.</li>
+          </ul>
+        </section>
+
         <section id="conditions">
           <h2 className={H2}>Conditions on arguments: when:</h2>
           <p className={PARA}>
@@ -138,10 +166,15 @@ agent_scopes:
             whatever the action is called.
           </p>
           <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
-            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource), plus{" "}
+            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource, provider_signal_present), plus{" "}
               <code className={CODE}>code_tool</code>, <code className={CODE}>code_args</code> and{" "}
               <code className={CODE}>code_args_size</code>: every string argument that may hold SQL or shell, at any depth,
               with SQL comments removed and whitespace collapsed.</li>
+            <li><code className={CODE}>context.provider_signal_present</code> is true when the confidence came from a{" "}
+              <code className={CODE}>confidence_signal</code> (provider log-probs) rather than a self-reported number. Use{" "}
+              <code className={CODE}>when: &quot;!context.provider_signal_present&quot;</code> with{" "}
+              <code className={CODE}>decision: human_review</code> to hold high-risk actions whose confidence the agent
+              reported itself. It checks the signal&apos;s shape, not that a provider produced it.</li>
             <li>A condition that doesn&apos;t compile, isn&apos;t a boolean, or is over 2048 characters is rejected when the policy loads.</li>
             <li>If a condition can&apos;t be evaluated, the stricter outcome wins: deny and human_review rules apply, allow rules don&apos;t, compute rules deny. Write <code className={CODE}>has(args.x)</code> where a missing argument should count as false.</li>
           </ul>
@@ -157,6 +190,12 @@ agent_scopes:
             (up to 10). The review is approved only after that many different reviewers approve, and any deny
             denies it. This needs named reviewer keys (<code className={CODE}>LELU_REVIEWER_KEYS</code>). See{" "}
             <Link href="/docs/approvals" className="underline underline-offset-2">Approvals</Link>.
+          </p>
+          <p className={`${PARA} mt-3`}>
+            It can also set a deadline, <code className={CODE}>review_sla: 30m</code> (from 1m to under 168h). The
+            review item then carries <code className={CODE}>due_at</code>, reads{" "}
+            <code className={CODE}>sla_breached: true</code> once it is late, and is escalated to your incident webhook.
+            Rules without one use <code className={CODE}>LELU_REVIEW_ESCALATE_AFTER</code>.
           </p>
         </section>
 
@@ -179,6 +218,34 @@ agent_scopes:
           </p>
         </section>
 
+        <section id="criticality">
+          <h2 className={H2}>Action criticality: criticality</h2>
+          <p className={PARA}>
+            The risk model rates each action low, medium or high. By default it guesses from words in the name, so{" "}
+            <code className={CODE}>get_transfer_status</code> is rated high (because of &quot;transfer&quot;) and a
+            destructive tool with a bland name like <code className={CODE}>sync_accounts</code> gets the medium
+            default. A top-level <code className={CODE}>criticality</code> block sets the level yourself. The first
+            matching entry wins; <code className={CODE}>match</code> uses the same patterns as a rule, and{" "}
+            <code className={CODE}>server</code> limits an entry to tools from one MCP server.
+          </p>
+          <Snippet file="policy.yaml">{`criticality:
+  - match: "get_transfer_status"   # exact name
+    level: low
+  - match: "billing_*"             # pattern
+    level: high
+  - match: "*"                     # every tool from one MCP server
+    server: "stripe"
+    level: high`}</Snippet>
+          <p className={`${PARA} mt-3`}>
+            Without a matching entry, an MCP tool marked <code className={CODE}>destructiveHint: true</code> is rated
+            high. <code className={CODE}>readOnlyHint</code> never lowers a rating, because the MCP server sets it.
+            After that the keyword guess applies. Each decision reports{" "}
+            <code className={CODE}>risk_criticality_source</code>: <code className={CODE}>policy</code>,{" "}
+            <code className={CODE}>annotation</code>, <code className={CODE}>keyword</code> or{" "}
+            <code className={CODE}>default</code>.
+          </p>
+        </section>
+
         <section>
           <h2 className={H2}>The input a Rego policy sees</h2>
           <div className="rounded-lg border border-zinc-200 dark:border-white/[0.08] overflow-hidden">
@@ -198,6 +265,7 @@ agent_scopes:
                   ["input.args", "object", "The call's arguments"],
                   ["input.resource", "map of strings", "What the action targets (optional)"],
                   ["input.confidence", "number", "0.0–1.0, from the confidence signal"],
+                  ["input.provider_signal_present", "boolean", "True when confidence came from a confidence_signal rather than a self-reported number"],
                   ["input.acting_for", "string", "The user the agent acts for (optional)"],
                   ["input.scope", "string", "The requested scope (optional)"],
                 ].map(([field, type, desc], i) => (

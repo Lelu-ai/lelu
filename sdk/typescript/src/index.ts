@@ -56,6 +56,8 @@ export type {
   VaultCredentialSummary,
   ToolOutputScanResult,
   ReviewQueueItem,
+  ReviewCheck,
+  ReviewWhy,
   ApprovalScope,
   ApproveResult,
   StandingGrant,

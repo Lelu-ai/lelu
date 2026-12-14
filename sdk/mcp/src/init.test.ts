@@ -3,6 +3,8 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { parse as parseJsonc } from "jsonc-parser";
+import { parse as parseToml } from "smol-toml";
 import { discoverAgentConfigs, planAndApplyInit, runDoctor } from "./init.js";
 
 const tempDirs: string[] = [];
@@ -203,6 +205,146 @@ describe("lelu-mcp init & doctor", () => {
       type: "remote",
       url: "https://api.example.com/mcp",
       headers: { "X-Api-Key": "${KEY}" },
+    });
+  });
+
+  it("handles Claude Code type:http remote, Codex multi-line args, Gemini httpUrl, VS Code SSE/JSONC, and literal header warnings", async () => {
+    const { homeDir, cwd, appData } = await makeTempEnv();
+
+    // 1. Claude Code .mcp.json with type: "http" remote server (plus a literal header to test warning).
+    const claudeProj = path.join(cwd, ".mcp.json");
+    await fsp.writeFile(
+      claudeProj,
+      JSON.stringify({
+        mcpServers: {
+          gh: {
+            type: "http",
+            url: "https://api.example.com/mcp",
+            headers: { Authorization: "Bearer literal-secret-123" },
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    // 2. Codex config.toml with multi-line args, comma inside arg, and escaped quote.
+    const codexCfg = path.join(homeDir, ".codex", "config.toml");
+    await fsp.mkdir(path.dirname(codexCfg), { recursive: true });
+    await fsp.writeFile(
+      codexCfg,
+      [
+        `model = "gpt-5"`,
+        ``,
+        `[mcp_servers.fs]`,
+        `command = "npx"`,
+        `args = [`,
+        `  "-y",`,
+        `  "fs-mcp",`,
+        `  "--filter=a,b",`,
+        `]`,
+        ``,
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 3. Gemini settings.json with httpUrl.
+    const geminiCfg = path.join(homeDir, ".gemini", "settings.json");
+    await fsp.mkdir(path.dirname(geminiCfg), { recursive: true });
+    await fsp.writeFile(
+      geminiCfg,
+      JSON.stringify({
+        mcpServers: {
+          gem: {
+            httpUrl: "https://gemini-mcp.example.com/mcp",
+            headers: { Authorization: "Bearer ${GEM_TOKEN}" },
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    // 4. VS Code mcp.json with JSONC comments and type: "sse".
+    const vscodeCfg = path.join(cwd, ".vscode", "mcp.json");
+    await fsp.mkdir(path.dirname(vscodeCfg), { recursive: true });
+    await fsp.writeFile(
+      vscodeCfg,
+      [
+        `// VS Code workspace MCP servers`,
+        `{`,
+        `  "servers": {`,
+        `    "events": {`,
+        `      "type": "sse",`,
+        `      "url": "https://sse.example.com/events",`,
+        `    },`,
+        `  },`,
+        `}`,
+      ].join("\n"),
+      "utf8",
+    );
+
+    // Apply --write and check plan warnings.
+    const applied = await planAndApplyInit({ cwd, homeDir, appData, platform: "linux", write: true });
+    expect(applied.writtenFiles).toHaveLength(4);
+
+    const claudePlan = applied.plans.find((p) => p.config.filePath === claudeProj);
+    expect(claudePlan?.servers[0]?.warnings?.[0]).toContain("literal value");
+    const geminiPlan = applied.plans.find((p) => p.config.filePath === geminiCfg);
+    expect(geminiPlan?.servers[0]?.warnings).toBeUndefined();
+
+    // Claude Code entry must have type: "stdio" (never "http") and no url/headers.
+    const claudeWrapped = JSON.parse(await fsp.readFile(claudeProj, "utf8"));
+    expect(claudeWrapped.mcpServers.gh.type).toBe("stdio");
+    expect(claudeWrapped.mcpServers.gh.command).toBe("npx");
+    expect(claudeWrapped.mcpServers.gh.url).toBeUndefined();
+
+    // Codex config.toml must be valid TOML with all original multi-line args preserved in proxy args.
+    const codexWrappedRaw = await fsp.readFile(codexCfg, "utf8");
+    const codexWrapped = parseToml(codexWrappedRaw) as {
+      model: string;
+      mcp_servers: { fs: { command: string; args: string[] } };
+    };
+    expect(codexWrapped.model).toBe("gpt-5");
+    expect(codexWrapped.mcp_servers.fs.command).toBe("npx");
+    expect(codexWrapped.mcp_servers.fs.args).toContain("--filter=a,b");
+
+    // VS Code JSONC comment preserved and type changed to "stdio".
+    const vscodeWrappedRaw = await fsp.readFile(vscodeCfg, "utf8");
+    expect(vscodeWrappedRaw).toContain("// VS Code workspace MCP servers");
+    const vscodeWrapped = parseJsonc(vscodeWrappedRaw) as { servers: { events: { type: string; command: string } } };
+    expect(vscodeWrapped.servers.events.type).toBe("stdio");
+    expect(vscodeWrapped.servers.events.command).toBe("npx");
+
+    // --undo restores exact original transports and keys.
+    const undone = await planAndApplyInit({ cwd, homeDir, appData, platform: "linux", undo: true });
+    expect(undone.restoredFiles).toHaveLength(4);
+
+    const claudeUndone = JSON.parse(await fsp.readFile(claudeProj, "utf8"));
+    expect(claudeUndone.mcpServers.gh).toEqual({
+      type: "http",
+      url: "https://api.example.com/mcp",
+      headers: { Authorization: "Bearer literal-secret-123" },
+    });
+
+    const codexUndone = parseToml(await fsp.readFile(codexCfg, "utf8")) as {
+      mcp_servers: { fs: { command: string; args: string[] } };
+    };
+    expect(codexUndone.mcp_servers.fs).toEqual({
+      command: "npx",
+      args: ["-y", "fs-mcp", "--filter=a,b"],
+    });
+
+    const geminiUndone = JSON.parse(await fsp.readFile(geminiCfg, "utf8"));
+    expect(geminiUndone.mcpServers.gem).toEqual({
+      httpUrl: "https://gemini-mcp.example.com/mcp",
+      headers: { Authorization: "Bearer ${GEM_TOKEN}" },
+    });
+
+    const vscodeUndoneRaw = await fsp.readFile(vscodeCfg, "utf8");
+    expect(vscodeUndoneRaw).toContain("// VS Code workspace MCP servers");
+    const vscodeUndone = parseJsonc(vscodeUndoneRaw) as { servers: { events: Record<string, unknown> } };
+    expect(vscodeUndone.servers.events).toEqual({
+      type: "sse",
+      url: "https://sse.example.com/events",
     });
   });
 });

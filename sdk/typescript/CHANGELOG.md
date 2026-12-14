@@ -15,6 +15,43 @@
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 
+## [0.3.5](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.4...typescript-sdk-v0.3.5) (2026-12-13)
+
+
+### Features
+
+* **sdk:** expose provider signal, review why and deadlines in the TypeScript and Python SDKs ([#389](https://github.com/Lelu-ai/lelu/issues/389)) ([527fb1b](https://github.com/Lelu-ai/lelu/commit/527fb1b5d23d6036a41260f7cc7658f288788836))
+
+
+### Bug Fixes
+
+* **security:** resolve five CodeQL code scanning alerts ([#339](https://github.com/Lelu-ai/lelu/issues/339)) ([67e038e](https://github.com/Lelu-ai/lelu/commit/67e038e0f5286dd3fae7ac632b476808169df677))
+
+
+### Miscellaneous
+
+* **deps-dev:** bump typescript from 5.9.3 to 7.0.2 in /sdk/typescript ([#368](https://github.com/Lelu-ai/lelu/issues/368)) ([8115cf0](https://github.com/Lelu-ai/lelu/commit/8115cf0938b31b15dccf66b14ac705bef6504294))
+* **deps:** bump the npm-minor-and-patch group across 2 directories with 14 updates ([#369](https://github.com/Lelu-ai/lelu/issues/369)) ([b2af541](https://github.com/Lelu-ai/lelu/commit/b2af541e55de75bc343bb1a5bf013e3617573c27))
+
+## [0.3.4](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.3...typescript-sdk-v0.3.4) (2026-12-11)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump @types/node in /sdk/typescript ([#330](https://github.com/Lelu-ai/lelu/issues/330)) ([80b40cc](https://github.com/Lelu-ai/lelu/commit/80b40cc0dd3801be1d394b08008fd443f697aea3))
+
+## [0.3.3](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.2...typescript-sdk-v0.3.3) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Python and Go clients no longer default to the cloud when only an API key is given. Pass base_url / BaseURL (or set LELU_BASE_URL) explicitly.
+
+### Bug Fixes
+
+* **sdk:** an API key alone no longer selects the cloud; add a compatibility page ([#136](https://github.com/Lelu-ai/lelu/issues/136)) ([241ae90](https://github.com/Lelu-ai/lelu/commit/241ae906ac641b8bed6798574abacf9015e08541))
+* ten open issues: OAuth redirect audit, Go SDK engine route and discovery, plugin path rules, fuzz tests, CI hardening, and docs ([#289](https://github.com/Lelu-ai/lelu/issues/289)) ([7a3cb9f](https://github.com/Lelu-ai/lelu/commit/7a3cb9ff31919c3d02ca6733d24e64622e79d5d2))
+
 ## [0.3.2](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.1...typescript-sdk-v0.3.2) (2026-12-07)
 
 
@@ -34,9 +71,7 @@
 
 ### Features
 
-* **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([cd922e1](https://github.com/Lelu-ai/lelu/commit/cd922e1e468606629545568c51bfc95bd313cb81))
 * **engine:** standing grants, multi-reviewer quorum, escalation and execution receipts ([af69a86](https://github.com/Lelu-ai/lelu/commit/af69a8602ce6ea26c3288e20b4f5a637de92a85b))
-* session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([71b3b75](https://github.com/Lelu-ai/lelu/commit/71b3b750a5023f94698634540a7617364457ddb1))
 * session taint rules, review egress after a sensitive read ([#151](https://github.com/Lelu-ai/lelu/issues/151)) ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fbc9a5a503040050dbb01d93a7dde286a6))
 
 
@@ -60,7 +95,6 @@
 
 ### Miscellaneous
 
-* **npm:** repository URLs that match npm provenance ([3334d88](https://github.com/Lelu-ai/lelu/commit/3334d88f09faf6b437b37495bdbfac61d3d19c75))
 * **npm:** repository URLs that match npm provenance ([0fd12e1](https://github.com/Lelu-ai/lelu/commit/0fd12e17127a36b1bfa537439d9089430d7d4d67))
 
 ## [0.2.0](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.1.2...typescript-sdk-v0.2.0) (2026-11-28)
@@ -85,7 +119,6 @@
 
 ### Miscellaneous
 
-* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
 * release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
 
 ## [0.1.2](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.1.1...typescript-sdk-v0.1.2) (2026-11-28)
@@ -389,7 +422,6 @@ Requires engine ≥ 0.1.1 for the confidence-verification and review-ID fixes to
 * **branding:** finalize Prism naming across repo ([d33b53c](https://github.com/lelu-ai/lelu/commit/d33b53ca1a5f2d9da5d82b3113f4e927f3168d1f))
 * bump TypeScript SDK to v0.1.5 and publish with audit-log CLI ([8d037fa](https://github.com/lelu-ai/lelu/commit/8d037fabad7ae4f1b5e5bf4d90960642292db65c))
 * bump version to 0.0.5 and add author information ([0ffd3d8](https://github.com/lelu-ai/lelu/commit/0ffd3d8aaa22bb4fa035f760aa9fb52a2a333f8c))
-* release main ([f1dfe74](https://github.com/lelu-ai/lelu/commit/f1dfe74e67498f3e1a05d8a56cfc02cc55c073db))
 * release main ([9fb4e99](https://github.com/lelu-ai/lelu/commit/9fb4e992820e42a821988f2c7735d339cadfde48))
 * **sdk:** rename npm package references to prism ([5313e3c](https://github.com/lelu-ai/lelu/commit/5313e3c6bca43713848b1ac455f1da16fc19491a))
 * **sdk:** update npm logo/docs links and bump to 0.1.3 ([c6d56fc](https://github.com/lelu-ai/lelu/commit/c6d56fca02ed0a62110dccac169c4ae2b7ffe3c6))

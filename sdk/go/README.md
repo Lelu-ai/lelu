@@ -12,9 +12,27 @@ go get github.com/lelu-ai/lelu/sdk/go
 
 ## Quick Start
 
-### Option 1: Use Hosted Engine (Recommended)
+### Zero config with lelu-mcp
 
-Connect to the hosted Lelu engine for instant setup:
+With no `BaseURL`, `NewClient` connects to the engine `npx lelu-mcp start` is
+running on this machine. It reads `engine.json` (the engine's URL and PID) and
+`engine.key` from `LELU_HOME` (default `~/.lelu`) and uses the engine only if
+its process is still running; otherwise the default is `http://localhost:8080`.
+
+```go
+client := lelu.NewClient(lelu.ClientConfig{}) // the local lelu-mcp engine
+```
+
+An explicit `BaseURL` always wins. An explicit `APIKey` is kept; the engine's
+recorded key is used only when `APIKey` is empty. The Go SDK reads no
+`LELU_BASE_URL` or `LELU_API_KEY`, and never selects the cloud on its own.
+`DiscoverLocalEngine()` returns what was found.
+
+### Run against a local engine
+
+`Authorize` calls the engine's `POST /v1/agent/authorize`. Start an engine
+with Docker from the repo root (`docker compose up -d`, published on host port
+`8083`) or build `engine/cmd/engine` yourself, then:
 
 ```go
 package main
@@ -23,38 +41,8 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
+	"time"
 
-	lelu "github.com/lelu-ai/lelu/sdk/go"
-)
-
-func main() {
-	ctx := context.Background()
-	client := lelu.NewClient(lelu.ClientConfig{
-		BaseURL: "https://lelu-ai.com",
-		APIKey:  os.Getenv("LELU_API_KEY"), // key from lelu-ai.com/api-key
-	})
-
-	decision, err := client.Authorize(ctx, lelu.AuthorizeRequest{
-		Tool: "approve_refunds",
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	fmt.Println("decision:", decision.Decision, "allowed:", decision.Allowed(), "reason:", decision.Reason)
-}
-```
-
-### Option 2: Run Locally
-
-For development, you can run the engine locally:
-
-```go
-package main
-
-import (
-	"context"
 	lelu "github.com/lelu-ai/lelu/sdk/go"
 )
 
@@ -62,35 +50,73 @@ func main() {
 	ctx := context.Background()
 	client := lelu.NewClient(lelu.ClientConfig{
 		BaseURL: "http://localhost:8083", // engine port published by docker compose
-		APIKey:  "lelu-dev-key",          // compose default; use your API_KEY if set
+		APIKey:  "lelu-dev-key",          // compose default; use your agent key if set
 	})
-	
-	// ... rest of your code
+
+	req := lelu.AuthorizeRequest{
+		Tool:     "git_push",
+		Actor:    "triage_bot",
+		Resource: map[string]string{"repo": "acme/api"},
+		Args:     map[string]interface{}{"branch": "fix-login"},
+		// Raw confidence data from your LLM provider. The engine derives the
+		// score from it. (Confidence, a self-reported score, is honored only
+		// by engines run with CONFIDENCE_ALLOW_UNVERIFIED=true.)
+		Signal: &lelu.ConfidenceSignal{Provider: "openai", TokenLogProbs: []float64{-0.02, -0.11}},
+	}
+	decision, err := client.Authorize(ctx, req)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	switch {
+	case decision.Allowed():
+		// run the tool
+	case decision.Computed():
+		fmt.Println("run instead:", *decision.SafeTool, decision.SafeArgs)
+	case decision.RequiresHumanReview():
+		// Wait for a reviewer, then check the approval against this exact
+		// request. Run the tool only if res.Allowed.
+		res, err := client.WaitAndRedeem(ctx, decision.ReviewID, req, 5*time.Minute)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("approved:", res.Allowed, res.Reason)
+	default:
+		fmt.Println("denied:", decision.Reason)
+	}
 }
 ```
 
-Start the local engine with Docker (from the repo root):
+### Hosted cloud
 
-```bash
-docker compose up -d
+The cloud serves `POST /v1/agent/authorize` (a confidence `Signal` is required)
+but not the review queue. An API key alone never selects it: pass its URL.
+
+```go
+client := lelu.NewClient(lelu.ClientConfig{
+	BaseURL: lelu.LeluCloudURL,         // https://lelu-ai.com
+	APIKey:  os.Getenv("LELU_API_KEY"), // key from lelu-ai.com/api-key
+})
 ```
-
-Compose publishes the engine on host port `8083` (it listens on `8080` inside
-the container).
-
-> **Note:** `MintToken`, `RevokeToken` and `DelegateScope` call the engine's
-> `/v1/...` routes and work against a local engine. `Authorize`,
-> `AgentAuthorize` and `IsHealthy` currently call the hosted platform's
-> `/api/v1/authorize` and `/api/config-check` routes, which the engine itself
-> does not serve (it exposes `/v1/agent/authorize` and `/healthz`).
 
 ## API
 
-- `Authorize(ctx, req)` — check whether an agent may call a tool, via the hosted platform's `POST /api/v1/authorize`
-- `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`; only `Action` is sent (as the tool) — `Actor`, `Confidence` and `ActingFor` are recorded on the trace span, not sent
+- `Authorize(ctx, req)` — ask whether an agent may call a tool, via `POST /v1/agent/authorize`. Sends `Tool` as the action, plus `Actor`, `Resource`, `Args`, `Signal` (`confidence_signal`), `Confidence`, `ActingFor`, `Scope`, `SessionID` and `TenantID` when set. `Decision` is `allow`, `deny`, `human_review` (with `ReviewID`) or `compute` (with `SafeTool`/`SafeArgs`); `RequestID`/`TraceID` is the engine's trace ID.
+- `WaitForReview(ctx, reviewID, timeout)` — long-poll `GET /v1/queue/{id}/wait` until a reviewer decides or the timeout passes; returns the `ReviewItem` either way (`Pending()`, `Approved()`).
+- `RedeemReview(ctx, reviewID, req)` — check an approval against the request about to run (`POST /v1/queue/{id}/redeem`). Pass the same `AuthorizeRequest`; a request that differs from the approved one, or a second redemption, is refused with `Allowed: false`, not an error.
+- `WaitAndRedeem(ctx, reviewID, req, timeout)` — both of the above; the call to make after a `human_review` decision.
+- `GetReview(ctx, reviewID)` — fetch a review item.
+- `DiscoverLocalEngine()` — the running `lelu-mcp` engine recorded in `LELU_HOME`, if any.
+- `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`.
 - `MintToken(ctx, req)` — mint JIT tokens via `/v1/tokens/mint`
 - `RevokeToken(ctx, tokenID)` — revoke token via `DELETE /v1/tokens/{tokenID}`
-- `IsHealthy(ctx)` — reachability check via the hosted platform's `GET /api/config-check`
+- `IsHealthy(ctx)` — reachability check via the hosted platform's `GET /api/config-check` (the engine serves `/healthz`)
+
+## Tests
+
+`go test ./...` includes tests against a real engine, built from
+`../../engine/cmd/engine` on first use (skipped with `-short`, or when it
+cannot be built; set `LELU_ENGINE_BINARY` to use a built engine).
 
 ## License
 

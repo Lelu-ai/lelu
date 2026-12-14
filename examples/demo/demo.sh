@@ -52,7 +52,8 @@ echo "→ Starting the engine on :${PORT} (SQLite, local only)…"
 POLICY_PATH="$ROOT/examples/demo/policy.yaml" \
 DATABASE_PATH="$TMP/lelu.db" \
 LELU_RSA_KEY_PATH="$TMP/signing.pem" \
-LELU_AGENT_KEYS="triage:$AGENT_KEY" \
+LELU_AGENT_KEYS="triage_bot:$AGENT_KEY" \
+LELU_REQUIRE_VERIFIED_ACTOR="true" \
 LELU_REVIEWER_KEYS="alice:$REVIEWER_KEY" \
 LELU_ADMIN_KEY="$ADMIN_KEY" \
 LELU_STRICT_AUTH="true" \

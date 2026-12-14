@@ -19,21 +19,28 @@ version: "1.0"
 # "DeleteUser", "delete-user" and "dеlete_user" (Cyrillic е).
 rules:
   # ── cloud_customer hard denies ──────────────────────────────────────────────
-  # The same list as cloud_customer's own `deny` below, repeated here because
+  # The same list as cloud_customer's own `deny` below (plus "*delete*" and
+  # "*drop*", which only appear here), repeated here because
   # top-level rules run first and the first match wins: without these, a
   # destructive action whose name also matches a review rule further down
   # ("delete_email", "drop_export") would be routed to review instead of denied.
-  # Substring patterns also deny some harmless names ("undelete_backup",
-  # "dropdown_select"); matching on whole words would stop that but would also
-  # let "droptable" and "deleteall" through, so the substrings stay.
+  # Patterns match substrings, so "*drop*" denies "droptable" and "*delete*"
+  # denies "deleteall"; matching whole words would let those through. The
+  # harmless names a substring also catches ("undelete_backup",
+  # "dropdown_select") are carved out with `except`, which skips the rule for
+  # any name that matches one of its patterns. An exception covers the whole
+  # name, so keep them narrow. cloud_customer's own `deny` list has no
+  # `except`, which is why these two patterns are only here.
   - id: cloud-deny-delete
     actor: cloud_customer
     match: "*delete*"
+    except: ["undelete", "undelete_*"]
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
   - id: cloud-deny-drop
     actor: cloud_customer
     match: "*drop*"
+    except: ["dropdown", "dropdown_*"]
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
   - id: cloud-deny-wipe
@@ -380,10 +387,10 @@ agent_scopes:
           sandboxed: true
     # Default-allow ("*" via cloud_default) with a deny list is a stopgap; see
     # the top-level cloud-deny-* rules, which repeat this list so it also
-    # wins over the review rules.
+    # wins over the review rules. "*delete*" and "*drop*" are only in those
+    # rules, where `except` keeps "undelete_backup" and "dropdown_select"
+    # from being denied.
     deny:
-      - "*delete*"
-      - "*drop*"
       - "*wipe*"
       - "*exec*"
       - "*shell*"

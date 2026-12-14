@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
 // ReputationManager handles agent reputation scoring and tracking
@@ -31,6 +31,25 @@ type ReputationManager struct {
 	done     chan struct{}
 }
 
+// Trust tiers for graduated autonomy (#265).
+const (
+	TrustTierSupervised = "supervised"
+	TrustTierAssisted   = "assisted"
+	TrustTierAutonomous = "autonomous"
+)
+
+// CalibrationBucket holds observed approval statistics for one 0.1-wide
+// claimed confidence interval (e.g. 0.9-1.0).
+type CalibrationBucket struct {
+	Bucket        int     `json:"bucket"`
+	Label         string  `json:"label"`
+	TotalCount    int64   `json:"total_count"`
+	ApprovedCount int64   `json:"approved_count"`
+	ObservedRate  float64 `json:"observed_rate"`
+	AvgClaimed    float64 `json:"avg_claimed"`
+	Gap           float64 `json:"gap"`
+}
+
 // AgentReputation represents an agent's reputation metrics
 type AgentReputation struct {
 	AgentID          string    `json:"agent_id"`
@@ -38,19 +57,24 @@ type AgentReputation struct {
 	DecisionCount    int64     `json:"decision_count"`    // Total decisions made
 	AccuracyRate     float64   `json:"accuracy_rate"`     // % correct decisions
 	CalibrationScore float64   `json:"calibration_score"` // Confidence vs accuracy alignment
+	CalibrationGap   float64   `json:"calibration_gap"`   // Expected calibration error across buckets
+	TrustTier        string    `json:"trust_tier"`        // supervised | assisted | autonomous
 	LastUpdated      time.Time `json:"last_updated"`
 
 	// Detailed metrics
-	ConfidenceSum    float64 `json:"confidence_sum"`    // Sum of all confidence scores
-	CorrectDecisions int64   `json:"correct_decisions"` // Number of correct decisions
-	HighConfErrors   int64   `json:"high_conf_errors"`  // High confidence but wrong
-	LowConfCorrect   int64   `json:"low_conf_correct"`  // Low confidence but correct
+	ConfidenceSum      float64             `json:"confidence_sum"`    // Sum of all confidence scores
+	CorrectDecisions   int64               `json:"correct_decisions"` // Number of correct decisions
+	HighConfErrors     int64               `json:"high_conf_errors"`  // High confidence but wrong
+	LowConfCorrect     int64               `json:"low_conf_correct"`  // Low confidence but correct
+	CalibrationBuckets []CalibrationBucket `json:"calibration_buckets,omitempty"`
 }
 
 // ReputationConfig configures reputation calculation parameters
 type ReputationConfig struct {
 	DecayFactor          float64       // How much to weight recent vs historical performance
 	MinDecisionsForScore int64         // Minimum decisions needed for reliable score
+	MinBucketSamples     int64         // Minimum verdicts in a bucket before calibration applies
+	TierUpgradeCooldown  time.Duration // Rate limit on how fast an agent can climb trust tiers
 	CalibrationWeight    float64       // Weight of calibration in overall reputation
 	AccuracyWeight       float64       // Weight of accuracy in overall reputation
 	UpdateInterval       time.Duration // How often to recalculate reputation
@@ -63,8 +87,10 @@ func DefaultReputationConfig() ReputationConfig {
 	return ReputationConfig{
 		DecayFactor:          0.95, // 5% decay for older decisions
 		MinDecisionsForScore: 10,   // Need at least 10 decisions
-		CalibrationWeight:    0.3,  // 30% weight on calibration
-		AccuracyWeight:       0.7,  // 70% weight on accuracy
+		MinBucketSamples:     5,    // Need at least 5 verdicts in a bucket to calibrate
+		TierUpgradeCooldown:  time.Hour,
+		CalibrationWeight:    0.3, // 30% weight on calibration
+		AccuracyWeight:       0.7, // 70% weight on accuracy
 		UpdateInterval:       5 * time.Minute,
 		HighConfidenceThresh: 0.8, // >80% confidence
 		LowConfidenceThresh:  0.4, // <40% confidence
@@ -73,6 +99,33 @@ func DefaultReputationConfig() ReputationConfig {
 
 // NewReputationManager creates a new reputation manager
 func NewReputationManager(db *sql.DB, config ReputationConfig) *ReputationManager {
+	reg := prometheus.DefaultRegisterer
+	registerGaugeVec := func(opts prometheus.GaugeOpts, labels []string) prometheus.GaugeVec {
+		gv := prometheus.NewGaugeVec(opts, labels)
+		if err := reg.Register(gv); err != nil {
+			if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
+				if existing, ok := are.ExistingCollector.(*prometheus.GaugeVec); ok {
+					return *existing
+				}
+			}
+		}
+		return *gv
+	}
+	cv := prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "ai_agent_decisions_total",
+			Help: "Total decisions made by AI agents",
+		},
+		[]string{"agent_id", "agent_type", "outcome", "confidence_bucket"},
+	)
+	if err := reg.Register(cv); err != nil {
+		if are, ok := err.(prometheus.AlreadyRegisteredError); ok {
+			if existing, ok := are.ExistingCollector.(*prometheus.CounterVec); ok {
+				cv = existing
+			}
+		}
+	}
+
 	rm := &ReputationManager{
 		db:       db,
 		cache:    make(map[string]*AgentReputation),
@@ -80,38 +133,25 @@ func NewReputationManager(db *sql.DB, config ReputationConfig) *ReputationManage
 		shutdown: make(chan struct{}),
 		done:     make(chan struct{}),
 
-		reputationGauge: *promauto.NewGaugeVec(
-			prometheus.GaugeOpts{
-				Name: "ai_agent_reputation_score",
-				Help: "Current reputation score for AI agents (0-1)",
-			},
-			[]string{"agent_id", "agent_type"},
-		),
+		reputationGauge: registerGaugeVec(prometheus.GaugeOpts{
+			Name: "ai_agent_reputation_score",
+			Help: "Current reputation score for AI agents (0-1)",
+		}, []string{"agent_id", "agent_type"}),
 
-		accuracyGauge: *promauto.NewGaugeVec(
-			prometheus.GaugeOpts{
-				Name: "ai_agent_accuracy_rate",
-				Help: "Decision accuracy rate for AI agents (0-1)",
-			},
-			[]string{"agent_id", "agent_type"},
-		),
+		accuracyGauge: registerGaugeVec(prometheus.GaugeOpts{
+			Name: "ai_agent_accuracy_rate",
+			Help: "Decision accuracy rate for AI agents (0-1)",
+		}, []string{"agent_id", "agent_type"}),
 
-		calibrationGauge: *promauto.NewGaugeVec(
-			prometheus.GaugeOpts{
-				Name: "ai_agent_calibration_score",
-				Help: "Confidence calibration score for AI agents (0-1)",
-			},
-			[]string{"agent_id", "agent_type"},
-		),
+		calibrationGauge: registerGaugeVec(prometheus.GaugeOpts{
+			Name: "ai_agent_calibration_score",
+			Help: "Confidence calibration score for AI agents (0-1)",
+		}, []string{"agent_id", "agent_type"}),
 
-		decisionCounter: *promauto.NewCounterVec(
-			prometheus.CounterOpts{
-				Name: "ai_agent_decisions_total",
-				Help: "Total decisions made by AI agents",
-			},
-			[]string{"agent_id", "agent_type", "outcome", "confidence_bucket"},
-		),
+		decisionCounter: *cv,
 	}
+
+	rm.ensureCalibrationTables(context.Background())
 
 	// Start background reputation updates
 	go rm.startReputationUpdater()
@@ -185,12 +225,255 @@ func (rm *ReputationManager) RecordDecision(ctx context.Context, agentID, agentT
 		return fmt.Errorf("failed to record decision: %w", err)
 	}
 
+	if err := rm.recordCalibrationAndTier(ctx, agentID, confidence, wasCorrect, now); err != nil {
+		return err
+	}
+
 	// Invalidate cache for this agent
 	rm.mutex.Lock()
 	delete(rm.cache, agentID)
 	rm.mutex.Unlock()
 
 	return nil
+}
+
+func confidenceBucketIndex(conf float64) int {
+	if conf < 0 {
+		conf = 0
+	}
+	if conf >= 1 {
+		return 9
+	}
+	return int(conf * 10)
+}
+
+func bucketLabel(idx int) string {
+	return fmt.Sprintf("%.1f-%.1f", float64(idx)/10.0, float64(idx+1)/10.0)
+}
+
+func (rm *ReputationManager) ensureCalibrationTables(ctx context.Context) {
+	if rm.db == nil {
+		return
+	}
+	_, _ = rm.db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS agent_confidence_calibration (
+			agent_id TEXT NOT NULL,
+			bucket INTEGER NOT NULL,
+			total_count INTEGER NOT NULL DEFAULT 0,
+			approved_count INTEGER NOT NULL DEFAULT 0,
+			confidence_sum REAL NOT NULL DEFAULT 0.0,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (agent_id, bucket)
+		);
+		CREATE TABLE IF NOT EXISTS agent_trust_tiers (
+			agent_id TEXT PRIMARY KEY,
+			trust_tier TEXT NOT NULL DEFAULT 'supervised',
+			window_total INTEGER NOT NULL DEFAULT 0,
+			window_correct INTEGER NOT NULL DEFAULT 0,
+			last_upgrade_at TIMESTAMP,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+	`)
+}
+
+func (rm *ReputationManager) recordCalibrationAndTier(ctx context.Context, agentID string, confidence float64, wasCorrect bool, now time.Time) error {
+	clamped := confidence
+	if clamped < 0 {
+		clamped = 0
+	}
+	if clamped > 1 {
+		clamped = 1
+	}
+	bucket := confidenceBucketIndex(clamped)
+	approved := int64(0)
+	if wasCorrect {
+		approved = 1
+	}
+	_, err := rm.db.ExecContext(ctx, `
+		INSERT INTO agent_confidence_calibration (agent_id, bucket, total_count, approved_count, confidence_sum, updated_at)
+		VALUES (?, ?, 1, ?, ?, ?)
+		ON CONFLICT(agent_id, bucket) DO UPDATE SET
+			total_count = total_count + 1,
+			approved_count = approved_count + ?,
+			confidence_sum = confidence_sum + ?,
+			updated_at = ?
+	`, agentID, bucket, approved, clamped, now, approved, clamped, now)
+	if err != nil {
+		return fmt.Errorf("failed to record confidence calibration: %w", err)
+	}
+
+	if !wasCorrect {
+		return rm.DemoteTrustTier(ctx, agentID, "denied_review")
+	}
+	return rm.maybePromoteTrustTier(ctx, agentID, now)
+}
+
+// DemoteTrustTier immediately drops an agent's trust tier to supervised,
+// resets its promotion window, and starts a new cooldown so a demoted agent
+// cannot climb straight back on the next approval.
+func (rm *ReputationManager) DemoteTrustTier(ctx context.Context, agentID, _ string) error {
+	if rm == nil || rm.db == nil || agentID == "" {
+		return nil
+	}
+	now := time.Now()
+	_, err := rm.db.ExecContext(ctx, `
+		INSERT INTO agent_trust_tiers (agent_id, trust_tier, window_total, window_correct, last_upgrade_at, updated_at)
+		VALUES (?, 'supervised', 0, 0, ?, ?)
+		ON CONFLICT(agent_id) DO UPDATE SET
+			trust_tier = 'supervised',
+			window_total = 0,
+			window_correct = 0,
+			last_upgrade_at = ?,
+			updated_at = ?
+	`, agentID, now, now, now, now)
+	rm.mutex.Lock()
+	delete(rm.cache, agentID)
+	rm.mutex.Unlock()
+	return err
+}
+
+func (rm *ReputationManager) maybePromoteTrustTier(ctx context.Context, agentID string, now time.Time) error {
+	_, ece, err := rm.loadCalibrationBuckets(ctx, agentID)
+	if err != nil {
+		return nil
+	}
+
+	tx, err := rm.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO agent_trust_tiers (agent_id, trust_tier, window_total, window_correct, updated_at)
+		VALUES (?, 'supervised', 1, 1, ?)
+		ON CONFLICT(agent_id) DO UPDATE SET
+			window_total = window_total + 1,
+			window_correct = window_correct + 1,
+			updated_at = ?
+	`, agentID, now, now); err != nil {
+		return nil
+	}
+
+	var currentTier string
+	var winTotal, winCorrect int64
+	var lastUpgrade sql.NullTime
+	if err := tx.QueryRowContext(ctx, `
+		SELECT trust_tier, window_total, window_correct, last_upgrade_at
+		FROM agent_trust_tiers WHERE agent_id = ?
+	`, agentID).Scan(&currentTier, &winTotal, &winCorrect, &lastUpgrade); err != nil || winTotal == 0 {
+		return nil
+	}
+
+	cooldown := rm.config.TierUpgradeCooldown
+	if cooldown <= 0 {
+		cooldown = time.Hour
+	}
+	if lastUpgrade.Valid && now.Sub(lastUpgrade.Time) < cooldown {
+		return tx.Commit()
+	}
+
+	acc := float64(winCorrect) / float64(winTotal)
+	nextTier := currentTier
+	switch currentTier {
+	case "", TrustTierSupervised:
+		if winTotal >= 10 && acc >= 0.80 && ece <= 0.15 {
+			nextTier = TrustTierAssisted
+		}
+	case TrustTierAssisted:
+		if winTotal >= 25 && acc >= 0.90 && ece <= 0.10 {
+			nextTier = TrustTierAutonomous
+		}
+	}
+	if nextTier != currentTier {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE agent_trust_tiers
+			SET trust_tier = ?, last_upgrade_at = ?, updated_at = ?
+			WHERE agent_id = ?
+		`, nextTier, now, now, agentID); err != nil {
+			return nil
+		}
+	}
+	return tx.Commit()
+}
+
+func (rm *ReputationManager) loadCalibrationBuckets(ctx context.Context, agentID string) ([]CalibrationBucket, float64, error) {
+	rows, err := rm.db.QueryContext(ctx, `
+		SELECT bucket, total_count, approved_count, confidence_sum
+		FROM agent_confidence_calibration
+		WHERE agent_id = ?
+		ORDER BY bucket ASC
+	`, agentID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var buckets []CalibrationBucket
+	var totalSamples int64
+	var weightedErr float64
+	for rows.Next() {
+		var b CalibrationBucket
+		var confSum float64
+		if err := rows.Scan(&b.Bucket, &b.TotalCount, &b.ApprovedCount, &confSum); err != nil {
+			continue
+		}
+		b.Label = bucketLabel(b.Bucket)
+		if b.TotalCount > 0 {
+			b.ObservedRate = float64(b.ApprovedCount) / float64(b.TotalCount)
+			b.AvgClaimed = confSum / float64(b.TotalCount)
+			b.Gap = math.Abs(b.AvgClaimed - b.ObservedRate)
+			totalSamples += b.TotalCount
+			weightedErr += b.Gap * float64(b.TotalCount)
+		}
+		buckets = append(buckets, b)
+	}
+	ece := 0.0
+	if totalSamples > 0 {
+		ece = weightedErr / float64(totalSamples)
+	}
+	return buckets, ece, nil
+}
+
+// GetTrustTier returns the agent's current trust tier (defaults to supervised).
+func (rm *ReputationManager) GetTrustTier(ctx context.Context, agentID string) string {
+	if rm == nil || rm.db == nil || agentID == "" {
+		return TrustTierSupervised
+	}
+	var tier string
+	err := rm.db.QueryRowContext(ctx, `SELECT trust_tier FROM agent_trust_tiers WHERE agent_id = ?`, agentID).Scan(&tier)
+	if err != nil || tier == "" {
+		return TrustTierSupervised
+	}
+	return tier
+}
+
+// CalibrateConfidence tightens rawConf down to the agent's observed approval
+// rate in the matching confidence bucket when over-confident and backed by at
+// least MinBucketSamples verdicts. Never maps confidence up.
+func (rm *ReputationManager) CalibrateConfidence(ctx context.Context, agentID string, rawConf float64, verified bool) (float64, bool) {
+	if rm == nil || rm.db == nil || !verified || agentID == "" {
+		return rawConf, false
+	}
+	minSamples := rm.config.MinBucketSamples
+	if minSamples <= 0 {
+		minSamples = 5
+	}
+	bucket := confidenceBucketIndex(rawConf)
+	var total, approved int64
+	err := rm.db.QueryRowContext(ctx, `
+		SELECT total_count, approved_count
+		FROM agent_confidence_calibration
+		WHERE agent_id = ? AND bucket = ?
+	`, agentID, bucket).Scan(&total, &approved)
+	if err != nil || total < minSamples {
+		return rawConf, false
+	}
+	observed := float64(approved) / float64(total)
+	if observed < rawConf {
+		return observed, true
+	}
+	return rawConf, false
 }
 
 // GetReputation retrieves the current reputation for an agent
@@ -227,6 +510,7 @@ func (rm *ReputationManager) GetReputation(ctx context.Context, agentID string) 
 			DecisionCount:    0,
 			AccuracyRate:     0.0,
 			CalibrationScore: 0.5,
+			TrustTier:        TrustTierSupervised,
 			LastUpdated:      time.Now(),
 		}, nil
 	}
@@ -234,6 +518,13 @@ func (rm *ReputationManager) GetReputation(ctx context.Context, agentID string) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to get reputation: %w", err)
 	}
+
+	buckets, ece, bErr := rm.loadCalibrationBuckets(ctx, agentID)
+	if bErr == nil {
+		rep.CalibrationBuckets = buckets
+		rep.CalibrationGap = ece
+	}
+	rep.TrustTier = rm.GetTrustTier(ctx, agentID)
 
 	// Cache the result
 	rm.mutex.Lock()
@@ -423,8 +714,9 @@ func (rm *ReputationManager) startReputationUpdater() {
 					cancel()
 					return
 				}
-				// Log other errors but continue
-				fmt.Printf("Error updating reputations: %v\n", err)
+				// Log other errors but continue. This goes to the logger
+				// (stderr): stdout carries only audit events.
+				log.Printf("error updating reputations: %v", err)
 			}
 			cancel()
 		}

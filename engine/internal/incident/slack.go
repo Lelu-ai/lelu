@@ -10,6 +10,21 @@ import "fmt"
 // e.g. "https://lelu.yourcompany.com". It is used to build the button
 // action URLs that link directly to the HITL queue endpoints.
 func FormatSlack(event Event, engineURL string) map[string]any {
+	return formatSlack(event, engineURL, false)
+}
+
+// Identifiers of the interactive review buttons, read back by the engine's
+// Slack interaction handler (server/slack_interactions.go, #383).
+const (
+	SlackActionsBlockID  = "lelu_review_actions"
+	SlackApproveActionID = "lelu_approve"
+	SlackDenyActionID    = "lelu_deny"
+)
+
+// formatSlack is FormatSlack, with interactive buttons when interactive is
+// true: they carry the review ID and post back to the engine, which checks
+// who clicked. Link buttons only open the API endpoint in a browser.
+func formatSlack(event Event, engineURL string, interactive bool) map[string]any {
 	severityEmoji := "⚠️"
 	switch event.Severity {
 	case "critical":
@@ -85,7 +100,9 @@ func FormatSlack(event Event, engineURL string) map[string]any {
 
 	// Only add Approve / Deny buttons for human-review events, where a
 	// queue item exists that a reviewer can act on.
-	if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
+	if interactive && event.RequiresHumanReview && event.ReviewID != "" {
+		blocks = append(blocks, slackInteractiveButtons(event.ReviewID))
+	} else if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
 		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.queueRef())
 		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.queueRef())
 
@@ -164,5 +181,42 @@ func humanEventType(t string) string {
 		return "Review Still Waiting for a Decision"
 	default:
 		return t
+	}
+}
+
+// slackInteractiveButtons is the actions block for a review: Approve and Deny
+// buttons whose value is the review ID, each with a confirmation dialog, so a
+// stray click doesn't decide a review. The review ID comes from the engine,
+// not the agent.
+func slackInteractiveButtons(reviewID string) map[string]any {
+	confirm := func(title, text, yes string) map[string]any {
+		return map[string]any{
+			"title":   map[string]any{"type": "plain_text", "text": title},
+			"text":    map[string]any{"type": "mrkdwn", "text": text},
+			"confirm": map[string]any{"type": "plain_text", "text": yes},
+			"deny":    map[string]any{"type": "plain_text", "text": "Cancel"},
+		}
+	}
+	return map[string]any{
+		"type":     "actions",
+		"block_id": SlackActionsBlockID,
+		"elements": []map[string]any{
+			{
+				"type":      "button",
+				"style":     "primary",
+				"action_id": SlackApproveActionID,
+				"value":     reviewID,
+				"text":      map[string]any{"type": "plain_text", "text": "✅ Approve", "emoji": true},
+				"confirm":   confirm("Approve this call?", "The agent may run this exact call once.", "Approve"),
+			},
+			{
+				"type":      "button",
+				"style":     "danger",
+				"action_id": SlackDenyActionID,
+				"value":     reviewID,
+				"text":      map[string]any{"type": "plain_text", "text": "❌ Deny", "emoji": true},
+				"confirm":   confirm("Deny this call?", "The agent won't be allowed to run it.", "Deny"),
+			},
+		},
 	}
 }

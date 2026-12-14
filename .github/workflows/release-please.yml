@@ -73,7 +73,7 @@ jobs:
         run: |
           echo "::warning::Release Please is using GITHUB_TOKEN. It can only open release PRs if Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests' is on; otherwise add a RELEASE_PLEASE_TOKEN secret with contents and pull-requests write access."
 
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         if: ${{ github.event_name == 'push' }}
         id: release
         with:
@@ -132,7 +132,7 @@ jobs:
 
       - name: Checkout
         if: ${{ steps.want.outputs.any == 'true' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Tags, so the Go step can find the release commit.
           fetch-depth: 0
@@ -148,7 +148,7 @@ jobs:
       # authenticator code cannot publish from CI.
       - name: Setup Node.js
         if: ${{ steps.want.outputs.npm == 'true' }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           # No registry-url: it writes an .npmrc expecting NODE_AUTH_TOKEN,
@@ -228,6 +228,7 @@ jobs:
           fi
 
       - name: Build and Publish MCP server
+        id: publish_mcp_npm
         if: ${{ !cancelled() && steps.want.outputs.mcp == 'true' }}
         working-directory: sdk/mcp
         run: |
@@ -247,6 +248,48 @@ jobs:
             fi
             exit 1
           fi
+
+      # List lelu-mcp in the official MCP Registry, where MCP clients such as
+      # goose find servers. mcp-publisher logs in with this run's OIDC
+      # identity (id-token: write above), which proves the io.github.Lelu-ai
+      # namespace, so no token is stored. The registry checks that the npm
+      # package exists and carries the same mcpName, so this runs only once
+      # the npm step succeeded (including when that version was already on npm).
+      - name: Publish MCP server to the MCP Registry
+        if: ${{ !cancelled() && steps.want.outputs.mcp == 'true' && steps.publish_mcp_npm.outcome == 'success' }}
+        working-directory: sdk/mcp
+        env:
+          PUBLISHER_VERSION: v1.8.24
+          PUBLISHER_SHA256: 6755b59d59dd0504b130b5d77bbbd7f21ba00f403d6cad035d478b64548a5bad
+        run: |
+          NAME=$(jq -r .name server.json)
+          VERSION=$(jq -r .version server.json)
+          # The registry refuses to publish a version twice. Skip one that is
+          # already listed, so a re-run with -f publish=mcp is safe.
+          code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            "https://registry.modelcontextprotocol.io/v0/servers/$(jq -rn --arg n "$NAME" '$n|@uri')/versions/$VERSION")
+          if [ "$code" = "200" ]; then
+            echo "::warning::$NAME@$VERSION is already in the MCP Registry; skipping publish."
+            exit 0
+          fi
+          curl -sSfL -o /tmp/mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  /tmp/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/mcp-publisher.tar.gz -C /tmp mcp-publisher
+          /tmp/mcp-publisher login github-oidc
+          # A package npm published seconds ago can take a moment to be
+          # visible to the registry's check, so retry a few times.
+          for attempt in 1 2 3; do
+            if /tmp/mcp-publisher publish; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Publish attempt $attempt failed; retrying in 30s."
+              sleep 30
+            fi
+          done
+          echo "::error::Could not publish $NAME@$VERSION to the MCP Registry. Retry with: gh workflow run release-please.yml -f publish=mcp"
+          exit 1
 
       - name: Build and Publish OpenClaw plugin
         if: ${{ !cancelled() && steps.want.outputs.openclaw == 'true' }}
@@ -271,7 +314,7 @@ jobs:
       # Publish Python SDK to PyPI
       - name: Setup Python
         if: ${{ !cancelled() && steps.want.outputs.python == 'true' }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
 
@@ -301,15 +344,17 @@ jobs:
       # creates go-sdk-vX.Y.Z. Add the Go-style tag on the same commit.
       - name: Setup Go
         if: ${{ !cancelled() && steps.want.outputs.go == 'true' }}
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: sdk/go/go.mod
 
       - name: Validate Go SDK module
         if: ${{ !cancelled() && steps.want.outputs.go == 'true' }}
         working-directory: sdk/go
+        # The integration tests build the engine binary first, so allow
+        # more than go test's default 10 minutes.
         run: |
-          go test ./...
+          go test -timeout 20m ./...
           go list -m
 
       - name: Tag Go SDK for the Go module proxy

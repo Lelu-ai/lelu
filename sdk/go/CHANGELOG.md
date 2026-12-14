@@ -1,11 +1,36 @@
 # Changelog
 
+## [0.2.2](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.1...go-sdk-v0.2.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **security:** resolve five CodeQL code scanning alerts ([#339](https://github.com/Lelu-ai/lelu/issues/339)) ([67e038e](https://github.com/Lelu-ai/lelu/commit/67e038e0f5286dd3fae7ac632b476808169df677))
+
+## [0.2.1](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.0...go-sdk-v0.2.1) (2026-12-11)
+
+
+### Miscellaneous
+
+* **deps:** bump the go group across 1 directory with 3 updates ([#293](https://github.com/Lelu-ai/lelu/issues/293)) ([d0e0d62](https://github.com/Lelu-ai/lelu/commit/d0e0d621096435df37a8ec5ca29a601e9490e47a))
+
+## [0.2.0](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.1.10...go-sdk-v0.2.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sdk:** Python and Go clients no longer default to the cloud when only an API key is given. Pass base_url / BaseURL (or set LELU_BASE_URL) explicitly.
+
+### Bug Fixes
+
+* **sdk:** an API key alone no longer selects the cloud; add a compatibility page ([#136](https://github.com/Lelu-ai/lelu/issues/136)) ([241ae90](https://github.com/Lelu-ai/lelu/commit/241ae906ac641b8bed6798574abacf9015e08541))
+* ten open issues: OAuth redirect audit, Go SDK engine route and discovery, plugin path rules, fuzz tests, CI hardening, and docs ([#289](https://github.com/Lelu-ai/lelu/issues/289)) ([7a3cb9f](https://github.com/Lelu-ai/lelu/commit/7a3cb9ff31919c3d02ca6733d24e64622e79d5d2))
+
 ## [0.1.10](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.1.9...go-sdk-v0.1.10) (2026-11-28)
 
 
 ### Miscellaneous
 
-* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
 * release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
 
 ## [0.1.9](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.1.8...go-sdk-v0.1.9) (2026-11-12)
@@ -57,7 +82,6 @@
 ### Miscellaneous
 
 * bump version to 0.0.5 and add author information ([0ffd3d8](https://github.com/lelu-ai/lelu/commit/0ffd3d8aaa22bb4fa035f760aa9fb52a2a333f8c))
-* release main ([f1dfe74](https://github.com/lelu-ai/lelu/commit/f1dfe74e67498f3e1a05d8a56cfc02cc55c073db))
 * release main ([9fb4e99](https://github.com/lelu-ai/lelu/commit/9fb4e992820e42a821988f2c7735d339cadfde48))
 * upgrade Go to 1.23 and gRPC to v1.69.4 to fix CVE-2026-33186 ([7197c58](https://github.com/lelu-ai/lelu/commit/7197c5827a1bc3635444b3ee8012e5e1d0bb89e5))
 

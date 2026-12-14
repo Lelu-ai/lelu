@@ -14,7 +14,9 @@ To skip the build, set `LELU_ENGINE_BIN` and `LELU_CLI_BIN` to prebuilt
 
 The engine runs with one key per role (`LELU_AGENT_KEYS`,
 `LELU_REVIEWER_KEYS`, `LELU_ADMIN_KEY`, `LELU_STRICT_AUTH=true`) and the policy
-in [policy.yaml](policy.yaml).
+in [policy.yaml](policy.yaml). The agent key is named `triage_bot` and
+`LELU_REQUIRE_VERIFIED_ACTOR=true` is set, so that key can only act as
+`triage_bot`.
 
 ## What you will see
 

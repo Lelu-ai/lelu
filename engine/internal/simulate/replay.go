@@ -76,6 +76,7 @@ func classify(e audit.Event) (eventKind, string) {
 	case strings.HasPrefix(e.Action, "review:"),
 		strings.HasPrefix(e.Action, "policy:"),
 		e.Action == "agent:delegate",
+		audit.IsSecurityAction(e.Action),
 		strings.HasPrefix(e.Actor, "reviewer:"),
 		strings.HasPrefix(e.Reason, "redeem review "):
 		return kindNotADecision, ""
@@ -376,7 +377,7 @@ func Replay(ctx context.Context, events []audit.Event, opts ReplayOptions) Repla
 		}
 
 		conf := e.ConfidenceScore
-		tr := Trace{Kind: "agent", TenantID: e.TenantID, Actor: e.Actor, Action: e.Action, Resource: e.Resource, Confidence: &conf}
+		tr := Trace{Kind: "agent", TenantID: e.TenantID, Actor: e.Actor, Action: e.Action, Resource: e.Resource, Confidence: &conf, ProviderSignalPresent: e.ProviderSignalPresent}
 		before := recorded
 		if opts.Current != nil {
 			d, err := opts.Sim.Evaluate(ctx, opts.Current, tr)

@@ -72,7 +72,11 @@ type VoteResult struct {
 
 // withItemLock runs fn while holding a short-lived per-item lock in Redis.
 func (q *Queue) withItemLock(ctx context.Context, id string, fn func() error) error {
-	key := ItemLockKey + id
+	return q.withLock(ctx, ItemLockKey+id, fn)
+}
+
+// withLock runs fn while holding a short-lived lock on key in Redis.
+func (q *Queue) withLock(ctx context.Context, key string, fn func() error) error {
 	token := uuid.NewString()
 	for i := 0; ; i++ {
 		won, err := q.rdb.SetNX(ctx, key, token, 5*time.Second).Result()
@@ -83,7 +87,7 @@ func (q *Queue) withItemLock(ctx context.Context, id string, fn func() error) er
 			break
 		}
 		if i >= 100 {
-			return fmt.Errorf("queue: item %q is busy, retry", id)
+			return fmt.Errorf("queue: %q is busy, retry", key)
 		}
 		select {
 		case <-ctx.Done():
@@ -207,6 +211,9 @@ func (s *inMemoryStore) voteIfPending(id, by, note string) (VoteResult, error) {
 	if err := s.persist(r); err != nil {
 		*r = prev
 		return VoteResult{}, err
+	}
+	if res.Approved {
+		s.unindex(r)
 	}
 	return res, nil
 }

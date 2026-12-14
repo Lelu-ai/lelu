@@ -12,7 +12,7 @@ export default function DocsGuidesProduction() {
         </>
       }
       prev={{ href: "/docs/integrations/vercel-ai", label: "Vercel AI SDK" }}
-      next={{ href: "/docs/docker", label: "Docker" }}
+      next={{ href: "/docs/guides/identity-stack", label: "Identity Stack" }}
     >
       <Section title="Pre-launch checklist">
         <List
@@ -32,7 +32,9 @@ export default function DocsGuidesProduction() {
       <Section title="Check the running system">
         <P>
           <C>/healthz</C> reports what is actually running: whether reviewer keys are configured, whether rate limiting
-          is on, and whether the audit pipeline has dropped anything.
+          is on, and whether the audit pipeline has dropped anything. It shows this only to a caller with a valid key;
+          without one, or with an invalid one, it returns just <C>{`{"status":"ok"}`}</C> or{" "}
+          <C>{`{"status":"degraded"}`}</C>, with the same status code, so health checks need no key.
         </P>
         <CodeBlock file="terminal">{`curl -s -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8083/healthz | jq`}</CodeBlock>
         <P>
@@ -49,6 +51,7 @@ export default function DocsGuidesProduction() {
             [<C key="2">LELU_REVIEWER_KEYS</C>, "unset", "Named reviewer credentials (name:secret, 16+ chars; shorter keys stop startup). Required for all review approvals (Bearer token or X-Lelu-Reviewer-Key)."],
             [<C key="admin-key">LELU_ADMIN_KEY</C>, "unset", "Admin credential (16+ chars) for policy, vault, agent registry, analytics, and NHI. Does not grant reviewer approval rights."],
             [<C key="strict-auth">LELU_STRICT_AUTH</C>, "false", "true enforces role separation and disables legacy API_KEY fallback."],
+            [<C key="require-verified-actor">LELU_REQUIRE_VERIFIED_ACTOR</C>, "false", "true rejects agent requests whose actor isn't proven by an agent token or by an agent key named after the actor."],
             [<C key="legacy-api-key">API_KEY</C>, "none", "Legacy single static key (deprecated; disabled when LELU_STRICT_AUTH=true; cannot approve reviews without LELU_REVIEWER_KEYS)."],
             [<C key="dashboard-tenant">LELU_DASHBOARD_TENANT</C>, "user ID", "Tenant for all signed-in dashboard users on a single-tenant self-host. Source docker-compose.yml passes default; other compose files must pass it to the UI."],
             [<C key="3">POLICY_PATH</C>, "/etc/lelu/auth.yaml", "The YAML policy file. Setting REGO_POLICY_PATH replaces YAML evaluation entirely (it does not layer on top of YAML; the engine logs a warning naming the ignored YAML file when both are configured)."],
@@ -62,7 +65,9 @@ export default function DocsGuidesProduction() {
             [<C key="11">CONFIDENCE_MISSING_MODE</C>, "deny", "What happens with no confidence signal: deny, review or read_only."],
             [<C key="12">LELU_MODE</C>, "enforce", "shadow records what would have been blocked, but allows everything."],
             [<C key="13">LELU_SIEM_URL</C>, "unset", "Copies audit events to a SIEM. See SIEM Export."],
+            [<C key="oauth-purge">LELU_OAUTH_PURGE_INVALID_CLIENTS</C>, "false", "true deletes OAuth clients whose stored redirect URIs registration now refuses. Either way they are named in the startup log and /oauth/authorize will not redirect to them."],
             [<C key="14">LELU_METRICS_PUBLIC</C>, "false", "/metrics names agents and actions, so it is authenticated unless true."],
+            [<C key="allowed-image-hosts">LELU_ALLOWED_IMAGE_HOSTS</C>, "empty", "Comma-separated trusted image hosts for tool arguments only (.example.com for subdomains). Waives short/templated image exfiltration checks; long-secret detection still applies to all hosts."],
             [<C key="15">LELU_DEV_INSECURE</C>, "unset", "Local development only: no authentication at all."],
           ]}
         />

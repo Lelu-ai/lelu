@@ -10,6 +10,8 @@ Lelu lets you gate every agent action against a policy, route low-confidence cal
 npm install lelu-agent-auth
 ```
 
+Which engine and SDK versions go together: [docs/COMPATIBILITY.md](../../docs/COMPATIBILITY.md).
+
 ## Quick start
 
 No account, no API key, no Docker. Run the local engine once:
@@ -71,11 +73,25 @@ an engine that *isn't* on your machine.
 Sign in at **[lelu-ai.com](https://lelu-ai.com)** and create a key from the **[/api-key dashboard](https://lelu-ai.com/api-key)**. Key creation requires an authenticated dashboard session; an API key cannot create another API key. Keys belong to your account (`lelu_sk_…`), are shown once at creation, and can be revoked anytime.
 
 ```ts
+import { lelu, LeluClient } from "lelu-agent-auth";
+
 export const auth = lelu({
-  apiKey: process.env.LELU_API_KEY,   // key from lelu-ai.com/api-key
+  baseUrl: "https://lelu-ai.com",   // required: an API key alone does not select the cloud
+  apiKey: process.env.LELU_API_KEY, // key from lelu-ai.com/api-key
   actor: "billing-agent",
 });
+
+// The cloud denies calls without a verified confidence signal. Build one from
+// your LLM response (OpenAI shown; request it with logprobs: true).
+const signal = LeluClient.signalFrom.openai(resp);
+const decision = await auth.authorize({
+  tool: "refund:create",
+  context: signal ? { signal } : undefined,
+});
 ```
+
+For a self-hosted engine on another machine, set `baseUrl` to its URL (or set
+`LELU_BASE_URL` and leave `baseUrl` out).
 
 Create and manage hosted API keys from the dashboard while signed in. The key-management API does not accept an API key for creating keys; use the dashboard session instead.
 

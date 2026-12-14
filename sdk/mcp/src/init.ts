@@ -13,6 +13,14 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import {
+  applyEdits as applyJsoncEdits,
+  modify as modifyJsonc,
+  parse as parseJsonc,
+  printParseErrorCode,
+  type ParseError,
+} from "jsonc-parser";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { engineIsHealthy, POLICY_PRESETS } from "./local-engine.js";
 
 export type AgentKind =
@@ -42,6 +50,7 @@ export interface PlannedServer {
   alreadyWrapped: boolean;
   skipped?: boolean;
   skipReason?: string;
+  warnings?: string[];
 }
 
 export interface InitPlanItem {
@@ -226,10 +235,15 @@ function isProxyWrappedEntry(name: string, entry: Record<string, unknown>): bool
   return isLeluProxyCommandArgs(extractEntryTokens(entry));
 }
 
-function remoteUrlOf(entry: Record<string, unknown>): string | undefined {
-  if (typeof entry["url"] === "string" && entry["url"].trim() !== "") return entry["url"];
-  if (typeof entry["httpUrl"] === "string" && entry["httpUrl"].trim() !== "") return entry["httpUrl"];
+function remoteUrlInfo(entry: Record<string, unknown>): { key: "url" | "httpUrl" | "http_url"; url: string } | undefined {
+  if (typeof entry["url"] === "string" && entry["url"].trim() !== "") return { key: "url", url: entry["url"] };
+  if (typeof entry["httpUrl"] === "string" && entry["httpUrl"].trim() !== "") return { key: "httpUrl", url: entry["httpUrl"] };
+  if (typeof entry["http_url"] === "string" && entry["http_url"].trim() !== "") return { key: "http_url", url: entry["http_url"] };
   return undefined;
+}
+
+function remoteUrlOf(entry: Record<string, unknown>): string | undefined {
+  return remoteUrlInfo(entry)?.url;
 }
 
 function stdioTokensOf(entry: Record<string, unknown>): string[] | undefined {
@@ -247,29 +261,33 @@ function buildProxyArgs(
   name: string,
   entry: Record<string, unknown>,
   opts: { preset?: string; engineUrl?: string },
-): { args: string[]; transport: "stdio" | "remote"; originalSummary: string } | undefined {
+): { args: string[]; transport: "stdio" | "remote"; originalSummary: string; urlKey?: "url" | "httpUrl" | "http_url"; warnings: string[] } | undefined {
   const base = ["-y", "lelu-mcp", "proxy", "--server-name", name];
   if (opts.preset) base.push("--preset", opts.preset);
   if (opts.engineUrl) base.push("--engine-url", opts.engineUrl);
+  const warnings: string[] = [];
 
-  const url = remoteUrlOf(entry);
-  if (url) {
-    base.push("--url", url);
+  const remote = remoteUrlInfo(entry);
+  if (remote) {
+    base.push("--url", remote.url);
     const headers = entry["headers"];
     if (headers && typeof headers === "object" && !Array.isArray(headers)) {
       for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
         if (typeof v === "string") {
           base.push("--header", `${k}: ${v}`);
+          if (!/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(v)) {
+            warnings.push(`header "${k}" uses a literal value and will appear in proxy process args; prefer \${VAR} env expansion`);
+          }
         }
       }
     }
-    return { args: base, transport: "remote", originalSummary: url };
+    return { args: base, transport: "remote", originalSummary: remote.url, urlKey: remote.key, warnings };
   }
 
   const cmdTokens = stdioTokensOf(entry);
   if (cmdTokens) {
     base.push("--", ...cmdTokens);
-    return { args: base, transport: "stdio", originalSummary: cmdTokens.join(" ") };
+    return { args: base, transport: "stdio", originalSummary: cmdTokens.join(" "), warnings };
   }
 
   return undefined;
@@ -313,7 +331,7 @@ function wrapJsonServerEntry(
     };
   }
 
-  const { args, transport, originalSummary } = built;
+  const { args, transport, originalSummary, urlKey, warnings } = built;
   const wrappedSummary = `npx ${args.join(" ")}`;
 
   // Start from a shallow copy of the original entry so fields like
@@ -321,28 +339,40 @@ function wrapJsonServerEntry(
   const out: Record<string, unknown> = { ...entry };
   delete out["url"];
   delete out["httpUrl"];
+  delete out["http_url"];
   delete out["headers"];
+
+  const origType = typeof entry["type"] === "string" ? entry["type"] : undefined;
+  if (transport === "remote") {
+    const leluMeta: Record<string, string> = {};
+    if (urlKey && urlKey !== "url") leluMeta["urlKey"] = urlKey;
+    if (origType !== undefined) leluMeta["type"] = origType;
+    if (Object.keys(leluMeta).length > 0) {
+      out["_lelu"] = leluMeta;
+    }
+  }
+
+  const plan: PlannedServer = {
+    name,
+    transport,
+    originalSummary,
+    wrappedSummary,
+    alreadyWrapped: false,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 
   if (format === "opencode") {
     out["type"] = "local";
     out["command"] = ["npx", ...args];
-    return {
-      wrapped: out,
-      changed: true,
-      plan: { name, transport, originalSummary, wrappedSummary, alreadyWrapped: false },
-    };
+    return { wrapped: out, changed: true, plan };
   }
 
-  if (format === "vscode-servers" && transport === "remote") {
+  if (transport === "remote" && (format === "vscode-servers" || origType !== undefined)) {
     out["type"] = "stdio";
   }
   out["command"] = "npx";
   out["args"] = args;
-  return {
-    wrapped: out,
-    changed: true,
-    plan: { name, transport, originalSummary, wrappedSummary, alreadyWrapped: false },
-  };
+  return { wrapped: out, changed: true, plan };
 }
 
 /** Reverses a `lelu-mcp proxy` wrap back to the original stdio or remote entry while keeping other fields. */
@@ -361,6 +391,11 @@ function unwrapJsonServerEntry(
   const proxyArgs = tokens.slice(proxyIdx + 2);
   const dashDash = proxyArgs.indexOf("--");
   const out: Record<string, unknown> = { ...entry };
+  const leluMeta =
+    entry["_lelu"] && typeof entry["_lelu"] === "object" && !Array.isArray(entry["_lelu"])
+      ? (entry["_lelu"] as Record<string, unknown>)
+      : undefined;
+  delete out["_lelu"];
 
   if (dashDash >= 0) {
     const origCmd = proxyArgs.slice(dashDash + 1);
@@ -398,14 +433,20 @@ function unwrapJsonServerEntry(
 
   delete out["command"];
   delete out["args"];
-  out["url"] = origUrl;
+  const urlKey = typeof leluMeta?.["urlKey"] === "string" ? leluMeta["urlKey"] : "url";
+  out[urlKey] = origUrl;
   if (Object.keys(headers).length > 0) {
     out["headers"] = headers;
   }
+  const origType = typeof leluMeta?.["type"] === "string" ? leluMeta["type"] : undefined;
   if (format === "opencode") {
-    out["type"] = "remote";
+    out["type"] = origType ?? "remote";
+  } else if (origType !== undefined) {
+    out["type"] = origType;
   } else if (format === "vscode-servers") {
     out["type"] = "http";
+  } else {
+    delete out["type"];
   }
   return { unwrapped: out, changed: true };
 }
@@ -414,12 +455,12 @@ function getServerMaps(
   root: Record<string, unknown>,
   cfg: DiscoveredConfig,
   cwd: string,
-): Array<{ labelSuffix: string; map: Record<string, unknown> }> {
-  const maps: Array<{ labelSuffix: string; map: Record<string, unknown> }> = [];
+): Array<{ labelSuffix: string; map: Record<string, unknown>; jsonPath: string[] }> {
+  const maps: Array<{ labelSuffix: string; map: Record<string, unknown>; jsonPath: string[] }> = [];
   if (cfg.format === "vscode-servers") {
     const s = root["servers"];
     if (s && typeof s === "object" && !Array.isArray(s)) {
-      maps.push({ labelSuffix: "", map: s as Record<string, unknown> });
+      maps.push({ labelSuffix: "", map: s as Record<string, unknown>, jsonPath: ["servers"] });
     }
     return maps;
   }
@@ -438,16 +479,16 @@ function getServerMaps(
       (servers as Record<string, unknown>)["command"] === undefined &&
       (servers as Record<string, unknown>)["url"] === undefined
     ) {
-      maps.push({ labelSuffix: "", map: servers as Record<string, unknown> });
+      maps.push({ labelSuffix: "", map: servers as Record<string, unknown>, jsonPath: ["mcp", "servers"] });
     } else {
-      maps.push({ labelSuffix: "", map: m });
+      maps.push({ labelSuffix: "", map: m, jsonPath: ["mcp"] });
     }
     return maps;
   }
 
   const ms = root["mcpServers"];
   if (ms && typeof ms === "object" && !Array.isArray(ms)) {
-    maps.push({ labelSuffix: "", map: ms as Record<string, unknown> });
+    maps.push({ labelSuffix: "", map: ms as Record<string, unknown>, jsonPath: ["mcpServers"] });
   }
 
   // Claude Code `claude mcp add` (local scope) stores servers in ~/.claude.json
@@ -462,7 +503,11 @@ function getServerMaps(
         if (projVal && typeof projVal === "object" && !Array.isArray(projVal)) {
           const pMcp = (projVal as Record<string, unknown>)["mcpServers"];
           if (pMcp && typeof pMcp === "object" && !Array.isArray(pMcp)) {
-            maps.push({ labelSuffix: ` (project ${projPath})`, map: pMcp as Record<string, unknown> });
+            maps.push({
+              labelSuffix: ` (project ${projPath})`,
+              map: pMcp as Record<string, unknown>,
+              jsonPath: ["projects", projPath, "mcpServers"],
+            });
           }
         }
       }
@@ -471,118 +516,68 @@ function getServerMaps(
   return maps;
 }
 
-/** Minimal Codex TOML `[mcp_servers.<name>]` parser/rewriter. */
+function parseJsoncRoot(raw: string): { root?: Record<string, unknown>; parseError?: string } {
+  const errors: ParseError[] = [];
+  const parsed = parseJsonc(raw, errors, { allowTrailingComma: true }) as unknown;
+  if (errors.length > 0) {
+    const first = errors[0]!;
+    return { parseError: `${printParseErrorCode(first.error)} at offset ${first.offset}` };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { parseError: "expected top-level JSON object" };
+  }
+  return { root: parsed as Record<string, unknown> };
+}
+
+/** Codex TOML `[mcp_servers.<name>]` parser/rewriter backed by `smol-toml`. */
 function processCodexToml(
   raw: string,
   opts: { preset?: string; engineUrl?: string; undo?: boolean },
-): { updated: string; servers: PlannedServer[]; needsWrite: boolean } {
-  const lines = raw.split(/\r?\n/);
+): { updated: string; servers: PlannedServer[]; needsWrite: boolean; parseError?: string } {
+  let root: Record<string, unknown>;
+  try {
+    root = parseToml(raw) as Record<string, unknown>;
+  } catch (err) {
+    return {
+      updated: raw,
+      servers: [],
+      needsWrite: false,
+      parseError: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  const mcpServers = root["mcp_servers"];
+  if (!mcpServers || typeof mcpServers !== "object" || Array.isArray(mcpServers)) {
+    return { updated: raw, servers: [], needsWrite: false };
+  }
+
+  const map = mcpServers as Record<string, unknown>;
   const servers: PlannedServer[] = [];
-  const outLines: string[] = [];
   let needsWrite = false;
 
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i]!;
-    const secMatch = /^\s*\[mcp_servers\.([^\]]+)\]\s*$/.exec(line);
-    if (!secMatch) {
-      outLines.push(line);
-      i++;
-      continue;
-    }
-
-    const serverName = secMatch[1]!.trim().replace(/^["']|["']$/g, "");
-    const blockLines: string[] = [];
-    i++;
-    while (i < lines.length && !/^\s*\[/.test(lines[i]!)) {
-      blockLines.push(lines[i]!);
-      i++;
-    }
-
-    const blockText = blockLines.join("\n");
-    const cmdMatch = /^\s*command\s*=\s*"([^"]*)"/m.exec(blockText);
-    const urlMatch = /^\s*(?:url|http_url)\s*=\s*"([^"]*)"/m.exec(blockText);
-    const argsMatch = /^\s*args\s*=\s*\[([^\]]*)\]/m.exec(blockText);
-    const parsedArgs = argsMatch
-      ? argsMatch[1]!
-          .split(",")
-          .map((s) => s.trim().replace(/^["']|["']$/g, ""))
-          .filter(Boolean)
-      : [];
-
-    const entry: Record<string, unknown> = {
-      ...(cmdMatch ? { command: cmdMatch[1] } : {}),
-      ...(argsMatch ? { args: parsedArgs } : {}),
-      ...(urlMatch ? { url: urlMatch[1] } : {}),
-    };
+  for (const [serverName, val] of Object.entries(map)) {
+    if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+    const entry = val as Record<string, unknown>;
 
     if (opts.undo) {
       const { unwrapped, changed } = unwrapJsonServerEntry(serverName, entry, "codex-toml");
-      if (!changed) {
-        outLines.push(line, ...blockLines);
-        continue;
+      if (changed) {
+        map[serverName] = unwrapped;
+        needsWrite = true;
       }
+      continue;
+    }
+
+    const { wrapped, plan, changed } = wrapJsonServerEntry(serverName, entry, "codex-toml", opts);
+    servers.push(plan);
+    if (changed) {
+      map[serverName] = wrapped;
       needsWrite = true;
-      const keptOther = blockLines.filter((bl) => !/^\s*(command|args|url|http_url)\s*=/.test(bl));
-      const restoredLines: string[] = [line];
-      if (typeof unwrapped["url"] === "string") {
-        restoredLines.push(`url = ${JSON.stringify(unwrapped["url"])}`);
-      } else if (typeof unwrapped["command"] === "string") {
-        restoredLines.push(`command = ${JSON.stringify(unwrapped["command"])}`);
-        if (Array.isArray(unwrapped["args"])) {
-          restoredLines.push(`args = [${unwrapped["args"].map((a) => JSON.stringify(String(a))).join(", ")}]`);
-        }
-      }
-      outLines.push(...restoredLines, ...keptOther);
-      continue;
     }
-
-    if (isWrappedEntry(serverName, entry)) {
-      const summary = urlMatch ? urlMatch[1]! : [cmdMatch?.[1] ?? "", ...parsedArgs].join(" ").trim();
-      servers.push({
-        name: serverName,
-        transport: urlMatch ? "remote" : "stdio",
-        originalSummary: summary,
-        wrappedSummary: summary,
-        alreadyWrapped: true,
-      });
-      outLines.push(line, ...blockLines);
-      continue;
-    }
-
-    const built = buildProxyArgs(serverName, entry, opts);
-    if (!built) {
-      servers.push({
-        name: serverName,
-        transport: "unknown",
-        originalSummary: "(unrecognized entry)",
-        wrappedSummary: "",
-        alreadyWrapped: false,
-        skipped: true,
-        skipReason: "no command or url found",
-      });
-      outLines.push(line, ...blockLines);
-      continue;
-    }
-
-    needsWrite = true;
-    const { args, transport, originalSummary } = built;
-    servers.push({
-      name: serverName,
-      transport,
-      originalSummary,
-      wrappedSummary: `npx ${args.join(" ")}`,
-      alreadyWrapped: false,
-    });
-
-    const tomlArgs = `[${args.map((a) => JSON.stringify(a)).join(", ")}]`;
-    const keptOther = blockLines.filter(
-      (bl) => !/^\s*(command|args|url|http_url)\s*=/.test(bl),
-    );
-    outLines.push(line, `command = "npx"`, `args = ${tomlArgs}`, ...keptOther);
   }
 
-  return { updated: outLines.join("\n"), servers, needsWrite };
+  const updated = needsWrite ? stringifyToml(root) : raw;
+  return { updated, servers, needsWrite };
 }
 
 /** Writes content atomically via temp file + rename, preserving mode. */
@@ -629,26 +624,28 @@ export async function planAndApplyInit(opts: InitOptions = {}): Promise<InitAppl
         continue;
       }
 
-      let root: Record<string, unknown>;
-      try {
-        root = JSON.parse(raw) as Record<string, unknown>;
-      } catch {
+      const { root, parseError } = parseJsoncRoot(raw);
+      if (parseError || !root) {
         continue;
       }
       const maps = getServerMaps(root, cfg, cwd);
       let changed = false;
-      for (const { map } of maps) {
+      let updatedText = raw;
+      for (const { map, jsonPath } of maps) {
         for (const [name, val] of Object.entries(map)) {
           if (!val || typeof val !== "object" || Array.isArray(val)) continue;
           const res = unwrapJsonServerEntry(name, val as Record<string, unknown>, cfg.format);
           if (res.changed) {
-            map[name] = res.unwrapped;
+            const edits = modifyJsonc(updatedText, [...jsonPath, name], res.unwrapped, {
+              formattingOptions: { insertSpaces: true, tabSize: 2 },
+            });
+            updatedText = applyJsoncEdits(updatedText, edits);
             changed = true;
           }
         }
       }
       if (changed) {
-        await writeFileAtomic(cfg.filePath, JSON.stringify(root, null, 2) + "\n", origMode);
+        await writeFileAtomic(cfg.filePath, updatedText.endsWith("\n") ? updatedText : updatedText + "\n", origMode);
         restoredFiles.push(cfg.filePath);
       }
     }
@@ -665,8 +662,8 @@ export async function planAndApplyInit(opts: InitOptions = {}): Promise<InitAppl
     const origMode = st.mode & 0o777;
 
     if (cfg.format === "codex-toml") {
-      const { updated, servers, needsWrite } = processCodexToml(raw, wrapOpts);
-      plans.push({ config: cfg, servers, needsWrite });
+      const { updated, servers, needsWrite, parseError } = processCodexToml(raw, wrapOpts);
+      plans.push({ config: cfg, servers, needsWrite, ...(parseError ? { parseError } : {}) });
       if (opts.write && needsWrite) {
         const bp = await ensureBackup(cfg.filePath, raw, origMode);
         if (bp) backupFiles.push(bp);
@@ -676,15 +673,13 @@ export async function planAndApplyInit(opts: InitOptions = {}): Promise<InitAppl
       continue;
     }
 
-    let root: Record<string, unknown>;
-    try {
-      root = JSON.parse(raw) as Record<string, unknown>;
-    } catch (err) {
+    const { root, parseError } = parseJsoncRoot(raw);
+    if (parseError || !root) {
       plans.push({
         config: cfg,
         servers: [],
         needsWrite: false,
-        parseError: err instanceof Error ? err.message : String(err),
+        parseError: parseError ?? "invalid JSON",
       });
       continue;
     }
@@ -692,15 +687,19 @@ export async function planAndApplyInit(opts: InitOptions = {}): Promise<InitAppl
     const maps = getServerMaps(root, cfg, cwd);
     const servers: PlannedServer[] = [];
     let needsWrite = false;
+    let updatedText = raw;
 
-    for (const { map } of maps) {
+    for (const { map, jsonPath } of maps) {
       for (const [name, val] of Object.entries(map)) {
         if (!val || typeof val !== "object" || Array.isArray(val)) continue;
         const { wrapped, plan, changed } = wrapJsonServerEntry(name, val as Record<string, unknown>, cfg.format, wrapOpts);
         servers.push(plan);
         if (changed) {
           needsWrite = true;
-          map[name] = wrapped;
+          const edits = modifyJsonc(updatedText, [...jsonPath, name], wrapped, {
+            formattingOptions: { insertSpaces: true, tabSize: 2 },
+          });
+          updatedText = applyJsoncEdits(updatedText, edits);
         }
       }
     }
@@ -710,7 +709,7 @@ export async function planAndApplyInit(opts: InitOptions = {}): Promise<InitAppl
     if (opts.write && needsWrite) {
       const bp = await ensureBackup(cfg.filePath, raw, origMode);
       if (bp) backupFiles.push(bp);
-      await writeFileAtomic(cfg.filePath, JSON.stringify(root, null, 2) + "\n", origMode);
+      await writeFileAtomic(cfg.filePath, updatedText.endsWith("\n") ? updatedText : updatedText + "\n", origMode);
       writtenFiles.push(cfg.filePath);
     }
   }
@@ -739,7 +738,7 @@ export async function runInit(opts: InitOptions & { hasApiKey?: boolean } = {}):
   for (const item of res.plans) {
     console.log(`\n${item.config.label} (${item.config.filePath})`);
     if (item.parseError) {
-      console.log(`  ! skipped (invalid JSON: ${item.parseError})`);
+      console.log(`  ! skipped (parse error: ${item.parseError})`);
       continue;
     }
     if (item.servers.length === 0) {
@@ -754,6 +753,9 @@ export async function runInit(opts: InitOptions & { hasApiKey?: boolean } = {}):
       } else {
         console.log(`  → ${s.name} (${s.transport}): ${s.originalSummary}`);
         console.log(`      wrap as: ${s.wrappedSummary}`);
+        for (const w of s.warnings ?? []) {
+          console.log(`      ! warning: ${w}`);
+        }
       }
     }
   }

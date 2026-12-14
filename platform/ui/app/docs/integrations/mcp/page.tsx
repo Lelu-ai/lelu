@@ -147,7 +147,16 @@ claude mcp add --transport sse lelu http://localhost:3001/sse \\
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.lelu/engine.reviewer.key</code>. Approving or denying a review needs it in the 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Reviewer-Key</code> header, so the agent&apos;s API key alone can&apos;t approve its own
             request. Keep the key away from the agent: an agent with shell access as the same user, or an MCP server
-            that can read your home directory, could read the file.
+            that can read your home directory, could read the file, and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp start</code> warns about this at each start.
+          </p>
+          <p className="text-zinc-600 dark:text-zinc-400 mt-4">
+            To keep the secret off the machine, run <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">npx -y lelu-mcp reviewer-key</code> in your own terminal. It
+            prints a new secret once, keeps only its SHA-256 in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.lelu/engine.reviewer.sha256</code>, deletes
+             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">engine.reviewer.key</code>, and the engine is then started with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_REVIEWER_KEY_HASHES</code>,
+            so nothing on the machine approves a review. Save the secret somewhere the agent can&apos;t read and restart
+            your MCP client. An agent that can write as you can still edit <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.lelu</code>; against that, run the
+            engine as another user and use <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--engine-url</code>. See the 
+            <a href="https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#keep-the-reviewer-secret-out-of-the-agents-reach" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp README</a>.
           </p>
         </section>
 

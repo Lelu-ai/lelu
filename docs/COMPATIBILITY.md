@@ -13,11 +13,11 @@ repair an old SDK.
 
 | Component | Version | Where |
 |---|---|---|
-| Engine | 0.4.2 | tag `engine-v0.4.2` |
-| MCP server (`lelu-mcp`) | 0.1.2 | npm (downloads the latest engine release) |
-| TypeScript SDK (`lelu-agent-auth`) | 0.3.2 | npm |
-| Python SDK (`lelu-agent-auth-sdk`) | 0.5.2 | PyPI |
-| Go SDK | 0.1.10 | tags `go-sdk-v0.1.10` and `sdk/go/v0.1.10` (the Go module proxy serves the second) |
+| Engine | 0.4.5 | tag `engine-v0.4.5` |
+| MCP server (`lelu-mcp`) | 0.1.6 | npm (downloads the latest engine release) |
+| TypeScript SDK (`lelu-agent-auth`) | 0.3.5 | npm |
+| Python SDK (`lelu-agent-auth-sdk`) | 0.5.5 | PyPI |
+| Go SDK | 0.2.2 | tags `go-sdk-v0.2.2` and `sdk/go/v0.2.2` (the Go module proxy serves the second) |
 
 Engine 0.3.0 and 0.3.1 were checked on 2026-11-27 with Python 0.4.42 and
 TypeScript 0.1.0 and 0.1.1 on the published release binaries: all six agent
@@ -61,7 +61,7 @@ above, and avoid engine 0.3.0 with TypeScript 0.0.x.
 |---|---|
 | TypeScript SDK | Node 18 or later |
 | Python SDK | Python 3.11 or later |
-| Go SDK | Go 1.22 or later |
+| Go SDK | Go 1.26 or later |
 
 ## Checking what you are running
 

@@ -1,0 +1,26 @@
+version: "1.0"
+
+roles:
+  mcp_example_role:
+    allow:
+      - "read_customer_data"
+      - "issue_refund"
+    deny:
+      - "delete_production_database"
+
+rules:
+  - id: mcp-example-review-refund
+    match: "issue_refund"
+    decision: human_review
+    reason: "Refunds require human review"
+
+  - id: mcp-example-deny-delete-db
+    match: "delete_production_database"
+    decision: deny
+    reason: "Deleting the production database is forbidden"
+
+agent_scopes:
+  claude-code-agent:
+    inherits: mcp_example_role
+  claude-desktop-user:
+    inherits: mcp_example_role

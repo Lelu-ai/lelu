@@ -70,6 +70,7 @@ async def main() -> None:
         # webhook/UI, not an immediate auto-approve.
         await lelu.approve_review(
             decision.review_id,
+            reviewer_key=os.environ.get("LELU_REVIEWER_KEY"),
             resolved_by="finance-oncall@example.com",
             note="Confirmed duplicate charge against Stripe records — approved.",
         )

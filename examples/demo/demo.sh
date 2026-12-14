@@ -154,7 +154,7 @@ echo "   $(wc -l < "$TMP/audit.jsonl" | tr -d ' ') events in audit.jsonl"
 echo "   \$ lelu-cli audit verify audit.jsonl --jwks jwks.json --state audit-chain.json"
 "$CLI_BIN" audit verify "$TMP/audit.jsonl" --jwks "$TMP/jwks.json" --state "$TMP/audit-chain.json" || true
 echo "   Now change one decision in the log and verify again:"
-sed -i '0,/"decision":"denied"/s//"decision":"allowed"/' "$TMP/audit.jsonl"
+python3 -c 'import sys; p=sys.argv[1]; s=open(p).read().replace("\"decision\":\"denied\"","\"decision\":\"allowed\"",1); open(p,"w").write(s)' "$TMP/audit.jsonl"
 "$CLI_BIN" audit verify "$TMP/audit.jsonl" --jwks "$TMP/jwks.json" --state "$TMP/audit-chain.json" || true
 
 bold "What Lelu does not do (say this out loud in a demo):"

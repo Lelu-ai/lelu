@@ -54,9 +54,9 @@ func main() {
 	})
 
 	req := lelu.AuthorizeRequest{
-		Tool:     "git_push",
-		Actor:    "triage_bot",
-		Resource: map[string]string{"repo": "acme/api"},
+		Tool:     "read_invoices",
+		Actor:    "invoice_bot",
+		Resource: map[string]string{"tenant": "acme"},
 		Args:     map[string]interface{}{"branch": "fix-login"},
 		// Raw confidence data from your LLM provider. The engine derives the
 		// score from it. (Confidence, a self-reported score, is honored only

@@ -176,8 +176,22 @@ type ReviewRequest struct {
 	// item can only use scope "once".
 	GrantEligible bool `json:"grant_eligible,omitempty"`
 
+	// Why records which checks asked for this review, and the signals they
+	// saw, so a reviewer can tell a policy rule from a low confidence score,
+	// a risky action or a tainted session (#237). Nil on items enqueued
+	// before it existed and on tool-definition reviews.
+	Why *ReviewWhy `json:"why,omitempty"`
+
 	// EscalatedAt is when a review.escalated event was sent for this item.
 	EscalatedAt *time.Time `json:"escalated_at,omitempty"`
+
+	// DueAt is when the item should be decided by: enqueue time plus the
+	// matched rule's review_sla, or the engine default
+	// (LELU_REVIEW_ESCALATE_AFTER). Nil when neither is set (#382).
+	DueAt *time.Time `json:"due_at,omitempty"`
+	// SLABreached is true when the item is still pending past DueAt. It is
+	// computed when the item is read, never stored.
+	SLABreached bool `json:"sla_breached,omitempty"`
 	// Execution is what the agent reported after running the redeemed call.
 	Execution *ExecutionReport `json:"execution,omitempty"`
 }
@@ -199,6 +213,14 @@ func (r *ReviewRequest) expiredIfStale() Status {
 		return StatusExpired
 	}
 	return r.Status
+}
+
+// setReadState fills in the fields computed when an item is read: the
+// effective status (pending items past PendingMaxAge read as expired) and
+// whether a pending item is past its DueAt.
+func (r *ReviewRequest) setReadState(now time.Time) {
+	r.Status = r.expiredIfStale()
+	r.SLABreached = r.Status == StatusPending && r.DueAt != nil && now.After(*r.DueAt)
 }
 
 // ─── Queue ────────────────────────────────────────────────────────────────────
@@ -330,7 +352,9 @@ func (s *inMemoryStore) listPending(tenantID *string, limit int64, offset int64)
 			continue
 		}
 		if r.expiredIfStale() == StatusPending {
-			all = append(all, *r)
+			cp := *r
+			cp.setReadState(time.Now())
+			all = append(all, cp)
 		}
 	}
 	total := int64(len(all))
@@ -625,7 +649,7 @@ func (q *Queue) Get(ctx context.Context, id string) (*ReviewRequest, error) {
 		if !ok {
 			return nil, fmt.Errorf("queue: item %q not found", id)
 		}
-		req.Status = req.expiredIfStale()
+		req.setReadState(time.Now())
 		return req, nil
 	}
 	raw, err := q.rdb.Get(ctx, PendingKey+id).Result()
@@ -641,7 +665,7 @@ func (q *Queue) Get(ctx context.Context, id string) (*ReviewRequest, error) {
 	}
 	// Report ageing as the status, so a caller cannot read "pending" for an
 	// item that no longer accepts a decision.
-	req.Status = req.expiredIfStale()
+	req.setReadState(time.Now())
 	q.clearArgsOnRead(ctx, &req)
 	return &req, nil
 }
@@ -795,6 +819,7 @@ func (q *Queue) fetchIndexed(ctx context.Context, ids []string) ([]ReviewRequest
 		}
 		switch req.expiredIfStale() {
 		case StatusPending:
+			req.setReadState(time.Now())
 			out = append(out, req)
 		case StatusExpired:
 			// Aged out with no decision: stop showing it, but the item
@@ -1026,4 +1051,36 @@ func (q *Queue) HealthCheck(ctx context.Context) error {
 		return fmt.Errorf("queue: redis cleanup: %w", err)
 	}
 	return nil
+}
+
+// ReviewCheck is one engine check that returned something stricter than
+// allow for the call under review.
+type ReviewCheck struct {
+	// Check names the layer: confidence, policy, risk, mcp_tool,
+	// session_taint, injection or missing_signal.
+	Check string `json:"check"`
+	// Outcome is what that check alone asked for: review, read_only or deny.
+	// The item's decision is the strictest of them, after standing grants.
+	Outcome string `json:"outcome"`
+	// Reason is the check's own explanation. It is engine text, but it can
+	// quote the call (an action name, a matched pattern), so render it as
+	// untrusted like the rest of the item.
+	Reason string `json:"reason"`
+}
+
+// ReviewWhy explains a review: every check that fired, plus the signals the
+// decision used.
+type ReviewWhy struct {
+	Checks []ReviewCheck `json:"checks"`
+	// Confidence is the score the decision used, 0 when none was supplied.
+	Confidence float64 `json:"confidence"`
+	// ProviderSignalPresent is true when Confidence came from a provider
+	// signal rather than a self-reported number (#253).
+	ProviderSignalPresent bool `json:"provider_signal_present"`
+	// ConfidenceMissing is true when the call sent no confidence at all.
+	ConfidenceMissing bool    `json:"confidence_missing,omitempty"`
+	RiskScore         float64 `json:"risk_score,omitempty"`
+	RiskCriticality   float64 `json:"risk_criticality,omitempty"`
+	// RecentDenials is the actor's denials in the anomaly window.
+	RecentDenials int `json:"recent_denials,omitempty"`
 }

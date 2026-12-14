@@ -32,7 +32,7 @@ const APP_LINKS = [
   { name: "Security", href: "/nhi" },
 ];
 
-const APP_PREFIXES = ["/dashboard", "/agents", "/policies", "/audit", "/api-key", "/nhi", "/admin", "/traces"];
+const APP_PREFIXES = ["/dashboard", "/agents", "/policies", "/audit", "/api-key", "/nhi", "/admin", "/traces", "/reviews"];
 const HIDDEN_ON = ["/demo", "/login", "/register", "/forgot-password", "/reset-password"];
 
 export function isAppRoute(pathname: string) {

@@ -251,5 +251,41 @@ describe("lelu() factory", () => {
 
       expect(res.status).toBe(403);
     });
+
+    it("trims trailing slashes from a custom basePath", async () => {
+      mockOK({ status: "ok" });
+      const auth = lelu({ baseUrl: "http://localhost:8080", basePath: "/auth/agent///" });
+
+      const res = await auth.handler(new Request("http://localhost:3000/auth/agent//ok/"));
+
+      expect(await res.json()).toEqual({ ok: true });
+    });
+
+    it("answers quickly for a path with a long run of slashes", async () => {
+      // A trailing-slash regex backtracks quadratically on this shape.
+      const auth = lelu({ baseUrl: "http://localhost:8080", authenticate });
+      const path = `/api/lelu/ok${"/".repeat(50_000)}x`;
+
+      const started = Date.now();
+      const res = await auth.handler(new Request(`http://localhost:3000${path}`, { headers: asAlice }));
+
+      expect(res.status).toBe(404);
+      expect(Date.now() - started).toBeLessThan(1000);
+    });
+
+    it("does not send an unexpected error's message to the caller", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const failing = () => {
+        throw new Error("connect ECONNREFUSED /var/run/sessions.sock");
+      };
+      const auth = lelu({ baseUrl: "http://localhost:8080", authenticate: failing });
+
+      const res = await auth.handler(post("/authorize", { tool: "refund:process" }));
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "internal_error" });
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
+    });
   });
 });

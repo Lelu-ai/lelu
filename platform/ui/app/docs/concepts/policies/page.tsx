@@ -166,10 +166,15 @@ agent_scopes:
             whatever the action is called.
           </p>
           <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
-            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource), plus{" "}
+            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource, provider_signal_present), plus{" "}
               <code className={CODE}>code_tool</code>, <code className={CODE}>code_args</code> and{" "}
               <code className={CODE}>code_args_size</code>: every string argument that may hold SQL or shell, at any depth,
               with SQL comments removed and whitespace collapsed.</li>
+            <li><code className={CODE}>context.provider_signal_present</code> is true when the confidence came from a{" "}
+              <code className={CODE}>confidence_signal</code> (provider log-probs) rather than a self-reported number. Use{" "}
+              <code className={CODE}>when: &quot;!context.provider_signal_present&quot;</code> with{" "}
+              <code className={CODE}>decision: human_review</code> to hold high-risk actions whose confidence the agent
+              reported itself. It checks the signal&apos;s shape, not that a provider produced it.</li>
             <li>A condition that doesn&apos;t compile, isn&apos;t a boolean, or is over 2048 characters is rejected when the policy loads.</li>
             <li>If a condition can&apos;t be evaluated, the stricter outcome wins: deny and human_review rules apply, allow rules don&apos;t, compute rules deny. Write <code className={CODE}>has(args.x)</code> where a missing argument should count as false.</li>
           </ul>
@@ -185,6 +190,12 @@ agent_scopes:
             (up to 10). The review is approved only after that many different reviewers approve, and any deny
             denies it. This needs named reviewer keys (<code className={CODE}>LELU_REVIEWER_KEYS</code>). See{" "}
             <Link href="/docs/approvals" className="underline underline-offset-2">Approvals</Link>.
+          </p>
+          <p className={`${PARA} mt-3`}>
+            It can also set a deadline, <code className={CODE}>review_sla: 30m</code> (from 1m to under 168h). The
+            review item then carries <code className={CODE}>due_at</code>, reads{" "}
+            <code className={CODE}>sla_breached: true</code> once it is late, and is escalated to your incident webhook.
+            Rules without one use <code className={CODE}>LELU_REVIEW_ESCALATE_AFTER</code>.
           </p>
         </section>
 
@@ -254,6 +265,7 @@ agent_scopes:
                   ["input.args", "object", "The call's arguments"],
                   ["input.resource", "map of strings", "What the action targets (optional)"],
                   ["input.confidence", "number", "0.0–1.0, from the confidence signal"],
+                  ["input.provider_signal_present", "boolean", "True when confidence came from a confidence_signal rather than a self-reported number"],
                   ["input.acting_for", "string", "The user the agent acts for (optional)"],
                   ["input.scope", "string", "The requested scope (optional)"],
                 ].map(([field, type, desc], i) => (

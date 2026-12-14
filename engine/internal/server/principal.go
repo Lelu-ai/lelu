@@ -14,13 +14,14 @@ type CredentialClass string
 const (
 	ClassAgent    CredentialClass = "agent"
 	ClassReviewer CredentialClass = "reviewer"
+	ClassProxy    CredentialClass = "proxy"
 	ClassAdmin    CredentialClass = "admin"
 )
 
-// Valid reports whether c is one of the three known credential classes.
+// Valid reports whether c is one of the known credential classes.
 func (c CredentialClass) Valid() bool {
 	switch c {
-	case ClassAgent, ClassReviewer, ClassAdmin:
+	case ClassAgent, ClassReviewer, ClassProxy, ClassAdmin:
 		return true
 	default:
 		return false

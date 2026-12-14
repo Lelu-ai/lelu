@@ -156,6 +156,13 @@ export interface AuthDecision {
   outputHash?: string;
   /** SHA-256 of the policy bytes active at evaluation time. */
   policyDigest?: string;
+  /**
+   * True when the engine's confidence came from the `confidence_signal` you
+   * sent (provider log-probs), false when it was a self-reported number or
+   * none. Policy can require it (`context.provider_signal_present`). It
+   * checks the signal's shape, not that a provider produced it.
+   */
+  providerSignalPresent?: boolean;
 }
 
 /** @deprecated Use AuthDecision. Kept for backward compatibility. */
@@ -704,6 +711,40 @@ export interface ReviewQueueItem {
   escalated_at?: string;
   /** What the agent reported after running the redeemed call. */
   execution?: ExecutionReport;
+  /**
+   * When the item should be decided by: the rule's `review_sla`, or the
+   * engine's LELU_REVIEW_ESCALATE_AFTER. Absent when neither is set.
+   */
+  due_at?: string;
+  /** True while the item is still pending past `due_at`. */
+  sla_breached?: boolean;
+  /** Why the call was held: every check that fired and the signals used. */
+  why?: ReviewWhy;
+}
+
+/** One engine check that asked for something stricter than allow. */
+export interface ReviewCheck {
+  /** confidence | policy | risk | mcp_tool | session_taint | injection | missing_signal */
+  check: string;
+  /** What this check alone asked for: review | read_only | deny. */
+  outcome: string;
+  /** The check's explanation. It can quote the call: treat it as untrusted. */
+  reason: string;
+}
+
+/** Why a review item was held. */
+export interface ReviewWhy {
+  checks: ReviewCheck[];
+  /** The confidence the decision used; 0 when none was sent. */
+  confidence: number;
+  /** True when that confidence came from a provider signal. */
+  provider_signal_present: boolean;
+  /** True when the call sent no confidence at all. */
+  confidence_missing?: boolean;
+  risk_score?: number;
+  risk_criticality?: number;
+  /** The actor's denials in the engine's anomaly window. */
+  recent_denials?: number;
 }
 
 /**

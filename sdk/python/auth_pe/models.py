@@ -326,6 +326,16 @@ class AuthDecision(BaseModel):
     would_have_allowed: bool | None = Field(default=None, description="Shadow mode: the decision that would have applied")
     would_have_reason: str | None = Field(default=None)
     would_have_requires_human_review: bool | None = Field(default=None)
+    provider_signal_present: bool | None = Field(
+        default=None,
+        description=(
+            "True when the engine's confidence came from the confidence_signal you sent "
+            "(provider log-probs), False when it was self-reported or missing; None from "
+            "engines that don't report it. Policy can require it "
+            "(context.provider_signal_present). It checks the signal's shape, not that a "
+            "provider produced it."
+        ),
+    )
 
     @property
     def allowed(self) -> bool:
@@ -415,6 +425,33 @@ class StandingGrant(BaseModel):
     revoked_by: str | None = None
 
 
+class ReviewCheck(BaseModel):
+    """One engine check that asked for something stricter than allow."""
+
+    #: confidence | policy | risk | mcp_tool | session_taint | injection | missing_signal
+    check: str
+    #: What this check alone asked for: review | read_only | deny.
+    outcome: str
+    #: The check's explanation. It can quote the call: treat it as untrusted.
+    reason: str = ""
+
+
+class ReviewWhy(BaseModel):
+    """Why a review item was held."""
+
+    checks: list[ReviewCheck] = Field(default_factory=list)
+    #: The confidence the decision used; 0 when none was sent.
+    confidence: float = 0.0
+    #: True when that confidence came from a provider signal.
+    provider_signal_present: bool = False
+    #: True when the call sent no confidence at all.
+    confidence_missing: bool = False
+    risk_score: float | None = None
+    risk_criticality: float | None = None
+    #: The actor's denials in the engine's anomaly window.
+    recent_denials: int | None = None
+
+
 class ReviewItem(BaseModel):
     """A human-review queue item, as returned by the engine."""
 
@@ -459,6 +496,13 @@ class ReviewItem(BaseModel):
     escalated_at: datetime | None = None
     #: What the agent reported after running the redeemed call.
     execution: ExecutionReport | None = None
+    #: When the item should be decided by: the rule's ``review_sla``, or the
+    #: engine's LELU_REVIEW_ESCALATE_AFTER. None when neither is set.
+    due_at: datetime | None = None
+    #: True while the item is still pending past ``due_at``.
+    sla_breached: bool = False
+    #: Why the call was held: every check that fired and the signals used.
+    why: ReviewWhy | None = None
 
     @property
     def pending(self) -> bool:
@@ -474,6 +518,8 @@ class ListReviewsResult(BaseModel):
 
     items: list[ReviewItem]
     count: int = 0
+    #: Every pending item, when the engine reports it; ``items`` is the newest page.
+    total: int | None = None
 
 
 class RedeemResult(BaseModel):

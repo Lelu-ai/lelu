@@ -18,6 +18,8 @@ export interface AuditEventRow {
   output_hash: string | null;
   policy_digest: string | null;
   trust_tier: string | null;
+  /** Whether confidence came from a provider signal; null when not recorded. */
+  provider_signal_present: boolean | null;
   created_at: string;
 }
 
@@ -38,6 +40,7 @@ export interface LogAuditEventInput {
   outputHash?: string;
   policyDigest?: string;
   trustTier?: string;
+  providerSignalPresent?: boolean;
 }
 
 export async function logAuditEvent(input: LogAuditEventInput): Promise<void> {
@@ -51,15 +54,18 @@ export async function logAuditEvent(input: LogAuditEventInput): Promise<void> {
     const outputHash: string | null = input.outputHash ?? null;
     const policyDigest: string | null = input.policyDigest ?? null;
     const trustTier: string | null = input.trustTier ?? null;
+    const providerSignalPresent: boolean | null = input.providerSignalPresent ?? null;
     await sql`
       INSERT INTO lelu_audit_events
         (trace_id, user_id, key_id, actor, action, decision, reason, rule, policy_name,
-         confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier)
+         confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
+         provider_signal_present)
       VALUES
         (${input.traceId}, ${userId}, ${keyId}, ${input.actor}, ${input.action},
          ${input.decision}, ${input.reason}, ${input.rule}, ${policyName},
          ${input.confidence}, ${input.latencyMs}, ${input.mode},
-         ${inputHash}, ${outputHash}, ${policyDigest}, ${trustTier})
+         ${inputHash}, ${outputHash}, ${policyDigest}, ${trustTier},
+         ${providerSignalPresent})
     `;
   } catch {
     // Never fail the main request due to audit logging
@@ -160,7 +166,8 @@ export async function listAuditEvents(opts: {
   // Build filters dynamically
   const rows = await sql`
     SELECT id, trace_id, user_id, key_id, actor, action, decision, reason, rule,
-           policy_name, confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier, created_at
+           policy_name, confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
+           provider_signal_present, created_at
     FROM lelu_audit_events
     WHERE
       (
@@ -195,6 +202,7 @@ export async function listAuditEvents(opts: {
     output_hash: (r.output_hash as string | null) ?? null,
     policy_digest: (r.policy_digest as string | null) ?? null,
     trust_tier: (r.trust_tier as string | null) ?? null,
+    provider_signal_present: (r.provider_signal_present as boolean | null) ?? null,
     created_at: r.created_at as string,
   }));
 }

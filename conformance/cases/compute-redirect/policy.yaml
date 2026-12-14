@@ -1,0 +1,11 @@
+version: "1.0"
+rules:
+  - id: compute-redirect
+    match: view_production_report
+    decision: compute
+    reason: "Production reports are served from staging"
+    safe_tool: view_staging_report
+    safe_args:
+      env: staging
+roles: {}
+agent_scopes: {}

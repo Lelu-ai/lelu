@@ -8,7 +8,7 @@ on:
   pull_request:
     paths:
       - "engine/**"
-      - "plugin-claude-code/daemon/**"
+      - "plugin-claude-code-src/daemon/**"
       - ".github/workflows/fuzz.yml"
   schedule:
     - cron: "17 3 * * 1" # Mondays 03:17 UTC
@@ -41,12 +41,12 @@ jobs:
           - { module: engine, package: ./internal/injection, target: FuzzDetectToolDefinition }
           - { module: engine, package: ./internal/audit, target: FuzzVerifyChainByteFlip }
           - { module: engine, package: ./internal/audit, target: FuzzVerifyChainFieldEdit }
-          - { module: plugin-claude-code/daemon, package: ., target: FuzzAnalyzeCommand }
+          - { module: plugin-claude-code-src/daemon, package: ., target: FuzzAnalyzeCommand }
     defaults:
       run:
         working-directory: ${{ matrix.module }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

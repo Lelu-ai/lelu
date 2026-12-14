@@ -1,0 +1,18 @@
+{
+  "description": "An action in the actor's scope at high confidence is allowed.",
+  "request": {
+    "actor": "invoice_bot",
+    "action": "view_invoices",
+    "confidence": 0.95
+  },
+  "expect": {
+    "decision": "allow",
+    "allowed": true,
+    "reason_contains": "action authorized"
+  },
+  "engine_response": {
+    "allowed": true,
+    "reason": "action authorized",
+    "requires_human_review": false
+  }
+}

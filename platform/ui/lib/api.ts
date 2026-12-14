@@ -28,6 +28,11 @@ export interface AuditEvent {
   raw_confidence?: number;
   calibrated_confidence?: number;
   trust_tier?: "supervised" | "assisted" | "autonomous" | string;
+  /**
+   * True when confidence came from a provider signal (log-probs), false when
+   * the agent reported it. Absent when not recorded (#253).
+   */
+  provider_signal_present?: boolean | null;
   decision: "allowed" | "denied" | "human_review" | "compute";
   reason?: string;
   downgraded_scope?: string;

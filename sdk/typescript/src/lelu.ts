@@ -75,6 +75,19 @@ export interface LeluInstance {
 //   POST {basePath}/queue/:id/deny      body: { note? }                         (reviewer)
 //   GET  {basePath}/ok                  → { ok }                                (anyone)
 
+// Trims "/" from the end of s, and from the start too when leading is true.
+// A loop rather than a regex: /\/+$/ backtracks quadratically on a long run of
+// "/" that isn't at the end, and the request path is caller-controlled.
+function trimSlashes(s: string, leading = false): string {
+  let start = 0;
+  let end = s.length;
+  if (leading) {
+    while (start < end && s.charCodeAt(start) === 47) start++;
+  }
+  while (end > start && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(start, end);
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -94,7 +107,7 @@ async function route(
   if (pathname !== basePath && !pathname.startsWith(`${basePath}/`)) {
     return json({ error: "not_found" }, 404);
   }
-  const rest = pathname.slice(basePath.length).replace(/^\/+|\/+$/g, "");
+  const rest = trimSlashes(pathname.slice(basePath.length), true);
   const segments = rest === "" ? [] : rest.split("/");
   const method = request.method.toUpperCase();
 
@@ -175,7 +188,7 @@ async function route(
 export function lelu(options: LeluOptions = {}): LeluInstance {
   const { actor, basePath: rawBasePath, authenticate, reviewerKey, ...clientConfig } = options;
   const api = new LeluClient(clientConfig);
-  const basePath = (rawBasePath ?? "/api/lelu").replace(/\/+$/, "");
+  const basePath = trimSlashes(rawBasePath ?? "/api/lelu");
 
   const authorize = (req: AuthorizeRequest): Promise<AuthDecision> =>
     api.authorize({
@@ -190,7 +203,11 @@ export function lelu(options: LeluOptions = {}): LeluInstance {
       if (err instanceof AuthEngineError) {
         return json({ error: err.message, details: err.details }, err.status ?? 502);
       }
-      return json({ error: err instanceof Error ? err.message : String(err) }, 500);
+      // Anything else is unexpected, and its message can carry internal
+      // detail (file paths, library internals). Keep it in the server log and
+      // give the caller a generic error.
+      console.error("lelu: request handler failed:", err);
+      return json({ error: "internal_error" }, 500);
     }
   };
 

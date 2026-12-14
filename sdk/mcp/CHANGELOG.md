@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.6](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.5...lelu-mcp-v0.1.6) (2026-12-13)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump typescript from 5.9.3 to 7.0.2 in /sdk/mcp ([#366](https://github.com/Lelu-ai/lelu/issues/366)) ([b425df7](https://github.com/Lelu-ai/lelu/commit/b425df7708acc907f5d3d3d1955b5f8075a6a8c9))
+* **deps:** bump the npm-minor-and-patch group across 2 directories with 14 updates ([#369](https://github.com/Lelu-ai/lelu/issues/369)) ([b2af541](https://github.com/Lelu-ai/lelu/commit/b2af541e55de75bc343bb1a5bf013e3617573c27))
+
+## [0.1.5](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.4...lelu-mcp-v0.1.5) (2026-12-11)
+
+
+### Features
+
+* **mcp:** add --audit-file to write the local engine's audit log to a file ([#334](https://github.com/Lelu-ai/lelu/issues/334)) ([7fe9e02](https://github.com/Lelu-ai/lelu/commit/7fe9e02990b2354c1e7ef655be4885ac6b58e673))
+
+## [0.1.4](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.3...lelu-mcp-v0.1.4) (2026-12-11)
+
+
+### Features
+
+* **mcp:** inject vault credentials at execution time in proxy ([#229](https://github.com/Lelu-ai/lelu/issues/229)) ([#282](https://github.com/Lelu-ai/lelu/issues/282)) ([9c7e7d5](https://github.com/Lelu-ai/lelu/commit/9c7e7d539187dd593c3e5d5669f9b3b90fbc739d))
+
+
+### Miscellaneous
+
+* **deps-dev:** bump @types/node from 20.19.43 to 26.6.11 in /sdk/mcp ([#328](https://github.com/Lelu-ai/lelu/issues/328)) ([d8dfbd6](https://github.com/Lelu-ai/lelu/commit/d8dfbd6716aadc4254d1bab2d8ad1b848f0b2130))
+* **deps:** bump node from 20-alpine to 26-alpine in /sdk/mcp ([#296](https://github.com/Lelu-ai/lelu/issues/296)) ([1da41b1](https://github.com/Lelu-ai/lelu/commit/1da41b10e337912c0737f60adc51a32ffb186b4c))
+
 ## [0.1.3](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.2...lelu-mcp-v0.1.3) (2026-12-09)
 
 
@@ -34,7 +62,6 @@
 
 ### Features
 
-* **mcp:** add `lelu-mcp proxy`, an enforcing proxy in front of any MCP server ([b79b507](https://github.com/Lelu-ai/lelu/commit/b79b50708cf066fb0009e434f72e171518e13a1d))
 * **mcp:** add `lelu-mcp proxy`, an enforcing proxy in front of any MCP server ([2e06993](https://github.com/Lelu-ai/lelu/commit/2e06993c3aa76c6acfcf41eb192a425c98a96073))
 * **mcp:** gzipped engine downloads, proxy support, Node 20 minimum ([bd9f1f4](https://github.com/Lelu-ai/lelu/commit/bd9f1f47bfcb2dfe2f6ad1dac548a62ec3e47cd2))
 * **mcp:** proxy remote MCP servers over HTTP (--url) ([5f9a992](https://github.com/Lelu-ai/lelu/commit/5f9a9925b0adfd9ea22a55a44103862932cf52f8))
@@ -44,13 +71,11 @@
 
 ### Bug Fixes
 
-* **deps:** update cross-spawn to 7.1.2 (CVE-2026-137199) ([91982b3](https://github.com/Lelu-ai/lelu/commit/91982b30dbde153be8a5581eb701f30668098f2c))
 * **deps:** update cross-spawn to 7.1.2 (CVE-2026-137199) ([cfbbf60](https://github.com/Lelu-ai/lelu/commit/cfbbf6041f39b353c306c3007dccdf34201c9397))
 * **engine:** show reviewers the arguments an approval is bound to ([022955b](https://github.com/Lelu-ai/lelu/commit/022955ba4357ed90787caff7bf32fae43b4e7fcc))
 * **infra:** correct GCP, AWS and Helm deploy configs and docs ([38fd97e](https://github.com/Lelu-ai/lelu/commit/38fd97e9ae453674b5d126019020bdb5b6c6e7b6))
 * **mcp:** explain GitHub rate limits and accept GITHUB_TOKEN ([ecaf368](https://github.com/Lelu-ai/lelu/commit/ecaf3682d06efbb132a573eb9784595fdc6ae5c9))
 * **mcp:** generate a reviewer key in `lelu-mcp start` and document it ([b1a6267](https://github.com/Lelu-ai/lelu/commit/b1a6267e5d9838659864aa64c76c0e818c7a35a6))
-* **mcp:** relay each local engine line whole in lelu-mcp start ([d28b2c5](https://github.com/Lelu-ai/lelu/commit/d28b2c5622cd1e88b941f712d5f4c740dc776ac6))
 * **mcp:** relay each local engine line whole in lelu-mcp start ([7b41323](https://github.com/Lelu-ai/lelu/commit/7b4132315969c0e8e7d2519e5d1d506b4122f6a9)), closes [#196](https://github.com/Lelu-ai/lelu/issues/196)
 * **mcp:** screen tool lists, tool outputs and server instructions in the proxy ([a2be437](https://github.com/Lelu-ai/lelu/commit/a2be4375b264246483fd099cc0c8776bca56e24d))
 
@@ -70,7 +95,6 @@
 
 ### Miscellaneous
 
-* **npm:** repository URLs that match npm provenance ([3334d88](https://github.com/Lelu-ai/lelu/commit/3334d88f09faf6b437b37495bdbfac61d3d19c75))
 * **npm:** repository URLs that match npm provenance ([0fd12e1](https://github.com/Lelu-ai/lelu/commit/0fd12e17127a36b1bfa537439d9089430d7d4d67))
 
 ## [0.0.37](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.0.36...lelu-mcp-v0.0.37) (2026-11-28)
@@ -95,7 +119,6 @@
 
 ### Miscellaneous
 
-* release main ([7525ffc](https://github.com/Lelu-ai/lelu/commit/7525ffcd32533148cc80287067fb8ab069e87b6e))
 * release main ([eb34e88](https://github.com/Lelu-ai/lelu/commit/eb34e88db06535f4d6ba4ded83e87913fe928e58))
 
 ## [0.0.36](https://github.com/Lelu-ai/lelu/releases/tag/lelu-mcp-v0.0.36) (2026-11-22)

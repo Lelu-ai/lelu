@@ -110,6 +110,23 @@ async function applySchema(): Promise<void> {
     )
   `;
 
+  // Paddle checkouts created by our server (POST /api/billing/paddle/checkout),
+  // one row per transaction. The webhook finds the account a new subscription
+  // belongs to through the subscription's transaction_id, never through the
+  // checkout's custom_data, which the browser could set.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_paddle_checkouts (
+      transaction_id TEXT PRIMARY KEY,
+      user_id        TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      plan           TEXT NOT NULL,
+      price_id       TEXT NOT NULL,
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_paddle_checkouts_user ON lelu_paddle_checkouts (user_id)
+  `;
+
   // Backfill for databases created before OAuth-only (no password) users existed.
   await sql`
     ALTER TABLE lelu_users ALTER COLUMN password_hash DROP NOT NULL
@@ -249,6 +266,13 @@ async function applySchema(): Promise<void> {
       created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+
+  // Columns added after the table was first created; CREATE TABLE IF NOT
+  // EXISTS does not add them to an existing table.
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS trust_tier TEXT`;
+  // True when the engine's confidence came from a provider signal (log-probs),
+  // false when it was self-reported; NULL for rows written before (#253).
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS provider_signal_present BOOLEAN`;
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_lelu_audit_user ON lelu_audit_events (user_id, created_at DESC)

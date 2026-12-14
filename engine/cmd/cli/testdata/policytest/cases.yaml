@@ -1,0 +1,48 @@
+# Run with:
+#   lelu-cli policy test --policy policy.yaml --cases cases.yaml
+cases:
+  - name: small refund goes through
+    actor: billing_bot
+    action: refund_payment
+    args: {amount: 20, recipient: someone@gmail.com}
+    expect: allow
+
+  - name: large external refund needs a human
+    actor: billing_bot
+    action: refund_payment
+    args: {amount: 900, recipient: someone@gmail.com}
+    expect: review
+    reason_contains: large external refund
+
+  - name: large internal refund goes through
+    actor: billing_bot
+    action: refund_payment
+    args: {amount: 900, recipient: ops@corp.com}
+    expect: allow
+
+  - name: wire transfer on self-reported confidence is held
+    actor: billing_bot
+    action: wire_transfer
+    expect: review
+
+  - name: wire transfer with a provider signal goes through
+    actor: billing_bot
+    action: wire_transfer
+    provider_signal_present: true
+    expect: allow
+
+  - name: prod database is denied
+    actor: billing_bot
+    action: view_reports
+    args: {database: prod}
+    expect: deny
+
+  - name: deletes are denied
+    actor: billing_bot
+    action: delete_invoice
+    expect: deny
+
+  - name: unknown agent is denied
+    actor: someone_else
+    action: view_reports
+    expect: deny

@@ -195,3 +195,125 @@ func (c *Client) WaitAndRedeem(ctx context.Context, reviewID string, req Authori
 	}
 	return c.RedeemReview(ctx, reviewID, req)
 }
+
+// StandingGrant is a pre-authorized approval grant returned by ListGrants or ApproveReview.
+type StandingGrant struct {
+	ID        string     `json:"id"`
+	TenantID  string     `json:"tenant_id,omitempty"`
+	Actor     string     `json:"actor"`
+	Action    string     `json:"action"`
+	Scope     string     `json:"scope"`
+	GrantedBy string     `json:"granted_by,omitempty"`
+	Note      string     `json:"note,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+// ApproveOptions configures ApproveReview / DenyReview.
+type ApproveOptions struct {
+	ResolvedBy  string
+	Note        string
+	ReviewerKey string
+	Scope       string
+	TTLSeconds  int
+}
+
+// ApproveResult is returned by ApproveReview and DenyReview.
+type ApproveResult struct {
+	Success               bool           `json:"success"`
+	ResolvedBy            string         `json:"resolved_by,omitempty"`
+	ReviewerAuthenticated bool           `json:"reviewer_authenticated,omitempty"`
+	Grant                 *StandingGrant `json:"grant,omitempty"`
+}
+
+// ExecutionReport records the outcome of executing an approved/authorized action.
+type ExecutionReport struct {
+	ReviewID string                 `json:"review_id,omitempty"`
+	TraceID  string                 `json:"trace_id,omitempty"`
+	Actor    string                 `json:"actor,omitempty"`
+	Action   string                 `json:"action,omitempty"`
+	Success  bool                   `json:"success"`
+	Error    string                 `json:"error,omitempty"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
+}
+
+// ListPendingReviews returns pending human-review items via GET /v1/queue/pending.
+// When the engine configures LELU_REVIEWER_KEYS, pass a reviewer secret as reviewerKey.
+func (c *Client) ListPendingReviews(ctx context.Context, reviewerKey string) ([]ReviewItem, error) {
+	var out struct {
+		Items []ReviewItem `json:"items"`
+	}
+	var hdrs map[string]string
+	if strings.TrimSpace(reviewerKey) != "" {
+		hdrs = map[string]string{"X-Lelu-Reviewer-Key": reviewerKey}
+	}
+	if _, err := c.doJSONHeaders(ctx, c.httpClient, http.MethodGet, "/v1/queue/pending", hdrs, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+// ApproveReview approves a pending review via POST /v1/queue/{id}/approve.
+func (c *Client) ApproveReview(ctx context.Context, reviewID string, opts ApproveOptions) (*ApproveResult, error) {
+	return c.resolveReview(ctx, reviewID, "/approve", opts)
+}
+
+// DenyReview denies a pending review via POST /v1/queue/{id}/deny.
+func (c *Client) DenyReview(ctx context.Context, reviewID string, opts ApproveOptions) (*ApproveResult, error) {
+	return c.resolveReview(ctx, reviewID, "/deny", opts)
+}
+
+func (c *Client) resolveReview(ctx context.Context, reviewID, suffix string, opts ApproveOptions) (*ApproveResult, error) {
+	path, err := reviewPath(reviewID, suffix)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]interface{}{
+		"resolved_by": opts.ResolvedBy,
+		"note":        opts.Note,
+	}
+	if opts.Scope != "" {
+		body["scope"] = opts.Scope
+	}
+	if opts.TTLSeconds > 0 {
+		body["ttl_seconds"] = opts.TTLSeconds
+	}
+	var hdrs map[string]string
+	if strings.TrimSpace(opts.ReviewerKey) != "" {
+		hdrs = map[string]string{"X-Lelu-Reviewer-Key": opts.ReviewerKey}
+	}
+	var out ApproveResult
+	if _, err := c.doJSONHeaders(ctx, c.httpClient, http.MethodPost, path, hdrs, body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ReportExecution reports whether an executed action succeeded via POST /v1/executions.
+func (c *Client) ReportExecution(ctx context.Context, report ExecutionReport) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/executions", report, nil)
+}
+
+// ListGrants lists standing grants via GET /v1/grants.
+func (c *Client) ListGrants(ctx context.Context, activeOnly bool) ([]StandingGrant, error) {
+	path := "/v1/grants"
+	if activeOnly {
+		path += "?active=true"
+	}
+	var out struct {
+		Grants []StandingGrant `json:"grants"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Grants, nil
+}
+
+// RevokeGrant revokes a standing grant via DELETE /v1/grants/{id}.
+func (c *Client) RevokeGrant(ctx context.Context, grantID string) error {
+	if strings.TrimSpace(grantID) == "" {
+		return errors.New("grant ID is required")
+	}
+	return c.doJSON(ctx, http.MethodDelete, "/v1/grants/"+url.PathEscape(grantID), nil, nil)
+}

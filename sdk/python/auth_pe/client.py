@@ -668,6 +668,28 @@ class LeluClient:
         await self._raise_for_status(resp, allow_statuses=(408,))
         return ReviewItem(**resp.json())
 
+    async def approve_review_detail(
+        self,
+        review_id: str,
+        resolved_by: str = "",
+        note: str = "",
+        *,
+        reviewer_key: str | None = None,
+        scope: str | None = None,
+        ttl_seconds: int | None = None,
+    ) -> dict[str, Any]:
+        """Approve a paused action and return the full engine response (including ``grant``)."""
+        body: dict[str, Any] = {"resolved_by": resolved_by, "note": note}
+        if scope is not None:
+            body["scope"] = scope
+        if ttl_seconds is not None:
+            body["ttl_seconds"] = ttl_seconds
+        return await self._post(
+            f"/v1/queue/{review_id}/approve",
+            body,
+            headers=_reviewer_headers(reviewer_key),
+        )
+
     async def approve_review(
         self,
         review_id: str,
@@ -679,6 +701,9 @@ class LeluClient:
         ttl_seconds: int | None = None,
     ) -> bool:
         """Approve a paused action; the waiting agent resumes.
+
+        Use :meth:`approve_review_detail` if you need the created ``grant``
+        object from the response.
 
         When the engine sets ``LELU_REVIEWER_KEYS``, pass one of those secrets as
         ``reviewer_key``: the engine then records the reviewer that key belongs
@@ -694,15 +719,13 @@ class LeluClient:
         For an item that needs several reviewers, this returns True when your
         approval was recorded; the item stays pending until the last one.
         """
-        body: dict[str, Any] = {"resolved_by": resolved_by, "note": note}
-        if scope is not None:
-            body["scope"] = scope
-        if ttl_seconds is not None:
-            body["ttl_seconds"] = ttl_seconds
-        data = await self._post(
-            f"/v1/queue/{review_id}/approve",
-            body,
-            headers=_reviewer_headers(reviewer_key),
+        data = await self.approve_review_detail(
+            review_id,
+            resolved_by,
+            note,
+            reviewer_key=reviewer_key,
+            scope=scope,
+            ttl_seconds=ttl_seconds,
         )
         return bool(data.get("success"))
 
@@ -1347,7 +1370,12 @@ class LeluClient:
     async def _post(
         self, path: str, payload: dict[str, Any], headers: dict[str, str] | None = None
     ) -> dict[str, Any]:
-        resp = await self._client.post(path, json=payload, headers=headers)
+        try:
+            resp = await self._client.post(path, json=payload, headers=headers)
+        except httpx.RequestError as exc:
+            raise AuthEngineError(
+                f"POST {path} failed: {exc}", method="POST", path=path
+            ) from exc
         await self._raise_for_status(resp)
         return resp.json()  # type: ignore[no-any-return]
 

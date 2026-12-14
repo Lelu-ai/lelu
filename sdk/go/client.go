@@ -1299,6 +1299,10 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in any, out an
 // statuses whose JSON body is an answer rather than an error (408 from a
 // review wait, 403 from a refused redemption). It returns the status code.
 func (c *Client) doJSONStatus(ctx context.Context, hc *http.Client, method, path string, in any, out any, answerStatuses ...int) (int, error) {
+	return c.doJSONHeaders(ctx, hc, method, path, nil, in, out, answerStatuses...)
+}
+
+func (c *Client) doJSONHeaders(ctx context.Context, hc *http.Client, method, path string, headers map[string]string, in any, out any, answerStatuses ...int) (int, error) {
 	var body io.Reader
 	if in != nil {
 		payload, err := json.Marshal(in)
@@ -1315,6 +1319,11 @@ func (c *Client) doJSONStatus(ctx context.Context, hc *http.Client, method, path
 	hreq.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
 		hreq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
+	for k, v := range headers {
+		if v != "" {
+			hreq.Header.Set(k, v)
+		}
 	}
 
 	resp, err := hc.Do(hreq)

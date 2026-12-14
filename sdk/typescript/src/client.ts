@@ -832,15 +832,23 @@ export class LeluClient {
           return this.get<ReviewQueueItem>(`/v1/queue/${encodeURIComponent(reviewId)}`);
         }
 
-        // Add up to 2 s jitter; cap each poll at 30 s or the remaining window.
-        const jitter = Math.floor(Math.random() * 2_000);
-        const pollMs = Math.min(remaining + jitter, POLL_CAP_MS);
+        // Cap each poll at POLL_CAP_MS (minus optional jitter on multi-poll waits)
+        // and never exceed the caller's remaining timeout window.
+        const maxPoll = remaining > POLL_CAP_MS
+          ? POLL_CAP_MS - Math.floor(Math.random() * 2_000)
+          : remaining;
+        const pollMs = Math.max(1, maxPoll);
         const params = new URLSearchParams({ timeout_ms: pollMs.toString() });
 
-        const res = await fetch(
-          `${this.baseUrl}/v1/queue/${encodeURIComponent(reviewId)}/wait?${params}`,
-          { method: "GET", headers: this.headers(), signal: ctrl.signal }
-        );
+        let res: Response;
+        try {
+          res = await fetch(
+            `${this.baseUrl}/v1/queue/${encodeURIComponent(reviewId)}/wait?${params}`,
+            { method: "GET", headers: this.headers(), signal: ctrl.signal }
+          );
+        } catch (err) {
+          throw this.networkError("GET", `/v1/queue/${encodeURIComponent(reviewId)}/wait`, err);
+        }
 
         // The engine answers 408 with the item when it is still pending at the
         // end of the long-poll. That is an answer, not an error: loop, and the
@@ -1374,55 +1382,57 @@ export class LeluClient {
     return h;
   }
 
+  private networkError(method: string, path: string, err: unknown): AuthEngineError {
+    const cleanPath = path.split("?")[0] ?? path;
+    return new AuthEngineError(
+      `${method} ${cleanPath} failed: ${err instanceof Error ? err.message : String(err)}`,
+      undefined,
+      err,
+      { method, path: cleanPath },
+    );
+  }
+
+  private async requestJson<T>(
+    method: string,
+    path: string,
+    init: RequestInit,
+    allowStatuses?: number[],
+  ): Promise<T> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    try {
+      let res: Response;
+      try {
+        res = await fetch(`${this.baseUrl}${path}`, { ...init, method, signal: ctrl.signal });
+      } catch (err) {
+        throw this.networkError(method, path, err);
+      }
+      return this.parseResponse<T>(res, method, path, allowStatuses);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async post<T>(
     path: string,
     body: unknown,
     extraHeaders?: Record<string, string>,
     opts?: { allowStatuses?: number[] },
   ): Promise<T> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method: "POST",
-        headers: { ...this.headers(), ...extraHeaders },
-        body: JSON.stringify(body),
-        signal: ctrl.signal,
-      });
-      return this.parseResponse<T>(res, "POST", path, opts?.allowStatuses);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.requestJson<T>(
+      "POST",
+      path,
+      { headers: { ...this.headers(), ...extraHeaders }, body: JSON.stringify(body) },
+      opts?.allowStatuses,
+    );
   }
 
   private async delete<T>(path: string): Promise<T> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method: "DELETE",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      return this.parseResponse<T>(res, "DELETE", path);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.requestJson<T>("DELETE", path, { headers: this.headers() });
   }
 
   private async get<T>(path: string): Promise<T> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method: "GET",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      return this.parseResponse<T>(res, "GET", path);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.requestJson<T>("GET", path, { headers: this.headers() });
   }
 
   /**

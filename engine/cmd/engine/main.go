@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -520,7 +521,18 @@ func main() {
 	// cannot be caught, so the un-flushed window is bounded by FlushEvery and
 	// closed only by LELU_AUDIT_BLOCK_ON_FULL plus a durable sink.
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
-	<-quit
+	var parentGone <-chan struct{} // nil, so never ready, unless asked for
+	if envOr("LELU_EXIT_ON_STDIN_CLOSE", "false") == "true" {
+		parentGone = closedWhenEOF(os.Stdin)
+	}
+	select {
+	case <-quit:
+	case <-parentGone:
+		// stdout and stderr usually went to the same parent. Without this, the
+		// next log line would kill the engine with SIGPIPE before it drains.
+		signal.Ignore(syscall.SIGPIPE)
+		log.Println("stdin closed: the process that started this engine is gone")
+	}
 
 	log.Println("shutting down…")
 	cancel()
@@ -773,6 +785,19 @@ func defaultIssuer(addr string) string {
 		host = "localhost"
 	}
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// closedWhenEOF returns a channel that closes when r ends. A launcher that
+// starts the engine with a pipe on stdin (LELU_EXIT_ON_STDIN_CLOSE=true) has
+// that pipe closed by the OS however it dies, SIGKILL included, so the engine
+// can stop instead of running on with nobody to stop it.
+func closedWhenEOF(r io.Reader) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(io.Discard, r)
+	}()
+	return done
 }
 
 func envOr(key, fallback string) string {

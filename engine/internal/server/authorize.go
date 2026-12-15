@@ -1039,8 +1039,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// redirect field yet.
 	respAllowed := allowed
 	var redirect *computeRedirect
+	safeArgs := evalDec.SafeArgs
 	if isCompute {
-		redirect = &computeRedirect{Tool: evalDec.SafeTool, Args: evalDec.SafeArgs}
+		safeArgs = expandSafeArgs(evalDec.SafeArgs, req.Args, req.Resource, req.Action)
+		redirect = &computeRedirect{Tool: evalDec.SafeTool, Args: safeArgs}
 		respAllowed = h.legacyCompute
 	}
 
@@ -1068,7 +1070,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		RiskAnomalyFactor:     riskDec.AnomalyFactor,
 		Compute:               isCompute,
 		SafeTool:              evalDec.SafeTool,
-		SafeArgs:              evalDec.SafeArgs,
+		SafeArgs:              safeArgs,
 		PolicyDigest:          evalDec.PolicyDigest,
 		InputHash:             inputHash,
 	}

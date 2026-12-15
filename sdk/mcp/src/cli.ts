@@ -41,38 +41,18 @@
  */
 
 import { runAdd } from "./add.js";
-import { runStdio, runHttp } from "./server.js";
+import { LELU_MCP_VERSION, NO_DECISION, runStdio, runHttp } from "./server.js";
+import { COMMANDS, engineUrlError, optionError, parseArgs, type Command } from "./options.js";
 import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
-import { engineIsHealthy, leluHome, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import {
+  engineIsHealthy, leluHome, startLocalEngine, type LocalEngine, type StartLocalEngineOptions,
+} from "./local-engine.js";
 import { runReviewerKey } from "./reviewer-key.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
-// ─── Minimal arg parser ───────────────────────────────────────────────────────
-
-function parseArgs(argv: string[]): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg?.startsWith("--")) {
-      const eq = arg.indexOf("=");
-      if (eq !== -1) {
-        result[arg.slice(2, eq)] = arg.slice(eq + 1);
-        continue;
-      }
-      const key = arg.slice(2);
-      const next = argv[i + 1];
-      if (next && !next.startsWith("--")) {
-        result[key] = next;
-        i++;
-      } else {
-        result[key] = "true";
-      }
-    }
-  }
-  return result;
-}
+// ─── Repeatable options ───────────────────────────────────────────────────────
 
 /** Every value of a repeatable option (--header a --header b). */
 function flagValues(argv: string[], name: string): string[] {
@@ -100,10 +80,13 @@ Usage:
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
+  npx lelu-mcp --version
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
 ~/.lelu/policy.yaml, and connects to it. No account or registration needed.
+"start" over stdio answers the MCP client while that download is running; tool
+calls return an error until the engine is ready.
 
 Options:
   --engine-url <url>    Lelu Engine base URL (default: run a local engine)
@@ -239,6 +222,98 @@ Examples:
 `);
 }
 
+// ─── Serving ──────────────────────────────────────────────────────────────────
+
+// On stderr, so it doesn't pollute the MCP stdio stream.
+function printServerBanner(i: { engineUrl: string; apiKey?: string; timeoutMs: number; transport: string }) {
+  console.error(`[lelu-mcp] Starting MCP server`);
+  console.error(`[lelu-mcp]   Engine URL : ${i.engineUrl}`);
+  console.error(`[lelu-mcp]   API key    : ${i.apiKey ? "***" + i.apiKey.slice(-4) : "(none)"}`);
+  console.error(`[lelu-mcp]   Timeout    : ${i.timeoutMs}ms`);
+  console.error(`[lelu-mcp]   Transport  : ${i.transport}`);
+}
+
+// No fallback to whatever happens to answer on localhost:8082: that would send
+// authorization decisions to an engine the user never chose (with a policy and
+// key they never set), noted only on stderr. Using another engine takes an
+// explicit --engine-url / LELU_ENGINE_URL or --no-local. The caller exits, so
+// the MCP host shows the failure.
+function reportLocalEngineFailure(err: unknown) {
+  console.error(`[lelu-mcp] Could not start a local engine: ${err instanceof Error ? err.message : err}`);
+  console.error(
+    `[lelu-mcp] Exiting. Fix the error above, or to use an engine you run yourself pass ` +
+    `--engine-url <url> --api-key <key> (or set LELU_ENGINE_URL / LELU_API_KEY).`
+  );
+}
+
+/**
+ * Serves MCP over stdio at once, while the local engine is still being
+ * downloaded and started.
+ *
+ * MCP clients give a server 30 to 60 seconds to answer `initialize`. The first
+ * run downloads the engine, which on a slow connection takes minutes, so
+ * waiting for it first made the client give up. Tool calls wait for the engine
+ * up to the request timeout, then fail saying how far it is: an error, never
+ * a decision.
+ */
+async function serveWhileEngineStarts(
+  startEngine: (opts: StartLocalEngineOptions) => Promise<{ engine: LocalEngine; apiKey?: string }>,
+  timeoutMs: number,
+): Promise<never> {
+  let status = "starting";
+  let running: LocalEngine | undefined;
+  const started = startEngine({ restart: true, onStatus: (s) => { status = s; } }).then((s) => {
+    running = s.engine;
+    status = "restarting the engine after it stopped";
+    printServerBanner({ engineUrl: s.engine.url, apiKey: s.apiKey, timeoutMs, transport: "stdio" });
+    console.error(`[lelu-mcp] Listening on stdio…`);
+    return s;
+  });
+  started.catch((err) => {
+    reportLocalEngineFailure(err);
+    // Let calls that were waiting for the engine get their error first.
+    setTimeout(() => process.exit(1), 100);
+  });
+
+  const resolveEngine = async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`The Lelu engine is not ready yet (${status}). ${NO_DECISION} Try again shortly.`)),
+        timeoutMs,
+      );
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const { engine, apiKey } = await started;
+          await engine.whenReady();
+          return { engineUrl: engine.url, apiKey };
+        })(),
+        tooLong,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const { requests } = await runStdio({ timeoutMs, resolveEngine });
+  // Nobody asked for anything (`lelu-mcp start </dev/null`): finish starting,
+  // which downloads the engine for next time and reports what is wrong with
+  // the setup. If it fails, the handler above exits.
+  if (requests === 0) await started.catch(() => new Promise<never>(() => {}));
+  if (!running) {
+    console.error(`[lelu-mcp] The client left before the engine was ready (${status}). A partial download is kept and continues next time.`);
+    process.exit(0);
+  }
+  // The client closed stdin: nobody is left to serve. Stop the engine and exit
+  // rather than lingering until SIGTERM, but let it write out its remaining
+  // audit events first.
+  console.error(`[lelu-mcp] stdin closed by the client; shutting down.`);
+  await running.stopAndWait();
+  process.exit(0);
+}
+
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 const MIN_NODE_MAJOR = 20;
@@ -258,12 +333,16 @@ async function main() {
     );
   }
 
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || command === "--help" || command === "-h" || command === "help") {
     printHelp();
     process.exit(command ? 0 : 1);
   }
+  if (command === "--version" || command === "-v" || command === "version") {
+    console.log(LELU_MCP_VERSION);
+    process.exit(0);
+  }
 
-  if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key") {
+  if (!(COMMANDS as readonly string[]).includes(command)) {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
@@ -272,7 +351,16 @@ async function main() {
   const dashDash = args.indexOf("--");
   const upstreamArgv = command === "proxy" && dashDash >= 0 ? args.slice(dashDash + 1) : [];
   const optionArgv = command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1);
+  if (optionArgv.includes("--help") || optionArgv.includes("-h")) {
+    printHelp();
+    process.exit(0);
+  }
   const flags = parseArgs(optionArgv);
+  const badOption = optionError(command as Command, flags);
+  if (badOption) {
+    console.error(badOption);
+    process.exit(1);
+  }
 
   // The proxy's upstream: a command to start, or a remote server's URL.
   // Checked before an engine is started, so a bad URL fails fast.
@@ -342,6 +430,13 @@ async function main() {
   let engineUrl     = explicitUrl ?? "http://localhost:8082";
   // The key for an engine the user chose. The local engine replaces it below.
   let apiKey       = chooseEngineApiKey({ flagKey: flags["api-key"], envKey: process.env["LELU_API_KEY"] }).apiKey;
+  if (explicitUrl) {
+    const badUrl = engineUrlError(explicitUrl, flags["engine-url"] ? "--engine-url" : "LELU_ENGINE_URL");
+    if (badUrl) {
+      console.error(badUrl);
+      process.exit(1);
+    }
+  }
   const timeoutMs  = flags["timeout"]    ? parseInt(flags["timeout"], 10) : 10_000;
   const transport  = flags["transport"]  ?? process.env["MCP_TRANSPORT"] ?? "stdio";
   const port       = flags["port"]       ? parseInt(flags["port"], 10)
@@ -355,6 +450,11 @@ async function main() {
 
   if (transport !== "stdio" && transport !== "http") {
     console.error(`--transport must be 'stdio' or 'http', got: ${transport}`);
+    process.exit(1);
+  }
+
+  if (transport === "http" && !(port >= 0 && port <= 65_535)) {
+    console.error("--port must be a number from 0 to 65535");
     process.exit(1);
   }
 
@@ -380,33 +480,36 @@ async function main() {
 
   // Zero-config mode: no engine URL given → download (once) and run a local
   // engine with the starter policy. Everything stays on this machine.
+  const runsLocalEngine = !explicitUrl && flags["no-local"] !== "true";
+  const startEngine = async (extra: StartLocalEngineOptions) => {
+    const engine = await startLocalEngine({ preset: flags["preset"], auditFile: flags["audit-file"], ...extra });
+    // The launcher starts the engine with its generated per-install key,
+    // the only key it accepts. A LELU_API_KEY or --api-key meant for the
+    // cloud or another engine would get 401 on every call, so it is
+    // ignored here, and said so once.
+    const choice = chooseEngineApiKey({
+      localKey: engine.apiKey,
+      flagKey: flags["api-key"],
+      envKey: process.env["LELU_API_KEY"],
+    });
+    if (choice.notice) console.error(choice.notice);
+    return { engine, apiKey: choice.apiKey };
+  };
+
+  if (runsLocalEngine && command === "start" && transport === "stdio") {
+    await serveWhileEngineStarts(startEngine, timeoutMs);
+    return;
+  }
+
   let localEngine: LocalEngine | undefined;
-  if (!explicitUrl && flags["no-local"] !== "true") {
+  if (runsLocalEngine) {
     try {
-      localEngine = await startLocalEngine({ preset: flags["preset"], auditFile: flags["audit-file"] });
+      const started = await startEngine({ restart: command === "start" });
+      localEngine = started.engine;
       engineUrl = localEngine.url;
-      // The launcher starts the engine with its generated per-install key,
-      // the only key it accepts. A LELU_API_KEY or --api-key meant for the
-      // cloud or another engine would get 401 on every call, so it is
-      // ignored here, and said so once.
-      const choice = chooseEngineApiKey({
-        localKey: localEngine.apiKey,
-        flagKey: flags["api-key"],
-        envKey: process.env["LELU_API_KEY"],
-      });
-      apiKey = choice.apiKey;
-      if (choice.notice) console.error(choice.notice);
+      apiKey = started.apiKey;
     } catch (err) {
-      // No fallback to whatever happens to answer on localhost:8082: that
-      // would send authorization decisions to an engine the user never chose
-      // (with a policy and key they never set), noted only on stderr. Using
-      // another engine takes an explicit --engine-url / LELU_ENGINE_URL or
-      // --no-local. Exit so the MCP host shows the failure.
-      console.error(`[lelu-mcp] Could not start a local engine: ${err instanceof Error ? err.message : err}`);
-      console.error(
-        `[lelu-mcp] Exiting. Fix the error above, or to use an engine you run yourself pass ` +
-        `--engine-url <url> --api-key <key> (or set LELU_ENGINE_URL / LELU_API_KEY).`
-      );
+      reportLocalEngineFailure(err);
       process.exit(1);
     }
   } else if (!explicitUrl && !(await engineIsHealthy(engineUrl))) {
@@ -496,12 +599,7 @@ async function main() {
     }
   }
 
-  // Log to stderr so it doesn't pollute the MCP stdio stream
-  console.error(`[lelu-mcp] Starting MCP server`);
-  console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
-  console.error(`[lelu-mcp]   API key    : ${apiKey ? "***" + apiKey.slice(-4) : "(none)"}`);
-  console.error(`[lelu-mcp]   Timeout    : ${timeoutMs}ms`);
-  console.error(`[lelu-mcp]   Transport  : ${transport}${transport === "http" ? ` (port ${port})` : ""}`);
+  printServerBanner({ engineUrl, apiKey, timeoutMs, transport: transport === "http" ? `http (port ${port})` : transport });
 
   try {
     if (transport === "http") {

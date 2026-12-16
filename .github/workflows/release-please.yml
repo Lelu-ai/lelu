@@ -276,16 +276,25 @@ jobs:
             "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
           echo "$PUBLISHER_SHA256  /tmp/mcp-publisher.tar.gz" | sha256sum -c -
           tar -xzf /tmp/mcp-publisher.tar.gz -C /tmp mcp-publisher
-          /tmp/mcp-publisher login github-oidc
-          # A package npm published seconds ago can take a moment to be
-          # visible to the registry's check, so retry a few times.
-          for attempt in 1 2 3; do
-            if /tmp/mcp-publisher publish; then
+          # The registry rejects a version npm doesn't serve yet, and npm can
+          # take several minutes to list a package it just accepted (0.1.7 was
+          # still missing after a minute). Wait up to 10 minutes for npm.
+          PKG=$(node -p "require('./package.json').name")
+          for check in $(seq 1 40); do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "https://registry.npmjs.org/$PKG/$VERSION" || true)
+            [ "$code" = "200" ] && break
+            echo "$PKG@$VERSION is not on npm yet (HTTP $code, check $check of 40)."
+            sleep 15
+          done
+          # The registry may read another npm mirror, so still retry. Log in
+          # each time: the login is short-lived and could expire while waiting.
+          for attempt in 1 2 3 4 5; do
+            if /tmp/mcp-publisher login github-oidc && /tmp/mcp-publisher publish; then
               exit 0
             fi
-            if [ "$attempt" -lt 3 ]; then
-              echo "Publish attempt $attempt failed; retrying in 30s."
-              sleep 30
+            if [ "$attempt" -lt 5 ]; then
+              echo "Publish attempt $attempt failed; retrying in 60s."
+              sleep 60
             fi
           done
           echo "::error::Could not publish $NAME@$VERSION to the MCP Registry. Retry with: gh workflow run release-please.yml -f publish=mcp"

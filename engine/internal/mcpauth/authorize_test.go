@@ -55,8 +55,50 @@ func newAuthorizeTestServer(t *testing.T, redirectURI string) (*Server, http.Han
 func authorize(t *testing.T, h http.Handler, params url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+params.Encode(), nil))
+	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+params.Encode(), nil)
+	// The engine's auth middleware attaches the caller; "tester" owns the client.
+	h.ServeHTTP(rec, req.WithContext(WithOwner(req.Context(), "tester")))
 	return rec
+}
+
+// A code for a client is authority to act as it, so only its owner or the
+// operator gets one, and only they may revoke it.
+func TestAuthorizeAndRevokeRequireTheClientsOwner(t *testing.T) {
+	srv, h := newAuthorizeTestServer(t, "https://app.example.com/callback")
+	if _, err := srv.db.Exec(`INSERT INTO oauth_clients
+		(client_id, client_secret, client_name, redirect_uris, grant_types, scopes, token_endpoint_auth_method, created_at, owner)
+		SELECT 'ownerless', client_secret, client_name, redirect_uris, grant_types, scopes, token_endpoint_auth_method, created_at, ''
+		FROM oauth_clients WHERE client_id = 'test-client'`); err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, owner string, admin bool) int {
+		req := httptest.NewRequest(method, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req.WithContext(WithAdmin(WithOwner(req.Context(), owner), admin)))
+		return rec.Code
+	}
+	code := func(client string) string {
+		return "/oauth/authorize?" + url.Values{"client_id": {client}, "response_type": {"code"}, "scope": {"agent:read"},
+			"code_challenge": {"abc"}, "code_challenge_method": {"S256"}}.Encode()
+	}
+	for _, tc := range []struct {
+		method, path, owner string
+		admin               bool
+		want                int
+	}{
+		{http.MethodGet, code("test-client"), "other", false, http.StatusUnauthorized},
+		{http.MethodGet, code("ownerless"), "other", false, http.StatusUnauthorized},
+		{http.MethodGet, code("test-client"), "tester", false, http.StatusFound},
+		{http.MethodGet, code("test-client"), "static-admin", true, http.StatusFound},
+		{http.MethodDelete, "/oauth/clients/test-client", "other", false, http.StatusForbidden},
+		{http.MethodDelete, "/oauth/clients/ownerless", "other", false, http.StatusForbidden},
+		{http.MethodDelete, "/oauth/clients/ownerless", "static-admin", true, http.StatusOK},
+		{http.MethodDelete, "/oauth/clients/test-client", "tester", false, http.StatusOK},
+	} {
+		if got := call(tc.method, tc.path, tc.owner, tc.admin); got != tc.want {
+			t.Errorf("%s %s as %q (admin %v): got %d, want %d", tc.method, tc.path, tc.owner, tc.admin, got, tc.want)
+		}
+	}
 }
 
 // A `state` carrying separators used to be appended to the redirect verbatim,

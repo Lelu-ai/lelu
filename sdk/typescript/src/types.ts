@@ -53,6 +53,12 @@ export const AgentContextSchema = z.object({
   sessionId: z.string().max(256).optional(),
 });
 
+/**
+ * Resource attributes. Numbers and booleans are sent as strings, which every
+ * engine version accepts: 100 and "100" are the same resource to policy.
+ */
+export const ResourceSchema = z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()]));
+
 /** Primary authorization request — send this to lelu.authorize(). */
 export const AuthorizeRequestSchema = z.object({
   tool: z.string().min(1, "tool is required").max(128),
@@ -61,24 +67,24 @@ export const AuthorizeRequestSchema = z.object({
   context: AgentContextSchema.optional(),
   args: z.record(z.string(), z.unknown()).optional(),
   /**
-   * The resource the action targets, as string key/value pairs (the engine's
-   * `resource` field, a map[string]string). Available to policy as
-   * input.resource, and part of the payload an approval is bound to.
+   * The resource the action targets, as key/value pairs. Values are strings,
+   * numbers or booleans; policy sees them all as strings. Available to policy
+   * as input.resource, and part of the payload an approval is bound to.
    */
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: ResourceSchema.optional(),
 });
 
 // Legacy schemas kept for backward compatibility
 export const AuthRequestSchema = z.object({
   userId: z.string().min(1, "userId is required"),
   action: z.string().min(1, "action is required"),
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: ResourceSchema.optional(),
 });
 
 export const AgentAuthRequestSchema = z.object({
   actor: z.string().min(1, "actor is required"),
   action: z.string().min(1, "action is required"),
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: ResourceSchema.optional(),
   /** Structured call arguments, forwarded to policy as input.args. */
   args: z.record(z.string(), z.unknown()).optional(),
   /**

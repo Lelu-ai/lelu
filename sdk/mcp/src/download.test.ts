@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { AddressInfo } from "node:net";
 import {
   DownloadHttpError,
@@ -164,6 +167,41 @@ describe("downloadWithResume", () => {
 
     expect(seen.every(([, total]) => total === BODY.length)).toBe(true);
     expect(seen.at(-1)![0]).toBe(BODY.length);
+  });
+});
+
+describe("downloadWithResume with a partial file", () => {
+  let dir: string;
+  let partialFile: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-partial-"));
+    partialFile = path.join(dir, "bin", "engine.partial");
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it("keeps what arrived when it gives up, and the next call continues from there", async () => {
+    const first = await serve((_req, res) => dropHalfway(res));
+    await expect(downloadWithResume(first.url, { ...fast, attempts: 1, partialFile })).rejects.toThrow(/failed after 1/);
+    expect(fs.readFileSync(partialFile).equals(BODY.subarray(0, BODY.length / 2))).toBe(true);
+
+    const second = await serve((req, res) => sendBody(req, res));
+    expect((await downloadWithResume(second.url, { ...fast, partialFile })).equals(BODY)).toBe(true);
+    expect(second.requests.map((r) => r.headers.range)).toEqual([`bytes=${BODY.length / 2}-`]);
+    expect(fs.readFileSync(partialFile).equals(BODY)).toBe(true);
+  });
+
+  it("replaces the partial file when the server ignores the range", async () => {
+    fs.mkdirSync(path.dirname(partialFile));
+    fs.writeFileSync(partialFile, "left over");
+    const { url } = await serve((req, res) => sendBody(req, res, false));
+    expect((await downloadWithResume(url, { ...fast, partialFile })).equals(BODY)).toBe(true);
+    expect(fs.readFileSync(partialFile).equals(BODY)).toBe(true);
+  });
+
+  it("still downloads when the partial file can't be written", async () => {
+    fs.writeFileSync(path.join(dir, "bin"), "a file where the directory should be");
+    const { url } = await serve((req, res) => sendBody(req, res));
+    expect((await downloadWithResume(url, { ...fast, partialFile })).equals(BODY)).toBe(true);
   });
 });
 

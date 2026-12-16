@@ -14,6 +14,10 @@ npx -y lelu-mcp start
 
 On first run this downloads the Lelu engine binary (cached in `~/.lelu/bin`), writes a starter policy to `~/.lelu/policy.yaml`, starts the engine locally, and serves MCP over stdio. Everything runs on your machine.
 
+The MCP server answers your client right away, while the engine downloads and starts in the background. A tool call made before the engine is ready waits up to `--timeout`, then returns an error saying how far it is ("No decision was made, so do not treat the action as allowed"). If your client stops `lelu-mcp` during the download, the next start continues where it left off. (`proxy` doesn't serve until the engine is ready, so start `lelu-mcp` once beforehand on a slow connection: `npx -y lelu-mcp start </dev/null`.)
+
+If the engine dies while `start` is running, it is started again on the same address. What it kept only in memory, such as session taint, is lost. `proxy` does not restart it: calls stay blocked until you restart the proxy, so that a crash can't clear a session that is being held for review.
+
 The download comes from the newest engine release that has a binary for your platform and a `SHA256SUMS.txt`; it is checksum-verified before it is written to disk, and resumes if the connection drops. If the local engine can't be started, `lelu-mcp` exits with the reason instead of serving tools with nothing behind them. It never quietly switches to some other engine (such as whatever answers on `localhost:8082`); it only uses an engine you name with `--engine-url` / `LELU_ENGINE_URL` (or `--no-local` for `localhost:8082`).
 
 **Claude Code:**
@@ -151,7 +155,7 @@ rules:
 | `lelu_authorize` | Authorize a human user action |
 | `lelu_mint_token` | Mint a short-lived scoped JWT |
 | `lelu_revoke_token` | Revoke a JIT token immediately, by the `token_id` `lelu_mint_token` returned |
-| `lelu_get_review` | Read a human-review item's status and note by `review_id` (read-only) |
+| `lelu_get_review` | Read a human-review item's status, resource and note by `review_id`, and what to do next (read-only). After an approval the agent runs the action; calling `lelu_agent_authorize` again would open a new review |
 | `lelu_health` | Check engine health |
 
 These tools only help when the model chooses to call them. To make every tool

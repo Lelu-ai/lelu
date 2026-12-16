@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +105,194 @@ describe("lelu-mcp start with the local engine", () => {
     // The key line shows the end of the key in use: the generated local key.
     const localKey = fs.readFileSync(path.join(dir, "engine.key"), "utf8").trim();
     expect(res.stderr).toContain(`API key    : ***${localKey.slice(-4)}`);
+  }, 60_000);
+});
+
+// ─── A client talking to a running CLI ───────────────────────────────────────
+
+/** Starts the CLI and speaks MCP to it over stdio. */
+function startSession(env: Record<string, string>, args: string[] = []) {
+  const base = { ...process.env };
+  for (const k of ["LELU_ENGINE_URL", "LELU_API_KEY", "LELU_ENGINE_VERSION", "NO_PROXY", "no_proxy"]) delete base[k];
+  // "node vite-node.mjs" directly, so child.pid is the CLI itself and can be killed.
+  const child = spawn(process.execPath,
+    [path.join(pkgDir, "node_modules", "vite-node", "vite-node.mjs"), "--root", pkgDir, path.join(pkgDir, "src", "cli.ts"), "start", ...args],
+    { cwd: dir, env: { ...base, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (c: Buffer) => { stdout += c; });
+  child.stderr.on("data", (c: Buffer) => { stderr += c; });
+  const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+  const until = async <T>(what: string, get: () => T | undefined): Promise<T> => {
+    for (const end = Date.now() + 25_000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) {
+      const v = get();
+      if (v !== undefined) return v;
+    }
+    throw new Error(`timed out waiting for ${what}\nstderr: ${stderr}`);
+  };
+  let id = 0;
+  const request = async (method: string, params: object) => {
+    const mine = ++id;
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: mine, method, params }) + "\n");
+    return until(`${method} response`, () => stdout.split("\n").slice(0, -1).map((l) => JSON.parse(l)).find((m) => m.id === mine)?.result);
+  };
+  return {
+    child, exited, until,
+    stderr: () => stderr,
+    initialize: () => request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }),
+    health: async () => {
+      const r = await request("tools/call", { name: "lelu_health", arguments: {} });
+      return { isError: r.isError === true, text: r.content[0].text as string };
+    },
+    enginePid: () => until("engine.json", () => {
+      try { return (JSON.parse(fs.readFileSync(path.join(dir, "engine.json"), "utf8")) as { pid: number }).pid; } catch { return undefined; }
+    }),
+  };
+}
+
+/** A stand-in engine. `before` runs first; it answers /healthz after `delayMs`. */
+function standInEngine(opts: { delayMs?: number; before?: string } = {}): string {
+  const bin = path.join(dir, "stand-in-engine");
+  fs.writeFileSync(bin,
+    `#!${process.execPath}\n${opts.before ?? ""}\n` +
+    `const [host, port] = process.env.LISTEN_ADDR.split(":");\n` +
+    `setTimeout(() => require("http").createServer((req, res) => {\n` +
+    `  res.writeHead(200, { "Content-Type": "application/json" });\n` +
+    `  res.end(JSON.stringify({ status: "ok", version: "test" }));\n` +
+    `}).listen(Number(port), host), ${opts.delayMs ?? 0});\n`,
+    { mode: 0o755 });
+  return bin;
+}
+
+const isAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+describe("lelu-mcp start answers the client before the engine is ready", () => {
+  it("initializes during a stalled download, and fails tool calls without a decision", async () => {
+    // A proxy that accepts connections and never answers: GitHub, stalled.
+    const stalled = net.createServer(() => {});
+    await new Promise<void>((r) => stalled.listen(0, "127.0.0.1", r));
+    const proxy = `http://127.0.0.1:${(stalled.address() as net.AddressInfo).port}`;
+    const s = startSession({ LELU_HOME: dir, LELU_ENGINE_BINARY: "", HTTPS_PROXY: proxy, HTTP_PROXY: proxy }, ["--timeout", "300"]);
+    try {
+      expect((await s.initialize()).serverInfo.name).toBe("lelu");
+      const call = await s.health();
+      expect(call.isError).toBe(true);
+      expect(call.text).toMatch(/engine is not ready yet \(checking for the newest engine release\)\. No decision was made/);
+      // The client leaves: exit at once instead of carrying on with nobody to serve.
+      s.child.stdin.end();
+      expect(await s.exited).toBe(0);
+      expect(s.stderr()).toMatch(/client left before the engine was ready/);
+    } finally {
+      s.child.kill("SIGKILL");
+      stalled.close();
+    }
+  }, 60_000);
+
+  it("holds a tool call until an engine that is slow to start answers", async () => {
+    const s = startSession({ LELU_HOME: dir, LELU_ENGINE_BINARY: standInEngine({ delayMs: 1500 }) });
+    try {
+      await s.initialize();
+      expect(s.stderr()).not.toMatch(/Local Lelu engine .* ready/);
+      const call = await s.health();
+      expect(call.isError).toBe(false);
+      expect(JSON.parse(call.text).healthy).toBe(true);
+    } finally {
+      s.child.stdin.end();
+      await s.exited;
+    }
+  }, 60_000);
+
+  it("gives a waiting call the reason when the engine can't start, then exits 1", async () => {
+    const s = startSession({ LELU_HOME: dir, LELU_ENGINE_BINARY: standInEngine({ before: "setTimeout(() => process.exit(3), 1500); return;" }) });
+    await s.initialize();
+    const call = await s.health();
+    expect(call.isError).toBe(true);
+    expect(call.text).toMatch(/exited during startup/);
+    expect(await s.exited).toBe(1);
+    expect(s.stderr()).toMatch(/Could not start a local engine/);
+  }, 60_000);
+});
+
+describe("lelu-mcp start when processes die", () => {
+  it("restarts an engine that died, on the same URL", async () => {
+    const s = startSession({ LELU_HOME: dir, LELU_ENGINE_BINARY: standInEngine() });
+    try {
+      await s.initialize();
+      expect((await s.health()).isError).toBe(false);
+      const before = await s.enginePid();
+      process.kill(before, "SIGKILL");
+      await s.until("the crash to be noticed", () => (s.stderr().includes("stopped unexpectedly (signal SIGKILL)") ? true : undefined));
+      expect((await s.health()).isError).toBe(false);
+      const after = await s.enginePid();
+      expect(after).not.toBe(before);
+      s.child.stdin.end();
+      expect(await s.exited).toBe(0);
+      expect(isAlive(after)).toBe(false);
+    } finally {
+      s.child.kill("SIGKILL");
+    }
+  }, 60_000);
+
+  it("closes the engine's stdin when lelu-mcp is killed, and asks the engine to act on it", async () => {
+    const before =
+      `if (process.env.LELU_EXIT_ON_STDIN_CLOSE !== "true") process.exit(9);\n` +
+      `process.stdin.on("end", () => process.exit(0)).resume();`;
+    const s = startSession({ LELU_HOME: dir, LELU_ENGINE_BINARY: standInEngine({ before }) });
+    await s.initialize();
+    expect((await s.health()).isError).toBe(false);
+    const engine = await s.enginePid();
+    s.child.kill("SIGKILL");
+    await s.until("the engine to exit", () => (isAlive(engine) ? undefined : true));
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("says why an engine file can't be run, without waiting", async () => {
+    const bin = path.join(dir, "not-executable");
+    fs.writeFileSync(bin, "x", { mode: 0o644 });
+    const res = await runCli(["start"], { LELU_HOME: dir, LELU_ENGINE_BINARY: bin });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/Could not run the Lelu engine at .*EACCES.*chmod \+x/);
+    expect(res.stderr).not.toMatch(/did not become healthy/);
+  }, 60_000);
+});
+
+describe("lelu-mcp start with an empty LELU_HOME", () => {
+  it("uses ~/.lelu, and writes no secrets to the current directory", async () => {
+    const home = path.join(dir, "home");
+    const cwd = path.join(dir, "cwd");
+    fs.mkdirSync(home);
+    fs.mkdirSync(cwd);
+    const res = await runCli(["start"], {
+      LELU_HOME: "", LELU_POLICY_PATH: "", HOME: home, USERPROFILE: home, LELU_ENGINE_BINARY: standInEngine(),
+    }, cwd);
+    expect(res.code).toBe(0);
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(fs.existsSync(path.join(home, ".lelu", "engine.key"))).toBe(true);
+  }, 60_000);
+});
+
+describe("lelu-mcp options", () => {
+  it("refuses a mistyped option before doing anything", async () => {
+    const res = await runCli(["start", "--prest", "coding-agent"], { LELU_HOME: dir });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/Did you mean --preset\?/);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  }, 60_000);
+
+  it("prints help for start --help and the version for --version", async () => {
+    const help = await runCli(["start", "--help"], { LELU_HOME: dir });
+    expect(help.code).toBe(0);
+    expect(help.stderr).toMatch(/Usage:/);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { version: string };
+    const version = await runCli(["version"], {}); // vite-node keeps "--version" for itself
+    expect(version.code).toBe(0);
+    expect(version.stdout.trim()).toBe(pkg.version);
+  }, 60_000);
+
+  it("refuses an engine URL that isn't one", async () => {
+    const res = await runCli(["start"], { LELU_HOME: dir, LELU_ENGINE_URL: "localhost:8082" });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/LELU_ENGINE_URL must be an http/);
   }, 60_000);
 });
 

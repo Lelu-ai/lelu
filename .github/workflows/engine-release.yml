@@ -159,8 +159,17 @@ jobs:
             type=raw,value=latest,enable=${{ !contains(steps.version.outputs.version, '-') }}
 
       # The Dockerfile builds each platform natively; arm64 runs under QEMU.
+      # QEMU, BuildKit and the base images come through a Docker Hub mirror: the
+      # 0.4.7 image was not published because Docker Hub refused the runner.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: mirror.gcr.io/tonistiigi/binfmt:latest
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:

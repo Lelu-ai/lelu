@@ -28,10 +28,10 @@ import (
 // ─── Authorize ────────────────────────────────────────────────────────────────
 
 type authorizeRequest struct {
-	TenantID string            `json:"tenant_id"`
-	UserID   string            `json:"user_id"`
-	Action   string            `json:"action"`
-	Resource map[string]string `json:"resource"`
+	TenantID string         `json:"tenant_id"`
+	UserID   string         `json:"user_id"`
+	Action   string         `json:"action"`
+	Resource resourceFields `json:"resource"`
 }
 
 type authorizeResponse struct {
@@ -121,7 +121,7 @@ type agentAuthorizeRequest struct {
 	TenantID   string             `json:"tenant_id"`
 	Actor      string             `json:"actor"`
 	Action     string             `json:"action"`
-	Resource   map[string]string  `json:"resource"`
+	Resource   resourceFields     `json:"resource"`
 	Confidence *float64           `json:"confidence,omitempty"`
 	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
 	ActingFor  string             `json:"acting_for"`

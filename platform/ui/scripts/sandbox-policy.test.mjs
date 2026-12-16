@@ -1,0 +1,41 @@
+// Tests for the sandbox demo policy (lib/sandbox-policy.ts).
+// Run: node scripts/sandbox-policy.test.mjs   (or: npm run test:sandbox-policy)
+//
+// config/default-decisions.json lists what the sandbox, hosted and starter
+// policies decide for common actions. This checks the sandbox column;
+// engine/internal/server/starter_policy_test.go checks the other two.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import ts from "typescript";
+
+const src = fs.readFileSync(new URL("../lib/sandbox-policy.ts", import.meta.url), "utf8");
+const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const { evaluateSandbox } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+const table = JSON.parse(fs.readFileSync(new URL("../../../config/default-decisions.json", import.meta.url), "utf8"));
+
+let passed = 0;
+const test = (name, fn) => {
+  try { fn(); passed++; console.log(`PASS  ${name}`); }
+  catch (e) { console.error(`FAIL  ${name}\n      ${e.message}`); process.exitCode = 1; }
+};
+
+test("decides what config/default-decisions.json says", () => {
+  assert.ok(table.actions.length > 0);
+  for (const row of table.actions) assert.equal(evaluateSandbox(row.action).decision, row.sandbox, row.action);
+});
+
+test("expands {original} in the safe args, inside the sandbox directory", () => {
+  const path = (tool, args) => evaluateSandbox(tool, args).safeArgs.path;
+  assert.equal(path("write_file", { path: "src/a.ts" }), "/tmp/sandbox/src_a.ts");
+  assert.equal(path("write_file", { path: "../../etc/passwd" }), "/tmp/sandbox/etc_passwd");
+  assert.equal(path("write_file", { path: "/" }), "/tmp/sandbox/write_file");
+  assert.equal(path("write_file"), "/tmp/sandbox/write_file");
+});
+
+test("does not leak the match pattern or change the shared rule", () => {
+  assert.ok(!("pattern" in evaluateSandbox("write_file")));
+  evaluateSandbox("deploy").safeArgs.environment = "production";
+  assert.equal(evaluateSandbox("deploy").safeArgs.environment, "staging");
+});
+
+console.log(`\n${passed} passed`);

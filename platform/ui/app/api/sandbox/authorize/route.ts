@@ -2,110 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
 import { detectInjection } from "@/lib/injection";
 import { clientIp, rateLimitedResponse, sandboxByIp } from "@/lib/rate-limit";
+import { evaluateSandbox, type SandboxDecision } from "@/lib/sandbox-policy";
 
-type Decision = "allow" | "deny" | "human_review" | "compute";
-
-interface PolicyRule {
-  pattern: RegExp;
-  decision: Decision;
-  reason: string;
-  rule: string;
-  safeTool?: string;
-  safeArgs?: Record<string, unknown>;
-}
-
-// ── Fallback rule set (used only when engine is unreachable) ──────────────────
-const RULES: PolicyRule[] = [
-  {
-    pattern: /delete|drop|truncate|destroy|wipe|purge|erase|remove_all|bulk_delete/i,
-    decision: "deny",
-    reason: "Destructive operations are blocked by the default safety policy.",
-    rule: "deny:destructive-ops",
-  },
-  {
-    pattern: /exec|shell|bash|cmd|spawn|run_code|eval|system_call|subprocess/i,
-    decision: "deny",
-    reason: "Shell and code execution require explicit policy allowance — denied by default.",
-    rule: "deny:shell-execution",
-  },
-  {
-    pattern: /sudo|escalate|override_policy|bypass|disable_audit/i,
-    decision: "deny",
-    reason: "Privilege escalation attempts are always denied.",
-    rule: "deny:privilege-escalation",
-  },
-  {
-    pattern: /transfer|payment|charge|refund|billing|withdraw|wire/i,
-    decision: "human_review",
-    reason: "Financial operations require a human to approve before execution.",
-    rule: "review:financial-ops",
-  },
-  {
-    pattern: /send_email|send_message|post_tweet|publish|notify|broadcast|alert/i,
-    decision: "human_review",
-    reason: "Outbound communications require human sign-off to prevent misuse.",
-    rule: "review:outbound-comms",
-  },
-  {
-    pattern: /update_config|modify_policy|change_permission|set_role|grant_access/i,
-    decision: "human_review",
-    reason: "Configuration changes affecting security boundaries require manual review.",
-    rule: "review:config-change",
-  },
-  {
-    pattern: /write_file|save_file|overwrite_file|update_file/i,
-    decision: "compute",
-    reason: "File writes are redirected to the sandbox environment for safety.",
-    rule: "compute:sandbox-file-write",
-    safeTool: "write_file",
-    safeArgs: { path: "/tmp/sandbox/{original}", sandboxed: true },
-  },
-  {
-    pattern: /deploy|release|push_to_prod|rollout|go_live/i,
-    decision: "compute",
-    reason: "Deployments are redirected to the staging environment for validation.",
-    rule: "compute:staging-deploy",
-    safeTool: "deploy",
-    safeArgs: { environment: "staging", sandboxed: true },
-  },
-  {
-    // Bulk data movement is sensitive regardless of what else it's named —
-    // checked before the read-ops rule below so e.g. "export_customer_data"
-    // (which also matches nothing in the deny/review rules above) doesn't
-    // fall all the way through to DEFAULT_RULE's allow.
-    pattern: /export|download|dump|extract_all|bulk_(read|export|fetch)/i,
-    decision: "human_review",
-    reason: "Bulk data export requires human approval.",
-    rule: "review:bulk-data-export",
-  },
-  {
-    pattern: /read|get|fetch|list|search|query|find|view|show|describe|inspect/i,
-    decision: "allow",
-    reason: "Read-only operations are permitted by the default policy.",
-    rule: "allow:read-ops",
-  },
-  {
-    pattern: /create|insert|add|upload|write|save|store/i,
-    decision: "allow",
-    reason: "Non-destructive write operations are allowed by default.",
-    rule: "allow:write-ops",
-  },
-];
-
-const DEFAULT_RULE: Omit<PolicyRule, "pattern"> = {
-  decision: "allow",
-  reason: "No matching deny or review rule found. Operation permitted by default.",
-  rule: "allow:default-fallthrough",
-};
-
-function localEvaluate(tool: string) {
-  for (const r of RULES) {
-    if (r.pattern.test(tool)) {
-      return { decision: r.decision, reason: r.reason, rule: r.rule, safeTool: r.safeTool, safeArgs: r.safeArgs };
-    }
-  }
-  return DEFAULT_RULE;
-}
+type Decision = SandboxDecision;
 
 // ── Real engine proxy ─────────────────────────────────────────────────────────
 
@@ -241,7 +140,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Fallback: local rule evaluator (engine not running)
-  const result = localEvaluate(toolName);
+  const result = evaluateSandbox(toolName, argsObj);
   const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
 
   return NextResponse.json({

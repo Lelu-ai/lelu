@@ -416,7 +416,7 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 # keep deny/review rules above allow rules. Matching is on the action name the
 # agent supplies — list the synonyms you care about. A rule's "when:" can also
 # look at the call's arguments (see review-secret-path).
-# Globs: "read_*" (prefix), "*_prod" (suffix), "*delete*" (contains), "*" (all)
+# Globs: "read_*" (prefix), "*_prod" or "*:read" (suffix), "*delete*" (contains), "*" (all)
 # "except:" lists names a rule skips even though "match" fits: "*delete*" with
 # except ["undelete_*"] still denies "deleteall" but not "undelete_backup",
 # which goes on to the rules below. An exception covers the whole name.
@@ -467,10 +467,22 @@ const EXEC_RULES =
 
 const SECRETS = "Actions that touch secrets, credentials or env files need human sign-off.";
 // Files that hold secrets: .env files, shell and package-manager credential
-// files, private keys, the SSH/cloud/GPG/kube config directories, and Lelu's
-// own key directory.
+// files, private keys, the SSH/cloud/GPG/kube config directories, system
+// account files, and Lelu's own key directory. The end allows what still opens
+// the same file or is easy to add by accident: spaces, quotes, trailing dots
+// and slashes, ".env:12", "?query" and "#fragment".
 export const SECRET_PATH_RE =
-  String.raw`(?i)((^|[/\\~])(\.env(\.[\w.-]+)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(ya?ml|json|toml))$|(^|[/\\~])\.(ssh|aws|gnupg|kube|docker|lelu)([/\\]|$)|\.(pem|key|p12|pfx|jks|keystore)$)`;
+  String.raw`(?is)(^|[/\\~\s"'=:])(\.env(\.[\w.-]+)?|\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(ya?ml|json|toml)|etc[/\\.]+(g?shadow-?|sudoers)|[^/\\]+\.(pem|key|p12|pfx|jks|keystore)|\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\].*)?)[\s"'/\\.]*([?#:].*)?$`;
+// Argument names that hold a path: path, filePath, input_file, paths, p, uri.
+// Anchored at the end, so "file_content" and "fileText" are not path names.
+export const PATH_KEY_RE =
+  String.raw`(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$`;
+/** CEL: map `m` holds a secret file's path, or a list with one, under key `k`. */
+function secretPathTest(m: string, k: string): string {
+  return `${k}.matches(${JSON.stringify(PATH_KEY_RE)})
+        && (type(${m}[${k}]) == list ? ${m}[${k}] : [${m}[${k}]]).exists(v, type(v) == string
+        && (size(string(v)) > 512 || string(v).matches(${JSON.stringify(SECRET_PATH_RE)})))`;
+}
 const SECRET_RULES =
   `\n  # ── Secrets: checked before the allow prefixes, so "read_secrets" and ───\n` +
   `  #    "get_aws_credentials" are not allowed by "read_*" / "get_*" ──────────\n` +
@@ -481,18 +493,25 @@ const SECRET_RULES =
     ["review-api-key", "*api_key*"], ["review-ssh-key", "*ssh_key*"],
   ].map(([id, m]) => rule(id!, m!, "human_review", SECRETS)).join("") +
   // The rules above look at the action name, so read_file(path=".env") would
-  // reach "read_*" and be allowed. This one looks at the file the call names:
-  // path-like arguments, and the resource the lelu_* tools send. A value over
-  // 1 KiB goes to review without the pattern check: no real path is that
-  // long, padding ("./././…/.env") would otherwise hide one, and checking it
-  // could go over the condition's cost limit.
+  // reach "read_*" and be allowed. These look at the file the call names: path
+  // arguments, the resource the lelu_* tools send, lists of either, and
+  // (the second rule) objects one level down, as in files: [{path: ".env"}].
+  // A value over 512 bytes goes to review without the pattern check: few real
+  // paths are that long, padding ("./././…/.env") would otherwise hide one,
+  // and checking it could go over the condition's cost limit. A condition that
+  // goes over that limit also counts as a match, so a very long list of paths
+  // goes to review.
   `  - id: review-secret-path
     match: "*"
     when: >-
-      [args, context.resource].exists(m, m.exists(k,
-        (k in ["id", "path", "file", "file_path", "filepath", "filename", "target", "source", "src", "dest", "destination", "uri", "url"])
-        && type(m[k]) == string
-        && (size(string(m[k])) > 1024 || string(m[k]).matches(${JSON.stringify(SECRET_PATH_RE)}))))
+      [args, context.resource].exists(m, m.exists(k, ${secretPathTest("m", "k")}))
+    decision: human_review
+    reason: "${SECRETS}"
+  - id: review-secret-path-nested
+    match: "*"
+    when: >-
+      args.exists(a, (type(args[a]) == list ? args[a] : [args[a]]).exists(o,
+        type(o) == map && o.exists(k, ${secretPathTest("o", "k")})))
     decision: human_review
     reason: "${SECRETS}"
 `;
@@ -501,7 +520,9 @@ const OUTBOUND_RULES = `
   # ── Money and outbound communication need a human ─────────────────────────
 ` + rule("review-payments", "*payment*", "human_review", "Financial operations require human approval.")
   + rule("review-transfers", "*transfer*", "human_review", "Financial operations require human approval.")
-  + rule("review-email", "send_*", "human_review", "Outbound communication requires human sign-off.");
+  + rule("review-refunds", "*refund*", "human_review", "Financial operations require human approval.")
+  + rule("review-email", "send_*", "human_review", "Outbound communication requires human sign-off.")
+  + rule("review-send-verb", "*:send", "human_review", "Outbound communication requires human sign-off.");
 
 const COMPUTE_RULES = `
   # ── Risky writes are redirected to a sandbox instead of blocked ───────────
@@ -520,6 +541,9 @@ const READ_ALLOW_RULES = `
 ` + [
   ["allow-read", "read_*"], ["allow-get", "get_*"], ["allow-list", "list_*"],
   ["allow-search", "search_*"], ["allow-view", "view_*"], ["allow-create", "create_*"],
+  // The same verbs in "resource:verb" names, as in "invoice:read".
+  ["allow-read-verb", "*:read"], ["allow-get-verb", "*:get"], ["allow-list-verb", "*:list"],
+  ["allow-search-verb", "*:search"], ["allow-view-verb", "*:view"], ["allow-create-verb", "*:create"],
 ].map(([id, m]) => rule(id!, m!, "allow")).join("");
 
 const DEFAULT_DENY = (file: string) => `
@@ -833,6 +857,31 @@ export function resolveAuditFile(
   }
   const fromEnv = env[AUDIT_LOG_PATH_ENV]?.trim();
   return fromEnv ? path.resolve(cwd, expandHome(fromEnv, home)) : undefined;
+}
+
+/**
+ * The first engine release that reads the `when:` conditions the starter
+ * policy uses. Raise it when starterPolicy() starts using something newer.
+ */
+export const STARTER_POLICY_MIN_ENGINE_VERSION = "0.4.1";
+
+/**
+ * A warning for an engine too old to apply `when:` conditions in `policy`, or
+ * undefined. Such an engine ignores the condition, so the rule matches every
+ * call its name pattern fits.
+ */
+export function policyEngineWarning(version: string | undefined, policy: string): string | undefined {
+  if (!/^\s+when:/m.test(policy)) return undefined;
+  const v = version?.trim();
+  if (v === "dev") return undefined;
+  const cmp = v ? compareEngineTags(v, STARTER_POLICY_MIN_ENGINE_VERSION) : null;
+  if (cmp !== null && cmp >= 0) return undefined;
+  return (
+    `The policy uses "when:" conditions, which need engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer; ` +
+    `this engine ${v ? `reports version ${v}` : "did not report a version"}. ` +
+    `An older engine ignores them and applies those rules to every call. ` +
+    `Unset LELU_ENGINE_VERSION to use the newest release.`
+  );
 }
 
 /**
@@ -1735,6 +1784,8 @@ export async function startLocalEngine(opts: StartLocalEngineOptions = {}): Prom
   console.error(`[lelu-mcp] Local Lelu engine ${version ?? "(version not reported)"} ready on ${url}`);
   console.error(`[lelu-mcp]   Engine binary : ${bin.path} (${origin})`);
   console.error(`[lelu-mcp]   Policy        : ${policyPath}`);
+  const policyWarning = policyEngineWarning(version, await fsp.readFile(policyPath, "utf8").catch(() => ""));
+  if (policyWarning) console.error(`[lelu-mcp] Warning: ${policyWarning}`);
   if (auditFile) console.error(`[lelu-mcp]   Audit log     : ${auditFile} (written by the engine, not relayed here)`);
   // The path only, on stderr: never the secret, and never stdout, which is the
   // MCP channel in stdio mode.

@@ -65,6 +65,7 @@ from .models import (
     PolicyUpdateResult,
     SimulatorReplayRequest,
     SimulatorReplayResponse,
+    resource_strings,
 )
 from .local import discover_local_engine
 from .observability import (
@@ -869,7 +870,7 @@ class LeluClient:
         output: str,
         actor: str | None = None,
         action: str | None = None,
-        resource: dict[str, str] | None = None,
+        resource: dict[str, Any] | None = None,
     ) -> ScanOutputResult:
         """Scan a tool output for injected instructions before the agent reads it."""
         body: dict[str, Any] = {"output": output}
@@ -878,7 +879,7 @@ class LeluClient:
         if action:
             body["action"] = action
         if resource:
-            body["resource"] = resource
+            body["resource"] = resource_strings(resource)
         data = await self._post("/v1/scan/output", body)
         return ScanOutputResult(**data)
 

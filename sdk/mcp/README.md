@@ -26,7 +26,7 @@ The download comes from the newest engine release that has a binary for your pla
 claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent
 ```
 
-`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. Omit it for the general starter policy.
+`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. The check covers path arguments such as `path`, `filePath` or `files`, lists, and objects one level down; a path nested deeper, in an argument with another kind of name, or inside free text is not checked. A call with a very long list of paths (about 25 or more) goes to review too. A policy file written by an earlier version keeps its old rules: to get new ones, move it aside and restart. Omit it for the general starter policy.
 
 **Claude Desktop / Cursor** (`claude_desktop_config.json` / `.cursor/mcp.json`):
 

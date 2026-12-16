@@ -104,7 +104,11 @@ export default async function AuditPage({
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Audit log</h1>
           <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-            Hash-chained, signed trail of every authorization decision.
+            Every authorization decision. The entries here are not signed; a self-hosted engine also writes a{" "}
+            <a href="/docs/audit-trail" className="underline underline-offset-2 hover:text-zinc-950 dark:hover:text-white">
+              signed, hash-chained log
+            </a>
+            .
           </p>
         </div>
         <div className="flex items-center gap-2">

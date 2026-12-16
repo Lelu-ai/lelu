@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 import math
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     field_validator,
@@ -23,6 +25,30 @@ from pydantic import (
 # log-probs or probabilities on any model, and the engine rejects it too
 # (engine/internal/confidence/extract.go).
 ConfidenceProvider = Literal["openai", "bedrock", "local"]
+
+
+def resource_strings(value: Any) -> Any:
+    """Turns number and boolean resource values into the strings the engine uses.
+
+    100, 100.0 and "100" are the same resource to policy and to an approval.
+    Anything else is left for the dict[str, str] check to reject.
+    """
+    if not isinstance(value, dict):
+        return value
+    out: dict[Any, Any] = {}
+    for k, v in value.items():
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        elif isinstance(v, int):
+            v = str(v)
+        elif isinstance(v, float) and math.isfinite(v):
+            v = str(int(v)) if v.is_integer() else format(Decimal(repr(v)), "f")
+        out[k] = v
+    return out
+
+
+# Accepts str, int, float and bool values; holds strings once validated.
+ResourceFields = Annotated[dict[str, str], BeforeValidator(resource_strings)]
 
 
 def _ensure_finite_float(value: float, field_name: str) -> float:
@@ -229,7 +255,7 @@ class AuthorizeRequest(BaseModel):
         description="Structured agent context (confidence, acting_for, scope)",
     )
     args: dict[str, Any] | None = Field(default=None, description="Optional tool arguments")
-    resource: dict[str, str] | None = Field(
+    resource: ResourceFields | None = Field(
         default=None, description="Target resource attributes forwarded to the policy"
     )
     tenant_id: str | None = Field(default=None, description="Tenant identifier for multi-tenant engines")
@@ -240,7 +266,7 @@ class AuthRequest(BaseModel):
 
     user_id: str = Field(..., min_length=1, description="Requesting user ID")
     action: str = Field(..., min_length=1, description="Action to authorize")
-    resource: dict[str, str] | None = Field(default=None, description="Target resource")
+    resource: ResourceFields | None = Field(default=None, description="Target resource")
 
 
 class AgentAuthRequest(BaseModel):
@@ -248,7 +274,7 @@ class AgentAuthRequest(BaseModel):
 
     actor: str = Field(..., min_length=1, description="Agent identifier")
     action: str = Field(..., min_length=1, description="Action to authorize")
-    resource: dict[str, str] | None = Field(
+    resource: ResourceFields | None = Field(
         default=None, description="Target resource attributes forwarded to the policy"
     )
     args: dict[str, Any] | None = Field(default=None, description="Optional tool arguments")

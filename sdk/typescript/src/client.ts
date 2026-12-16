@@ -68,6 +68,11 @@ import { discoverLocalEngine } from "./local.js";
 const MISSING_ENDPOINT_HINT =
   "This endpoint may not exist on this server; the hosted cloud (lelu-ai.com) does not serve the review queue yet.";
 
+/** Number and boolean resource values as the strings the engine uses. */
+function resourceStrings(resource: Record<string, string | number | boolean>): Record<string, string> {
+  return Object.fromEntries(Object.entries(resource).map(([k, v]) => [k, String(v)]));
+}
+
 /** Longest piece of a non-JSON body kept on an error. */
 const BODY_PREVIEW_CHARS = 100;
 
@@ -385,7 +390,7 @@ export class LeluClient {
     if (ctx?.scope)                    body.scope       = ctx.scope;
     if (ctx?.sessionId)                body.session_id  = ctx.sessionId;
     if (validated.args)                body.args        = validated.args;
-    if (validated.resource)            body.resource    = validated.resource;
+    if (validated.resource)            body.resource    = resourceStrings(validated.resource);
     return body;
   }
 
@@ -869,13 +874,13 @@ export class LeluClient {
    */
   async scanToolResult(
     output: string,
-    meta?: { actor?: string; action?: string; resource?: Record<string, string> }
+    meta?: { actor?: string; action?: string; resource?: Record<string, string | number | boolean> }
   ): Promise<ToolOutputScanResult> {
     return this.post<ToolOutputScanResult>("/v1/scan/output", {
       output,
       ...(meta?.actor    !== undefined ? { actor:    meta.actor    } : {}),
       ...(meta?.action   !== undefined ? { action:   meta.action   } : {}),
-      ...(meta?.resource !== undefined ? { resource: meta.resource } : {}),
+      ...(meta?.resource !== undefined ? { resource: resourceStrings(meta.resource) } : {}),
     });
   }
 

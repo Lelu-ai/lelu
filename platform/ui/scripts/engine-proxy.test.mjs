@@ -107,9 +107,12 @@ test("rejects args that are not an object", () => {
   fails({ action: "x", args: [1, 2] }, /'args'/);
   fails({ action: "x", args: "a=1" }, /'args'/);
 });
-test("accepts string resources and rejects others", () => {
+test("accepts string, number and boolean resources and rejects others", () => {
   assert.deepEqual(ok({ action: "x", resource: { invoice: "INV-1" } }).resource, { invoice: "INV-1" });
-  fails({ action: "x", resource: { invoice: 1 } }, /'resource'/);
+  assert.deepEqual(ok({ action: "x", resource: { amount: 100, rate: 0.5, test: true } }).resource, { amount: "100", rate: "0.5", test: "true" });
+  fails({ action: "x", resource: { invoice: [1] } }, /'resource\.invoice'/);
+  fails({ action: "x", resource: { invoice: { id: 1 } } }, /'resource\.invoice'/);
+  fails({ action: "x", resource: { invoice: null } }, /'resource\.invoice'/);
 });
 test("rejects a non-string or too-long scope", () => {
   fails({ action: "x", scope: 3 }, /'scope'/);

@@ -256,20 +256,9 @@ export default function DashboardPage() {
                     <tr key={key.id} className="group transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.02]">
                       <td className="px-5 py-3 font-medium text-zinc-950 dark:text-white">{key.name}</td>
                       <td className="px-5 py-3">
-                        <div className="flex items-center gap-2 font-mono text-[13px] text-zinc-500">
-                          <span>lelu_sk_{key.keyPrefix}…</span>
-                          <button
-                            onClick={() => copyToClipboard(`lelu_sk_${key.keyPrefix}`)}
-                            className="opacity-0 transition-opacity hover:text-zinc-950 group-hover:opacity-100 dark:hover:text-white"
-                            title="Copy prefix"
-                          >
-                            {copiedKey === `lelu_sk_${key.keyPrefix}` ? (
-                              <Check className="h-3.5 w-3.5 text-zinc-950 dark:text-white" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                        </div>
+                        <span className="font-mono text-[13px] text-zinc-500" title="The full key is shown once, when you create it">
+                          lelu_sk_{key.keyPrefix}••••••••
+                        </span>
                       </td>
                       <td className="hidden px-5 py-3 text-[13px] text-zinc-500 sm:table-cell">
                         {new Date(key.createdAt).toLocaleDateString()}

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.7](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.6...lelu-mcp-v0.1.7) (2026-12-16)
+
+
+### Bug Fixes
+
+* **mcp:** answer the client while the engine downloads, and recover when it dies ([#424](https://github.com/Lelu-ai/lelu/issues/424)) ([bfb2552](https://github.com/Lelu-ai/lelu/commit/bfb25527c10dd7438a8a7011e73a91c9c2307242))
+* resource values, starter policy gaps and hosted feature claims from the test report ([#432](https://github.com/Lelu-ai/lelu/issues/432)) ([f5b3322](https://github.com/Lelu-ai/lelu/commit/f5b3322b9714b00d016b73b7a05471d5eee7e76b))
+
+
+### Miscellaneous
+
+* **deps-dev:** keep TypeScript 5.9 for lelu-mcp and lelu-openclaw ([#390](https://github.com/Lelu-ai/lelu/issues/390)) ([2360e18](https://github.com/Lelu-ai/lelu/commit/2360e18a829646e99930bebbfea0b9acb458d69e))
+
 ## [0.1.6](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.5...lelu-mcp-v0.1.6) (2026-12-13)
 
 

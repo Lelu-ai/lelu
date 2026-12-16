@@ -51,6 +51,11 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if audit.IsReservedAction(req.Action) {
+		writeError(w, http.StatusBadRequest, reservedActionError(req.Action))
+		return
+	}
+
 	// See the identical override in handleAgentAuthorize — a platform-
 	// verified key's UserID is the trust boundary, not the self-reported
 	// TenantID in the body. See Nate Howard's review, finding #2.

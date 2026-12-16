@@ -281,6 +281,7 @@ func (h *Handler) handleVaultInject(w http.ResponseWriter, r *http.Request) {
 			TraceID:  req.TraceID,
 			Actor:    req.AgentID,
 			Action:   "vault:inject",
+			Origin:   audit.OriginEngine,
 			Resource: res,
 			Decision: "allowed",
 			Reason:   fmt.Sprintf("injected %s credential for upstream execution", req.Provider),

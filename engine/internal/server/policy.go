@@ -111,6 +111,7 @@ func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
 	h.audit.Log(audit.Event{
 		Actor:     principal.AuditActor(),
 		Action:    "policy:update",
+		Origin:    audit.OriginEngine,
 		Decision:  "allowed",
 		Reason:    fmt.Sprintf("replaced %s → %s", shortDigest(prev), shortDigest(h.eval.PolicyDigest())),
 		TraceID:   audit.NewTraceID(),

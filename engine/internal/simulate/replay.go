@@ -73,12 +73,16 @@ func classify(e audit.Event) (eventKind, string) {
 		return kindNotADecision, "" // shadow_detected and anything newer
 	}
 	switch {
+	case strings.HasPrefix(e.Reason, "redeem review "), e.Origin == audit.OriginEngine:
+		return kindNotADecision, ""
+	case e.Origin == audit.OriginCaller:
+		// The caller chose the action and actor, so their names say nothing
+		// about what kind of record this is.
 	case strings.HasPrefix(e.Action, "review:"),
 		strings.HasPrefix(e.Action, "policy:"),
 		e.Action == "agent:delegate",
 		audit.IsSecurityAction(e.Action),
-		strings.HasPrefix(e.Actor, "reviewer:"),
-		strings.HasPrefix(e.Reason, "redeem review "):
+		strings.HasPrefix(e.Actor, "reviewer:"):
 		return kindNotADecision, ""
 	}
 	// Only the full agent pipeline records input_hash. Every other path

@@ -53,8 +53,9 @@ reports. Exit status: 0 bundle written and verification passed, 1 bundle
 written but verification failed, 2 usage or input error (nothing written).
 `
 
-// Event kinds in the bundle. An audit event's kind comes from its action and
-// reason, as the engine writes them.
+// Event kinds in the bundle. Only events the engine wrote about itself
+// (audit.OriginEngine) get a kind from their action: in any other event the
+// caller chose the action, so the name proves nothing.
 const (
 	kindAuthorize        = "authorize"
 	kindReviewResolution = "review_resolution"
@@ -70,10 +71,16 @@ const (
 
 var (
 	redeemReasonRE   = regexp.MustCompile(`^redeem review (\S+): (.*)$`)
-	grantUseReasonRE = regexp.MustCompile(`standing grant (\S+) by (\S+) \(`)
+	grantUseReasonRE = regexp.MustCompile(`^standing grant (\S+) by (\S+) \(`)
 )
 
 func classifyEvent(e audit.Event) string {
+	if !engineWritten(e) {
+		if redeemReasonRE.MatchString(e.Reason) {
+			return kindRedemption
+		}
+		return kindAuthorize
+	}
 	switch {
 	case e.Action == "policy:update":
 		return kindPolicyUpdate
@@ -91,11 +98,58 @@ func classifyEvent(e audit.Event) string {
 		return kindMCP
 	case audit.IsSecurityAction(e.Action):
 		return kindSecurity
-	case redeemReasonRE.MatchString(e.Reason):
-		return kindRedemption
 	default:
 		return kindAuthorize
 	}
+}
+
+// engineWritten reports whether the engine, not a caller, chose e's action
+// and resource. Events from engines that signed an origin say so themselves.
+// Older events don't, so they have to look like what the engine wrote.
+func engineWritten(e audit.Event) bool {
+	if e.Origin != "" {
+		return e.Origin == audit.OriginEngine
+	}
+	return legacyEngineWritten(e)
+}
+
+// legacyEngineWritten judges an event with no origin. The action, actor and
+// resource could all have come from a request body, but the decision and the
+// reason were always the engine's, and an authorize decision never opens with
+// the words the engine uses for these records.
+func legacyEngineWritten(e audit.Event) bool {
+	if e.InputHash != "" || redeemReasonRE.MatchString(e.Reason) {
+		return false // only agent authorize decisions carry an input hash
+	}
+	// record checks an event about the review or grant with this id.
+	record := func(decision, idKey, before, after string) bool {
+		id := e.Resource[idKey]
+		if e.Decision != decision || id == "" {
+			return false
+		}
+		// Hash mode drops a caller's resource and keeps only the engine's, so
+		// having one is proof enough. Its reason may have words masked.
+		return e.PayloadMode == string(audit.PayloadModeHash) || strings.HasPrefix(e.Reason, before+id+after)
+	}
+	switch e.Action {
+	case "review:approve":
+		return record("allowed", "review_id", "human_review ", " approved by ")
+	case "review:deny":
+		return record("denied", "review_id", "human_review ", " denied by ")
+	case "review:approve-vote":
+		return record("allowed", "review_id", "human_review ", ": approval ")
+	case "review:executed":
+		return record("executed", "review_id", "review ", ": proposed ")
+	case "grant:create":
+		return record("allowed", "grant_id", "standing grant ", " by ")
+	case "grant:revoke":
+		return record("allowed", "grant_id", "standing grant ", " revoked by ")
+	case "policy:update":
+		return e.Decision == "allowed" && strings.HasPrefix(e.Reason, "replaced ")
+	}
+	// Security and MCP records have no common shape to check. They only
+	// affect counts, never a review, grant or policy row.
+	return true
 }
 
 type evidenceOptions struct {
@@ -169,6 +223,9 @@ type evidenceCounts struct {
 	WithoutInputHash int `json:"authorize_without_input_hash"`
 	ActorVerified    int `json:"authorize_actor_verified"`
 	ProviderSignal   int `json:"authorize_provider_signal_present"`
+	// WithoutOrigin counts events from an engine that did not yet sign who
+	// wrote each record (see legacyEngineWritten).
+	WithoutOrigin int `json:"events_without_origin"`
 }
 
 type evidenceBundle struct {
@@ -229,7 +286,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	var decisionsCSV bytes.Buffer
 	dw := csv.NewWriter(&decisionsCSV)
 	_ = dw.Write([]string{"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
-		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id"})
+		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id", "origin"})
 
 	for _, e := range p.events {
 		if !inWindow(e.Timestamp, o) {
@@ -238,10 +295,13 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 		kind := classifyEvent(e)
 		counts.Events++
 		counts.ByKind[kind]++
+		if e.Origin == "" {
+			counts.WithoutOrigin++
+		}
 		_ = dw.Write([]string{strconv.FormatUint(e.Seq, 10), ts(e.Timestamp), kind, e.TenantID, e.Actor,
 			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason,
 			strconv.FormatFloat(e.ConfidenceScore, 'f', -1, 64), strconv.FormatBool(e.ProviderSignalPresent),
-			e.PolicyDigest, e.InputHash, e.TraceID})
+			e.PolicyDigest, e.InputHash, e.TraceID, e.Origin})
 
 		switch kind {
 		case kindAuthorize:
@@ -287,7 +347,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 			r.Reviewers = appendUnique(r.Reviewers, reviewerName(e.Actor))
 			r.ReviewerAuthenticated = e.Resource["reviewer_authenticated"]
 			r.ResolvedAt = ts(e.Timestamp)
-			if e.Action == "review:approve" {
+			if e.Decision == "allowed" {
 				r.Outcome = "approved"
 				// The vote that completes a quorum is logged as the
 				// resolution, not as a vote.
@@ -559,6 +619,10 @@ func evidenceSummary(o evidenceOptions, verified, complete bool, rep audit.Chain
 		fmt.Fprintf(&b, "%d line(s) were not JSON and were skipped.\n\n", p.nonJSON)
 	}
 
+	if c.WithoutOrigin > 0 {
+		fmt.Fprintf(&b, "%d event(s) come from an engine version that did not sign whether the engine or a caller wrote each record. Reviews, grants and policy updates among them were accepted only if their decision and reason match what the engine writes.\n\n", c.WithoutOrigin)
+	}
+
 	b.WriteString("## Decisions\n\n")
 	fmt.Fprintf(&b, "%d events in the window; %d authorize decisions.\n\n", c.Events, c.ByKind[kindAuthorize])
 	if n := c.ByKind[kindSecurity]; n > 0 {
@@ -680,7 +744,11 @@ counts.json        Counts of events in the window by kind, and of authorize
 events.csv         Every event in the window, one row each, in log order.
                    "kind" is authorize, review_vote, review_resolution,
                    redemption, execution, grant_create, grant_revoke,
-                   policy_update or mcp.
+                   policy_update, security or mcp. "origin" is engine for
+                   a record the engine wrote about itself, caller for a
+                   decision about a call someone requested, and empty in
+                   logs from engines that did not record it. Only engine
+                   records become reviews, grants or policy updates.
 reviews.json/.csv  One row per human review that has a vote, verdict,
                    redemption or execution receipt in the window: reviewers,
                    whether they were authenticated, quorum votes, redemption

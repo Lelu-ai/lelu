@@ -1,5 +1,30 @@
 package audit
 
+import "strings"
+
+// Values of Event.Origin.
+const (
+	OriginEngine = "engine"
+	OriginCaller = "caller"
+)
+
+// reservedActionPrefixes are the namespaces of the engine's own review, grant
+// and policy records.
+var reservedActionPrefixes = []string{"review:", "grant:", "policy:"}
+
+// IsReservedAction reports whether action is in a namespace only the engine
+// may write. The server refuses requests that name one. Case and surrounding
+// space are ignored so a lookalike is refused too.
+func IsReservedAction(action string) bool {
+	a := strings.ToLower(strings.TrimSpace(action))
+	for _, p := range reservedActionPrefixes {
+		if strings.HasPrefix(a, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // Actions the engine records for security-relevant events that are not
 // authorization decisions (issue #117). They use the same "noun:verb" shape
 // as the existing engine events ("policy:update", "review:executed") and are

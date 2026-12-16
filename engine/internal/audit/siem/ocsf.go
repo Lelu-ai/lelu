@@ -172,6 +172,7 @@ func leluFields(e audit.Event) map[string]any {
 	if len(e.PayloadKeys) > 0 {
 		m["payload_keys"] = e.PayloadKeys
 	}
+	put("origin", e.Origin)
 	put("prev_hash", e.PrevHash)
 	put("signature", e.Signature)
 	put("kid", e.KeyID)

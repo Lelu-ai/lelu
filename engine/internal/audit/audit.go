@@ -113,6 +113,15 @@ type Event struct {
 	// "args.<key>" and "resource.<key>", sorted.
 	PayloadKeys []string `json:"payload_keys,omitempty"`
 
+	// Origin says who chose this event's action and resource: OriginEngine
+	// for a record the engine wrote about something it did (a review
+	// verdict, a grant, a policy update), OriginCaller for a decision about
+	// a call whose action and resource came from a request. Without it, a
+	// caller could authorize an action named "review:approve" and leave an
+	// event that reads like a verdict. Log sets it on every event, and it is
+	// signed. Empty only in logs written before the field existed.
+	Origin string `json:"origin,omitempty"`
+
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
 	//
@@ -123,7 +132,8 @@ type Event struct {
 	// EngineResource marks a Resource the engine built itself (review,
 	// grant, delegation and MCP pin records) rather than copied from a
 	// caller's request. Hash mode keeps it: it is evidence about the engine,
-	// not the caller's payload.
+	// not the caller's payload. It also makes the event OriginEngine, so never
+	// set it on an event whose action came from a request.
 	EngineResource bool `json:"-"`
 	// PayloadText lists substrings of Reason that came from a person or a
 	// tool (a reviewer's note, a tool's error text). Hash mode removes them.
@@ -551,6 +561,7 @@ type receiptCore struct {
 	PayloadMode string   `json:"payload_mode,omitempty"`
 	PayloadHash string   `json:"payload_hash,omitempty"`
 	PayloadKeys []string `json:"payload_keys,omitempty"`
+	Origin      string   `json:"origin,omitempty"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
@@ -581,6 +592,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		PayloadMode:                   e.PayloadMode,
 		PayloadHash:                   e.PayloadHash,
 		PayloadKeys:                   e.PayloadKeys,
+		Origin:                        e.Origin,
 	})
 }
 
@@ -833,7 +845,15 @@ func VerifyChain(events []Event, pub *rsa.PublicKey, genesisPrevHash string) int
 // The payload policy is applied first, so the queued event is already what
 // will be stored: the chain and the signature cover exactly the stored bytes,
 // and raw arguments never sit in the queue.
+//
+// Origin becomes OriginCaller unless the event is explicitly the engine's
+// own, so a call site that forgets to say is never trusted as engine-written.
 func (w *Writer) Log(e Event) {
+	if e.EngineResource || e.Origin == OriginEngine {
+		e.Origin = OriginEngine
+	} else {
+		e.Origin = OriginCaller
+	}
 	e = w.payload.Apply(e)
 	if e.TraceID == "" {
 		e.TraceID = uuid.NewString()

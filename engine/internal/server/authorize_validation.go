@@ -8,6 +8,8 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"github.com/lelu-ai/lelu/engine/internal/audit"
 )
 
 var knownAgentAuthorizeFields = map[string]bool{
@@ -22,6 +24,13 @@ var knownAgentAuthorizeFields = map[string]bool{
 	"session_id":        true,
 	"args":              true,
 	"mcp_tool":          true,
+}
+
+// reservedActionError explains why a request naming an engine-only action was
+// refused. The audit log uses these names for review verdicts, grants and
+// policy updates, so a caller's call must not be recorded under one.
+func reservedActionError(action string) string {
+	return fmt.Sprintf(`action %q is reserved: names starting with "review:", "grant:" or "policy:" are for the engine's own audit records`, action)
 }
 
 // decodeAndValidateAgentAuthorizeRequest decodes an agentAuthorizeRequest and
@@ -79,6 +88,9 @@ func decodeAndValidateAgentAuthorizeRequest(r *http.Request, hasIdentityReg bool
 	hasVerifiedToken := hasIdentityReg && strings.TrimSpace(r.Header.Get("X-Lelu-Agent-Token")) != ""
 	if strings.TrimSpace(req.Actor) == "" && !hasVerifiedToken {
 		return agentAuthorizeRequest{}, `"actor" is required (unless a verified X-Lelu-Agent-Token header is provided)`
+	}
+	if audit.IsReservedAction(req.Action) {
+		return agentAuthorizeRequest{}, reservedActionError(req.Action)
 	}
 
 	return req, ""

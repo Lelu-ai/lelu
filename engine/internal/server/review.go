@@ -373,6 +373,11 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if audit.IsReservedAction(req.Action) {
+		writeError(w, http.StatusBadRequest, reservedActionError(req.Action))
+		return
+	}
+
 	// Another account could otherwise spend this approval: the payload it
 	// needs to match is readable from the item, and a redemption consumes
 	// the approval the owning agent was waiting for.
@@ -410,7 +415,8 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 	// A redemption is a decision about whether an effect may happen, so it
 	// belongs in the audit log exactly like an authorize decision does — a
 	// refused redemption is the interesting record, and it would otherwise
-	// leave no trace at all.
+	// leave no trace at all. The action is the caller's, so this stays a
+	// caller event; evidence bundles recognise it by its reason.
 	h.audit.Log(audit.Event{
 		TenantID:  item.TenantID,
 		TraceID:   traceID,

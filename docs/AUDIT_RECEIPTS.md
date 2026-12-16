@@ -298,14 +298,22 @@ prev_hash, seq, tenant_id, trace_id, timestamp, actor, action, resource,
 confidence_score, provider_signal_present, actor_verified, decision, reason,
 downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
-payload_mode, payload_hash, payload_keys
+payload_mode, payload_hash, payload_keys, origin
 ```
 
-All fields are always present except the last five, which are left out when
+All fields are always present except the last six, which are left out when
 empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
 signs exactly the same bytes as before.
+
+`origin` is `engine` for a record the engine wrote about something it did (a
+review verdict, a grant, a policy update) and `caller` for a decision about a
+call whose `action` and `resource` came from a request. Read it before
+trusting an event's `action`: only an `engine` event named `review:approve` is
+an approval. Logs written before the field existed do not have it and verify
+as before. A log that has it needs a `lelu-cli` at least as new as the engine
+that wrote it; an older one reports bad signatures.
 
 For each event:
 

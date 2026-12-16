@@ -393,6 +393,7 @@ func (h *Handler) handleMCPToolsVisible(w http.ResponseWriter, r *http.Request) 
 			TraceID:      audit.NewTraceID(),
 			Actor:        actor,
 			Action:       "mcp:tools/list",
+			Origin:       audit.OriginEngine,
 			Resource:     res,
 			Decision:     "filtered",
 			Reason:       fmt.Sprintf("hid %d always-denied tool(s) from tools/list", len(hidden)),

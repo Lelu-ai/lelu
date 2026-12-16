@@ -20,6 +20,9 @@ func TestClassify(t *testing.T) {
 		{"redemption", audit.Event{Decision: "allowed", Action: "send", Reason: "redeem review r1: ok"}, kindNotADecision},
 		{"policy update", audit.Event{Decision: "allowed", Action: "policy:update"}, kindNotADecision},
 		{"delegation", audit.Event{Decision: "denied", Action: "agent:delegate"}, kindNotADecision},
+		{"engine record", audit.Event{Decision: "allowed", Action: "vault:inject", Origin: audit.OriginEngine}, kindNotADecision},
+		{"caller using an engine name", audit.Event{Decision: "allowed", Actor: "reviewer:alice", Action: "review:approve", InputHash: "h", Origin: audit.OriginCaller}, kindReplayable},
+		{"caller redemption", audit.Event{Decision: "allowed", Action: "send", Reason: "redeem review r1: ok", Origin: audit.OriginCaller}, kindNotADecision},
 		{"shadow agent", audit.Event{Decision: "shadow_detected", Action: "read_x"}, kindNotADecision},
 	}
 	for _, tt := range tests {

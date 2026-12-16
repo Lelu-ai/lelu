@@ -24,6 +24,13 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.8](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.7...engine-v0.4.8) (2026-12-16)
+
+
+### Bug Fixes
+
+* **engine:** sign audit events as they are stored, so an empty resource verifies ([31629ad](https://github.com/Lelu-ai/lelu/commit/31629ad131a2a28374e6dded5c6a58dd0f444432))
+
 ## [0.4.7](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.6...engine-v0.4.7) (2026-12-16)
 
 

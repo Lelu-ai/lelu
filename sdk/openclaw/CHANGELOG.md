@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.6...lelu-openclaw-v0.1.7) (2026-12-16)
+
+
+### Miscellaneous
+
+* **deps-dev:** keep TypeScript 5.9 for lelu-mcp and lelu-openclaw ([#390](https://github.com/Lelu-ai/lelu/issues/390)) ([2360e18](https://github.com/Lelu-ai/lelu/commit/2360e18a829646e99930bebbfea0b9acb458d69e))
+
 ## [0.1.6](https://github.com/Lelu-ai/lelu/compare/lelu-openclaw-v0.1.5...lelu-openclaw-v0.1.6) (2026-12-13)
 
 

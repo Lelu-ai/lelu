@@ -379,6 +379,12 @@ jobs:
         working-directory: platform/ui
         run: npm run test:review-queue
 
+      - name: Hosted request and sandbox policy tests
+        working-directory: platform/ui
+        run: |
+          npm run test:engine-proxy
+          npm run test:sandbox-policy
+
       - name: Build UI
         working-directory: platform/ui
         run: npm run build

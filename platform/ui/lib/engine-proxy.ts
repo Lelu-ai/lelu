@@ -145,10 +145,18 @@ export function buildEngineAuthorizeBody(input: unknown, userId: string): BuildR
 
   if (input.resource !== undefined && input.resource !== null) {
     const r = input.resource;
-    if (!isPlainObject(r) || !Object.values(r).every((x) => typeof x === "string")) {
-      return { ok: false, error: "'resource' must be an object of string values." };
+    if (!isPlainObject(r)) {
+      return { ok: false, error: "'resource' must be an object of string, number or boolean values." };
     }
-    body.resource = r as Record<string, string>;
+    // Sent on as strings, the form the engine turns numbers and booleans into.
+    const resource: [string, string][] = [];
+    for (const [k, v] of Object.entries(r)) {
+      if (typeof v !== "string" && typeof v !== "boolean" && !(typeof v === "number" && Number.isFinite(v))) {
+        return { ok: false, error: `'resource.${k}' must be a string, number or boolean.` };
+      }
+      resource.push([k, String(v)]);
+    }
+    body.resource = Object.fromEntries(resource);
   }
 
   // The SDKs send context.sessionId as top-level session_id.

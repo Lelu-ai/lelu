@@ -235,7 +235,7 @@ const FEATURES: { title: string; body: string; visual: React.ReactNode; wide?: b
   },
   {
     title: "Human in the loop",
-    body: "Risky calls pause and wait for a person, in Slack or the dashboard.",
+    body: "Risky calls pause and wait for a person, in Slack or the dashboard. On self-hosted engines today; coming to the hosted cloud.",
     visual: <ReviewVisual />,
   },
   {

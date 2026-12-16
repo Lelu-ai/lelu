@@ -36,8 +36,8 @@ const TIERS: Tier[] = [
       `${fmt(PLANS.free.includedCalls)} authorize calls a month`,
       "Stops at the limit, so never a surprise bill",
       "Unlimited agents and team members",
-      "Hosted engine, dashboard and policy editor",
-      "Slack human-review approvals",
+      "Hosted engine, dashboard and sandbox",
+      "Slack approvals and custom policies with a self-hosted engine (hosted: coming soon)",
       `${PLANS.free.auditRetentionDays}-day audit history`,
       "Community support",
     ],
@@ -101,7 +101,15 @@ const COMPARE: { label: string; cells: [string, string, string, string] }[] = [
   { label: "Past the included calls", cells: ["Paused until the 1st", OVERAGE, OVERAGE, "Custom"] },
   { label: "Agents and team members", cells: ["Unlimited", "Unlimited", "Unlimited", "Unlimited"] },
   { label: "Audit history", cells: [`${PLANS.free.auditRetentionDays} days`, "Unlimited", "Unlimited", "Unlimited"] },
-  { label: "Policy editor, sandbox, Slack approvals", cells: ["✓", "✓", "✓", "✓"] },
+  { label: "Dashboard and sandbox", cells: ["✓", "✓", "✓", "✓"] },
+  {
+    label: "Slack approvals and custom policies, self-hosted engine",
+    cells: ["✓", "✓", "✓", "✓"],
+  },
+  {
+    label: "Slack approvals and custom policies, hosted engine",
+    cells: ["Coming soon", "Coming soon", "Coming soon", "Coming soon"],
+  },
   { label: "Support", cells: ["Community", "Email", "Priority, shared Slack", "Dedicated"] },
   { label: "Self-hosting help, custom integrations", cells: ["—", "—", "—", "✓"] },
 ];

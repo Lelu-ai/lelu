@@ -315,6 +315,14 @@ an approval. Logs written before the field existed do not have it and verify
 as before. A log that has it needs a `lelu-cli` at least as new as the engine
 that wrote it; an older one reports bad signatures.
 
+The engine signs each event as it reads back from its log line, so a field the
+line leaves out is signed with its empty value: an empty `resource` as `null`,
+a zero `confidence_score` as `0`. Engines up to 0.4.7 could sign an empty
+`resource` object as `{}`, or a negative zero `confidence_score` as `-0`,
+without storing either, and `audit verify` then reported an untouched event as
+edited. When such an event doesn't match as stored, the verifier also tries
+those two forms, so logs from those engines verify without being changed.
+
 For each event:
 
 1. `digest = SHA-256(receiptCore JSON)`

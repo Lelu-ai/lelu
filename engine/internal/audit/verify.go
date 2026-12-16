@@ -1,9 +1,7 @@
 package audit
 
 import (
-	"crypto"
 	"crypto/rsa"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -194,7 +192,8 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 				reasons = append(reasons, ReasonBrokenLink)
 			}
 		}
-		core, err := canonicalizeReceipt(e, e.PrevHash)
+		pub := keys.lookup(e.KeyID)
+		digest, signed, err := receiptDigest(e, signedBy(pub, e.Signature))
 		if err != nil {
 			reasons = append(reasons, ReasonUnencodable)
 			rep.addFailure(i, e, reasons)
@@ -203,17 +202,13 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 			expectedPrev = ""
 			continue
 		}
-		digest := sha256.Sum256(core)
-		switch pub := keys.lookup(e.KeyID); {
+		switch {
 		case e.Signature == "":
 			reasons = append(reasons, ReasonUnsigned)
 		case pub == nil:
 			reasons = append(reasons, ReasonUnknownKey)
-		default:
-			sig, err := base64.RawURLEncoding.DecodeString(e.Signature)
-			if err != nil || rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig) != nil {
-				reasons = append(reasons, ReasonBadSignature)
-			}
+		case !signed:
+			reasons = append(reasons, ReasonBadSignature)
 		}
 		if len(reasons) > 0 {
 			rep.addFailure(i, e, reasons)

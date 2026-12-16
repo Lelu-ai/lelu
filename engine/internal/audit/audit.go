@@ -604,6 +604,10 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 // meaning if two events could compute their PrevHash concurrently from the
 // same prior state.
 func signEvent(signer *rsa.PrivateKey, keyID string, e Event, prevHash string) (Event, string, error) {
+	e, err := storedForm(e)
+	if err != nil {
+		return e, prevHash, err
+	}
 	core, err := canonicalizeReceipt(e, prevHash)
 	if err != nil {
 		return e, prevHash, err
@@ -813,16 +817,8 @@ func VerifyChain(events []Event, pub *rsa.PublicKey, genesisPrevHash string) int
 		if e.PrevHash != prevHash {
 			return i
 		}
-		core, err := canonicalizeReceipt(e, e.PrevHash)
-		if err != nil {
-			return i
-		}
-		digest := sha256.Sum256(core)
-		sig, err := base64.RawURLEncoding.DecodeString(e.Signature)
-		if err != nil {
-			return i
-		}
-		if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
+		digest, ok, err := receiptDigest(e, signedBy(pub, e.Signature))
+		if err != nil || !ok {
 			return i
 		}
 		prevHash = base64.RawURLEncoding.EncodeToString(digest[:])
@@ -1071,7 +1067,13 @@ func (w *Writer) start(seedHash string) {
 			chainHashes := make([]string, 0, len(buf))
 			h := lastHash
 			for i, e := range buf {
-				core, err := canonicalizeReceipt(e, h)
+				// Sign what a verifier will read back, not what is in
+				// memory: see storedForm.
+				e, err := storedForm(e)
+				var core []byte
+				if err == nil {
+					core, err = canonicalizeReceipt(e, h)
+				}
 				if err != nil {
 					// Cannot chain past an event we cannot canonicalize;
 					// abandon the rest of the batch and count it. The seq

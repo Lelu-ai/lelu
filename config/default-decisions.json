@@ -1,0 +1,22 @@
+{
+  "about": "What each default policy decides for common action names. sandbox: platform/ui/lib/sandbox-policy.ts. hosted: the cloud_customer role in config/auth.yaml. starter: the general starter policy lelu-mcp writes. Tests fail when a policy changes and this table does not. A row where the three differ needs a note.",
+  "confidence": 0.95,
+  "actions": [
+    {"action": "read_file", "sandbox": "allow", "hosted": "allow", "starter": "allow"},
+    {"action": "list_orders", "sandbox": "allow", "hosted": "allow", "starter": "allow"},
+    {"action": "create_ticket", "sandbox": "allow", "hosted": "allow", "starter": "allow"},
+    {"action": "invoice:read", "sandbox": "allow", "hosted": "allow", "starter": "allow"},
+    {"action": "refund:process", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
+    {"action": "refund_payment", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
+    {"action": "transfer_funds", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
+    {"action": "send_email", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
+    {"action": "export_customer_data", "sandbox": "human_review", "hosted": "human_review", "starter": "deny", "note": "The starter policy has no export rule, so it denies by default."},
+    {"action": "delete_user", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
+    {"action": "drop_table", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
+    {"action": "execute_shell", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
+    {"action": "write_config_prod", "sandbox": "compute", "hosted": "compute", "starter": "compute"},
+    {"action": "write_file", "sandbox": "compute", "hosted": "allow", "starter": "deny", "note": "The sandbox shows a redirect as a demo; the hosted cloud allows plain writes (#215); the general starter policy denies by default."},
+    {"action": "deploy_to_production", "sandbox": "compute", "hosted": "compute", "starter": "deny", "note": "The general starter policy has no staging target to redirect to, so it denies by default."},
+    {"action": "frobnicate", "sandbox": "allow", "hosted": "allow", "starter": "deny", "note": "Unknown actions: the sandbox and hosted cloud allow them (#215), the starter policy denies by default."}
+  ]
+}

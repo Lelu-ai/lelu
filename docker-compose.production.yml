@@ -1,19 +1,28 @@
 name: lelu
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Production Docker Compose - Uses Published Images from Docker Hub
-# 
-# Usage:
-#   docker-compose -f docker-compose.production.yml up -d
+# Production Docker Compose
 #
-# All images are published to Docker Hub under the 'leluauth' organization
+# The engine runs from its published image, ghcr.io/lelu-ai/lelu-engine, which
+# every engine release updates. The platform, UI and MCP server have no
+# maintained published image, so they are built from this repository. Run this
+# file from a clone: the engine also reads its policy from ./config.
+#
+# Usage (see https://lelu-ai.com/docs/docker for the .env file it needs):
+#   docker compose -f docker-compose.production.yml up -d --build
+#
+# Upgrade:
+#   git pull
+#   docker compose -f docker-compose.production.yml pull engine
+#   docker compose -f docker-compose.production.yml up -d --build
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
 
   # ── Lelu Authorization Engine ──────────────────────────────────────────────────
   engine:
-    image: leluauth/lelu-engine:latest
+    # Set LELU_ENGINE_IMAGE_TAG (for example 0.4.6) to pin a release.
+    image: ghcr.io/lelu-ai/lelu-engine:${LELU_ENGINE_IMAGE_TAG:-latest}
     container_name: lelu-engine
     restart: unless-stopped
     ports:
@@ -38,7 +47,7 @@ services:
       JWT_SIGNING_KEY:   "${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY to a real secret before running in production}"
       CONTROL_PLANE_URL: "${CONTROL_PLANE_URL:-}"
       CP_HMAC_SECRET:    "${CP_HMAC_SECRET:-}"
-      API_KEY:           "${API_KEY}"
+      API_KEY:           "${API_KEY:?set API_KEY to a real secret before running in production}"
       LELU_MODE:         "${LELU_MODE:-enforce}"
       INCIDENT_WEBHOOK_URL: "${INCIDENT_WEBHOOK_URL:-}"
       INCIDENT_WEBHOOK_TIMEOUT_MS: "${INCIDENT_WEBHOOK_TIMEOUT_MS:-2000}"
@@ -124,6 +133,10 @@ services:
     # host, on top of having no auth at all. If you need local debug access,
     # use `docker compose exec redis redis-cli` or a docker-compose.override.yml
     # you don't commit, not a port published by default.
+    environment:
+      # Lets redis-cli inside the container authenticate without the password
+      # on its command line.
+      REDISCLI_AUTH: "${REDIS_PASSWORD}"
     command: >
       redis-server
       --requirepass "${REDIS_PASSWORD:?set REDIS_PASSWORD to a real secret before running in production}"
@@ -150,7 +163,7 @@ services:
     environment:
       POSTGRES_DB:       lelu
       POSTGRES_USER:     lelu
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD to a real secret before running in production}"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -163,7 +176,10 @@ services:
 
   # ── Lelu Control Plane ──────────────────────────────────────────────────────
   platform:
-    image: leluauth/lelu-platform:latest
+    build:
+      context: platform
+      dockerfile: Dockerfile
+    image: lelu/platform:production
     container_name: lelu-platform
     restart: unless-stopped
     ports:
@@ -192,7 +208,10 @@ services:
 
   # ── Trace Explorer UI ──────────────────────────────────────────────────────
   ui:
-    image: leluauth/lelu-ui:latest
+    build:
+      context: platform/ui
+      dockerfile: Dockerfile
+    image: lelu/ui:production
     container_name: lelu-ui
     restart: unless-stopped
     ports:
@@ -202,6 +221,8 @@ services:
       PLATFORM_API_KEY: "${PLATFORM_API_KEY}"
       LELU_ENGINE_URL:  "http://engine:8080"
       LELU_API_KEY:     "${API_KEY}"
+      # Single-tenant self-hosting: every signed-in user sees this tenant's traces.
+      LELU_DASHBOARD_TENANT: "${LELU_DASHBOARD_TENANT:-default}"
     depends_on:
       platform:
         condition: service_healthy
@@ -216,7 +237,10 @@ services:
 
   # ── Lelu MCP Server ──────────────────────────────────────────────────────────
   mcp:
-    image: leluauth/lelu-mcp:latest
+    build:
+      context: sdk/mcp
+      dockerfile: Dockerfile
+    image: lelu/mcp:production
     container_name: lelu-mcp
     restart: unless-stopped
     # Bound to loopback, not 0.0.0.0.
@@ -244,6 +268,9 @@ services:
       # engine's credential and checks nothing is a credential-free path to
       # every tool it exposes.
       MCP_AUTH_TOKEN:      "${MCP_AUTH_TOKEN:?set MCP_AUTH_TOKEN to a real secret — the MCP server holds the engine API key and must authenticate its own callers}"
+      # The server listens on 127.0.0.1 by default, which inside a container
+      # means nothing outside it can connect. The host side stays on loopback.
+      MCP_BIND_ADDR:       "0.0.0.0"
     depends_on:
       engine:
         condition: service_healthy

@@ -125,6 +125,10 @@ type VerifyOptions struct {
 	// chain state file). Only used when HighWaterKnown is true.
 	HighWater      uint64
 	HighWaterKnown bool
+	// StateChainHash is the chain_hash from the same state file as HighWater:
+	// the hash of the last event written. When set, some event in the log
+	// must have it, which ties the high-water mark to this log.
+	StateChainHash string
 	// SkipSignatures verifies sequence completeness only, for a deployment
 	// that never signed its log. Links and signatures are not checked, so
 	// the result says nothing about edits.
@@ -183,6 +187,7 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 	}
 
 	expectedPrev := opts.GenesisPrevHash
+	stateSeen := opts.StateChainHash == "" || opts.StateChainHash == expectedPrev
 	for i, e := range events {
 		var reasons []string
 		if e.PrevHash != expectedPrev {
@@ -216,7 +221,11 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 		// Resynchronize on the event that is actually here, so the next
 		// event is judged on its own link rather than on this one's damage.
 		expectedPrev = base64.RawURLEncoding.EncodeToString(digest[:])
+		stateSeen = stateSeen || expectedPrev == opts.StateChainHash
 	}
+	// A cut or edited log can also lose the event the state names; those are
+	// already reported as what they are.
+	rep.StateMismatch = !stateSeen && rep.Truncated == 0 && rep.FailureCount == 0
 	return rep
 }
 

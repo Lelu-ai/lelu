@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -233,6 +234,27 @@ func main() {
 	// deletes one process lifetime's worth of events leaves a log that still
 	// verifies — indistinguishable from an honest restart.
 	auditStatePath := envOr("LELU_AUDIT_STATE_PATH", filepath.Join(filepath.Dir(dbPath), "audit-chain.json"))
+	// One engine per state file (GHSA-mw3g-mf9x-7m37). A path the operator
+	// set is used or refused; the default moves on to a numbered file, so
+	// several local engines can share a directory.
+	stateNamed := os.Getenv("LELU_AUDIT_STATE_PATH") != ""
+	stateWait := time.Second
+	if stateNamed {
+		stateWait = 10 * time.Second
+	}
+	switch claim, err := audit.ClaimState(auditStatePath, !stateNamed, stateWait); {
+	case errors.Is(err, audit.ErrStateInUse):
+		log.Fatalf("audit: LELU_AUDIT_STATE_PATH: %v", err)
+	case err != nil:
+		log.Printf("audit: WARNING could not lock the chain state file (%v) — make sure no other engine uses it", err)
+	default:
+		// Held until the process exits.
+		defer func() { _ = claim.Release() }()
+		if claim.Path() != auditStatePath {
+			log.Printf("audit: %s is in use by another engine; this engine's chain state is %s — pass that file to lelu-cli audit verify --state for this engine's log", auditStatePath, claim.Path())
+			auditStatePath = claim.Path()
+		}
+	}
 	// LELU_AUDIT_BLOCK_ON_FULL trades hot-path latency for the guarantee that a
 	// decision is never returned to a caller without its audit event being
 	// queued. It defaults to on: the log is evidence, and dropping events under

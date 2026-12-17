@@ -44,7 +44,7 @@ lelu-cli audit verify audit.jsonl \
 | Flag | Meaning |
 |---|---|
 | `--jwks <file\|url>` | The engine's public keys, from `/.well-known/jwks.json` or a saved copy. URLs must use `https`, except on `localhost`. Required unless `--no-signatures` is set. |
-| `--state <path>` | The chain state file (`LELU_AUDIT_STATE_PATH`, default `audit-chain.json` next to the database). The command reads the high-water mark from it. |
+| `--state <path>` | The chain state file (`LELU_AUDIT_STATE_PATH`, default `audit-chain.json` next to the database). The command reads the high-water mark from it, and fails if the file belongs to another log. See [Several engines](#several-engines-on-one-directory). |
 | `--high-water N` | The high-water mark given directly, instead of `--state`. |
 | `--genesis-prev-hash <hash>` | Verify a later segment of a log on its own. Pass the chain hash the segment continues from. |
 | `--checkpoints <file\|url>` | Signed checkpoints held outside the engine. Reports truncation and rewrites against them, and the last proven event. Needs `--jwks`. See [Checkpoints](#checkpoints). |
@@ -53,6 +53,22 @@ lelu-cli audit verify audit.jsonl \
 
 Exit status is `0` when nothing wrong was found, `1` when verification failed
 and `2` for a usage or input error.
+
+### Several engines on one directory
+
+A chain state file describes one engine's log. An engine locks its file while
+it runs. If the default `audit-chain.json` is in use, the next engine takes
+`audit-chain-2.json`, then `audit-chain-3.json`, and logs which one; pass that
+file to `--state` for that engine's log. If you set `LELU_AUDIT_STATE_PATH`
+and another engine holds that file, the engine waits 10 seconds for it and
+then exits.
+
+`audit verify` and `audit evidence` check that the last event the state file
+names is in the log. If it isn't, the result is `FAILED`: the file's
+high-water mark is another log's and can't show whether events were deleted
+from the end of this one. Logs written by two engines up to 0.4.8 sharing one
+directory can fail this way, because only the engine that wrote last left its
+state behind. The other engine's log can't be certified complete.
 
 ### What it reports
 

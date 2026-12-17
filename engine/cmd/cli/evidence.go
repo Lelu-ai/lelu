@@ -256,7 +256,7 @@ func reviewerName(actor string) string { return strings.TrimPrefix(actor, "revie
 func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	rep := audit.VerifyLog(p.events, o.keys, o.verify)
 	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 ||
-		len(rep.OutOfOrder) > 0 || rep.Truncated > 0
+		len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || rep.StateMismatch
 
 	counts := evidenceCounts{
 		ByKind: map[string]int{}, ByDecision: map[string]int{},
@@ -600,6 +600,9 @@ func evidenceSummary(o evidenceOptions, verified, complete bool, rep audit.Chain
 	case !verified:
 		fmt.Fprintf(&b, "**FAILED.** %d event(s) failed signature or link checks, %d missing, %d out of order, %d truncated. See verification.json.\n\n",
 			rep.FailureCount, rep.Missing+rep.HeadMissing, len(rep.OutOfOrder), rep.Truncated)
+		if rep.StateMismatch {
+			b.WriteString("The chain state file belongs to another log, so events deleted from the end of this one would not show.\n\n")
+		}
 	case complete:
 		fmt.Fprintf(&b, "Verified and complete: %d events, every signature and chain link checks out, no gaps, and the tail matches the high-water mark.\n\n", rep.Events)
 	default:
@@ -816,12 +819,12 @@ func runAuditEvidence(args []string, stdout, stderr io.Writer) int {
 	case highWaterSet:
 		o.verify.HighWater, o.verify.HighWaterKnown = *highWater, true
 	case *statePath != "":
-		_, hw, err := audit.ReadChainState(*statePath)
+		hash, hw, err := audit.ReadChainState(*statePath)
 		if err != nil {
 			fmt.Fprintf(stderr, "audit evidence: read chain state %s: %v\n", *statePath, err)
 			return exitUsage
 		}
-		o.verify.HighWater, o.verify.HighWaterKnown = hw, true
+		o.verify.HighWater, o.verify.HighWaterKnown, o.verify.StateChainHash = hw, true, hash
 	}
 	for _, f := range []struct {
 		s   string

@@ -171,6 +171,8 @@ type Writer struct {
 	batchSize   int
 	flushEvery  time.Duration
 	blockOnFull bool
+	// logMu keeps queue order the same as sequence order; see Log.
+	logMu sync.Mutex
 	statePath   string
 	signWorkers int
 	payload     PayloadPolicy
@@ -669,6 +671,11 @@ type ChainReport struct {
 	// sequence high-water mark. Without it, truncation of the tail is
 	// undetectable and completeness cannot be certified at all.
 	HighWaterKnown bool `json:"high_water_known"`
+	// StateMismatch is true when the chain state file does not describe this
+	// log: the hash it holds is of no event here, though nothing else is
+	// wrong. The high-water mark then belongs to another log and says nothing
+	// about this one's end. Set only by VerifyLog.
+	StateMismatch bool `json:"state_mismatch,omitempty"`
 	// HeadMissing is how many sequence numbers are absent before the first
 	// event, when the log was verified as starting from genesis. Set only by
 	// VerifyLog.
@@ -700,7 +707,7 @@ func (r ChainReport) Complete() bool {
 		r.HeadMissing == 0 &&
 		len(r.OutOfOrder) == 0 &&
 		r.Unnumbered == 0 &&
-		r.HighWaterKnown && r.Truncated == 0
+		r.HighWaterKnown && r.Truncated == 0 && !r.StateMismatch
 }
 
 // VerifyChainReportAt is VerifyChainReport plus the writer's sequence
@@ -857,6 +864,11 @@ func (w *Writer) Log(e Event) {
 	if e.Timestamp.IsZero() {
 		e.Timestamp = time.Now().UTC()
 	}
+	// Numbering and queueing are one step: otherwise two concurrent calls
+	// could queue their events in the opposite order to their numbers, and an
+	// untouched log would fail verification for order.
+	w.logMu.Lock()
+	defer w.logMu.Unlock()
 	e.Seq = w.seq.Add(1)
 
 	// A send on a closed queue (Log racing Close during shutdown) must not

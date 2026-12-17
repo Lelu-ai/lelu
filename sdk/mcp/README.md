@@ -20,6 +20,11 @@ If the engine dies while `start` is running, it is started again on the same add
 
 The download comes from the newest engine release that has a binary for your platform and a `SHA256SUMS.txt`; it is checksum-verified before it is written to disk, and resumes if the connection drops. If the local engine can't be started, `lelu-mcp` exits with the reason instead of serving tools with nothing behind them. It never quietly switches to some other engine (such as whatever answers on `localhost:8082`); it only uses an engine you name with `--engine-url` / `LELU_ENGINE_URL` (or `--no-local` for `localhost:8082`).
 
+**Cursor and VS Code**, one click, with the coding-agent preset:
+
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=lelu&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlbHUtbWNwIiwic3RhcnQiLCItLXRyYW5zcG9ydCIsInN0ZGlvIiwiLS1wcmVzZXQiLCJjb2RpbmctYWdlbnQiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Lelu-0098FF?style=flat-square)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522lelu%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522lelu-mcp%2522%252C%2522start%2522%252C%2522--transport%2522%252C%2522stdio%2522%252C%2522--preset%2522%252C%2522coding-agent%2522%255D%257D)
+
 **Claude Code:**
 
 ```bash
@@ -340,10 +345,15 @@ output.
 What to know:
 
 - The action name the policy sees is the tool's name, such as `write_file`.
-  With the `coding-agent` preset, the filesystem server's `read_*`, `write_*`,
-  `edit_*`, `list_*`, `search_*`, `get_*` and `create_*` tools are allowed and
-  anything else (`move_file`, `directory_tree`) is denied until you add a rule
-  to `~/.lelu/policy.coding-agent.yaml`.
+  With the `coding-agent` preset, the filesystem server's `read_*`, `list_*`,
+  `search_*`, `get_*` and `create_*` tools are allowed, and anything no rule
+  names (`move_file`, `directory_tree`) is denied until you add a rule to
+  `~/.lelu/policy.coding-agent.yaml`.
+- A tool the server marks `destructiveHint: true` is held for review even when
+  a rule allows its name. That is why the filesystem server's `write_file` and
+  `edit_file` wait for approval. Annotations only make a decision stricter:
+  `readOnlyHint: true` never loosens one. Step by step:
+  [add approvals to the filesystem MCP server](https://github.com/Lelu-ai/lelu/blob/main/docs/recipes/filesystem.md).
   The engine also receives the tool's definition and pins it, so a server
   that changes a tool's description or schema later is caught.
 - Policy that looks at arguments (a path, a recipient) needs Rego or a

@@ -6,7 +6,7 @@
 #
 #   ./demo.sh
 #
-# Requires: Go 1.24+, curl, python3. Nothing else. Cleans up after itself.
+# Requires: Go 1.26+, curl, python3. Nothing else. Cleans up after itself.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -50,7 +50,7 @@ ask() { # <title> <json-body>
   echo "POST /v1/agent/authorize  $2"
   curl -fsS -X POST "$BASE/v1/agent/authorize" \
     -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d "$2" \
-  | python3 -c "import sys,json;d=json.load(sys.stdin);print(json.dumps({k:d[k] for k in ['allowed','requires_human_review','compute','safe_tool','reason'] if k in d},indent=2))"
+  | python3 -c "import sys,json;d=json.load(sys.stdin);print(json.dumps({k:d[k] for k in ['allowed','requires_human_review','redirect','compute','safe_tool','reason'] if k in d},indent=2))"
 }
 
 # approve_refunds is a high-criticality action, so the engine never auto-allows

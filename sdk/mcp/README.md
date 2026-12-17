@@ -115,7 +115,7 @@ curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
 
 `REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
 
-To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters. The engine ignores shorter ones. Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
+To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters (the engine refuses to start if any is shorter). Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
 
 ### Keep the reviewer secret out of the agent's reach
 

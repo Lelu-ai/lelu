@@ -42,11 +42,13 @@ recreate the automatic-promotion bug this design fixes.
 ## Try it
 
 Requires a running Lelu engine (`npx -y lelu-mcp start`, or point `LELU_BASE_URL` / `LELU_API_KEY`
-at one).
+at one). Approving the review needs a reviewer secret: set `LELU_REVIEWER_KEY` to one the engine
+accepts (see [the MCP server README](../../sdk/mcp#before-you-trust-human-review)). Without it the
+engine answers `403`.
 
 ```bash
 pip install "../../sdk/python"
-python bridge.py
+LELU_REVIEWER_KEY=<reviewer-secret> python bridge.py
 ```
 
 Prints the resolved `review_id` and the source packet — verified end-to-end against a live local

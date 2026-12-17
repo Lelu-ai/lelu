@@ -87,19 +87,22 @@ export default function DocsApiQueue() {
             </div>
             <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
               <pre>
-                <code>{`// Request Body
+                <code>{`// Headers (required when LELU_REVIEWER_KEYS / LELU_REVIEWER_KEY_HASHES is set;
+// without reviewer credentials configured, the engine returns 403):
+//   Authorization: Bearer <API_KEY>
+//   X-Lelu-Reviewer-Key: <reviewer-secret>
+
+// Request Body
 {
-  "resolved_by": "user_789",
   "note": "Approved per support ticket #9921" // Optional
 }
-// With LELU_REVIEWER_KEYS set on the engine, also send the reviewer's key in
-// X-Lelu-Reviewer-Key; the engine then records that reviewer as resolved_by.
+// resolved_by is taken from the verified reviewer key, not the request body.
 
 // Response (200 OK)
 {
   "success": true,
-  "resolved_by": "user_789",
-  "reviewer_authenticated": false
+  "resolved_by": "alice",
+  "reviewer_authenticated": true
 }`}</code>
               </pre>
             </div>
@@ -118,17 +121,20 @@ export default function DocsApiQueue() {
             </div>
             <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
               <pre>
-                <code>{`// Request Body
+                <code>{`// Headers:
+//   Authorization: Bearer <API_KEY>
+//   X-Lelu-Reviewer-Key: <reviewer-secret>
+
+// Request Body
 {
-  "resolved_by": "user_789",
   "note": "Agent misunderstood the user's intent." // Optional
 }
 
 // Response (200 OK)
 {
   "success": true,
-  "resolved_by": "user_789",
-  "reviewer_authenticated": false
+  "resolved_by": "alice",
+  "reviewer_authenticated": true
 }`}</code>
               </pre>
             </div>

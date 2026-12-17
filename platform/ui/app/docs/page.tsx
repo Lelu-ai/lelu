@@ -193,7 +193,7 @@ function Step({
   );
 }
 
-const CLI_TABS = ["Cursor", "Claude Code", "Open Code", "Manual"] as const;
+const CLI_TABS = ["Cursor", "VS Code", "Claude Code", "Open Code", "Manual"] as const;
 type CliTab = (typeof CLI_TABS)[number];
 
 const CLI_COMMANDS: Record<CliTab, string> = {
@@ -201,6 +201,8 @@ const CLI_COMMANDS: Record<CliTab, string> = {
   // tab; --write adds it to the project's config file, keeping other servers.
   Cursor: `# Adds lelu to .cursor/mcp.json in this project (drop --write to only print it)
 npx lelu-mcp add --cursor --write`,
+  "VS Code": `# Adds lelu to .vscode/mcp.json in this project (drop --write to only print it)
+npx lelu-mcp add --vscode --write`,
   "Claude Code": "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent",
   "Open Code": `# Adds lelu to ./opencode.json (drop --write to only print it)
 npx lelu-mcp add --open-code --write`,

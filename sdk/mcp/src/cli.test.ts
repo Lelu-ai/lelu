@@ -108,6 +108,40 @@ describe("lelu-mcp start with the local engine", () => {
   }, 60_000);
 });
 
+describe("lelu-mcp start keeps the engine's public keys", () => {
+  // Answers /healthz, and /.well-known/jwks.json with `jwks`.
+  function engineWithJwks(jwks: string): string {
+    const bin = path.join(dir, "jwks-engine");
+    fs.writeFileSync(
+      bin,
+      `#!${process.execPath}\n` +
+        `const [host, port] = process.env.LISTEN_ADDR.split(":");\n` +
+        `require("http").createServer((req, res) => {\n` +
+        `  res.writeHead(200, { "Content-Type": "application/json" });\n` +
+        `  res.end(req.url === "/.well-known/jwks.json" ? ${JSON.stringify(jwks)} : JSON.stringify({ status: "ok", version: "test" }));\n` +
+        `}).listen(Number(port), host);\n`,
+      { mode: 0o755 },
+    );
+    return bin;
+  }
+
+  it("saves jwks.json, which outlives the engine", async () => {
+    const keys = { keys: [{ kty: "RSA", kid: "k1", n: "AQAB", e: "AQAB" }] };
+    const res = await runCli(["start"], { LELU_HOME: dir, LELU_ENGINE_BINARY: engineWithJwks(JSON.stringify(keys)) });
+    expect(res.stderr).toContain(`Public keys   : ${path.join(dir, "jwks.json")}`);
+    expect(fs.existsSync(path.join(dir, "engine.json"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "jwks.json"), "utf8"))).toEqual(keys);
+  }, 60_000);
+
+  it("keeps the earlier copy, and still starts, when the engine publishes no keys", async () => {
+    fs.writeFileSync(path.join(dir, "jwks.json"), "earlier");
+    const res = await runCli(["start"], { LELU_HOME: dir, LELU_ENGINE_BINARY: engineWithJwks('{"keys":[]}') });
+    expect(res.stderr).toMatch(/Could not save the engine's public keys/);
+    expect(res.stderr).toMatch(/Starting MCP server/);
+    expect(fs.readFileSync(path.join(dir, "jwks.json"), "utf8")).toBe("earlier");
+  }, 60_000);
+});
+
 // ─── A client talking to a running CLI ───────────────────────────────────────
 
 /** Starts the CLI and speaks MCP to it over stdio. */
@@ -530,6 +564,13 @@ describe("lelu-mcp add", () => {
     expect(res.code).toBe(0);
     const written = JSON.parse(fs.readFileSync(path.join(dir, "opencode.json"), "utf8"));
     expect(written.mcp.servers.lelu.command).toContain("coding-agent");
+  }, 60_000);
+
+  it("--vscode --write creates .vscode/mcp.json", async () => {
+    const res = await runCli(["add", "--vscode", "--write"], {}, dir);
+    expect(res.code).toBe(0);
+    const written = JSON.parse(fs.readFileSync(path.join(dir, ".vscode", "mcp.json"), "utf8"));
+    expect(written.servers.lelu).toMatchObject({ type: "stdio", command: "npx" });
   }, 60_000);
 
   it("exits 1 on a bad --mode", async () => {

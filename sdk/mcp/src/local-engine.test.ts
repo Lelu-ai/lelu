@@ -464,6 +464,7 @@ describe("policyEngineWarning", () => {
   it("names the version found and the version needed", () => {
     expect(policyEngineWarning("0.4.0", policy)).toContain("reports version 0.4.0");
     expect(policyEngineWarning("0.4.0", policy)).toContain(`engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer`);
+    expect(policyEngineWarning("0.4.1", policy)).toContain("refuses every call");
     expect(policyEngineWarning(undefined, policy)).toContain("did not report a version");
   });
 });

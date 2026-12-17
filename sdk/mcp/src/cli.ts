@@ -116,6 +116,7 @@ Add command options (prints the config; notes on where it goes go to stderr):
   --cursor             Cursor config (.cursor/mcp.json)
   --claude             Claude Code command
   --open-code          Open Code config (opencode.json)
+  --vscode             VS Code config (.vscode/mcp.json)
   --manual             Generic mcpServers config (default)
   --mode <mode>        stdio | sse  (default: stdio — runs
                        "npx -y lelu-mcp start --transport stdio --preset coding-agent")
@@ -123,8 +124,9 @@ Add command options (prints the config; notes on where it goes go to stderr):
   --url <url>          SSE endpoint for --mode sse (default: http://localhost:3003/sse,
                        the port Docker Compose publishes; the config includes an
                        "Authorization: Bearer <MCP_AUTH_TOKEN>" header to fill in)
-  --write              Add the server to .cursor/mcp.json or ./opencode.json in the
-                       current directory, keeping the servers already there
+  --write              Add the server to .cursor/mcp.json, .vscode/mcp.json or
+                       ./opencode.json in the current directory, keeping the
+                       servers already there
 
 Reviewer key command: by default the local engine's reviewer secret is kept in
 ~/.lelu/engine.reviewer.key, which an agent running as your OS user can read
@@ -213,6 +215,7 @@ Examples:
   npx lelu-mcp add --cursor
   npx lelu-mcp add --claude
   npx lelu-mcp add --open-code
+  npx lelu-mcp add --vscode
 
   # Add lelu to the Cursor config of the project in the current directory
   npx lelu-mcp add --cursor --write

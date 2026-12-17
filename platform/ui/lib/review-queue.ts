@@ -38,6 +38,8 @@ export interface ReviewItem {
   acting_for?: string;
   scope?: string;
   args?: Record<string, unknown>;
+  /** args as JSON text, sent when args holds a number JavaScript would round. */
+  args_exact?: string;
   args_truncated?: boolean;
   args_redacted?: boolean;
   confidence_score: number;

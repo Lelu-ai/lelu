@@ -45,6 +45,15 @@ Each step is written to the signed audit log.
   audited like any other. A repeat of a review already pending still gets
   its `review_id`.
 
+- **And per credential.** An unverified actor is only a name the caller sent,
+  so the reviews of all the unverified actors using one agent key are also
+  capped together, at `LELU_QUEUE_MAX_PENDING_PER_CREDENTIAL` (default `500`,
+  or the per-actor limit if that is higher; `0` for no limit, which is also
+  the default when the per-actor limit is `0`). Callers without a named agent
+  key are counted per account. Actors verified by a token or key
+  (`LELU_REQUIRE_VERIFIED_ACTOR=true`) are not counted here. Raise it if many
+  agents share one key.
+
 ## What a reviewer sees
 
 `GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the
@@ -56,6 +65,11 @@ only redeem the approval with that call. Two calls that differ only in
 arguments, such as an email to one customer and an email to the whole
 customer list, are two items with different `args` and different
 fingerprints.
+
+Numbers in `args` keep every digit they were sent with. If `args` holds a
+number a double can't carry, such as an integer above 2^53, the item also has
+`args_exact`: the same arguments as JSON text. Show that text to a reviewer,
+because JavaScript's `JSON.parse` rounds the number in `args`.
 
 ```json
 {

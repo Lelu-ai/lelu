@@ -15,6 +15,7 @@ import (
 
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
+	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 )
 
 // Trace is one request to simulate.
@@ -33,7 +34,7 @@ type Trace struct {
 	// Args are the call's structured arguments, for policies whose rules
 	// read args (when: conditions, Rego input.args). Optional: without them
 	// such a rule sees {}.
-	Args map[string]interface{} `json:"args,omitempty"`
+	Args exactjson.Args `json:"args,omitempty"`
 	// ProviderSignalPresent simulates a confidence that came from a provider
 	// signal when only a confidence number is given (replay reads it from the
 	// audit event). A confidence_signal implies it.

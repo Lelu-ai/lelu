@@ -2,7 +2,9 @@ package evaluator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"cel.dev/cel-go/cel"
@@ -162,14 +164,44 @@ func stringMap(m map[string]string) map[string]string {
 	return m
 }
 
+// celArgs prepares call arguments for CEL. CEL reads a json.Number as an int
+// when it fits int64 and otherwise as a double, which would round an integer
+// between 2^63 and 2^64; those become uint64 here, which CEL compares exactly
+// with other numbers. Beyond 2^64 CEL has no exact type and a double is used.
+func celArgs(args map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(args))
+	for k, v := range args {
+		out[k] = celNumber(v)
+	}
+	return out
+}
+
+func celNumber(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		if _, err := t.Int64(); err == nil {
+			return t
+		}
+		if u, err := strconv.ParseUint(t.String(), 10, 64); err == nil {
+			return u
+		}
+	case map[string]interface{}:
+		return celArgs(t)
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, e := range t {
+			out[i] = celNumber(e)
+		}
+		return out
+	}
+	return v
+}
+
 // eval reports whether the condition holds. err is non-nil when it could not
 // be evaluated: a missing key, a type error, the cost limit, or a non-bool
 // result.
 func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
-	args := in.args
-	if args == nil {
-		args = map[string]interface{}{}
-	}
+	args := celArgs(in.args)
 	out, _, err := w.program.ContextEval(ctx, map[string]interface{}{
 		"action":         in.action,
 		"actor":          in.actor,

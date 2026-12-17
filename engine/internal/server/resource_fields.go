@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"sort"
 	"strconv"
+
+	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 )
 
 // resourceFields decodes a request's `resource`: an object whose values are
@@ -69,9 +70,14 @@ func canonicalNumber(lit string) (string, bool) {
 	if i, err := strconv.ParseInt(lit, 10, 64); err == nil {
 		return strconv.FormatInt(i, 10), true
 	}
-	n, err := strconv.ParseFloat(lit, 64)
-	if err != nil || math.IsInf(n, 0) {
+	v, err := exactjson.Number(lit)
+	if err != nil {
 		return "", false
+	}
+	n, ok := v.(float64)
+	if !ok {
+		// More digits than a float64 holds: keep them all.
+		return v.(json.Number).String(), true
 	}
 	if n == 0 {
 		return "0", true // -0.0

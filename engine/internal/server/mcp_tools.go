@@ -462,11 +462,12 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 	var reviewID string
 	if res.Decision == mcptools.DecisionHumanReview && h.queue != nil && h.mode != EnforcementModeShadow {
 		id, qerr := h.queue.EnqueueRequest(r.Context(), queue.ReviewRequest{
-			TenantID: req.TenantID,
-			Actor:    actor,
-			Action:   "mcp:" + res.Server + "/" + res.ToolName,
-			Resource: auditRes,
-			Reason:   res.Reason,
+			TenantID:    req.TenantID,
+			Actor:       actor,
+			Action:      "mcp:" + res.Server + "/" + res.ToolName,
+			Resource:    auditRes,
+			Reason:      res.Reason,
+			PendingPool: pendingPool(r.Context(), req.TenantID, false),
 			// A tool-definition review has no call args: what is approved
 			// is this pinned definition, which the fingerprint binds.
 			MCPTool: &queue.MCPToolRef{Server: res.Server, Name: res.ToolName, Hash: res.ToolHash},
@@ -479,7 +480,7 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 		})
 		if errors.Is(qerr, queue.ErrPendingLimit) {
 			res.Decision = mcptools.DecisionDenied
-			res.Reason = h.pendingLimitReason()
+			res.Reason = h.pendingLimitReason(qerr)
 		} else if qerr != nil {
 			log.Printf("mcp tool review enqueue error (%s/%s): %v", res.Server, res.ToolName, qerr)
 		} else {

@@ -86,7 +86,8 @@ function Why({ item }: { item: ReviewItem }) {
 
 function Args({ item }: { item: ReviewItem }) {
   if (!item.args) return null;
-  const json = visibleText(JSON.stringify(item.args, null, 2));
+  // args_exact is shown as sent: parsing it would round the number it is there for.
+  const json = visibleText(item.args_exact ?? JSON.stringify(item.args, null, 2));
   const long = json.length > ARGS_PREVIEW_CHARS;
   return (
     <div>

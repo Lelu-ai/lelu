@@ -18,6 +18,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/audit"
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
+	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
@@ -135,7 +136,8 @@ type agentAuthorizeRequest struct {
 	// (#151). Optional and chosen by the caller.
 	SessionID string `json:"session_id,omitempty"`
 	// Args are structured call arguments forwarded to Rego as input.args.
-	Args map[string]interface{} `json:"args,omitempty"`
+	// Their numbers keep every digit: the fingerprint covers them.
+	Args exactjson.Args `json:"args,omitempty"`
 	// MCPTool optionally carries the MCP tool definition (name, title,
 	// description, inputSchema, outputSchema, annotations) for pinning, drift
 	// detection, description injection scanning, and server typosquat checks.
@@ -346,11 +348,30 @@ func effectFingerprintOf(actor, tenantID, action string, resource map[string]str
 	})
 }
 
-// pendingLimitReason is the denial reason when the actor's pending reviews
-// are at LELU_QUEUE_MAX_PENDING_PER_ACTOR.
-func (h *Handler) pendingLimitReason() string {
+// pendingLimitReason is the denial reason for an enqueue refused with
+// queue.ErrPendingLimit: it names the cap that was reached.
+func (h *Handler) pendingLimitReason(err error) string {
+	if errors.Is(err, queue.ErrCredentialPendingLimit) {
+		return fmt.Sprintf("denied: the actors using this credential already have %d reviews awaiting a human decision, the most allowed together (%s); wait for them to be resolved before requesting more",
+			h.queue.MaxPendingPerCredential(), queue.MaxPendingPerCredentialEnv)
+	}
 	return fmt.Sprintf("denied: this actor already has %d reviews awaiting a human decision, the most allowed (%s); wait for them to be resolved before requesting more",
 		h.queue.MaxPendingPerActor(), queue.MaxPendingPerActorEnv)
+}
+
+// pendingPool names the pool a review counts toward for the per-credential
+// cap. A named agent key is one pool whatever tenant_id and actor it sends, since
+// both are the caller's to choose. Everything else is pooled by tenant: an
+// account-bound key has its tenant fixed, and an operator key can be
+// shared by every tenant of a hosted engine. A verified actor is in no pool.
+func pendingPool(ctx context.Context, tenantID string, actorVerified bool) string {
+	if actorVerified {
+		return ""
+	}
+	if p, ok := principalFromContext(ctx); ok && p.Class == ClassAgent && p.CredentialName != "" && p.UserID == "" {
+		return "agent:" + p.CredentialName
+	}
+	return "tenant:" + tenantID
 }
 
 // reviewItemFor builds the review item for an agent call: the effect fields,
@@ -987,6 +1008,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ReputationActor = reputationActor
 		item.ApprovalsRequired = approvalsRequired
 		item.ActorVerified = actorVerified
+		item.PendingPool = pendingPool(r.Context(), req.TenantID, actorVerified)
 		item.GrantEligible = grantEligible
 		item.DueAt = h.reviewDueAt(evalDec.ReviewSLA, time.Now())
 		item.Why = &queue.ReviewWhy{
@@ -1003,7 +1025,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			// Deny: answering human_review would promise a review that was
 			// never created.
 			allowed, requiresReview, outcome = false, false, "denied"
-			finalReason = h.pendingLimitReason()
+			finalReason = h.pendingLimitReason(err)
 		} else if err != nil {
 			observability.RecordHumanReview(req.Actor, finalReason)
 			// The decision itself still stands and is audit-logged below — but
@@ -1409,6 +1431,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if p, ok := principalFromContext(ctx); ok && p.Class == ClassAgent {
 			item.CredentialName = p.CredentialName
 		}
+		item.PendingPool = pendingPool(ctx, req.TenantID, req.actorVerified)
 		item.Reason = reason
 		item.ApprovalsRequired = approvalsRequired
 		item.GrantEligible = grantEligible
@@ -1437,7 +1460,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		id, err := h.queue.EnqueueRequest(ctx, item)
 		if errors.Is(err, queue.ErrPendingLimit) {
 			allowed, requiresReview = false, false
-			reason = h.pendingLimitReason()
+			reason = h.pendingLimitReason(err)
 		} else if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {

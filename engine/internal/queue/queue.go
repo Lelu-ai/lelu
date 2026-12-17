@@ -18,6 +18,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 )
 
 // ─── Stream / key names ───────────────────────────────────────────────────────
@@ -126,8 +128,12 @@ type ReviewRequest struct {
 	// rules (ArgsPrivacy): the stored copy can be a truncated preview or
 	// redacted, and is then flagged as such, but the fingerprint always
 	// covers the full original args.
-	Args  map[string]interface{} `json:"args,omitempty"`
-	Scope string                 `json:"scope,omitempty"`
+	Args  exactjson.Args `json:"args,omitempty"`
+	Scope string         `json:"scope,omitempty"`
+	// ArgsExact is Args as JSON text, set only when Args holds a number a
+	// double cannot carry. A browser that parses Args rounds such a number,
+	// so a reviewer's UI must show this text instead when it is present.
+	ArgsExact string `json:"args_exact,omitempty"`
 	// ArgsTruncated is true when Args is a preview of arguments whose JSON
 	// exceeded MaxReviewArgsBytes. ArgsBytes is then the size of the full
 	// arguments, which the fingerprint still covers.
@@ -142,6 +148,11 @@ type ReviewRequest struct {
 	// MCPTool names the pinned MCP tool definition the fingerprint also
 	// binds, for a call made through an MCP tool.
 	MCPTool *MCPToolRef `json:"mcp_tool,omitempty"`
+
+	// PendingPool names the credential whose total of pending reviews this
+	// item counts toward (see MaxPendingPerCredential). Empty for an actor
+	// proven by a token or key, which the per-actor cap already bounds.
+	PendingPool string `json:"pending_pool,omitempty"`
 
 	// ReputationActor is the verified agent ID whose reputation a verdict on
 	// this item counts toward, or empty when it counts toward none. Set at
@@ -433,12 +444,14 @@ type Queue struct {
 	// maxPending caps each tenant+actor's pending items; 0 is no cap
 	// (limits.go).
 	maxPending atomic.Int64
+	// maxPendingCred is the per-credential cap (see limits.go).
+	maxPendingCred atomic.Int64
 }
 
 // New creates a Queue backed by Redis and ensures the consumer group exists.
 func New(rdb *redis.Client) (*Queue, error) {
 	q := &Queue{rdb: rdb, inmem: newInMemoryStore()}
-	q.SetMaxPendingPerActor(maxPendingPerActorFromEnv())
+	q.setLimitsFromEnv()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// Create group; ignore BUSYGROUP error (already exists).
@@ -454,7 +467,7 @@ func New(rdb *redis.Client) (*Queue, error) {
 // All operations work correctly; data is lost on restart.
 func NewInMemory() *Queue {
 	q := &Queue{inmem: newInMemoryStore()}
-	q.SetMaxPendingPerActor(maxPendingPerActorFromEnv())
+	q.setLimitsFromEnv()
 	return q
 }
 
@@ -477,7 +490,7 @@ func NewSQLite(db *sql.DB) (*Queue, error) {
 		return nil, err
 	}
 	q := &Queue{inmem: store}
-	q.SetMaxPendingPerActor(maxPendingPerActorFromEnv())
+	q.setLimitsFromEnv()
 	return q, nil
 }
 
@@ -515,12 +528,12 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 	req.EnqueuedAt = time.Now().UTC()
 	req.Status = StatusPending
 	key := dedupKeyOf(&req)
-	limit := q.MaxPendingPerActor()
+	limit, poolLimit := q.MaxPendingPerActor(), q.MaxPendingPerCredential()
 	privacy := q.argsPrivacy()
 	prepareArgs(&req, privacy)
 
 	if q.rdb == nil {
-		return q.inmem.enqueue(&req, key, limit)
+		return q.inmem.enqueue(&req, key, limit, poolLimit)
 	}
 
 	// A flood of identical requests is answered here without taking the
@@ -556,7 +569,20 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 				return pendingLimitError(limit)
 			}
 		}
-		if err := q.enqueueRedis(ctx, &req, privacy, key, ak); err != nil {
+		// Counted without a lock of its own: one lock per credential would
+		// make every agent behind a shared key queue for it. Concurrent
+		// requests can go over this cap by as many as are in flight, which
+		// still bounds a flood.
+		if pk := poolKeyOf(&req); pk != "" && poolLimit > 0 {
+			n, err := q.actorPendingCount(ctx, pk, poolLimit)
+			if err != nil {
+				return err
+			}
+			if n >= poolLimit {
+				return credentialLimitError(poolLimit)
+			}
+		}
+		if err := q.enqueueRedis(ctx, &req, privacy, key); err != nil {
 			return err
 		}
 		out = id
@@ -569,7 +595,7 @@ func (q *Queue) EnqueueRequest(ctx context.Context, req ReviewRequest) (string, 
 }
 
 // enqueueRedis writes a new item and its indexes. Callers hold the actor lock.
-func (q *Queue) enqueueRedis(ctx context.Context, req *ReviewRequest, privacy ArgsPrivacy, key, ak string) error {
+func (q *Queue) enqueueRedis(ctx context.Context, req *ReviewRequest, privacy ArgsPrivacy, key string) error {
 	id := req.ID
 	payload, err := json.Marshal(req)
 	if err != nil {
@@ -599,14 +625,16 @@ func (q *Queue) enqueueRedis(ctx context.Context, req *ReviewRequest, privacy Ar
 		return fmt.Errorf("queue: index: %w", err)
 	}
 
-	// Count it against its actor, and point its dedup key at it. The dedup
+	// Count it against its actor and credential, and point its dedup key at it. The dedup
 	// key lives no longer than the item can stay pending; it is checked
 	// against the item's status on every read, so it is never cleared.
-	if err := q.rdb.ZAdd(ctx, ActorPendingKey+ak, redis.Z{
-		Score:  float64(req.EnqueuedAt.UnixNano()),
-		Member: id,
-	}).Err(); err != nil {
-		return fmt.Errorf("queue: actor index: %w", err)
+	for _, k := range countKeysOf(req) {
+		if err := q.rdb.ZAdd(ctx, ActorPendingKey+k, redis.Z{
+			Score:  float64(req.EnqueuedAt.UnixNano()),
+			Member: id,
+		}).Err(); err != nil {
+			return fmt.Errorf("queue: actor index: %w", err)
+		}
 	}
 	if key != "" {
 		if err := q.rdb.Set(ctx, DedupKeyPrefix+key, id, PendingMaxAge).Err(); err != nil {
@@ -623,7 +651,7 @@ func (q *Queue) enqueueRedis(ctx context.Context, req *ReviewRequest, privacy Ar
 	streamPayload := payload
 	if privacy.ClearOnResolve && req.Args != nil {
 		slim := *req
-		slim.Args = nil
+		slim.Args, slim.ArgsExact = nil, ""
 		if streamPayload, err = json.Marshal(slim); err != nil {
 			return fmt.Errorf("queue: marshal: %w", err)
 		}
@@ -931,7 +959,9 @@ func (q *Queue) resolveRedisLocked(ctx context.Context, id string, status Status
 	_ = q.rdb.ZRem(ctx, PendingIndexKey, id).Err()
 	// And off the actor's pending count. Also best effort: the count re-checks
 	// each item before it denies anyone.
-	_ = q.rdb.ZRem(ctx, ActorPendingKey+actorKeyOf(req.TenantID, req.Actor), id).Err()
+	for _, k := range countKeysOf(req) {
+		_ = q.rdb.ZRem(ctx, ActorPendingKey+k, id).Err()
+	}
 	return nil
 }
 

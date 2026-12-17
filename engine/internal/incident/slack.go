@@ -4,13 +4,10 @@ import "fmt"
 
 // FormatSlack converts an incident Event into a Slack Block Kit payload.
 // The resulting map can be JSON-serialised and posted to a Slack Incoming
-// Webhook URL to produce a rich card with Approve / Deny buttons.
-//
-// engineURL should be the public base URL of the Lelu engine sidecar,
-// e.g. "https://lelu.yourcompany.com". It is used to build the button
-// action URLs that link directly to the HITL queue endpoints.
-func FormatSlack(event Event, engineURL string) map[string]any {
-	return formatSlack(event, engineURL, false)
+// Webhook URL to produce a rich card. A review event gets an "Open review"
+// button when links has a dashboard, and no button otherwise.
+func FormatSlack(event Event, links Links) map[string]any {
+	return formatSlack(event, links, false)
 }
 
 // Identifiers of the interactive review buttons, read back by the engine's
@@ -23,8 +20,8 @@ const (
 
 // formatSlack is FormatSlack, with interactive buttons when interactive is
 // true: they carry the review ID and post back to the engine, which checks
-// who clicked. Link buttons only open the API endpoint in a browser.
-func formatSlack(event Event, engineURL string, interactive bool) map[string]any {
+// who clicked.
+func formatSlack(event Event, links Links, interactive bool) map[string]any {
 	severityEmoji := "⚠️"
 	switch event.Severity {
 	case "critical":
@@ -95,31 +92,22 @@ func formatSlack(event Event, engineURL string, interactive bool) map[string]any
 			"fields": fields,
 		},
 	}
-	blocks = append(blocks, slackArgsBlocks(event, engineURL)...)
+	blocks = append(blocks, slackArgsBlocks(event, links.EngineURL)...)
 	blocks = append(blocks, map[string]any{"type": "divider"})
 
-	// Only add Approve / Deny buttons for human-review events, where a
-	// queue item exists that a reviewer can act on.
+	// Buttons only for human-review events, where a queue item exists that a
+	// reviewer can act on.
 	if interactive && event.RequiresHumanReview && event.ReviewID != "" {
 		blocks = append(blocks, slackInteractiveButtons(event.ReviewID))
-	} else if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
-		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.queueRef())
-		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.queueRef())
-
+	} else if page := links.reviewPage(event); page != "" {
 		blocks = append(blocks, map[string]any{
 			"type": "actions",
 			"elements": []map[string]any{
 				{
 					"type":  "button",
 					"style": "primary",
-					"text":  map[string]any{"type": "plain_text", "text": "✅ Approve", "emoji": true},
-					"url":   approveURL,
-				},
-				{
-					"type":  "button",
-					"style": "danger",
-					"text":  map[string]any{"type": "plain_text", "text": "❌ Deny", "emoji": true},
-					"url":   denyURL,
+					"text":  map[string]any{"type": "plain_text", "text": "Open review", "emoji": true},
+					"url":   page,
 				},
 			},
 		})

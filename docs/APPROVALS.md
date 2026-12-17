@@ -56,6 +56,10 @@ Each step is written to the signed audit log.
 
 ## What a reviewer sees
 
+A reviewer key lists every pending review, whatever its `tenant_id`, because
+it can approve any of them. Add `?tenant_id=acme` to `GET /v1/queue/pending`
+to list one tenant's; `default` also matches reviews with no tenant.
+
 `GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the
 approval is for: `actor`, `action`, `resource`, `acting_for`, `reason`, and
 the call's `args` and `scope`. The `payload_fingerprint` is a hash of exactly
@@ -142,12 +146,33 @@ the definition being approved.
 
 ### In Slack, Teams and PagerDuty
 
+| Variable | Meaning |
+|---|---|
+| `INCIDENT_WEBHOOK_URL` | Where events are posted. For PagerDuty use `https://events.pagerduty.com/v2/enqueue` |
+| `INCIDENT_WEBHOOK_SLACK_MODE=true` | Post Slack messages |
+| `INCIDENT_WEBHOOK_TEAMS_MODE=true` | Post Teams Adaptive Cards |
+| `INCIDENT_WEBHOOK_PAGERDUTY_MODE=true` | Post PagerDuty Events v2; needs `PAGERDUTY_ROUTING_KEY` |
+| `INCIDENT_WEBHOOK_EVENTS` | Comma-separated event types to send, for example `authorization.review_required,review.escalated`. Unset sends all of them, including one per denied call |
+| `LELU_DASHBOARD_URL` | Base URL of a self-hosted dashboard with the [review queue page](#in-the-dashboard-self-hosted) on. Review messages then get an "Open review" link to it |
+
+Turn on one format at most; with none, events are posted as plain JSON. The
+engine logs a warning at startup for a setting it would otherwise ignore, such
+as two formats at once or PagerDuty without a routing key.
+
+A post that gets no answer, a 429 or a 5xx is tried up to three times within
+the few seconds the engine gives each event, so a receiver that answers too
+late can get an event twice. After that the event is logged as failed and
+dropped.
+
+In PagerDuty, all events about one review share an incident: an escalation
+re-triggers it, and approving or denying the review resolves it. A review that
+expires with no decision leaves its incident open.
+
 The `authorization.review_required` and `review.escalated` incident events
 carry `review_id`, `scope` and `args` (`args_truncated` when the stored copy
 is a preview). Slack, Teams and PagerDuty messages show the args as compact
 JSON, cut to 1,500 characters with a note pointing at the full item
-(`GET /v1/queue/{id}`) when cut, and the Approve and Deny links go to the
-review. In `hash` mode the args are left out of the message and `args_note`
+(`GET /v1/queue/{id}`) when cut. In `hash` mode the args are left out of the message and `args_note`
 says to open the item; in `redact` mode they are redacted as above.
 
 Everything in these messages that the agent controls (actor, action, scope,
@@ -160,9 +185,9 @@ other format or control characters. An address shown as
 
 #### Approving from Slack
 
-By default the Slack buttons are links to the API. With a Slack app they
-become real Approve and Deny buttons that decide the review where it was
-posted:
+By default a Slack review message has no Approve and Deny buttons, only an
+"Open review" link when `LELU_DASHBOARD_URL` is set. With a Slack app it gets
+buttons that decide the review where it was posted:
 
 1. Create a Slack app. Under **Interactivity & Shortcuts**, turn
    interactivity on and set the Request URL to
@@ -197,7 +222,8 @@ What happens on a click:
 - Slack approves with scope `once`; use the API to create a standing grant.
 - The engine only posts message updates to `hooks.slack.com`.
 
-Teams messages keep link buttons for now.
+Teams messages have no Approve and Deny buttons yet, only the "Open review"
+link.
 
 ### In the dashboard (self-hosted)
 

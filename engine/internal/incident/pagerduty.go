@@ -26,9 +26,23 @@ func pagerDutySeverity(s string) string {
 // https://events.pagerduty.com/v2/enqueue.
 //
 // routingKey is the PagerDuty integration/routing key for the service.
-// engineURL is the public URL of the engine, used to generate deep-links to
-// the HITL queue item when the event requires human review.
-func FormatPagerDuty(event Event, routingKey, engineURL string) map[string]any {
+// links adds a link to the dashboard's review page when one is configured.
+//
+// Events about one review share a dedup key, so an escalation re-triggers the
+// incident the review opened, and EventReviewResolved closes it.
+func FormatPagerDuty(event Event, routingKey string, links Links) map[string]any {
+	dedupKey := fmt.Sprintf("lelu-%s-%s", event.Type, event.TraceID)
+	if event.ReviewID != "" {
+		dedupKey = "lelu-review-" + event.ReviewID
+	}
+	if event.Type == EventReviewResolved {
+		return map[string]any{
+			"routing_key":  routingKey,
+			"event_action": "resolve",
+			"dedup_key":    dedupKey,
+		}
+	}
+
 	summary := fmt.Sprintf("Lelu %s — %s: %s (actor: %s)",
 		event.Severity, humanEventType(event.Type), injection.RevealHidden(event.Action), injection.RevealHidden(event.Actor))
 
@@ -61,7 +75,7 @@ func FormatPagerDuty(event Event, routingKey, engineURL string) map[string]any {
 	if event.Args != nil {
 		rendered, cut := RenderArgs(event.Args, MaxChatArgsChars)
 		customDetails["args"] = rendered
-		if note := argsTruncationNote(event, cut, engineURL); note != "" {
+		if note := argsTruncationNote(event, cut, links.EngineURL); note != "" {
 			customDetails["args_truncated"] = note
 		}
 	}
@@ -80,23 +94,14 @@ func FormatPagerDuty(event Event, routingKey, engineURL string) map[string]any {
 		"custom_details": customDetails,
 	}
 
-	// Deep link to the review queue item when relevant.
-	var links []map[string]any
-	if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
-		links = append(links, map[string]any{
-			"href": fmt.Sprintf("%s/v1/queue/%s", engineURL, event.queueRef()),
-			"text": "Review in Lelu Queue",
-		})
-	}
-
 	out := map[string]any{
 		"routing_key":  routingKey,
 		"event_action": "trigger",
-		"dedup_key":    fmt.Sprintf("lelu-%s-%s", event.Type, event.TraceID),
+		"dedup_key":    dedupKey,
 		"payload":      payload,
 	}
-	if len(links) > 0 {
-		out["links"] = links
+	if page := links.reviewPage(event); page != "" {
+		out["links"] = []map[string]any{{"href": page, "text": "Open review"}}
 	}
 	return out
 }

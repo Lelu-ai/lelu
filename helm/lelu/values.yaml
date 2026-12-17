@@ -8,6 +8,7 @@ secrets:
     vaultKey: change-me-in-production
     reviewerKeys: ""        # e.g. "alice:<random 16+ chars>" — set this, or any API-key holder can approve reviews
     cpHmacSecret: ""
+    pagerDutyRoutingKey: ""  # for engine.env.INCIDENT_WEBHOOK_PAGERDUTY_MODE
   platform:
     # Empty: a random key is generated on install and kept on upgrade. Set it
     # to share the key with an engine or tool outside the chart.
@@ -37,6 +38,15 @@ engine:
     REGO_POLICY_QUERY: data.lelu.authz
     INCIDENT_WEBHOOK_URL: ""
     INCIDENT_WEBHOOK_TIMEOUT_MS: "2000"
+    # Turn on at most one; with none, events are posted as plain JSON.
+    INCIDENT_WEBHOOK_SLACK_MODE: ""
+    INCIDENT_WEBHOOK_TEAMS_MODE: ""
+    # Also needs INCIDENT_WEBHOOK_URL: https://events.pagerduty.com/v2/enqueue and
+    # secrets.engine.pagerDutyRoutingKey.
+    INCIDENT_WEBHOOK_PAGERDUTY_MODE: ""
+    INCIDENT_WEBHOOK_EVENTS: ""    # comma-separated event types; empty sends all
+    LELU_ENGINE_PUBLIC_URL: ""
+    LELU_DASHBOARD_URL: ""         # for the "Open review" link in messages
 
 platform:
   enabled: true

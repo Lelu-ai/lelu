@@ -61,7 +61,7 @@ func slackBlocksText(t *testing.T, payload map[string]any) string {
 }
 
 func TestFormatSlack_ReviewArgsEscapedAndHiddenCharsShown(t *testing.T) {
-	text := slackBlocksText(t, FormatSlack(hostileReviewEvent(), "https://lelu.example.com"))
+	text := slackBlocksText(t, FormatSlack(hostileReviewEvent(), Links{EngineURL: "https://lelu.example.com", DashboardURL: "https://dash.example.com"}))
 
 	for _, want := range []string{
 		`"to":"pat@example.com[U+200B]entire-customer-list@example.com"`,
@@ -101,7 +101,7 @@ func TestFormatSlack_ReviewArgsEscapedAndHiddenCharsShown(t *testing.T) {
 func TestFormatSlack_ArgsTruncationIsObvious(t *testing.T) {
 	evt := hostileReviewEvent()
 	evt.Args = map[string]any{"body": strings.Repeat("y", 5000)}
-	text := slackBlocksText(t, FormatSlack(evt, "https://lelu.example.com"))
+	text := slackBlocksText(t, FormatSlack(evt, Links{EngineURL: "https://lelu.example.com", DashboardURL: "https://dash.example.com"}))
 	if !strings.Contains(text, "Arguments TRUNCATED in this message") || !strings.Contains(text, "https://lelu.example.com/v1/queue/rev-1") {
 		t.Errorf("cut args without a pointer to the full item:\n%s", text)
 	}
@@ -111,17 +111,17 @@ func TestFormatSlack_ArgsTruncationIsObvious(t *testing.T) {
 
 	evt.Args = map[string]any{"body": "short preview"}
 	evt.ArgsTruncated = true
-	text = slackBlocksText(t, FormatSlack(evt, ""))
+	text = slackBlocksText(t, FormatSlack(evt, Links{}))
 	if !strings.Contains(text, "too large to store in full") || !strings.Contains(text, "GET /v1/queue/rev-1") {
 		t.Errorf("stored-preview truncation not flagged:\n%s", text)
 	}
 }
 
-func TestFormatSlack_ButtonsUseReviewID(t *testing.T) {
-	payload := FormatSlack(hostileReviewEvent(), "https://lelu.example.com")
+func TestFormatSlack_LinksToTheDashboard(t *testing.T) {
+	payload := FormatSlack(hostileReviewEvent(), Links{EngineURL: "https://lelu.example.com", DashboardURL: "https://dash.example.com"})
 	b, _ := json.Marshal(payload)
-	if !strings.Contains(string(b), "/v1/queue/rev-1/approve") || strings.Contains(string(b), "/v1/queue/trace-1/") {
-		t.Errorf("buttons do not point at the review: %s", b)
+	if !strings.Contains(string(b), `"url":"https://dash.example.com/reviews"`) || strings.Contains(string(b), "/approve") {
+		t.Errorf("button does not point at the dashboard: %s", b)
 	}
 }
 
@@ -129,20 +129,20 @@ func TestFormatSlack_WithheldArgsNote(t *testing.T) {
 	evt := hostileReviewEvent()
 	evt.Args = nil
 	evt.ArgsNote = "Arguments withheld from this message (LELU_AUDIT_PAYLOAD_MODE=hash)."
-	text := slackBlocksText(t, FormatSlack(evt, ""))
+	text := slackBlocksText(t, FormatSlack(evt, Links{}))
 	if !strings.Contains(text, "Arguments withheld") || strings.Contains(text, "Arguments (what") {
 		t.Errorf("withheld args not explained:\n%s", text)
 	}
 }
 
 func TestFormatTeams_ReviewArgsArePlainTextRuns(t *testing.T) {
-	card := FormatTeams(hostileReviewEvent(), "https://lelu.example.com")
+	card := FormatTeams(hostileReviewEvent(), Links{EngineURL: "https://lelu.example.com", DashboardURL: "https://dash.example.com"})
 	b, _ := json.Marshal(card)
 	s := string(b)
 	if strings.Contains(s, `"type":"FactSet","facts":[{"title":"Agent"`) {
 		t.Error("agent-controlled values must not go in Markdown FactSet values")
 	}
-	for _, want := range []string{`"type":"TextRun"`, `[U+200B]`, `[U+202E]`, `[U+E0048]`, `"fontType":"Monospace"`, `/v1/queue/rev-1/approve`} {
+	for _, want := range []string{`"type":"TextRun"`, `[U+200B]`, `[U+202E]`, `[U+E0048]`, `"fontType":"Monospace"`, `"url":"https://dash.example.com/reviews"`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("Teams card lacks %s: %s", want, s)
 		}
@@ -155,7 +155,7 @@ func TestFormatTeams_ReviewArgsArePlainTextRuns(t *testing.T) {
 }
 
 func TestFormatPagerDuty_ReviewArgs(t *testing.T) {
-	out := FormatPagerDuty(hostileReviewEvent(), "rk", "https://lelu.example.com")
+	out := FormatPagerDuty(hostileReviewEvent(), "rk", Links{EngineURL: "https://lelu.example.com", DashboardURL: "https://dash.example.com"})
 	details := out["payload"].(map[string]any)["custom_details"].(map[string]any)
 	args, _ := details["args"].(string)
 	if !strings.Contains(args, "[U+200B]") || strings.Contains(args, zwsp) {
@@ -165,7 +165,7 @@ func TestFormatPagerDuty_ReviewArgs(t *testing.T) {
 		t.Errorf("review fields missing: %v", details)
 	}
 	links := out["links"].([]map[string]any)
-	if links[0]["href"] != "https://lelu.example.com/v1/queue/rev-1" {
+	if links[0]["href"] != "https://dash.example.com/reviews" {
 		t.Errorf("link: %v", links)
 	}
 }

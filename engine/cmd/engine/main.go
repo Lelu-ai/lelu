@@ -338,6 +338,9 @@ func main() {
 	// PagerDuty formats, come from the environment through ConfigFromEnv.
 	incidentCfg := incident.ConfigFromEnv()
 	incidentNotifier := incident.New(incidentCfg)
+	for _, w := range incident.EnvWarnings() {
+		log.Printf("warning: incident webhook: %s", w)
+	}
 	if incidentCfg.WebhookURL != "" {
 		format := "json"
 		switch {

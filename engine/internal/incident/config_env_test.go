@@ -20,7 +20,7 @@ func clearIncidentEnv(t *testing.T) {
 	for _, k := range []string{
 		"INCIDENT_WEBHOOK_URL", "INCIDENT_WEBHOOK_TIMEOUT_MS",
 		"INCIDENT_WEBHOOK_SLACK_MODE", "INCIDENT_WEBHOOK_TEAMS_MODE", "INCIDENT_WEBHOOK_PAGERDUTY_MODE",
-		"PAGERDUTY_ROUTING_KEY", "LELU_ENGINE_PUBLIC_URL",
+		"PAGERDUTY_ROUTING_KEY", "LELU_ENGINE_PUBLIC_URL", "LELU_DASHBOARD_URL", "INCIDENT_WEBHOOK_EVENTS",
 	} {
 		t.Setenv(k, "")
 	}
@@ -36,7 +36,12 @@ func TestConfigFromEnv_ReadsEverySetting(t *testing.T) {
 	t.Setenv("PAGERDUTY_ROUTING_KEY", "rk")
 	t.Setenv("LELU_ENGINE_PUBLIC_URL", "https://engine.example.com")
 
+	t.Setenv("LELU_DASHBOARD_URL", "https://dash.example.com")
+	t.Setenv("INCIDENT_WEBHOOK_EVENTS", "review.escalated, authorization.review_required,")
+
 	cfg := incident.ConfigFromEnv()
+	assert.Equal(t, "https://dash.example.com", cfg.DashboardURL)
+	assert.Equal(t, []string{"review.escalated", "authorization.review_required"}, cfg.Events)
 	assert.Equal(t, "https://hooks.example.com/x", cfg.WebhookURL)
 	assert.Equal(t, 3500*time.Millisecond, cfg.Timeout)
 	assert.True(t, cfg.SlackMode)
@@ -90,5 +95,38 @@ func TestNotifierFromEnv_SlackModeReachesWebhook(t *testing.T) {
 		assert.False(t, strings.Contains(got, "​"), "hidden character reached Slack unmarked")
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected webhook call")
+	}
+}
+
+func TestEnvWarnings(t *testing.T) {
+	const url, slack, teams, pd, key, events = "INCIDENT_WEBHOOK_URL", "INCIDENT_WEBHOOK_SLACK_MODE", "INCIDENT_WEBHOOK_TEAMS_MODE",
+		"INCIDENT_WEBHOOK_PAGERDUTY_MODE", "PAGERDUTY_ROUTING_KEY", "INCIDENT_WEBHOOK_EVENTS"
+	cases := []struct {
+		name string
+		env  map[string]string
+		want []string // one substring per expected warning
+	}{
+		{"nothing set", nil, nil},
+		{"plain webhook", map[string]string{url: "https://h"}, nil},
+		{"one format", map[string]string{url: "https://h", slack: "true", teams: "false"}, nil},
+		{"several formats", map[string]string{url: "https://h", slack: "true", teams: "1", pd: "true"}, []string{"only INCIDENT_WEBHOOK_SLACK_MODE applies"}},
+		{"unrecognised value", map[string]string{url: "https://h", slack: "yes"}, []string{`INCIDENT_WEBHOOK_SLACK_MODE="yes" is not recognised`}},
+		{"format without a URL", map[string]string{teams: "true"}, []string{"INCIDENT_WEBHOOK_URL is not set"}},
+		{"pagerduty without a key", map[string]string{url: "https://h", pd: "true"}, []string{"PAGERDUTY_ROUTING_KEY is not set"}},
+		{"pagerduty", map[string]string{url: "https://h", pd: "true", key: "rk"}, nil},
+		{"unknown event", map[string]string{url: "https://h", events: "review.escalated,denied"}, []string{`names "denied"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearIncidentEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			got := incident.EnvWarnings()
+			require.Len(t, got, len(tc.want), "%v", got)
+			for i, want := range tc.want {
+				assert.Contains(t, got[i], want)
+			}
+		})
 	}
 }

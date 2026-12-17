@@ -21,9 +21,9 @@ func TestFormatSlack_RequiresHumanReview(t *testing.T) {
 		RequiresHumanReview: true,
 		Timestamp:           "2026-02-25T20:00:00Z",
 	}
-	engineURL := "https://lelu.example.com"
+	links := incident.Links{EngineURL: "https://lelu.example.com", DashboardURL: "https://dash.example.com/"}
 
-	payload := incident.FormatSlack(evt, engineURL)
+	payload := incident.FormatSlack(evt, links)
 
 	blocks, ok := payload["blocks"].([]map[string]any)
 	if !ok || len(blocks) == 0 {
@@ -36,27 +36,18 @@ func TestFormatSlack_RequiresHumanReview(t *testing.T) {
 		t.Errorf("expected first block type=header, got %v", header["type"])
 	}
 
-	// Verify actions block exists and contains approve/deny buttons.
 	found := false
 	for _, b := range blocks {
 		if b["type"] == "actions" {
 			elements, _ := b["elements"].([]map[string]any)
-			if len(elements) != 2 {
-				t.Errorf("expected 2 action buttons, got %d", len(elements))
-			}
-			approveURL, _ := elements[0]["url"].(string)
-			if !strings.HasSuffix(approveURL, "/v1/queue/trace-abc/approve") {
-				t.Errorf("unexpected approve URL: %s", approveURL)
-			}
-			denyURL, _ := elements[1]["url"].(string)
-			if !strings.HasSuffix(denyURL, "/v1/queue/trace-abc/deny") {
-				t.Errorf("unexpected deny URL: %s", denyURL)
+			if len(elements) != 1 || elements[0]["url"] != "https://dash.example.com/reviews" {
+				t.Errorf("expected one button to the dashboard, got %v", elements)
 			}
 			found = true
 		}
 	}
 	if !found {
-		t.Error("expected an actions block with Approve / Deny buttons for human_review event")
+		t.Error("expected an actions block for human_review event")
 	}
 }
 
@@ -73,7 +64,7 @@ func TestFormatSlack_DeniedNoButtons(t *testing.T) {
 		Timestamp:           "2026-02-25T20:00:00Z",
 	}
 
-	payload := incident.FormatSlack(evt, "https://lelu.example.com")
+	payload := incident.FormatSlack(evt, incident.Links{DashboardURL: "https://dash.example.com"})
 	blocks, _ := payload["blocks"].([]map[string]any)
 
 	for _, b := range blocks {
@@ -92,7 +83,7 @@ func TestFormatSlack_InjectionEvent(t *testing.T) {
 		Decision:  "denied",
 		Timestamp: "2026-02-25T20:00:00Z",
 	}
-	payload := incident.FormatSlack(evt, "")
+	payload := incident.FormatSlack(evt, incident.Links{})
 	blocks, _ := payload["blocks"].([]map[string]any)
 	if len(blocks) == 0 {
 		t.Fatal("expected non-empty blocks")

@@ -869,21 +869,32 @@ func (c *Client) DelegateScope(ctx context.Context, req DelegateScopeRequest) (*
 
 // ─── Health Check ─────────────────────────────────────────────────────────────
 
-// IsHealthy returns true when the platform is reachable.
+// IsHealthy returns true when the engine or platform at BaseURL is reachable.
+// It asks the engine's /healthz first, then the hosted platform's
+// /api/config-check, which deployments without /healthz serve.
 func (c *Client) IsHealthy(ctx context.Context) bool {
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/config-check", nil)
+	status := c.probe(ctx, "/healthz")
+	if status == http.StatusNotFound {
+		status = c.probe(ctx, "/api/config-check")
+	}
+	return status >= 200 && status < 300
+}
+
+// probe GETs path and returns the HTTP status, or 0 when the request failed.
+func (c *Client) probe(ctx context.Context, path string) int {
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
-		return false
+		return 0
 	}
 	if c.apiKey != "" {
 		hreq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 	resp, err := c.httpClient.Do(hreq)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
+	return resp.StatusCode
 }
 
 // ─── Audit Log ────────────────────────────────────────────────────────────────

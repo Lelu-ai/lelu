@@ -253,18 +253,32 @@ func TestMintAndRevokeToken(t *testing.T) {
 }
 
 func TestIsHealthy(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/config-check" {
-			t.Fatalf("unexpected route: %s %s", r.Method, r.URL.Path)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
-	}))
-	defer ts.Close()
+	cases := []struct {
+		name   string
+		routes map[string]int // path -> status; anything else is 404
+		want   bool
+	}{
+		{"engine", map[string]int{"/healthz": 200}, true},
+		{"platform without /healthz", map[string]int{"/api/config-check": 200}, true},
+		{"unhealthy engine is not masked by the fallback", map[string]int{"/healthz": 503, "/api/config-check": 200}, false},
+		{"neither route", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status, ok := tc.routes[r.URL.Path]
+				if !ok {
+					status = http.StatusNotFound
+				}
+				w.WriteHeader(status)
+			}))
+			defer ts.Close()
 
-	c := NewClient(ClientConfig{BaseURL: ts.URL, Timeout: 2 * time.Second})
-	if !c.IsHealthy(context.Background()) {
-		t.Fatalf("expected healthy=true")
+			c := NewClient(ClientConfig{BaseURL: ts.URL, Timeout: 2 * time.Second})
+			if got := c.IsHealthy(context.Background()); got != tc.want {
+				t.Fatalf("IsHealthy = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -50,11 +50,16 @@ Run the Lelu decision engine:
 
 ```bash
 # From the repository root (Go engine with the example policy)
-(cd engine && POLICY_PATH=../examples/mcp/policy.yaml go run ./cmd/engine)
+(cd engine && CONFIDENCE_MISSING_MODE=review CONFIDENCE_ALLOW_UNVERIFIED=true \
+  POLICY_PATH=../examples/mcp/policy.yaml go run ./cmd/engine)
 # Or build and run via Docker
-docker build -t lelu-engine ./engine
-docker run -p 8080:8080 -v "$PWD/examples/mcp/policy.yaml:/etc/lelu/auth.yaml:ro" -e POLICY_PATH=/etc/lelu/auth.yaml lelu-engine
+docker build -t lelu-engine -f engine/Dockerfile .
+docker run -p 8080:8080 -v "$PWD/examples/mcp/policy.yaml:/etc/lelu/auth.yaml:ro" -e POLICY_PATH=/etc/lelu/auth.yaml \
+  -e CONFIDENCE_MISSING_MODE=review -e CONFIDENCE_ALLOW_UNVERIFIED=true lelu-engine
 ```
+
+The two `CONFIDENCE_*` settings are for local development only. This example sends
+no confidence signal, and by default the engine denies such calls.
 
 The engine listens on `:8080` by default (override with `LISTEN_ADDR`) — that's what `LELU_URL` below points at.
 

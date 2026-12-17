@@ -57,7 +57,7 @@ func main() {
 		Tool:     "read_invoices",
 		Actor:    "invoice_bot",
 		Resource: map[string]string{"tenant": "acme"},
-		Args:     map[string]interface{}{"branch": "fix-login"},
+		Args:     map[string]interface{}{"invoice_id": "INV-1001"},
 		// Raw confidence data from your LLM provider. The engine derives the
 		// score from it. (Confidence, a self-reported score, is honored only
 		// by engines run with CONFIDENCE_ALLOW_UNVERIFIED=true.)

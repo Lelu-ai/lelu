@@ -3,19 +3,23 @@ version: "1.0"
 roles:
   mcp_example_role:
     allow:
-      - "read_customer_data"
-      - "issue_refund"
-    deny:
-      - "delete_production_database"
+      - "tool:read_customer_data"
+      - "tool:issue_refund"
 
+# server.mjs sends each action as tool:<name>.
 rules:
+  - id: mcp-example-allow-read
+    match: "tool:read_customer_data"
+    decision: allow
+    reason: "Reading customer data is allowed"
+
   - id: mcp-example-review-refund
-    match: "issue_refund"
+    match: "tool:issue_refund"
     decision: human_review
     reason: "Refunds require human review"
 
   - id: mcp-example-deny-delete-db
-    match: "delete_production_database"
+    match: "tool:delete_production_database"
     decision: deny
     reason: "Deleting the production database is forbidden"
 

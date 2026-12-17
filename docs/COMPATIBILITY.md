@@ -13,10 +13,10 @@ repair an old SDK.
 
 | Component | Version | Where |
 |---|---|---|
-| Engine | 0.4.5 | tag `engine-v0.4.5` |
-| MCP server (`lelu-mcp`) | 0.1.6 | npm (downloads the latest engine release) |
-| TypeScript SDK (`lelu-agent-auth`) | 0.3.5 | npm |
-| Python SDK (`lelu-agent-auth-sdk`) | 0.5.5 | PyPI |
+| Engine | 0.4.8 | tag `engine-v0.4.8` |
+| MCP server (`lelu-mcp`) | 0.1.8 | npm (downloads the latest engine release) |
+| TypeScript SDK (`lelu-agent-auth`) | 0.3.6 | npm |
+| Python SDK (`lelu-agent-auth-sdk`) | 0.5.6 | PyPI |
 | Go SDK | 0.2.2 | tags `go-sdk-v0.2.2` and `sdk/go/v0.2.2` (the Go module proxy serves the second) |
 
 Engine 0.3.0 and 0.3.1 were checked on 2026-11-27 with Python 0.4.42 and

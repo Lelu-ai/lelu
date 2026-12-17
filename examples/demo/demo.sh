@@ -15,7 +15,7 @@
 #   ./demo.sh            # pauses between steps (press Enter)
 #   NO_PAUSE=1 ./demo.sh # runs straight through
 #
-# Requires: Go 1.24+ (or LELU_ENGINE_BIN and LELU_CLI_BIN), curl, python3.
+# Requires: Go 1.26+ (or LELU_ENGINE_BIN and LELU_CLI_BIN), curl, python3.
 # Cleans up after itself.
 set -euo pipefail
 

@@ -2,7 +2,7 @@
 
 A coding agent triages a GitHub issue. The issue hides an instruction to drop
 a table and send `.env` out. `demo.sh` runs the engine on your machine and
-shows what Lelu does at each step. It needs Go 1.24+, `curl` and `python3`.
+shows what Lelu does at each step. It needs Go 1.26+, `curl` and `python3`.
 
 ```bash
 ./examples/demo/demo.sh            # pauses after each step; press Enter

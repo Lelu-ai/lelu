@@ -90,6 +90,11 @@ export function parseHostList(raw: string | undefined): string[] {
 
 const RELATIVE_BASE = "https://lelu-relative.invalid/";
 
+export function isAllowlistedUrl(raw: string, allowlist: readonly string[]): { allowed: boolean; host?: string } {
+  const res = judgeUrl(raw, allowlist);
+  return { allowed: res.keep, ...(res.host ? { host: res.host } : {}) };
+}
+
 /**
  * Decides whether an image URL may stay. Relative URLs and data: URIs make no
  * request to a third party and stay; any other absolute URL stays only when

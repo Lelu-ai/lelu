@@ -1,8 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Lelu-ai/lelu-mcp",
-  "description": "Authorization for AI agents: allow, deny, or wait for human approval, with a signed audit log.",
+  "description": "Security proxy and guardrails for MCP: authorization policy, human approval, signed audit log.",
   "title": "Lelu",
+  "websiteUrl": "https://lelu-ai.com/",
   "version": "0.1.8",
   "repository": {
     "url": "https://github.com/Lelu-ai/lelu",

@@ -257,7 +257,7 @@ flowchart LR
 |---|---|
 | **Workload Identity** (`SPIFFE/SPIRE`, K8s projected tokens, AWS/GCP/Azure workload identity) | Cryptographically attests the workload's binary/pod/service-account identity and rotates short-lived SVIDs or OIDC tokens automatically. |
 | **Credential Broker** (`Aembit`, `HashiCorp Vault`, Envoy egress proxy) | Exchanges the workload SVID for short-lived upstream API credentials and injects them on outbound TLS requests so the agent process and LLM context never read raw upstream tokens. |
-| **`lelu-mcp proxy`** | Intercepts every MCP `tools/list` and `tools/call` outside the model, strips `LELU_*` variables from child server environments, pins tool schemas against rug-pull drift ([`engine/internal/mcptools`](../engine/internal/mcptools)), and blocks calls unless `lelu-engine` allows them. |
+| **`lelu-mcp proxy`** | Intercepts every MCP `tools/list`, `tools/call` and `resources/read` outside the model, strips `LELU_*` variables from child server environments, pins tool schemas against rug-pull drift ([`engine/internal/mcptools`](../engine/internal/mcptools)), and blocks calls unless `lelu-engine` allows them. |
 | **`lelu-engine`** | Verifies `X-Lelu-Agent-Token` against [`identity.Registry`](../engine/internal/identity/registry.go) (`LELU_REQUIRE_VERIFIED_ACTOR=true`), maps the agent UUID's `metadata.policy_scope` to an `agent_scopes` policy entry ([#128](https://github.com/Lelu-ai/lelu/issues/128)), tracks session taint across sensitive reads and egress ([SESSION_TAINT.md](SESSION_TAINT.md)), and signs the audit chain. |
 
 ### Working configuration

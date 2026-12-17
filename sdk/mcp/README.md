@@ -90,6 +90,7 @@ npx -y lelu-mcp start --transport stdio --audit-file ~/.lelu/audit.jsonl
 - `LELU_AUDIT_LOG_PATH` in the environment does the same. If both are set, the flag wins.
 - It needs engine 0.4.4 or newer. With an older engine `lelu-mcp` stops the engine and exits with an error, because that engine would ignore the setting and keep writing events to stdout. An engine built from source (it reports version `dev`) is accepted.
 - One file per engine: a second `lelu-mcp` pointed at a file another engine has open exits at startup, and the engine's log line says the file is locked.
+- If you give two clients different files, also give each its own `LELU_AUDIT_STATE_PATH`, so each file always continues its own chain.
 - It only applies to the engine `lelu-mcp` starts. With `--engine-url`, `LELU_ENGINE_URL` or `--no-local` the flag is an error; set `LELU_AUDIT_LOG_PATH` on the engine you run instead.
 - `proxy` takes the same flag.
 
@@ -317,12 +318,23 @@ server sends before the model sees it:
   `[image removed: host]`. A client that renders such an image sends a request
   to that host, and the URL can carry whatever the model was told to put in it.
   Relative and `data:` images stay.
-- **Resources and prompts.** Resource text from `resources/read` is handled
-  like tool output, wrapped in `<untrusted_resource uri="…">`. Prompt
+- **Resources and prompts.** Resource text from `resources/read` (authorized
+  first, see below) is handled like tool output, wrapped in `<untrusted_resource uri="…">`. Prompt
   messages from `prompts/get` are scanned and image-stripped. They are
   wrapped (in `<untrusted_prompt>`, with a warning) only if flagged, because a
   prompt is something the user picked to use as instructions. Resource and
   prompt *listings* (names and descriptions) pass through unchanged.
+
+**Resource reads are authorized too.** Each `resources/read` goes to the
+engine before it is forwarded, as the action `read_resource`. The call's
+`args` hold the `uri`, a `decoded_uri` when the URI has percent-encoding, and
+for a `file:` URI its `path`, so a rule on `args.path` covers a file whether it
+is read through a tool or as a resource. A denied read, or one whose review is
+denied or times out, never reaches the server, and the client gets an error
+with the reason. Each read is in the audit log. The starter policies allow
+`read_resource` through `read_*`, except for files that hold secrets, which go
+to review. **A policy of your own that ends in a default deny blocks resource
+reads until it has a rule that allows `read_resource`.**
 
 The proxy sends a random `session_id`, generated once per proxy process, with
 every authorization, so the engine's `session_rules` (egress after a

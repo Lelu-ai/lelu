@@ -5,7 +5,7 @@
  * a real MCP server. The host talks to the proxy as if it were the server; the
  * proxy starts the server as a child process, or connects to a remote one over
  * HTTP (see upstream.ts), and forwards everything to it, except that every
- * tools/call is authorized by the Lelu engine first:
+ * tools/call and resources/read is authorized by the Lelu engine first:
  *
  *   allow         → forwarded to the server
  *   deny          → not forwarded; the host gets an error result with the reason
@@ -13,7 +13,7 @@
  *                   approval is redeemed against the exact same call before it
  *                   is forwarded (an approval for one call can't run another)
  *   compute       → the original tool is not called; the redirect's tool runs
- *                   with the redirect's arguments instead
+ *                   with the redirect's arguments instead (a resource read is refused)
  *
  * Unlike the lelu_agent_authorize tool, this does not depend on the model
  * choosing to ask: the model never reaches the server except through the
@@ -30,7 +30,8 @@
  *   tool results    text is scanned (/v1/scan/output), wrapped in
  *                   <untrusted_tool_output> delimiters, and stripped of images
  *                   pointing at hosts that aren't allowlisted
- *   resources       resource text is handled like tool output
+ *   resources       resource text, once the read is authorized, is handled like
+ *                   tool output
  *   prompts         prompt text is scanned and stripped of images, and wrapped
  *                   with a warning only when flagged
  */
@@ -39,6 +40,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import {
   CallToolRequestSchema,
   GetPromptRequestSchema,
@@ -47,10 +49,12 @@ import {
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
+  ErrorCode,
   ToolListChangedNotificationSchema,
   type CallToolResult,
   type GetPromptResult,
   type ReadResourceResult,
+  type ServerNotification,
   type ServerCapabilities,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -80,7 +84,10 @@ export interface ProxyAuthorizeBody {
   confidence?: number;
   /** Groups this proxy process's calls for the engine's session taint rules. */
   session_id?: string;
-  mcp_tool: McpToolDefinition;
+  /** The tool definition the call is made against. Absent for a resource read. */
+  mcp_tool?: McpToolDefinition;
+  /** Set for a resource read, so the audit event names what was read. */
+  resource?: Record<string, string>;
 }
 
 /** The body of POST /v1/scan/output. */
@@ -559,6 +566,42 @@ export function authorizeBody(def: Tool, args: Record<string, unknown>, opts: Ga
     ...(opts.confidence !== undefined ? { confidence: opts.confidence } : {}),
     ...(opts.session ? { session_id: opts.session.id } : {}),
     mcp_tool: mcpToolDefinition(def, opts.serverName),
+  };
+}
+
+/** The action a resources/read is authorized as. */
+export const READ_RESOURCE_ACTION = "read_resource";
+
+/** Decodes %XX once, leaving malformed sequences as they are. */
+function percentDecode(s: string): string {
+  return s.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ""), "hex").toString("utf8"));
+}
+
+/**
+ * What the policy sees for a resource read. `uri` is as the host sent it. A
+ * rule that matches on text would miss "%2Eenv", so the decoded form is added
+ * when it differs, and a file: URI also gets `path`, the argument a
+ * file-reading tool would have, so path rules cover both.
+ */
+export function resourceArgs(uri: string): Record<string, string> {
+  const decoded = percentDecode(uri);
+  const file = /^file:(?:\/\/[^/?#]*)?(\/[^?#]*)/i.exec(uri);
+  return {
+    uri,
+    ...(decoded !== uri ? { decoded_uri: decoded } : {}),
+    ...(file ? { path: path.posix.normalize(percentDecode(file[1]!)) } : {}),
+  };
+}
+
+export function resourceAuthorizeBody(uri: string, opts: GateOptions): ProxyAuthorizeBody {
+  return {
+    actor: opts.actor,
+    action: READ_RESOURCE_ACTION,
+    resource: { uri, server: opts.serverName },
+    args: resourceArgs(uri),
+    ...(opts.userId ? { acting_for: opts.userId } : {}),
+    ...(opts.confidence !== undefined ? { confidence: opts.confidence } : {}),
+    ...(opts.session ? { session_id: opts.session.id } : {}),
   };
 }
 
@@ -1065,6 +1108,97 @@ async function resolveInjectedCredentials(
   };
 }
 
+/** What the engine, and a reviewer if it asked for one, said about a call. */
+type GateVerdict =
+  | { refused: string; traceId?: string }
+  | { refused?: undefined; decision: ProxyEngineDecision; approved: boolean };
+
+/**
+ * Authorizes one call, waits out a human review and redeems its approval.
+ * `approved` means a reviewer allowed this exact call; otherwise the caller
+ * acts on `decision`. Anything that goes wrong refuses the call.
+ */
+async function obtainVerdict(
+  name: string,
+  body: ProxyAuthorizeBody,
+  engine: ProxyEngine,
+  opts: GateOptions,
+  signal?: AbortSignal,
+): Promise<GateVerdict> {
+  const log = opts.log ?? (() => {});
+  const refuse = (refused: string, traceId?: string): GateVerdict => ({ refused, ...(traceId ? { traceId } : {}) });
+  let d: ProxyEngineDecision;
+  try {
+    d = await engine.authorize(body);
+  } catch (err) {
+    log(`authorize ${name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
+    return refuse("the Lelu engine could not be reached, so the call was not made");
+  }
+  if (d.policy_digest) {
+    opts.onPolicyDigest?.(d.policy_digest);
+  }
+
+  if (d.requires_human_review) {
+    if (!d.review_id) return refuse(`${d.reason} (no review_id was returned)`, d.trace_id);
+    log(`${name}: held for human review ${d.review_id} (${d.reason})`);
+    let state: ReviewState;
+    try {
+      state = await waitForVerdict(engine, d.review_id, opts, signal);
+    } catch (err) {
+      log(`waiting on review ${d.review_id} failed: ${err instanceof Error ? err.message : err}`);
+      return refuse(`waiting for review ${d.review_id} failed`, d.trace_id);
+    }
+    if (state.status === "timeout") {
+      return refuse(`review ${d.review_id} was not resolved within ${Math.round(opts.reviewTimeoutMs / 1000)}s`, d.trace_id);
+    }
+    if (state.status === "cancelled") return refuse("the call was cancelled while waiting for review", d.trace_id);
+    if (state.status !== "approved") {
+      const note = state.resolution_note ? `: ${state.resolution_note}` : "";
+      return refuse(`review ${d.review_id} was ${state.status}${note}`, d.trace_id);
+    }
+    // Bind the approval to this exact call before running it.
+    let redeemed: { allowed: boolean; reason: string };
+    try {
+      redeemed = await engine.redeem(d.review_id, body);
+    } catch (err) {
+      log(`redeem ${d.review_id} failed: ${err instanceof Error ? err.message : err}`);
+      return refuse(`the approval for review ${d.review_id} could not be redeemed`, d.trace_id);
+    }
+    if (!redeemed.allowed) return refuse(`approval not redeemed: ${redeemed.reason}`, d.trace_id);
+    log(`${name}: approved in review ${d.review_id}; forwarding`);
+    return { decision: d, approved: true };
+  }
+  return { decision: d, approved: false };
+}
+
+/**
+ * Authorizes a resources/read. Returns when the read may go ahead and throws
+ * an MCP error when it may not: a read has no error result to return.
+ */
+export async function gateResourceRead(
+  uri: string,
+  engine: ProxyEngine,
+  opts: GateOptions,
+  signal?: AbortSignal,
+): Promise<void> {
+  const verdict = await obtainVerdict(READ_RESOURCE_ACTION, resourceAuthorizeBody(uri, opts), engine, opts, signal);
+  const deny = (reason: string, traceId?: string): never => {
+    // Not an McpError: its message gets an "MCP error" prefix here and again
+    // in the client. The server sends this code and message as they are.
+    throw Object.assign(
+      new Error(`Lelu blocked reading the resource "${uri}": ${reason}${traceId ? ` (trace_id ${traceId})` : ""}`),
+      { code: ErrorCode.InvalidRequest },
+    );
+  };
+  if (verdict.refused !== undefined) return deny(verdict.refused, verdict.traceId);
+  if (verdict.approved) return;
+  const d = verdict.decision;
+  // A redirect names a tool to run instead, which can't answer a read. Checked
+  // before `allowed`: older engines send compute with allowed=true.
+  if (d.redirect || d.compute) return deny(`${d.reason} (a resource read can't be redirected)`, d.trace_id);
+  if (!d.allowed) return deny(d.reason, d.trace_id);
+}
+
 export async function gateToolCall(
   name: string,
   rawArgs: Record<string, unknown> | undefined,
@@ -1081,46 +1215,11 @@ export async function gateToolCall(
   const def = await upstream.toolDefinition(name);
   if (!def) return blocked(name, "the server does not offer a tool by that name");
 
-  const body = authorizeBody(def, args, opts);
-  let d: ProxyEngineDecision;
-  try {
-    d = await engine.authorize(body);
-  } catch (err) {
-    log(`authorize ${name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
-    return blocked(name, "the Lelu engine could not be reached, so the call was not made");
-  }
-  if (d.policy_digest) {
-    opts.onPolicyDigest?.(d.policy_digest);
-  }
+  const verdict = await obtainVerdict(name, authorizeBody(def, args, opts), engine, opts, signal);
+  if (verdict.refused !== undefined) return blocked(name, verdict.refused, verdict.traceId);
+  const d = verdict.decision;
 
-  if (d.requires_human_review) {
-    if (!d.review_id) return blocked(name, `${d.reason} (no review_id was returned)`, d.trace_id);
-    log(`${name}: held for human review ${d.review_id} (${d.reason})`);
-    let state: ReviewState;
-    try {
-      state = await waitForVerdict(engine, d.review_id, opts, signal);
-    } catch (err) {
-      log(`waiting on review ${d.review_id} failed: ${err instanceof Error ? err.message : err}`);
-      return blocked(name, `waiting for review ${d.review_id} failed`, d.trace_id);
-    }
-    if (state.status === "timeout") {
-      return blocked(name, `review ${d.review_id} was not resolved within ${Math.round(opts.reviewTimeoutMs / 1000)}s`, d.trace_id);
-    }
-    if (state.status === "cancelled") return blocked(name, "the call was cancelled while waiting for review", d.trace_id);
-    if (state.status !== "approved") {
-      const note = state.resolution_note ? `: ${state.resolution_note}` : "";
-      return blocked(name, `review ${d.review_id} was ${state.status}${note}`, d.trace_id);
-    }
-    // Bind the approval to this exact call before running it.
-    let redeemed: { allowed: boolean; reason: string };
-    try {
-      redeemed = await engine.redeem(d.review_id, body);
-    } catch (err) {
-      log(`redeem ${d.review_id} failed: ${err instanceof Error ? err.message : err}`);
-      return blocked(name, `the approval for review ${d.review_id} could not be redeemed`, d.trace_id);
-    }
-    if (!redeemed.allowed) return blocked(name, `approval not redeemed: ${redeemed.reason}`, d.trace_id);
-    log(`${name}: approved in review ${d.review_id}; forwarding`);
+  if (verdict.approved) {
     let injected: InjectedCredentials | undefined;
     try {
       injected = await resolveInjectedCredentials(engine, opts, d.trace_id);
@@ -1347,33 +1446,43 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     return { ...res, tools: visible };
   });
 
+  // The gate options for one request from the host.
+  const callGate = (
+    progressToken: string | number | undefined,
+    extra: { sendNotification: (n: ServerNotification) => Promise<void> },
+  ): GateOptions => ({
+    ...gate,
+    log,
+    onPolicyDigest: (digest) => policyFilter?.observePolicyDigest(digest),
+    // Progress while held for review, so hosts that reset their request
+    // timeout on progress don't give up on a call a person is looking at.
+    onWaiting: (reviewId, elapsedMs) => {
+      if (progressToken === undefined) return;
+      void extra.sendNotification({
+        method: "notifications/progress",
+        params: {
+          progressToken,
+          progress: Math.round(elapsedMs / 1000),
+          message: `waiting for human review ${reviewId}`,
+        },
+      });
+    },
+  });
+
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
-    const progressToken = req.params._meta?.progressToken;
-    return gateToolCall(req.params.name, req.params.arguments, engine, upstream, {
-      ...gate,
-      log,
-      onPolicyDigest: (digest) => policyFilter?.observePolicyDigest(digest),
-      // Progress while held for review, so hosts that reset their request
-      // timeout on progress don't give up on a call a person is looking at.
-      onWaiting: (reviewId, elapsedMs) => {
-        if (progressToken === undefined) return;
-        void extra.sendNotification({
-          method: "notifications/progress",
-          params: {
-            progressToken,
-            progress: Math.round(elapsedMs / 1000),
-            message: `waiting for human review ${reviewId}`,
-          },
-        });
-      },
-    }, extra.signal);
+    return gateToolCall(req.params.name, req.params.arguments, engine, upstream,
+      callGate(req.params._meta?.progressToken, extra), extra.signal);
   });
 
   if (upstreamCaps.resources) {
     server.setRequestHandler(ListResourcesRequestSchema, (req) => client.listResources(req.params));
     server.setRequestHandler(ListResourceTemplatesRequestSchema, (req) => client.listResourceTemplates(req.params));
-    server.setRequestHandler(ReadResourceRequestSchema, async (req) =>
-      screenResourceResult(await client.readResource(req.params), engine, screenOpts));
+    // Authorized before it is forwarded, like a tool call: the server must not
+    // see a read the policy refuses (GHSA-vwwr-g87q-xhcv).
+    server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
+      await gateResourceRead(req.params.uri, engine, callGate(req.params._meta?.progressToken, extra), extra.signal);
+      return screenResourceResult(await client.readResource(req.params), engine, screenOpts);
+    });
   }
   if (upstreamCaps.prompts) {
     server.setRequestHandler(ListPromptsRequestSchema, (req) => client.listPrompts(req.params));

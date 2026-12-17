@@ -102,7 +102,7 @@ see [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md).
 
 | | Threat | Answer | Status |
 |---|---|---|---|
-| T | The model calls an MCP tool directly, skipping the authorize tool. | `lelu-mcp proxy` sits in front of the server; every `tools/call` is authorized first ([proxy.ts](../sdk/mcp/src/proxy.ts)). | Covered when the proxy is used. The plain `lelu_agent_authorize` tool is advisory. |
+| T | The model calls an MCP tool directly, skipping the authorize tool. | `lelu-mcp proxy` sits in front of the server; every `tools/call` and `resources/read` is authorized first ([proxy.ts](../sdk/mcp/src/proxy.ts)). | Covered when the proxy is used. The plain `lelu_agent_authorize` tool is advisory. |
 | T | The upstream server changes a tool's description or schema after it was trusted (rug pull), or hides instructions in it. | Tool definitions are pinned and drift is flagged; descriptions are scanned for injected instructions; server names are checked for typosquats ([mcptools](../engine/internal/mcptools)). | Covered for calls through the proxy, which sends the definition with every call. [#147](https://github.com/Lelu-ai/lelu/issues/147) tracks the remaining work. |
 | S | The upstream server reads the engine API key from its environment. | The proxy starts the server without `LELU_*` variables. | Covered for the environment. A server that can read files can still read `~/.lelu`. |
 | I | A tool result carries instructions back to the model (indirect injection). | `POST /v1/scan/output` screens text; the proxy does not call it on results yet. | **Open.** |

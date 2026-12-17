@@ -264,7 +264,7 @@ export default function RegisterPage() {
 
 const BENEFITS: { title: string; body: string }[] = [
   { title: "Free to start", body: "Run the engine locally with npx lelu-mcp start." },
-  { title: "Humans in the loop", body: "Risky calls wait for approval in Slack or the dashboard." },
+  { title: "Humans in the loop", body: "Risky calls wait for approval, with a self-hosted engine. Coming to the hosted cloud." },
   { title: "A reason for everything", body: "Every decision is logged with a rule, reason and trace id." },
 ];
 

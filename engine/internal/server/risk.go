@@ -380,6 +380,12 @@ func (m *riskModel) evaluateCriticality(criticality float64, source string, conf
 		}
 	}
 
+	// Lead with the one thing a reviewer needs when the MCP server's own
+	// annotation caused the hold; the scores stay for debugging (#453).
+	if source == criticalitySourceAnnotation && outcome == outcomeReview {
+		reason = "The MCP server marks this tool as destructive, so it needs approval. " + reason
+	}
+
 	return riskDecision{
 		Outcome:           outcome,
 		Reason:            reason,
@@ -390,6 +396,10 @@ func (m *riskModel) evaluateCriticality(criticality float64, source string, conf
 		AnomalyFactor:     anomalyFactor,
 	}
 }
+
+// criticalitySourceAnnotation is the CriticalitySource of a level raised by
+// the MCP tool's destructiveHint.
+const criticalitySourceAnnotation = "annotation"
 
 const (
 	criticalityHigh    = 0.90
@@ -832,7 +842,7 @@ func (h *Handler) criticalityFor(req agentAuthorizeRequest) (float64, string) {
 	c, src := keywordCriticality(req.Action)
 	if req.MCPTool != nil && c < criticalityHigh {
 		if v, ok := req.MCPTool.Annotations["destructiveHint"].(bool); ok && v {
-			return criticalityHigh, "annotation"
+			return criticalityHigh, criticalitySourceAnnotation
 		}
 	}
 	return c, src

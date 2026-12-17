@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/lelu-ai/lelu/engine/internal/audit"
@@ -105,4 +106,27 @@ func TestCriticality_PolicyOverrideChangesTheDecision(t *testing.T) {
 	require.Equal(t, true, out["allowed"], out)
 	require.Equal(t, "policy", out["risk_criticality_source"])
 	require.InDelta(t, criticalityLow, out["risk_criticality"], 1e-9)
+}
+
+// A hold caused by the server's destructiveHint says so first, in plain words,
+// with the scores after it (#453). Only the text changes, not the decision.
+func TestRiskReason_AnnotationHoldIsInPlainWords(t *testing.T) {
+	clearRiskEnv(t)
+	m := newRiskModel(DefaultRiskConfig())
+	const plain = "The MCP server marks this tool as destructive, so it needs approval. risk score "
+
+	ann := m.evaluateCriticality(criticalityHigh, criticalitySourceAnnotation, 1, 1, 1)
+	require.Equal(t, outcomeReview, ann.Outcome)
+	require.True(t, strings.HasPrefix(ann.Reason, plain), ann.Reason)
+	require.Contains(t, ann.Reason, "criticality=0.90 from annotation")
+
+	kw := m.evaluateCriticality(criticalityHigh, "keyword", 1, 1, 1)
+	require.Equal(t, ann.Outcome, kw.Outcome)
+	require.Equal(t, ann.Score, kw.Score)
+	require.NotContains(t, kw.Reason, "marks this tool")
+
+	// "Needs approval" would be wrong for a deny.
+	denied := m.evaluateCriticality(criticalityHigh, criticalitySourceAnnotation, 0, 1, 1.5)
+	require.Equal(t, outcomeDeny, denied.Outcome)
+	require.NotContains(t, denied.Reason, "needs approval")
 }

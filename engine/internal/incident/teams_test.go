@@ -20,8 +20,7 @@ func TestFormatTeams_ReviewEvent_HasActions(t *testing.T) {
 		RequiresHumanReview: true,
 		Timestamp:           "2026-02-25T20:00:00Z",
 	}
-	engineURL := "https://lelu.example.com"
-	payload := incident.FormatTeams(evt, engineURL)
+	payload := incident.FormatTeams(evt, incident.Links{DashboardURL: "https://dash.example.com"})
 
 	attachments, ok := payload["attachments"].([]map[string]any)
 	if !ok || len(attachments) == 0 {
@@ -32,14 +31,8 @@ func TestFormatTeams_ReviewEvent_HasActions(t *testing.T) {
 		t.Fatal("expected adaptive card content")
 	}
 	actions, ok := card["actions"].([]map[string]any)
-	if !ok || len(actions) != 2 {
-		t.Fatalf("expected 2 actions, got %d", len(actions))
-	}
-	if actions[0]["title"] != "Approve" {
-		t.Errorf("expected first action title=Approve, got %v", actions[0]["title"])
-	}
-	if actions[1]["title"] != "Deny" {
-		t.Errorf("expected second action title=Deny, got %v", actions[1]["title"])
+	if !ok || len(actions) != 1 || actions[0]["url"] != "https://dash.example.com/reviews" {
+		t.Fatalf("expected one link to the dashboard, got %v", actions)
 	}
 }
 
@@ -53,7 +46,7 @@ func TestFormatTeams_DeniedNoActions(t *testing.T) {
 		RequiresHumanReview: false,
 		Timestamp:           "2026-02-25T20:00:00Z",
 	}
-	payload := incident.FormatTeams(evt, "https://lelu.example.com")
+	payload := incident.FormatTeams(evt, incident.Links{DashboardURL: "https://dash.example.com"})
 	attachments := payload["attachments"].([]map[string]any)
 	card := attachments[0]["content"].(map[string]any)
 	if _, hasActions := card["actions"]; hasActions {

@@ -860,15 +860,18 @@ export function resolveAuditFile(
 }
 
 /**
- * The first engine release that reads the `when:` conditions the starter
- * policy uses. Raise it when starterPolicy() starts using something newer.
+ * The oldest engine release the starter policy works on as lelu-mcp runs it.
+ * 0.4.1 reads the policy's `when:` conditions but not LELU_AGENT_KEYS, so it
+ * refuses every call; 0.4.0 and older ignore the conditions. Raise it when
+ * starterPolicy() starts using something newer. Every release is checked
+ * against this version (scripts/check-starter-policy.mjs).
  */
-export const STARTER_POLICY_MIN_ENGINE_VERSION = "0.4.1";
+export const STARTER_POLICY_MIN_ENGINE_VERSION = "0.4.2";
 
 /**
- * A warning for an engine too old to apply `when:` conditions in `policy`, or
- * undefined. Such an engine ignores the condition, so the rule matches every
- * call its name pattern fits.
+ * A warning for an engine too old for a `policy` with `when:` conditions, or
+ * undefined. Such an engine refuses lelu-mcp's calls, or ignores the condition,
+ * so the rule matches every call its name pattern fits.
  */
 export function policyEngineWarning(version: string | undefined, policy: string): string | undefined {
   if (!/^\s+when:/m.test(policy)) return undefined;
@@ -877,9 +880,9 @@ export function policyEngineWarning(version: string | undefined, policy: string)
   const cmp = v ? compareEngineTags(v, STARTER_POLICY_MIN_ENGINE_VERSION) : null;
   if (cmp !== null && cmp >= 0) return undefined;
   return (
-    `The policy uses "when:" conditions, which need engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer; ` +
+    `The policy uses "when:" conditions, and lelu-mcp needs engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer to apply them; ` +
     `this engine ${v ? `reports version ${v}` : "did not report a version"}. ` +
-    `An older engine ignores them and applies those rules to every call. ` +
+    `An older engine refuses every call, or applies those rules whatever the arguments are. ` +
     `Unset LELU_ENGINE_VERSION to use the newest release.`
   );
 }
@@ -1549,6 +1552,33 @@ async function waitHealthy(url: string, apiKey: string, child: ChildProcess, tim
   throw new Error(`Lelu engine did not become healthy within ${timeoutMs / 1000}s`);
 }
 
+/** Copy of the local engine's public signing keys, kept after the engine exits. */
+export function jwksPath(home = leluHome()): string {
+  return path.join(home, "jwks.json");
+}
+
+/**
+ * Saves the running engine's JWKS, so `lelu-cli audit verify --jwks` can check
+ * an audit log after the engine, and its random port, are gone. These are
+ * public keys. A failure is only reported: the engine works without the copy.
+ */
+async function saveJwks(url: string, file: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/.well-known/jwks.json`, { signal: AbortSignal.timeout(2_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const jwks = (await res.json()) as { keys?: unknown };
+    if (!Array.isArray(jwks.keys) || jwks.keys.length === 0) throw new Error("the engine published no keys");
+    // Write aside and rename, so a reader never sees half a file.
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fsp.writeFile(tmp, `${JSON.stringify(jwks, null, 2)}\n`);
+    await fsp.rename(tmp, file);
+    return true;
+  } catch (err) {
+    console.error(`[lelu-mcp] Could not save the engine's public keys to ${file}: ${errorText(err)}`);
+    return false;
+  }
+}
+
 /** Receives a stream's bytes and emits them one whole line at a time. */
 export interface LineRelay {
   /** Feed the next chunk. Emits every line the chunk completes. */
@@ -1787,6 +1817,10 @@ export async function startLocalEngine(opts: StartLocalEngineOptions = {}): Prom
   const policyWarning = policyEngineWarning(version, await fsp.readFile(policyPath, "utf8").catch(() => ""));
   if (policyWarning) console.error(`[lelu-mcp] Warning: ${policyWarning}`);
   if (auditFile) console.error(`[lelu-mcp]   Audit log     : ${auditFile} (written by the engine, not relayed here)`);
+  const jwksFile = jwksPath(home);
+  if (await saveJwks(url, jwksFile)) {
+    console.error(`[lelu-mcp]   Public keys   : ${jwksFile} (for lelu-cli audit verify --jwks)`);
+  }
   // The path only, on stderr: never the secret, and never stdout, which is the
   // MCP channel in stdio mode.
   const { reviewer } = secrets;

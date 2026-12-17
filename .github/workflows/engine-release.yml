@@ -4,6 +4,9 @@
 #   1. npx lelu-mcp          — downloads the right binary on first run
 #   2. scripts/install.sh    — curl | sh installer
 #
+# lelu-cli (audit verify, audit evidence, policy replay) is built and attached
+# beside them, so checking an audit log does not need a Go toolchain.
+#
 # Trigger: push a tag like engine-v0.1.0 (or run manually via workflow_dispatch).
 # A tag push also builds and pushes the engine image to GHCR. That used to
 # happen only in release.yml, on plain v*.*.* tags, which engine releases
@@ -80,11 +83,16 @@ jobs:
           go build -trimpath \
             -ldflags "-s -w -X github.com/lelu-ai/lelu/engine/internal/server.Version=${VERSION}" \
             -o "lelu-engine-${GOOS}-${GOARCH}${EXT}" ./cmd/engine
+          # lelu-cli has no SQLite, so it needs no C compiler.
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+            -o "lelu-cli-${GOOS}-${GOARCH}${EXT}" ./cmd/cli
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lelu-engine-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: engine/lelu-engine-*
+          path: |
+            engine/lelu-engine-*
+            engine/lelu-cli-*
           if-no-files-found: error
 
   release:
@@ -114,12 +122,14 @@ jobs:
 
       - name: Checksums
         working-directory: binaries
-        run: sha256sum lelu-engine-* > SHA256SUMS.txt
+        run: sha256sum lelu-engine-* lelu-cli-* > SHA256SUMS.txt
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
-          subject-path: binaries/lelu-engine-*
+          subject-path: |
+            binaries/lelu-engine-*
+            binaries/lelu-cli-*
 
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:

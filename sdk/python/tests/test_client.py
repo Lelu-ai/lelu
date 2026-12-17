@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import httpx
 from pytest_httpx import HTTPXMock
@@ -15,7 +17,9 @@ from lelu import (
     DelegateScopeRequest,
     LeluClient,
     MintTokenRequest,
+    RedeemResult,
     RegisterAgentRequest,
+    ReviewItem,
 )
 
 
@@ -502,11 +506,13 @@ async def test_wait_and_redeem_still_pending_does_not_redeem(
     # unresolved review, the missing mock would surface it.
     httpx_mock.add_response(
         method="GET",
-        url="http://localhost:8080/v1/queue/rev-3/wait?timeout_ms=30000",
+        url="http://localhost:8080/v1/queue/rev-3/wait?timeout_ms=1",
         status_code=408,
         json={"id": "rev-3", "status": "pending", "actor": "invoice_bot"},
     )
-    res = await client.wait_and_redeem("rev-3", AuthorizeRequest(tool="approve_refunds"))
+    res = await client.wait_and_redeem(
+        "rev-3", AuthorizeRequest(tool="approve_refunds"), timeout_ms=0
+    )
     assert res.allowed is False
     assert "pending" in res.reason
 
@@ -523,6 +529,45 @@ async def test_wait_and_redeem_denied_does_not_redeem(
     res = await client.wait_and_redeem("rev-4", AuthorizeRequest(tool="approve_refunds"))
     assert res.allowed is False
     assert "denied" in res.reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("resolves_on_poll", "polls", "allowed"),
+    [(3, [30_000, 30_000, 30_000], True), (None, [30_000, 30_000, 30_000, 5_000], False)],
+)
+async def test_wait_and_redeem_polls_until_the_callers_deadline(
+    client: LeluClient,
+    monkeypatch: pytest.MonkeyPatch,
+    resolves_on_poll: int | None,
+    polls: list[int],
+    allowed: bool,
+) -> None:
+    # The engine caps one wait at 60s, so a longer timeout_ms needs several.
+    clock = 1000.0
+    seen: list[int] = []
+
+    async def fake_wait(review_id: str, timeout_ms: int = 30_000) -> ReviewItem:
+        nonlocal clock
+        seen.append(timeout_ms)
+        clock += timeout_ms / 1000
+        status = "approved" if len(seen) == resolves_on_poll else "pending"
+        return ReviewItem(id=review_id, status=status, actor="invoice_bot")
+
+    async def fake_redeem(review_id: str, req: AuthorizeRequest) -> RedeemResult:
+        return RedeemResult(allowed=True, reason="ok", review_id=review_id)
+
+    monkeypatch.setattr("auth_pe.client.time", SimpleNamespace(monotonic=lambda: clock))
+    monkeypatch.setattr(client, "wait_review", fake_wait)
+    monkeypatch.setattr(client, "redeem_review", fake_redeem)
+
+    res = await client.wait_and_redeem(
+        "rev-5", AuthorizeRequest(tool="approve_refunds"), timeout_ms=95_000
+    )
+    assert seen == polls
+    assert res.allowed is allowed
+    if not allowed:
+        assert res.reason == "still pending after 95000ms"
 
 
 # ─── Review handle resolution ─────────────────────────────────────────────────

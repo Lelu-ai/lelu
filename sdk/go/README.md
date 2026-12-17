@@ -110,7 +110,7 @@ client := lelu.NewClient(lelu.ClientConfig{
 - `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`.
 - `MintToken(ctx, req)` — mint JIT tokens via `/v1/tokens/mint`
 - `RevokeToken(ctx, tokenID)` — revoke token via `DELETE /v1/tokens/{tokenID}`
-- `IsHealthy(ctx)` — reachability check via the hosted platform's `GET /api/config-check` (the engine serves `/healthz`)
+- `IsHealthy(ctx)` — reachability check via the engine's `GET /healthz`, falling back to the hosted platform's `GET /api/config-check` when `/healthz` is not found
 
 ## Tests
 

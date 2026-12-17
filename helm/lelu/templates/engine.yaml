@@ -73,6 +73,24 @@ spec:
               value: {{ .Values.engine.env.INCIDENT_WEBHOOK_URL | quote }}
             - name: INCIDENT_WEBHOOK_TIMEOUT_MS
               value: {{ .Values.engine.env.INCIDENT_WEBHOOK_TIMEOUT_MS | quote }}
+            - name: PAGERDUTY_ROUTING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: enginePagerDutyRoutingKey
+                  optional: true
+            - name: INCIDENT_WEBHOOK_SLACK_MODE
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_SLACK_MODE | quote }}
+            - name: INCIDENT_WEBHOOK_TEAMS_MODE
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_TEAMS_MODE | quote }}
+            - name: INCIDENT_WEBHOOK_PAGERDUTY_MODE
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_PAGERDUTY_MODE | quote }}
+            - name: INCIDENT_WEBHOOK_EVENTS
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_EVENTS | quote }}
+            - name: LELU_ENGINE_PUBLIC_URL
+              value: {{ .Values.engine.env.LELU_ENGINE_PUBLIC_URL | quote }}
+            - name: LELU_DASHBOARD_URL
+              value: {{ .Values.engine.env.LELU_DASHBOARD_URL | quote }}
           readinessProbe:
             httpGet:
               path: /healthz

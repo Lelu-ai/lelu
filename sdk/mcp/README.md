@@ -51,6 +51,7 @@ Or let the CLI produce it:
 ```bash
 npx lelu-mcp add --cursor             # print the config above and where it goes
 npx lelu-mcp add --cursor --write     # add it to .cursor/mcp.json in this project
+npx lelu-mcp add --vscode --write     # add it to .vscode/mcp.json (VS Code's "servers" format)
 npx lelu-mcp add --open-code --write  # add it to ./opencode.json (Open Code's format)
 ```
 
@@ -93,6 +94,12 @@ npx -y lelu-mcp start --transport stdio --audit-file ~/.lelu/audit.jsonl
 - If you give two clients different files, also give each its own `LELU_AUDIT_STATE_PATH`, so each file always continues its own chain.
 - It only applies to the engine `lelu-mcp` starts. With `--engine-url`, `LELU_ENGINE_URL` or `--no-local` the flag is an error; set `LELU_AUDIT_LOG_PATH` on the engine you run instead.
 - `proxy` takes the same flag.
+
+At each start `lelu-mcp` saves the engine's public keys to `~/.lelu/jwks.json`, so you can verify the file after the engine has exited. `lelu-cli` is attached to the [engine releases](https://github.com/Lelu-ai/lelu/releases) after 0.4.9:
+
+```bash
+lelu-cli audit verify ~/.lelu/audit.jsonl --jwks ~/.lelu/jwks.json --state ~/.lelu/audit-chain.json
+```
 
 Verifying the file, and what a restart or a new file means for the chain, is covered in [AUDIT_RECEIPTS.md](https://github.com/Lelu-ai/lelu/blob/main/docs/AUDIT_RECEIPTS.md#writing-the-log-to-a-file).
 

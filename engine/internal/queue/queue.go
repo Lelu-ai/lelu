@@ -352,14 +352,14 @@ func (s *inMemoryStore) get(id string) (*ReviewRequest, bool) {
 // listPending returns one page of pending items newest-first, plus the total
 // across all pages. Ordering matters: an unordered map walk means the page an
 // operator sees changes between calls for no reason, and "the 50 you happen
-// to get" is not a work queue. A non-nil tenantID restricts both the page and
-// the total to that tenant's items.
-func (s *inMemoryStore) listPending(tenantID *string, limit int64, offset int64) ([]ReviewRequest, int64) {
+// to get" is not a work queue. A non-nil matchTenant restricts both the page
+// and the total to items whose tenant it accepts.
+func (s *inMemoryStore) listPending(matchTenant func(string) bool, limit int64, offset int64) ([]ReviewRequest, int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := make([]ReviewRequest, 0, len(s.items))
 	for _, r := range s.items {
-		if tenantID != nil && r.TenantID != *tenantID {
+		if matchTenant != nil && !matchTenant(r.TenantID) {
 			continue
 		}
 		if r.expiredIfStale() == StatusPending {
@@ -776,6 +776,12 @@ func (q *Queue) ListPendingPage(ctx context.Context, limit, offset int64) (Pendi
 // after PendingMaxAge, which bounds that, and it avoids a second index that
 // would need its own backfill for items enqueued before it existed.
 func (q *Queue) ListPendingPageForTenant(ctx context.Context, tenantID string, limit, offset int64) (PendingPage, error) {
+	return q.ListPendingPageMatching(ctx, func(t string) bool { return t == tenantID }, limit, offset)
+}
+
+// ListPendingPageMatching is ListPendingPageForTenant with the tenant
+// comparison supplied by the caller. Its cost and totals are the same.
+func (q *Queue) ListPendingPageMatching(ctx context.Context, matchTenant func(tenantID string) bool, limit, offset int64) (PendingPage, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -783,7 +789,7 @@ func (q *Queue) ListPendingPageForTenant(ctx context.Context, tenantID string, l
 		offset = 0
 	}
 	if q.rdb == nil {
-		items, total := q.inmem.listPending(&tenantID, limit, offset)
+		items, total := q.inmem.listPending(matchTenant, limit, offset)
 		return PendingPage{Items: items, Total: total, Offset: offset, Limit: limit}, nil
 	}
 
@@ -804,7 +810,7 @@ func (q *Queue) ListPendingPageForTenant(ctx context.Context, tenantID string, l
 			return PendingPage{}, err
 		}
 		for _, req := range items {
-			if req.TenantID != tenantID {
+			if !matchTenant(req.TenantID) {
 				continue
 			}
 			if matched >= offset && int64(len(out)) < limit {

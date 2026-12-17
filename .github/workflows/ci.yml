@@ -422,17 +422,20 @@ jobs:
 
   # ── Release Please config & changelog validation ─────────────────────────────
   release-please-config:
-    name: "Release Please — config & changelog check"
+    name: "Release Please — config, changelog & version table check"
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run release-please validator unit tests
-        run: python3 -m unittest discover -s scripts -p 'test_validate_release_please.py' -v
+      - name: Run release script unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Validate release-please config, manifest, and changelogs
         run: python3 scripts/validate-release-please.py
+
+      - name: Version table in docs/COMPATIBILITY.md is current
+        run: python3 scripts/compat-table.py --check
 
   # ── Security scan ────────────────────────────────────────────────────────────
   security:

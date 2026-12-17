@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lelu-ai/lelu/engine/internal/audit"
+	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 )
 
@@ -41,8 +42,11 @@ func (h *Handler) handleQueueList(w http.ResponseWriter, r *http.Request) {
 
 	// An account-bound key sees only its own account's reviews. Every item's
 	// TenantID was set from the verified principal at enqueue time, so it is
-	// safe to filter on; only the static admin credential sees the whole
-	// queue.
+	// safe to filter on. The static admin credential and a reviewer key are
+	// the operator's own and may open any item by ID, so they list the whole
+	// queue, optionally narrowed with ?tenant_id=. A reviewer key carries no
+	// account, so filtering it by UserID hid every tenant-tagged review from
+	// the people who approve them (#409).
 	principal, ok := principalFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusForbidden, "unauthorized")
@@ -50,10 +54,16 @@ func (h *Handler) handleQueueList(w http.ResponseWriter, r *http.Request) {
 	}
 	var page queue.PendingPage
 	var err error
-	if principal.IsStaticAdminKey {
-		page, err = h.queue.ListPendingPage(r.Context(), limit, offset)
-	} else {
+	tenantID := strings.TrimSpace(r.URL.Query().Get("tenant_id"))
+	switch {
+	case !principal.IsStaticAdminKey && principal.Class != ClassReviewer:
 		page, err = h.queue.ListPendingPageForTenant(r.Context(), principal.UserID, limit, offset)
+	case tenantID == "":
+		page, err = h.queue.ListPendingPage(r.Context(), limit, offset)
+	default:
+		page, err = h.queue.ListPendingPageMatching(r.Context(), func(itemTenant string) bool {
+			return sameTenant(itemTenant, tenantID)
+		}, limit, offset)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -187,6 +197,14 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 		resolvedBy = name
 		reviewerAuthenticated = true
 	} else {
+		// No approval works without reviewer credentials, so say that before
+		// asking for a resolved_by that would not help.
+		if approve {
+			if msg, code := checkApproval(item, req, false); code != 0 {
+				writeError(w, code, msg)
+				return
+			}
+		}
 		resolvedBy = strings.TrimSpace(req.ResolvedBy)
 		// Required. The guard this replaces was `resolved_by != "" && ==
 		// actor`, so omitting the field skipped the check entirely: the
@@ -307,6 +325,17 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 			log.Printf("failed to record review verdict for reputation: %v", err)
 		}
 	}
+
+	// Closes the PagerDuty incident the review opened; other formats skip it.
+	h.notifyIncident(ctx, incident.Event{
+		Type:     incident.EventReviewResolved,
+		Severity: "info",
+		TenantID: item.TenantID,
+		Actor:    item.Actor,
+		Action:   item.Action,
+		ReviewID: id,
+		Decision: past,
+	}, false, false)
 
 	// If this review item was raised for an MCP tool definition drift or
 	// server typosquat, propagate the human resolution to the pin registry.

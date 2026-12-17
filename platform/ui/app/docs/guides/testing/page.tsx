@@ -90,7 +90,8 @@ test_medium_confidence_write_reviewed if {
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`import { createClient } from "lelu-agent-auth";
 
 // A local engine started for the tests (docker compose publishes it on 8083;
-// it must accept a bare confidence number: CONFIDENCE_ALLOW_UNVERIFIED=true).
+// it must accept a bare confidence number: set CONFIDENCE_ALLOW_UNVERIFIED=true
+// in .env).
 const lelu = createClient({
   baseUrl: process.env.LELU_BASE_URL ?? "http://localhost:8083", // docker compose
   apiKey: process.env.LELU_API_KEY,

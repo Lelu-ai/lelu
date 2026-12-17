@@ -56,6 +56,20 @@ services:
       INCIDENT_WEBHOOK_PAGERDUTY_MODE: "${INCIDENT_WEBHOOK_PAGERDUTY_MODE:-}"
       PAGERDUTY_ROUTING_KEY: "${PAGERDUTY_ROUTING_KEY:-}"
       LELU_ENGINE_PUBLIC_URL: "${LELU_ENGINE_PUBLIC_URL:-}"
+      # Comma-separated event types to send; empty sends all. docs/APPROVALS.md.
+      INCIDENT_WEBHOOK_EVENTS: "${INCIDENT_WEBHOOK_EVENTS:-}"
+      # Dashboard base URL, for the "Open review" link in review messages.
+      LELU_DASHBOARD_URL: "${LELU_DASHBOARD_URL:-}"
+      # Approve and Deny buttons in Slack. See docs/APPROVALS.md.
+      LELU_SLACK_SIGNING_SECRET: "${LELU_SLACK_SIGNING_SECRET:-}"
+      LELU_SLACK_REVIEWERS: "${LELU_SLACK_REVIEWERS:-}"
+      LELU_SLACK_TEAM_ID: "${LELU_SLACK_TEAM_ID:-}"
+      # true accepts a bare "confidence" number; by default the engine wants a
+      # confidence_signal from the model provider.
+      CONFIDENCE_ALLOW_UNVERIFIED: "${CONFIDENCE_ALLOW_UNVERIFIED:-false}"
+      # Set it to a file under /var/lib/lelu to keep the audit log when the
+      # container is recreated. Empty writes it to the container's stdout.
+      LELU_AUDIT_LOG_PATH: "${LELU_AUDIT_LOG_PATH:-}"
       # Non-zero. At 0 the limiter is never constructed, and an unbounded
       # caller can outrun the audit writer indefinitely — which is what made
       # silent audit loss reachable by an ordinary API key.
@@ -223,6 +237,16 @@ services:
       LELU_API_KEY:     "${API_KEY}"
       # Single-tenant self-hosting: every signed-in user sees this tenant's traces.
       LELU_DASHBOARD_TENANT: "${LELU_DASHBOARD_TENANT:-default}"
+      # Accounts and sessions, in the same database as the control plane (the
+      # dashboard's tables are prefixed lelu_).
+      DATABASE_URL:     "postgres://lelu:${POSTGRES_PASSWORD}@postgres:5432/lelu?sslmode=disable"
+      # Signs dashboard sessions (openssl rand -base64 32). Login fails without it.
+      JWT_SECRET:       "${JWT_SECRET:-}"
+      # The review queue page (/reviews): "on" to enable, a reviewer secret from
+      # LELU_REVIEWER_KEYS to decide with, and who may open it.
+      LELU_DASHBOARD_REVIEW_QUEUE: "${LELU_DASHBOARD_REVIEW_QUEUE:-}"
+      LELU_DASHBOARD_REVIEWER_KEY: "${LELU_DASHBOARD_REVIEWER_KEY:-}"
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
     depends_on:
       platform:
         condition: service_healthy

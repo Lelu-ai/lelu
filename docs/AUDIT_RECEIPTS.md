@@ -11,7 +11,9 @@ This page describes the receipt format and how to check a log.
 
 ## Checking a log
 
-Build the CLI from `engine/`:
+Download `lelu-cli-<os>-<arch>` from the
+[engine releases](https://github.com/Lelu-ai/lelu/releases) (attached to
+releases after 0.4.9, listed in `SHA256SUMS.txt`), or build it from `engine/`:
 
 ```bash
 go build -o lelu-cli ./cmd/cli
@@ -40,6 +42,10 @@ lelu-cli audit verify audit.jsonl \
   --jwks http://localhost:8080/.well-known/jwks.json \
   --state /path/to/audit-chain.json
 ```
+
+For the engine `npx lelu-mcp start` runs, the keys stay in
+`~/.lelu/jwks.json` after it exits, and the state file is
+`~/.lelu/audit-chain.json`.
 
 | Flag | Meaning |
 |---|---|

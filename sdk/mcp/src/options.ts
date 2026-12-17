@@ -8,7 +8,7 @@
 const BOOLEAN = {
   engine: ["no-local"],
   proxy: ["allow-insecure-http", "no-scan-output"],
-  add: ["cursor", "claude", "open-code", "manual", "write"],
+  add: ["cursor", "claude", "open-code", "vscode", "manual", "write"],
   "reviewer-key": ["stdin", "allow-pipe"],
 } as const;
 

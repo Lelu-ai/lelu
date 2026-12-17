@@ -331,9 +331,12 @@ await lelu.resolveAlert('alert_123');`}</code>
             <h3 className="font-medium text-zinc-900 dark:text-white mb-3">Alert Channels</h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-3">
               Alerts are available from the API above. To have the engine push events, set{" "}
-              <code className="font-mono">INCIDENT_WEBHOOK_URL</code>: each security event is posted there as JSON, and
-              you can route it on to Slack, email or PagerDuty. The engine has no built-in Slack, email or PagerDuty
-              channel setting.
+              <code className="font-mono">INCIDENT_WEBHOOK_URL</code>: each security event is posted there as JSON, or as a
+              Slack, Teams or PagerDuty message. There is no email channel. See{" "}
+              <a href="/docs/approvals#escalation" className="text-blue-600 dark:text-blue-400 hover:underline">
+                Notifications
+              </a>{" "}
+              for the settings.
             </p>
           </div>
         </section>

@@ -1,6 +1,6 @@
 /**
  * `lelu-mcp add` — prints (or, with --write, writes) the MCP client config for
- * Cursor, Open Code, Claude Code or a generic mcpServers client.
+ * Cursor, VS Code, Open Code, Claude Code or a generic mcpServers client.
  *
  * The default is the zero-config stdio setup every client can use without
  * anything else running: `npx -y lelu-mcp start --transport stdio --preset
@@ -16,7 +16,7 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import { POLICY_PRESETS } from "./local-engine.js";
 
-export type AddTarget = "cursor" | "claude" | "open-code" | "manual";
+export type AddTarget = "cursor" | "claude" | "open-code" | "vscode" | "manual";
 export type AddMode = "stdio" | "sse";
 
 /** The SSE URL Docker Compose publishes the MCP server on. */
@@ -36,6 +36,7 @@ export function detectAddTarget(flags: Record<string, string>): AddTarget {
   if (flags["cursor"] === "true") return "cursor";
   if (flags["claude"] === "true") return "claude";
   if (flags["open-code"] === "true") return "open-code";
+  if (flags["vscode"] === "true") return "vscode";
   return "manual";
 }
 
@@ -90,6 +91,11 @@ export function openCodeEntry(opts: AddOptions): Record<string, unknown> {
   return { type: "local", command: ["npx", ...stdioArgs(opts)], ...(env ? { environment: env } : {}) };
 }
 
+/** A server entry in VS Code's format (`servers.<name>` in .vscode/mcp.json). */
+export function vscodeEntry(opts: AddOptions): Record<string, unknown> {
+  return { type: opts.mode, ...mcpServersEntry(opts) };
+}
+
 export const OPEN_CODE_SCHEMA = "https://opencode.ai/config.json";
 
 /** The full config file content for a target (not used for Claude Code, which takes a command). */
@@ -97,6 +103,7 @@ export function clientConfig(opts: AddOptions): Record<string, unknown> {
   if (opts.target === "open-code") {
     return { $schema: OPEN_CODE_SCHEMA, mcp: { servers: { lelu: openCodeEntry(opts) } } };
   }
+  if (opts.target === "vscode") return { servers: { lelu: vscodeEntry(opts) } };
   return { mcpServers: { lelu: mcpServersEntry(opts) } };
 }
 
@@ -115,6 +122,7 @@ export function claudeCommand(opts: AddOptions): string {
 export function projectConfigPath(target: AddTarget): string | null {
   if (target === "cursor") return path.join(".cursor", "mcp.json");
   if (target === "open-code") return "opencode.json";
+  if (target === "vscode") return path.join(".vscode", "mcp.json");
   return null;
 }
 
@@ -130,6 +138,12 @@ export function pasteInstructions(opts: AddOptions): string {
     lines.push(
       "Add this to opencode.json in your project (or ~/.config/opencode/opencode.json for every project),",
       "merging it into an existing \"mcp\" object, or rerun with --write to update ./opencode.json.",
+    );
+  } else if (opts.target === "vscode") {
+    lines.push(
+      "Add this to .vscode/mcp.json in your project (or, for every project, the file that",
+      "\"MCP: Open User Configuration\" opens), merging it into an existing \"servers\" object,",
+      "or rerun with --write to update .vscode/mcp.json here.",
     );
   } else {
     lines.push("Add this to your MCP client's config file, merging it into an existing \"mcpServers\" object.");
@@ -165,6 +179,10 @@ export function mergeClientConfig(existing: Record<string, unknown>, opts: AddOp
     if (!("$schema" in out)) return { $schema: OPEN_CODE_SCHEMA, ...out };
     return out;
   }
+  if (opts.target === "vscode") {
+    out["servers"] = { ...(isObject(out["servers"]) ? out["servers"] : {}), lelu: vscodeEntry(opts) };
+    return out;
+  }
   out["mcpServers"] = { ...(isObject(out["mcpServers"]) ? out["mcpServers"] : {}), lelu: mcpServersEntry(opts) };
   return out;
 }
@@ -180,7 +198,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
  */
 export async function writeClientConfig(dir: string, opts: AddOptions): Promise<string> {
   const rel = projectConfigPath(opts.target);
-  if (!rel) throw new Error(`--write is only supported with --cursor or --open-code.`);
+  if (!rel) throw new Error(`--write is only supported with --cursor, --vscode or --open-code.`);
   const file = path.join(dir, rel);
 
   if (opts.target === "open-code" && fs.existsSync(path.join(dir, "opencode.jsonc"))) {

@@ -63,7 +63,7 @@ elif result.decision == "human_review":
 const OUTCOMES: { decision: keyof typeof DECISION_COLOR; title: string; body: string }[] = [
   { decision: "allow", title: "Runs", body: "The action matches policy and the agent is confident. It goes ahead." },
   { decision: "deny", title: "Blocked", body: "Out of scope, below the confidence floor, or a prompt injection. Stopped, with a reason." },
-  { decision: "human_review", title: "Waits for a person", body: "Risky or uncertain. Paused until someone approves it in Slack or the dashboard." },
+  { decision: "human_review", title: "Waits for a person", body: "Risky or uncertain. Paused until someone approves it. Self-hosted today." },
   { decision: "compute", title: "Rerouted", body: "Swapped for a safe alternative, like deploying to staging instead of production." },
 ];
 

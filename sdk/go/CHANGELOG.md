@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.2...go-sdk-v0.2.3) (2026-12-17)
+
+
+### Documentation
+
+* align docs and examples with current engine/SDK behavior ([#419](https://github.com/Lelu-ai/lelu/issues/419)) ([#420](https://github.com/Lelu-ai/lelu/issues/420)) ([f7c9295](https://github.com/Lelu-ai/lelu/commit/f7c92959691fd58b67644d161ca5a83c17ef0dc2))
+
 ## [0.2.2](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.1...go-sdk-v0.2.2) (2026-12-13)
 
 

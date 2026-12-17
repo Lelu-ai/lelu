@@ -455,6 +455,12 @@ LELU_ENGINE_IMAGE_TAG=0.4.6
 # Single-tenant dashboard: both compose files default this to "default"
 LELU_DASHBOARD_TENANT=default
 
+# Signs dashboard sessions; login fails without it (openssl rand -base64 32)
+JWT_SECRET=your_dashboard_session_secret
+
+# Optional: keep the audit log in the engine's volume instead of stdout
+LELU_AUDIT_LOG_PATH=/var/lib/lelu/audit.jsonl
+
 # Optional: Incident webhooks
 INCIDENT_WEBHOOK_URL=https://hooks.slack.com/your-webhook
 INCIDENT_WEBHOOK_SLACK_MODE=true

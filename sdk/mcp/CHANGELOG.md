@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.7...lelu-mcp-v0.1.8) (2026-12-17)
+
+
+### Documentation
+
+* **mcp:** add install buttons and a filesystem approval recipe ([#448](https://github.com/Lelu-ai/lelu/issues/448)) ([6643276](https://github.com/Lelu-ai/lelu/commit/66432760c57f67ecd2302f6ce887d62e214a3d34))
+
 ## [0.1.7](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.6...lelu-mcp-v0.1.7) (2026-12-16)
 
 

@@ -81,6 +81,27 @@ jobs:
           config-file: .github/release-please-config.json
           manifest-file: .github/release-please-manifest.json
 
+      # docs/COMPATIBILITY.md lists the released versions, and CI fails when it
+      # is stale, so update it on the release pull request that bumps them.
+      - name: Check out the release pull request
+        if: ${{ steps.release.outputs.prs_created == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          token: ${{ steps.rp_token.outputs.token }}
+          path: release-pr
+
+      - name: Update the version table in docs/COMPATIBILITY.md
+        if: ${{ steps.release.outputs.prs_created == 'true' }}
+        working-directory: release-pr
+        run: |
+          python3 scripts/compat-table.py
+          if git diff --quiet -- docs/COMPATIBILITY.md; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: update the version table for this release" -- docs/COMPATIBILITY.md
+          git push
+
       # What to publish in this run: anything release-please just released,
       # plus whatever a manual run asked for.
       - name: Decide what to publish
@@ -231,6 +252,9 @@ jobs:
         id: publish_mcp_npm
         if: ${{ !cancelled() && steps.want.outputs.mcp == 'true' }}
         working-directory: sdk/mcp
+        env:
+          # For check-starter-policy.mjs: raises the release lookup's rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           NAME=$(node -p "require('./package.json').name")
@@ -240,6 +264,10 @@ jobs:
           fi
           npm ci
           npm test
+          # The starter policy this version writes, in the oldest engine it
+          # supports and in the newest release.
+          npm run build
+          node scripts/check-starter-policy.mjs
           # prepublishOnly builds and checks server.json matches package.json.
           set -o pipefail
           if ! npm publish --access public --provenance 2>&1 | tee /tmp/npm-publish.log; then

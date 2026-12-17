@@ -83,6 +83,9 @@ _MISSING_ENDPOINT_HINT = (
     "(lelu-ai.com) does not serve the review queue yet."
 )
 
+#: Longest single long-poll in wait_and_redeem. The engine caps a wait at 60s.
+_REVIEW_POLL_CAP_MS = 30_000
+
 #: Longest piece of a non-JSON body kept on an error.
 _BODY_PREVIEW_CHARS = 100
 
@@ -844,11 +847,22 @@ class LeluClient:
         payload no longer matches — the caller has one thing to check
         rather than three.
 
+        ``timeout_ms`` may be longer than the 60s the engine allows for one
+        wait: this keeps polling until the deadline.
+
         Requires engine ≥ 0.2.0 — earlier engines have no redeem endpoint
         and will return 404.
         """
         review_id = self._review_id_of(review)
-        item = await self.wait_review(review_id, timeout_ms=timeout_ms)
+        deadline = time.monotonic() + timeout_ms / 1000
+        remaining_ms = timeout_ms
+        while True:
+            # At least 1 ms: the engine reads 0 as "use the default".
+            poll_ms = max(1, min(remaining_ms, _REVIEW_POLL_CAP_MS))
+            item = await self.wait_review(review_id, timeout_ms=poll_ms)
+            remaining_ms = int((deadline - time.monotonic()) * 1000)
+            if not item.pending or remaining_ms <= 0:
+                break
         if item.pending:
             return RedeemResult(
                 allowed=False,

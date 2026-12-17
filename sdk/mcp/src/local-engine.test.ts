@@ -489,3 +489,13 @@ describe("engineSupportsAuditFile", () => {
     expect(auditFileUnsupportedMessage(undefined, "a")).toContain("did not report a version");
   });
 });
+
+describe("starterPolicy with a Windows path", () => {
+  it("escapes backslashes in the default-deny reason", () => {
+    const file = "~\\.lelu\\policy.yaml";
+    for (const preset of ["general", "coding-agent"] as const) {
+      const line = starterPolicy(preset, file).split("\n").find((l) => l.includes("Default-deny:"))!;
+      expect(JSON.parse(line.slice(line.indexOf('"')))).toContain(file);
+    }
+  });
+});

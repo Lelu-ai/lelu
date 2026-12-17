@@ -436,7 +436,7 @@ function rule(id: string, match: string, decision: string, reason?: string, exce
     match: "${match}"
 ` + (except?.length ? `    except: [${except.map((e) => `"${e}"`).join(", ")}]
 ` : "") + `    decision: ${decision}
-` + (reason ? `    reason: "${reason}"
+` + (reason ? `    reason: ${JSON.stringify(reason)}
 ` : "");
 }
 

@@ -122,8 +122,8 @@ export async function POST(req: NextRequest) {
     // Sandbox keys never reach the real engine or count against any quota —
     // same local demo evaluation as always.
     const injection = detectInjection({ tool: tool.trim(), context, args });
-    // The hosted cloud has no review queue (#427), so a review-band hit is
-    // denied here rather than held for a reviewer nobody can reach.
+    // A sandbox call never reaches the engine, so no review can be opened for
+    // it (#427): a review-band hit is denied here rather than held.
     if (injection.detected) {
       result = {
         decision: "deny",

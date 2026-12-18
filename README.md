@@ -128,7 +128,7 @@ Works with OpenAI, Anthropic, LangChain, LangGraph, CrewAI, Strands Agents, Verc
 
 Every action goes through a layered pipeline, and the strictest outcome wins:
 
-- **Prompt-injection screen**: a 0–1 risk score from a pluggable detector (built in: Unicode/encoding normalization, then exact, homoglyph, leetspeak, multilingual, decoded, split-payload, fuzzy, structural and entropy checks; optionally an HTTP classifier). Only scores of 0.9 and up are denied; 0.5 to 0.9 goes to human review on a self-hosted engine (the hosted cloud has no review queue, so its fallback screen denies both bands)
+- **Prompt-injection screen**: a 0–1 risk score from a pluggable detector (built in: Unicode/encoding normalization, then exact, homoglyph, leetspeak, multilingual, decoded, split-payload, fuzzy, structural and entropy checks; optionally an HTTP classifier). Only scores of 0.9 and up are denied; 0.5 to 0.9 goes to human review (the sandbox's fallback screen, which runs without the engine and can't open a review, denies both bands)
 - **Confidence gate**: a caller-supplied signal that can only tighten a decision
 - **Policy**: YAML roles and rules, OPA/Rego, Cedar ([docs/CEDAR.md](docs/CEDAR.md)), CEL `when:` conditions on arguments
 - **Risk model**: `criticality × (1 − confidence) × reliability × anomaly_factor`

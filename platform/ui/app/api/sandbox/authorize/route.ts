@@ -123,8 +123,8 @@ export async function POST(req: NextRequest) {
   // Fallback path (engine unreachable): run the injection check FIRST, across
   // every field, so the sandbox never silently allows an obvious attack.
   const injection = detectInjection({ tool: toolName, context: contextStr, args: argsObj, resource: resourceObj });
-  // The hosted cloud has no review queue (#427): a review-band hit is denied
-  // too, rather than held for a reviewer nobody can reach.
+  // Without the engine no review can be opened (#427): a review-band hit is
+  // denied too, rather than held for a review that doesn't exist.
   if (injection.detected) {
     const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
     return NextResponse.json({

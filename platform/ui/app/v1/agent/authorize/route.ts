@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 import { logAuditEvent } from "@/lib/audit";
@@ -142,7 +142,10 @@ export async function POST(req: NextRequest) {
     typeof (input as Record<string, unknown>).actor === "string"
       ? ((input as Record<string, unknown>).actor as string).trim().slice(0, 128)
       : "";
-  void logAuditEvent({
+  // after(): the platform keeps the function alive until the event is
+  // written (a bare unawaited promise can be frozen with the response, and
+  // the append holds its account's chain locked while it runs).
+  after(() => logAuditEvent({
     traceId,
     userId,
     keyId,
@@ -162,7 +165,7 @@ export async function POST(req: NextRequest) {
     ...(typeof data.provider_signal_present === "boolean"
       ? { providerSignalPresent: data.provider_signal_present }
       : {}),
-  });
+  }));
 
   return NextResponse.json(data);
 }

@@ -371,6 +371,77 @@ Each event names its key with `kid`. A log that spans a key rotation verifies
 when the JWKS holds every key used. An event whose `kid` is not in the JWKS is
 reported as `no key in the JWKS matches this event's kid`.
 
+## Hosted cloud logs
+
+The hosted cloud (`platform/ui`) keeps its audit events in Postgres, not in a
+log file, but writes each one as a receipt in the format above, so an export
+is checked with the same `lelu-cli audit verify`.
+
+```bash
+curl -sS -D headers.txt -H "Authorization: Bearer $LELU_API_KEY" \
+  https://lelu-ai.com/api/v1/audit/export > hosted-audit.jsonl
+lelu-cli audit verify hosted-audit.jsonl \
+  --jwks https://lelu-ai.com/api/v1/audit/jwks \
+  --high-water "$(grep -i '^x-lelu-audit-head-seq' headers.txt | tr -dc 0-9)"
+```
+
+How a hosted event maps onto a receipt:
+
+- **One chain per account.** `tenant_id` is the account's user id (`sandbox`
+  for the shared sandbox), and `seq` counts that account's events only, from
+  1, with no gaps. The table-wide `id` the Audit Query API pages by is not
+  part of the receipt.
+- **Hosted-only columns are in `resource`**, which is signed: `mode`, `rule`,
+  and, when set, `key_id` and `policy_name`. `origin` is `caller`;
+  `actor_verified` and `downgraded_scope` are always empty.
+- **Values are signed as stored**: `confidence_score` rounded to three
+  decimals (the column is `NUMERIC(4,3)`), `timestamp` to the millisecond,
+  and a missing `provider_signal_present` as `false`.
+
+`GET /api/v1/audit/export` (an API key, or the dashboard session) returns the
+caller's chained events oldest first, one receipt per line, up to the chain
+head when the request started. Response headers: `X-Lelu-Audit-Head-Seq` and
+`X-Lelu-Audit-Head-Hash` (the head; pass the seq as `--high-water`),
+`X-Lelu-Audit-Chain-Id`, and `X-Lelu-Audit-Signing` (`enabled; kid=...` or
+`disabled; reason=...`). `after_seq=N` exports only later events; verify such
+a segment with `--genesis-prev-hash` set to the `hash` of event N from your
+previous export. An account on a plan with limited audit history gets that
+history only, so pass the first line's `prev_hash` as `--genesis-prev-hash`.
+`GET /api/v1/audit` also returns `chain_id`, `seq`, `prev_hash`, `hash`,
+`signature` and `kid` on each event, and `integrity` on the page.
+
+What it does and does not prove: an edited event fails its signature, a
+removed one leaves a gap and a broken link, reordered ones break links, and
+events cut from the end show against `--high-water`. The head seq comes from
+the same server, though: someone able to rewrite the database could cut the
+newest events and the head together. Keeping your own exports closes that:
+the chain you already hold must continue unchanged into the next export.
+
+### Hosted operator setup
+
+- `LELU_AUDIT_SIGNING_KEY`: an RSA private key (2048 bits or more), PEM. A
+  PEM with `\n` escapes, or base64 of the whole PEM, also works. The `kid` is
+  derived from the public key as in the engine. Unset or unusable, events are
+  still numbered and chained but not signed; the API (`integrity`), the export
+  header and the dashboard say so, and an unusable key is logged once.
+  Authorize calls never fail because of it.
+- `LELU_AUDIT_RETIRED_PUBLIC_KEYS`: the public keys (PEM, one after another)
+  of keys used before. `/api/v1/audit/jwks` serves the current key and these.
+  To rotate, move the old key's public half here, then set the new private
+  key; events signed with the old key stay verifiable.
+
+Events written before the chain existed (rows from before this change) keep
+`seq`, `prev_hash`, `hash`, `signature` and `kid` empty. They are listed by the
+API with `seq: null` and left out of the export; each account's chain starts
+at `seq` 1 with its first event after the upgrade.
+
+Appends are safe under parallel writes: each append runs in one transaction
+that locks the account's row in `lelu_audit_chain_heads` (`SELECT ... FOR
+UPDATE`), numbers and links the event from the head, inserts it and moves the
+head. A second append for the same account waits; other accounts do not. A
+failed append rolls back and uses no number, and a unique index on
+`(chain_id, seq)` refuses a fork.
+
 ## Payload privacy
 
 By default the audit log stores each call's `resource` map and a `reason`

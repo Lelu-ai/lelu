@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 // Dashboard-editable custom policies (lib/policies.ts) aren't bridged to the
@@ -268,7 +268,10 @@ export async function POST(req: NextRequest) {
 
   // Log async — don't await so response isn't delayed. The Free quota is
   // enforced by the counter reserved above, not by these rows.
-  void logAuditEvent({
+  // after(): the platform keeps the function alive until the event is
+  // written (a bare unawaited promise can be frozen with the response, and
+  // the append holds its account's chain locked while it runs).
+  after(() => logAuditEvent({
     traceId: requestId,
     userId,
     keyId,
@@ -283,7 +286,7 @@ export async function POST(req: NextRequest) {
     inputHash,
     outputHash,
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
-  });
+  }));
 
   const response = {
     requestId,

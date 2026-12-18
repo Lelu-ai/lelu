@@ -16,6 +16,8 @@ let ROWS = [];
 function fakeSql(strings, ...values) {
   const text = strings.join("$?");
   calls.push({ text, values });
+  if (/FROM lelu_audit_chain_heads/.test(text)) return Promise.resolve([{ seq: "0", hash: "" }]);
+  if (/clock_timestamp/.test(text)) return Promise.resolve([{ now: new Date("2026-12-18T10:00:00.120Z") }]);
   if (!/FROM lelu_audit_events/.test(text)) return Promise.resolve([]);
   const bound = {};
   values.forEach((v, i) => {
@@ -41,13 +43,23 @@ function fakeSql(strings, ...values) {
     .map((r) => ({ ...r, id: String(r.id) }));
   return Promise.resolve(out);
 }
+fakeSql.begin = (fn) => fn(fakeSql);
 globalThis.__auditTestDb = { db: () => fakeSql, ensureSchema: async () => {} };
+
+// lib/audit.ts imports lib/audit-chain.ts (pure); load that one as is.
+const chainJs = ts.transpileModule(fs.readFileSync(new URL("../lib/audit-chain.ts", import.meta.url), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const chainUrl = `data:text/javascript;base64,${Buffer.from(chainJs).toString("base64")}`;
 
 const src = fs
   .readFileSync(new URL("../lib/audit.ts", import.meta.url), "utf8")
   .replace(/import \{ db, ensureSchema \} from "\.\/db";/, "const { db, ensureSchema } = globalThis.__auditTestDb;");
 assert.ok(src.includes("globalThis.__auditTestDb"), "lib/audit.ts db import not found");
-const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const js = ts
+  .transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
+  .outputText.replace(/from "\.\/audit-chain"/, `from "${chainUrl}"`);
+assert.ok(js.includes(chainUrl), "lib/audit.ts audit-chain import not found");
 const audit = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
 
 let passed = 0;
@@ -164,15 +176,19 @@ await test("provider_signal_present is written and read back, null when not reco
   });
   const insert = calls.find((c) => /INSERT INTO lelu_audit_events/.test(c.text));
   assert.ok(insert, "no INSERT issued");
-  assert.match(insert.text, /provider_signal_present\)/);
-  assert.equal(insert.values.at(-1), false, "the flag is the last bound value");
+  // The column list and the VALUES list are in the same order.
+  const flagAt = (ins) => {
+    const cols = /\(([^)]*provider_signal_present[^)]*)\)/.exec(ins.text)[1].split(",").map((c) => c.trim());
+    return ins.values[cols.indexOf("provider_signal_present")];
+  };
+  assert.equal(flagAt(insert), false);
 
   calls.length = 0;
   await audit.logAuditEvent({
     traceId: "tr_nosig", userId: "u1", keyId: "k1", actor: "bot", action: "read",
     decision: "allowed", reason: "", rule: "engine", confidence: 0.9, latencyMs: 3, mode: "live",
   });
-  assert.equal(calls.find((c) => /INSERT INTO/.test(c.text)).values.at(-1), null, "absent flag is stored as NULL");
+  assert.equal(flagAt(calls.find((c) => /INSERT INTO lelu_audit_events/.test(c.text))), null, "absent flag is stored as NULL");
 
   ROWS = [row(1, { provider_signal_present: true }), row(2, { provider_signal_present: false }), row(3)];
   const events = await audit.listAuditEvents({ userId: "u1", sinceDays: null, limit: 10 });

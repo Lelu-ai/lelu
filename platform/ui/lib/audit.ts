@@ -1,4 +1,17 @@
 import { db, ensureSchema } from "./db";
+import {
+  auditSigner,
+  canonicalReceipt,
+  chainHash,
+  chainIdFor,
+  receiptEventFor,
+  signCanonical,
+  storedConfidence,
+  storedText,
+  storedTime,
+  type HostedEventContent,
+  type ReceiptEvent,
+} from "./audit-chain";
 
 export interface AuditEventRow {
   id: number;
@@ -21,6 +34,18 @@ export interface AuditEventRow {
   /** Whether confidence came from a provider signal; null when not recorded. */
   provider_signal_present: boolean | null;
   created_at: string;
+  /**
+   * The account's hash chain (lib/audit-chain.ts). seq is this account's own
+   * gapless sequence number. All six are null on legacy events written
+   * before the chain existed. signature and kid are null when the
+   * deployment had no signing key when the event was written.
+   */
+  chain_id: string | null;
+  seq: number | null;
+  prev_hash: string | null;
+  hash: string | null;
+  signature: string | null;
+  kid: string | null;
 }
 
 export interface LogAuditEventInput {
@@ -43,32 +68,101 @@ export interface LogAuditEventInput {
   providerSignalPresent?: boolean;
 }
 
-export async function logAuditEvent(input: LogAuditEventInput): Promise<void> {
-  try {
-    await ensureSchema();
-    const sql = db();
-    const userId: string | null = input.userId;
-    const keyId: string | null = input.keyId;
-    const policyName: string | null = input.policyName ?? null;
-    const inputHash: string | null = input.inputHash ?? null;
-    const outputHash: string | null = input.outputHash ?? null;
-    const policyDigest: string | null = input.policyDigest ?? null;
-    const trustTier: string | null = input.trustTier ?? null;
-    const providerSignalPresent: boolean | null = input.providerSignalPresent ?? null;
-    await sql`
+// The subset of the postgres.js client appendAuditEvent uses: a tagged
+// template and begin(). Tests pass a PGlite-backed one.
+type SqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>;
+export type AuditSql = SqlTag & { begin<T>(fn: (tx: SqlTag) => Promise<T>): Promise<T> };
+
+/**
+ * Appends one event to its account's chain, in one transaction:
+ *
+ *   1. make sure the chain has a head row, and lock it (SELECT ... FOR UPDATE);
+ *   2. number the event head.seq + 1, link it to head.hash, hash and sign it;
+ *   3. insert it and move the head.
+ *
+ * The row lock is what makes this correct with parallel inserts (several
+ * serverless instances writing one account's events at once): a second
+ * append for the same account waits for the first to commit, then reads the
+ * head the first one wrote. Appends for different accounts lock different
+ * rows and do not wait on each other. If anything fails the transaction
+ * rolls back, so no number is used and the chain is unchanged. The unique
+ * (chain_id, seq) index is a second guard against a fork.
+ *
+ * lock_timeout bounds how long an append waits; idle_in_transaction_session_
+ * timeout makes Postgres end a session that stops mid-append (a serverless
+ * instance frozen after its response), so it cannot hold an account's chain
+ * locked.
+ */
+export async function appendAuditEvent(sql: AuditSql, input: LogAuditEventInput): Promise<{ seq: number; hash: string }> {
+  const signer = auditSigner();
+  const content: Omit<HostedEventContent, "createdAt"> = {
+    chainId: chainIdFor(input.userId, input.mode),
+    traceId: storedText(input.traceId),
+    actor: storedText(input.actor),
+    action: storedText(input.action),
+    keyId: input.keyId === null ? null : storedText(input.keyId),
+    rule: storedText(input.rule),
+    policyName: input.policyName === undefined ? null : storedText(input.policyName),
+    mode: storedText(input.mode),
+    confidence: storedConfidence(input.confidence),
+    trustTier: input.trustTier === undefined ? null : storedText(input.trustTier),
+    providerSignalPresent: input.providerSignalPresent ?? null,
+    decision: input.decision,
+    reason: storedText(input.reason),
+    latencyMs: Number.isFinite(input.latencyMs) ? Math.max(0, Math.round(input.latencyMs)) : 0,
+    inputHash: input.inputHash === undefined ? null : storedText(input.inputHash),
+    outputHash: input.outputHash === undefined ? null : storedText(input.outputHash),
+    policyDigest: input.policyDigest === undefined ? null : storedText(input.policyDigest),
+  };
+  return sql.begin(async (tx) => {
+    await tx`SET LOCAL lock_timeout = '5s'`;
+    await tx`SET LOCAL idle_in_transaction_session_timeout = '15s'`;
+    await tx`
+      INSERT INTO lelu_audit_chain_heads (chain_id) VALUES (${content.chainId})
+      ON CONFLICT (chain_id) DO NOTHING
+    `;
+    const [head] = await tx`
+      SELECT seq, hash FROM lelu_audit_chain_heads WHERE chain_id = ${content.chainId} FOR UPDATE
+    `;
+    const seq = Number(head.seq) + 1;
+    const prevHash = String(head.hash ?? "");
+    // The database's clock, read after the lock, so a chain's timestamps
+    // follow its order whichever instance writes the event. Milliseconds, so
+    // the signed timestamp is exactly what the column returns.
+    const [clock] = await tx`SELECT date_trunc('milliseconds', clock_timestamp()) AS now`;
+    const c: HostedEventContent = { ...content, createdAt: storedTime(new Date(clock.now as Date | string)) };
+    const canonical = canonicalReceipt(receiptEventFor(c, { seq, prevHash }));
+    const hash = chainHash(canonical);
+    const signature = signer ? signCanonical(canonical, signer.privateKey) : null;
+    const kid = signer ? signer.kid : null;
+    await tx`
       INSERT INTO lelu_audit_events
         (trace_id, user_id, key_id, actor, action, decision, reason, rule, policy_name,
          confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
-         provider_signal_present)
+         provider_signal_present, created_at, chain_id, seq, prev_hash, hash, signature, kid)
       VALUES
-        (${input.traceId}, ${userId}, ${keyId}, ${input.actor}, ${input.action},
-         ${input.decision}, ${input.reason}, ${input.rule}, ${policyName},
-         ${input.confidence}, ${input.latencyMs}, ${input.mode},
-         ${inputHash}, ${outputHash}, ${policyDigest}, ${trustTier},
-         ${providerSignalPresent})
+        (${c.traceId}, ${input.userId}, ${c.keyId}, ${c.actor}, ${c.action},
+         ${c.decision}, ${c.reason}, ${c.rule}, ${c.policyName},
+         ${c.confidence}, ${c.latencyMs}, ${c.mode},
+         ${c.inputHash}, ${c.outputHash}, ${c.policyDigest}, ${c.trustTier},
+         ${c.providerSignalPresent}, ${c.createdAt}, ${c.chainId}, ${seq}, ${prevHash}, ${hash},
+         ${signature}, ${kid})
     `;
-  } catch {
+    await tx`
+      UPDATE lelu_audit_chain_heads SET seq = ${seq}, hash = ${hash}, updated_at = NOW()
+      WHERE chain_id = ${content.chainId}
+    `;
+    return { seq, hash };
+  });
+}
+
+export async function logAuditEvent(input: LogAuditEventInput): Promise<void> {
+  try {
+    await ensureSchema();
+    await appendAuditEvent(db() as unknown as AuditSql, input);
+  } catch (err) {
     // Never fail the main request due to audit logging
+    console.error("[audit] could not record an event:", err instanceof Error ? err.message : err);
   }
 }
 
@@ -167,7 +261,7 @@ export async function listAuditEvents(opts: {
   const rows = await sql`
     SELECT id, trace_id, user_id, key_id, actor, action, decision, reason, rule,
            policy_name, confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
-           provider_signal_present, created_at
+           provider_signal_present, created_at, chain_id, seq, prev_hash, hash, signature, kid
     FROM lelu_audit_events
     WHERE
       (
@@ -184,7 +278,11 @@ export async function listAuditEvents(opts: {
     LIMIT ${limit}
   `;
 
-  return rows.map((r: Record<string, unknown>) => ({
+  return rows.map(toAuditEventRow);
+}
+
+function toAuditEventRow(r: Record<string, unknown>): AuditEventRow {
+  return {
     id: r.id as number,
     trace_id: r.trace_id as string,
     user_id: r.user_id as string | null,
@@ -204,7 +302,13 @@ export async function listAuditEvents(opts: {
     trust_tier: (r.trust_tier as string | null) ?? null,
     provider_signal_present: (r.provider_signal_present as boolean | null) ?? null,
     created_at: r.created_at as string,
-  }));
+    chain_id: (r.chain_id as string | null) ?? null,
+    seq: r.seq === null || r.seq === undefined ? null : Number(r.seq),
+    prev_hash: (r.prev_hash as string | null) ?? null,
+    hash: (r.hash as string | null) ?? null,
+    signature: (r.signature as string | null) ?? null,
+    kid: (r.kid as string | null) ?? null,
+  };
 }
 
 // Decision counts for one user's events (within their plan's audit history
@@ -237,4 +341,73 @@ export async function getAuditStats(userId?: string | null, sinceDays?: number |
     else if (r.decision === "compute") stats.compute = cnt;
   }
   return stats;
+}
+
+/** The head of an account's chain: how many chained events it has, and since when. */
+export async function getAuditChainHead(chainId: string): Promise<{ seq: number; hash: string; started_at: string } | null> {
+  await ensureSchema();
+  const sql = db();
+  const [row] = await sql`
+    SELECT seq, hash, started_at FROM lelu_audit_chain_heads WHERE chain_id = ${chainId}
+  `;
+  if (!row) return null;
+  return { seq: Number(row.seq), hash: String(row.hash), started_at: String(row.started_at instanceof Date ? row.started_at.toISOString() : row.started_at) };
+}
+
+/**
+ * One account's chained events in chain order (seq ascending), seq greater
+ * than afterSeq and at most upToSeq, within the plan's audit history. Legacy
+ * events (no seq) are not part of the chain and are never returned.
+ */
+export async function listChainEvents(opts: {
+  chainId: string;
+  afterSeq: number;
+  upToSeq: number;
+  sinceDays?: number | null;
+  limit: number;
+}): Promise<AuditEventRow[]> {
+  await ensureSchema();
+  const sql = db();
+  const since = retentionCutoff(opts.sinceDays);
+  const rows = await sql`
+    SELECT id, trace_id, user_id, key_id, actor, action, decision, reason, rule,
+           policy_name, confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
+           provider_signal_present, created_at, chain_id, seq, prev_hash, hash, signature, kid
+    FROM lelu_audit_events
+    WHERE chain_id = ${opts.chainId}
+      AND seq > ${opts.afterSeq} AND seq <= ${opts.upToSeq}
+      AND (${since}::timestamptz IS NULL OR created_at >= ${since})
+    ORDER BY seq ASC
+    LIMIT ${Math.min(Math.max(opts.limit, 1), 5000)}
+  `;
+  return rows.map(toAuditEventRow);
+}
+
+/** A chained event as one line of an export: the engine's receipt format, which `lelu-cli audit verify` reads. */
+export function toReceiptEvent(r: AuditEventRow): ReceiptEvent {
+  if (r.seq === null || r.chain_id === null) throw new Error("audit: a legacy event has no receipt");
+  const createdAt = r.created_at as unknown;
+  return receiptEventFor(
+    {
+      chainId: r.chain_id,
+      traceId: r.trace_id,
+      createdAt: createdAt instanceof Date ? createdAt : new Date(String(createdAt)),
+      actor: r.actor,
+      action: r.action,
+      keyId: r.key_id,
+      rule: r.rule,
+      policyName: r.policy_name,
+      mode: r.mode,
+      confidence: r.confidence,
+      trustTier: r.trust_tier,
+      providerSignalPresent: r.provider_signal_present,
+      decision: r.decision,
+      reason: r.reason,
+      latencyMs: r.latency_ms,
+      inputHash: r.input_hash,
+      outputHash: r.output_hash,
+      policyDigest: r.policy_digest,
+    },
+    { seq: r.seq, prevHash: r.prev_hash ?? "", signature: r.signature, kid: r.kid },
+  );
 }

@@ -1,4 +1,5 @@
-import { listAuditEvents, getAuditStats, type AuditEventRow } from "@/lib/audit";
+import { listAuditEvents, getAuditStats, getAuditChainHead, type AuditEventRow } from "@/lib/audit";
+import { signingStatus } from "@/lib/audit-chain";
 import { getCurrentUser } from "@/lib/auth";
 import { PLANS } from "@/lib/billing/plans";
 import { getUserPlan } from "@/lib/quota";
@@ -62,6 +63,9 @@ export default async function AuditPage({
     }).catch(() => []),
     getAuditStats(user?.userId, sinceDays).catch(() => ({ total: 0, allowed: 0, denied: 0, human_review: 0, compute: 0 })),
   ]);
+  const chainHead = user ? await getAuditChainHead(user.userId).catch(() => null) : null;
+  const signing = signingStatus();
+  const chainStart = chainHead ? new Date(chainHead.started_at).toISOString().slice(0, 10) : null;
 
   const safeEvents = Array.isArray(events) ? events : [];
   const sparklinePoints = buildSparklinePoints(safeEvents);
@@ -103,16 +107,31 @@ export default async function AuditPage({
       <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Audit log</h1>
-          <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-            Every authorization decision. The entries here are not signed; a self-hosted engine also writes a{" "}
-            <a href="/docs/audit-trail" className="underline underline-offset-2 hover:text-zinc-950 dark:hover:text-white">
-              signed, hash-chained log
-            </a>
-            .
+          <p className="mt-1 max-w-3xl text-[14px] text-zinc-600 dark:text-zinc-400">
+            Every authorization decision. Each event gets your account&apos;s next sequence number and the hash of the
+            event before it, so a removed or reordered event shows as a gap or a broken link.{" "}
+            {signing.signing === "enabled" ? (
+              <>
+                Each one is also signed (key <span className="font-mono">{signing.kid}</span>), so an edited event
+                fails its signature. Export the log and check it yourself with{" "}
+                <a href="/docs/audit-trail#hosted" className="underline underline-offset-2 hover:text-zinc-950 dark:hover:text-white">
+                  lelu-cli audit verify
+                </a>
+                .
+              </>
+            ) : (
+              <>
+                Events are not signed: this deployment has no usable audit signing key, so the chain cannot show an event
+                edited by someone who can rewrite the database.
+              </>
+            )}{" "}
+            {chainStart
+              ? `Your chain started on ${chainStart}; events from before then were recorded without one and are not in the export.`
+              : "Events recorded before the chain existed have no sequence number and are not in the export."}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button className={ui.btnSecondary}>
+          <a href="/api/v1/audit/export" className={ui.btnSecondary} download>
             <svg
               width="15"
               height="15"
@@ -128,8 +147,8 @@ export default async function AuditPage({
               <polyline points="17 8 12 3 7 8"></polyline>
               <line x1="12" y1="3" x2="12" y2="15"></line>
             </svg>
-            Export CSV
-          </button>
+            Export log (JSONL)
+          </a>
         </div>
       </header>
 

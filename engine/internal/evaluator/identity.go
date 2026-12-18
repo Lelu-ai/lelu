@@ -55,6 +55,14 @@ func (i Identity) policyMap() map[string]interface{} {
 	}
 }
 
+// userPolicyMap is req.User for policy (#231): the identity fields plus
+// present, true when a verified user token came with the call.
+func (r AgentAuthRequest) userPolicyMap() map[string]interface{} {
+	m := r.User.policyMap()
+	m["present"] = r.User.Verified
+	return m
+}
+
 // agentPolicyMap is req.Agent for policy. When the engine set nothing (a
 // direct caller of the evaluator), id is still the actor.
 func (r AgentAuthRequest) agentPolicyMap() map[string]interface{} {

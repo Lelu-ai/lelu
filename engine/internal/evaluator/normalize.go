@@ -206,6 +206,21 @@ func policyPatterns(p *Policy) [][2]string {
 			add(fmt.Sprintf("roles.%s.deny[%d]", n, i), d)
 		}
 	}
+	if u := p.UserPermissions; u != nil {
+		userRoles := make([]string, 0, len(u.Roles))
+		for n := range u.Roles {
+			userRoles = append(userRoles, n)
+		}
+		sort.Strings(userRoles)
+		for _, n := range userRoles {
+			for i, a := range u.Roles[n].Allow {
+				add(fmt.Sprintf("user_permissions.roles.%s.allow[%d]", n, i), a)
+			}
+			for i, d := range u.Roles[n].Deny {
+				add(fmt.Sprintf("user_permissions.roles.%s.deny[%d]", n, i), d)
+			}
+		}
+	}
 	scopeNames := make([]string, 0, len(p.AgentScopes))
 	for n := range p.AgentScopes {
 		scopeNames = append(scopeNames, n)

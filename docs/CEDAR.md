@@ -49,6 +49,7 @@ files are not loaded.
 | `args` | Record | agents: the call's arguments, converted as below |
 | `code_tool`, `code_args`, `code_args_size` | Bool, Set of String, Long | agents: as for YAML `when:` conditions (SQL and shell found in the arguments) |
 | `agent` | Record | agents: the caller's verified identity, `verified`, `method`, `id`, `issuer`, `issuer_name`, `subject`, `tenant` and `claims` (see [AGENT_IDENTITY.md](AGENT_IDENTITY.md)): `context.agent.verified && context.agent.claims.repository == "acme/deploy"` |
+| `user`, `user_absent` | Record, Bool | agents: the verified user the agent acts for (`X-Lelu-User-Token`), the same fields as `agent` plus `present`; `user_absent` is true when no verified user came with the call (see [ON_BEHALF_OF.md](ON_BEHALF_OF.md)). YAML `user_permissions` do not apply to Cedar: write the intersection here |
 
 Read optional keys with `has` first: `context.args has amount && context.args.amount > 100`.
 

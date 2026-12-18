@@ -95,6 +95,10 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		"confidence_source": req.confidenceSource(),
 		// The caller's verified identity and claims (#230); see identity.go.
 		"agent": req.agentPolicyMap(),
+		// The verified user the agent acts for, and whether there is none
+		// (#231); see user_permissions.go.
+		"user":        req.userPolicyMap(),
+		"user_absent": !req.User.Verified,
 	}
 	return r.evaluate(ctx, input)
 }

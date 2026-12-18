@@ -17,7 +17,7 @@ setups depend on, see [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md) and
 
 | Concern | Owned by | Not owned by Lelu (and tracking issues) |
 |---|---|---|
-| Human login, MFA, directory lifecycle, OAuth consent | IdP (`Okta`, `Microsoft Entra ID`, `Auth0`, `Scalekit`, `Keycloak`) | No SAML/SCIM directory sync ([SSO.md](SSO.md)); no end-user OAuth token verification on `POST /v1/agent/authorize` yet ([#231](https://github.com/Lelu-ai/lelu/issues/231)) |
+| Human login, MFA, directory lifecycle, OAuth consent | IdP (`Okta`, `Microsoft Entra ID`, `Auth0`, `Scalekit`, `Keycloak`) | No SAML/SCIM directory sync ([SSO.md](SSO.md)); no login or consent; it verifies the user's token sent in `X-Lelu-User-Token` and allows only what user and agent may both do ([ON_BEHALF_OF.md](ON_BEHALF_OF.md), [#231](https://github.com/Lelu-ai/lelu/issues/231)) |
 | Workload attestation & short-lived upstream credentials | `SPIFFE/SPIRE`, Kubernetes projected tokens, cloud workload identity (`AWS`, `GCP`, `Azure`), secret brokers (`Aembit`, `Vault`) | Does not attest pods/VMs or issue cloud IAM tokens; it verifies the tokens they issue ([AGENT_IDENTITY.md](AGENT_IDENTITY.md), [#230](https://github.com/Lelu-ai/lelu/issues/230)); `lelu-mcp proxy` does not inject vault tokens into upstream calls yet ([#229](https://github.com/Lelu-ai/lelu/issues/229)) |
 | Binding Lelu's `actor` to the caller's Lelu credential | `lelu-engine` with `LELU_REQUIRE_VERIFIED_ACTOR=deny` (or `review`), named `LELU_AGENT_KEYS`, or `X-Lelu-Agent-Token`: an engine agent token, or an OIDC / SPIFFE JWT-SVID token from a trusted issuer ([#128](https://github.com/Lelu-ai/lelu/issues/128), [#230](https://github.com/Lelu-ai/lelu/issues/230), [AGENT_IDENTITY.md](AGENT_IDENTITY.md)) | Only JWTs: opaque tokens that need introspection, and X.509-SVIDs, are not accepted |
 | Coarse static entitlements (RBAC / ABAC / ReBAC) | External `OPA`, `AWS Cedar`, or API/MCP gateway (`agentgateway`, Envoy `ext_authz`) — or embedded Rego (`REGO_POLICY_PATH`) | Does not evaluate Cedar natively or sync external directory graphs; setting `REGO_POLICY_PATH` replaces YAML evaluation rather than layering on it ([#242](https://github.com/Lelu-ai/lelu/issues/242)) |
@@ -195,12 +195,15 @@ curl -sS -X POST http://127.0.0.1:8080/v1/agent/authorize \
 
 - **No user identity lifecycle or directory sync.** Lelu does not manage
   passwords, MFA, SAML assertions, or SCIM deprovisioning ([SSO.md](SSO.md)).
-- **No end-user token verification on `/v1/agent/authorize` yet.** Today
-  `acting_for` and `scope` in the authorize body are strings your trusted
-  orchestrator populates after validating the IdP token; an untrusted caller
-  holding the agent key can set arbitrary `acting_for` labels. Native RFC 8693 /
-  signed user-assertion verification and `user.*` intersection rules in CEL and
-  Rego are tracked in [#231](https://github.com/Lelu-ai/lelu/issues/231).
+- **`acting_for` is only a label unless you send the user's token.** In the
+  flow above, `acting_for` and `scope` are strings your trusted orchestrator
+  populates after validating the IdP token; an untrusted caller holding the
+  agent key can set any `acting_for`. Send the user's token in
+  `X-Lelu-User-Token` instead (an IdP token, or one from RFC 8693 token
+  exchange) and Lelu verifies it, sets `acting_for` from it, exposes `user.*`
+  to CEL, Rego and Cedar, applies `user_permissions` so the call needs both the
+  agent's and the user's permission, and records the delegation chain
+  ([ON_BEHALF_OF.md](ON_BEHALF_OF.md), [#231](https://github.com/Lelu-ai/lelu/issues/231)).
 - **Agent tokens from your IdP are accepted through generic OIDC.** Besides a
   named key in `LELU_AGENT_KEYS` or a token minted by Lelu's own agent registry
   ([#128](https://github.com/Lelu-ai/lelu/issues/128)), `X-Lelu-Agent-Token`
@@ -520,7 +523,7 @@ lelu-cli policy replay \
   (actor-to-credential binding, on `main`), [#229](https://github.com/Lelu-ai/lelu/issues/229)
   (proxy vault credential injection), [#230](https://github.com/Lelu-ai/lelu/issues/230)
   (external workload identity federation, [AGENT_IDENTITY.md](AGENT_IDENTITY.md)), and [#231](https://github.com/Lelu-ai/lelu/issues/231)
-  (on-behalf-of user intersection).
+  (on-behalf-of user intersection, [ON_BEHALF_OF.md](ON_BEHALF_OF.md)).
 
 ---
 

@@ -87,12 +87,17 @@ type Event struct {
 	// "oidc" with the trusted issuer's iss, "registry" with the engine's own
 	// issuer, or "agent_key". Empty for an unverified actor, and in events
 	// written before these fields existed.
-	ActorMethod     string  `json:"actor_method,omitempty"`
-	ActorIssuer     string  `json:"actor_issuer,omitempty"`
-	Decision        string  `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
-	Reason          string  `json:"reason,omitempty"`
-	DowngradedScope string  `json:"downgraded_scope,omitempty"`
-	LatencyMS       float64 `json:"latency_ms"`
+	ActorMethod string `json:"actor_method,omitempty"`
+	ActorIssuer string `json:"actor_issuer,omitempty"`
+	// DelegationChain records who the call was made for and through whom
+	// (#231): the user first, then any agents named in the user token's
+	// RFC 8693 act claim, then the calling agent. Empty when the call names
+	// no user, as before.
+	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
+	Reason          string           `json:"reason,omitempty"`
+	DowngradedScope string           `json:"downgraded_scope,omitempty"`
+	LatencyMS       float64          `json:"latency_ms"`
 	// InputHash is the SHA-256 of the normalized request payload — tamper-proof
 	// record of exactly what the agent asked for.
 	InputHash string `json:"input_hash,omitempty"`
@@ -582,6 +587,24 @@ type receiptCore struct {
 	// canonicalize as they did before #230.
 	ActorMethod string `json:"actor_method,omitempty"`
 	ActorIssuer string `json:"actor_issuer,omitempty"`
+	// Omitted when empty, like the fields above (#231).
+	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+}
+
+// DelegationLink is one principal in an audit event's delegation chain.
+type DelegationLink struct {
+	// Role is "user", "agent" (the first agent acting for the user) or
+	// "sub_agent" (an agent acting for that agent).
+	Role string `json:"role"`
+	ID   string `json:"id"`
+	// Issuer is the iss of the token that proved or named this principal.
+	Issuer string `json:"issuer,omitempty"`
+	// Verified: a signed token or credential proved this principal.
+	Verified bool `json:"verified"`
+	// Source says how: "token" (its own verified token), "act" (named in
+	// the act claim of the verified user token), "registry", "agent_key",
+	// or "claimed" (only the request body says so).
+	Source string `json:"source"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
@@ -616,6 +639,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		Origin:                        e.Origin,
 		ActorMethod:                   e.ActorMethod,
 		ActorIssuer:                   e.ActorIssuer,
+		DelegationChain:               e.DelegationChain,
 	})
 }
 

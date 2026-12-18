@@ -66,6 +66,11 @@ type AgentAuthRequest struct {
 	// policy as agent (when:), input.agent (Rego) and context.agent
 	// (Cedar). See identity.go.
 	Agent Identity `json:"-"`
+	// User is the verified user the agent acts for (#231), exposed as user
+	// (when:), input.user (Rego) and context.user (Cedar), and checked
+	// against user_permissions. Verified is false when no user token came
+	// with the call. See user_permissions.go.
+	User Identity `json:"-"`
 }
 
 // confidenceSource returns ConfidenceSource, or the value implied by
@@ -192,6 +197,10 @@ type Policy struct {
 	// Criticality sets the risk model's criticality for matching actions,
 	// before the keyword fallback; see criticality.go.
 	Criticality []CriticalityRule `yaml:"criticality,omitempty"`
+	// UserPermissions says what the users agents act for may do (#231); a
+	// call is allowed only when the agent's policy and the user's
+	// permissions both allow it. See user_permissions.go.
+	UserPermissions *UserPermissions `yaml:"user_permissions,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built
 	// once at load time (see normalize.go).
@@ -340,6 +349,9 @@ func trustTierMeets(actual, required string) bool {
 // evaluation time, such as a misspelt `decision: alow` that skipped the rule.
 func validatePolicy(p *Policy) error {
 	if err := validateCriticality(p.Criticality); err != nil {
+		return err
+	}
+	if err := validateUserPermissions(p.UserPermissions); err != nil {
 		return err
 	}
 	for i, r := range p.Rules {
@@ -620,7 +632,18 @@ func (e *Evaluator) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	if err != nil {
 		return nil, err
 	}
-	return guardCompute(d), nil
+	d = guardCompute(d)
+	// On-behalf-of (#231): a YAML policy's user_permissions narrow the
+	// agent's decision to what the user may do too. Rego and Cedar
+	// policies do this themselves with input.user / context.user.
+	e.mu.RLock()
+	p, yamlMode := e.policy, e.rego == nil && e.cedar == nil
+	e.mu.RUnlock()
+	if yamlMode && p != nil {
+		o, reason := p.userDecision(req)
+		d = intersectUser(d, o, reason)
+	}
+	return d, nil
 }
 
 func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*Decision, error) {

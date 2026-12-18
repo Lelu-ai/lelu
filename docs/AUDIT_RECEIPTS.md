@@ -321,10 +321,10 @@ confidence_score, provider_signal_present, actor_verified, decision, reason,
 downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
 payload_mode, payload_hash, payload_keys, origin,
-actor_method, actor_issuer
+actor_method, actor_issuer, delegation_chain
 ```
 
-All fields are always present except the last eight, which are left out when
+All fields are always present except the last nine, which are left out when
 empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
@@ -343,6 +343,12 @@ trusted issuer, whose `iss` is `actor_issuer`), `registry` (an engine agent
 token) or `agent_key`. Both are empty for an unverified actor, so events
 without a verified identity sign the same bytes as before
 ([AGENT_IDENTITY.md](AGENT_IDENTITY.md)).
+
+`delegation_chain` lists who a call was made for and through whom: the user
+(from a verified `X-Lelu-User-Token` or the claimed `acting_for`), the agents
+named in the user token's `act` claim, and the calling agent, each with
+`role`, `id`, `issuer`, `verified` and `source`. It is left out when the call
+names no user ([ON_BEHALF_OF.md](ON_BEHALF_OF.md)).
 
 The engine signs each event as it reads back from its log line, so a field the
 line leaves out is signed with its empty value: an empty `resource` as `null`,

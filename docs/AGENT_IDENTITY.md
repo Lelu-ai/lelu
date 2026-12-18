@@ -38,7 +38,7 @@ issuers:
     # ca_file: /path/ca.pem                 # extra CA for fetching discovery/keys
     # bearer_token_file: /path/token        # bearer token for fetching (Kubernetes)
     algorithms: [RS256]                     # default: RS*, PS*, ES*, EdDSA
-    use: [agent]                            # what its tokens may prove: agent (default)
+    use: [agent]                            # agent (default), user (ON_BEHALF_OF.md), or both
     require:                                # claims that must match (* is a wildcard)
       repository_owner: acme
       ref: ["refs/heads/main", "refs/tags/v*"]
@@ -288,5 +288,7 @@ tokens that need an introspection call are not.
 
 ## Related
 
+- [ON_BEHALF_OF.md](ON_BEHALF_OF.md): user tokens next to the agent's,
+  `user.*`, the user/agent intersection and the delegation chain.
 - [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md): every security setting.
 - [AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md): what the audit record signs.

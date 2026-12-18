@@ -102,7 +102,15 @@ func (h *Handler) resolveAgentActor(ctx context.Context, r *http.Request, req *a
 		return 0, ""
 	}
 	req.identityResolved = true
+	if status, msg := h.resolveAgentIdentity(ctx, r, req); status != 0 {
+		return status, msg
+	}
+	// The user the agent acts for, from X-Lelu-User-Token (#231).
+	return h.resolveUser(ctx, r, req)
+}
 
+// resolveAgentIdentity is resolveAgentActor's agent half.
+func (h *Handler) resolveAgentIdentity(ctx context.Context, r *http.Request, req *agentAuthorizeRequest) (int, string) {
 	// A token that's present but invalid fails closed rather than silently
 	// falling back to the unverified claim — falling back would let an
 	// attacker probe for a working token for free, with a wrong guess

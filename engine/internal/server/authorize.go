@@ -23,6 +23,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/observability"
+	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 )
 
@@ -158,6 +159,10 @@ type agentAuthorizeRequest struct {
 	policyScope      string
 	// agentIdentity is the verified identity policy sees as agent.* (#230).
 	agentIdentity evaluator.Identity
+	// userIdentity is the verified user from X-Lelu-User-Token (#231),
+	// policy's user.*; userAct is that token's RFC 8693 act chain.
+	userIdentity evaluator.Identity
+	userAct      []oidcverify.Actor
 	// unverifiedReview: the actor is not verified and
 	// LELU_REQUIRE_VERIFIED_ACTOR=review, so the call needs a human.
 	unverifiedReview bool
@@ -177,6 +182,9 @@ type agentAuthorizeResponse struct {
 	// not just "a well-formed value was present" — named to reflect that
 	// difference, not to match it.
 	ActorVerified bool `json:"actor_verified"`
+	// UserVerified is true when acting_for came from a verified user token
+	// (X-Lelu-User-Token, #231) rather than the request body.
+	UserVerified bool `json:"user_verified,omitempty"`
 	// ReviewID is the queue item ID when RequiresHumanReview is true — the
 	// caller needs this to poll GET /v1/queue/{id}, long-poll
 	// /v1/queue/{id}/wait, or resolve it via approve/deny. Without it, a
@@ -810,6 +818,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
 		Agent:       req.agentIdentity,
+		User:        req.userIdentity,
 		TrustTier:   trustTier,
 		// Exposed to policy so a rule can require a provider signal (#253)
 		// or tell a consistency signal apart from log-probs (#378).
@@ -1142,6 +1151,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ProviderSignalPresent: providerSignalPresent,
 		ConfidenceSource:      string(confSource),
 		ActorVerified:         actorVerified,
+		UserVerified:          req.userIdentity.Verified,
 		RiskScore:             riskDec.Score,
 		RiskCriticality:       riskDec.Criticality,
 		RiskCriticalitySource: riskDec.CriticalitySource,
@@ -1179,6 +1189,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ActorVerified:                 actorVerified,
 		ActorMethod:                   req.agentIdentity.Method,
 		ActorIssuer:                   req.agentIdentity.Issuer,
+		DelegationChain:               delegationChain(req),
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
 		Reason:                        finalReason,
 		DowngradedScope:               downgradedScope,
@@ -1557,6 +1568,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		ProviderSignalPresent: false,
 		ConfidenceSource:      string(confidence.SourceNone),
 		ActorVerified:         req.actorVerified,
+		UserVerified:          req.userIdentity.Verified,
 	}
 	attachMCPFields(&resp, mcpRes)
 	return resp
@@ -1582,6 +1594,7 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
 		Agent:       req.agentIdentity,
+		User:        req.userIdentity,
 		// No confidence was supplied (#378).
 		ConfidenceSource: string(confidence.SourceNone),
 	})
@@ -1628,5 +1641,7 @@ func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthori
 		ActorVerified: req.actorVerified,
 		ActorMethod:   req.agentIdentity.Method,
 		ActorIssuer:   req.agentIdentity.Issuer,
+		// #231
+		DelegationChain: delegationChain(req),
 	})
 }

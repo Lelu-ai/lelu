@@ -23,6 +23,14 @@ secrets:
     platformApiKey: ""      # empty: same as secrets.platform.apiKey
   postgres:
     password: lelu-dev-secret
+  mcpGateway:
+    # Client bearer tokens for the MCP gateway (mcpGateway below): comma-separated,
+    # each "token" or "actor:token", 16+ chars. Required when the gateway is
+    # enabled: it listens beyond loopback and refuses to start without them.
+    tokens: ""
+    # Extra environment for the gateway, e.g. tokens its upstream servers need
+    # (referenced as ${GITHUB_TOKEN} in mcpGateway.config). Values are secrets.
+    env: {}
 
 engine:
   enabled: true
@@ -98,6 +106,31 @@ postgres:
   port: 5432
   db: lelu
   user: lelu
+
+# lelu-mcp gateway: several MCP servers behind one Streamable HTTP endpoint,
+# each tool call authorized by the engine. Clients connect to
+# http://lelu-mcp-gateway:<servicePort>/mcp with "Authorization: Bearer <token>".
+mcpGateway:
+  enabled: false
+  replicaCount: 1
+  # Built from sdk/mcp/Dockerfile.gateway.
+  image: lelu/mcp-gateway:local
+  port: 3002
+  servicePort: 3002
+  resources: {}
+  # Actor the engine sees for clients whose token names none.
+  actor: mcp_gateway
+  # The gateway config (see sdk/mcp/README.md), mounted as gateway.json.
+  # listen.host/port come from the container; don't set them here.
+  config:
+    shadowing: warn
+    servers: {}
+    #  github:
+    #    url: https://api.githubcopilot.com/mcp/
+    #    headers:
+    #      Authorization: "Bearer ${GITHUB_TOKEN}"
+    #    labels:
+    #      env: prod
 
 ingress:
   enabled: false

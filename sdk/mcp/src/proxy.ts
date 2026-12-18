@@ -538,6 +538,12 @@ export interface GateOptions extends OutputScreenOptions {
   injectCredentials?: InjectCredentialSpec[];
   /** User/tenant ID for vault credential lookup (default "default"). */
   userId?: string;
+  /**
+   * Extra fields sent as the authorize request's `resource` map (policy sees
+   * them as context.resource). The gateway sets mcp_server and mcp_label_* so
+   * a policy can scope rules to one upstream server. Unset for the single proxy.
+   */
+  resourceFields?: Record<string, string>;
 }
 
 function blocked(tool: string, reason: string, traceId?: string): CallToolResult {
@@ -572,6 +578,7 @@ export function authorizeBody(def: Tool, args: Record<string, unknown>, opts: Ga
     ...(actingFor ? { acting_for: actingFor } : {}),
     ...(opts.confidence !== undefined ? { confidence: opts.confidence } : {}),
     ...(opts.session ? { session_id: opts.session.id } : {}),
+    ...(opts.resourceFields && Object.keys(opts.resourceFields).length > 0 ? { resource: { ...opts.resourceFields } } : {}),
     mcp_tool: mcpToolDefinition(def, opts.serverName),
   };
 }
@@ -604,7 +611,7 @@ export function resourceAuthorizeBody(uri: string, opts: GateOptions): ProxyAuth
   return {
     actor: opts.actor,
     action: READ_RESOURCE_ACTION,
-    resource: { uri, server: opts.serverName },
+    resource: { ...(opts.resourceFields ?? {}), uri, server: opts.serverName },
     args: resourceArgs(uri),
     ...(opts.userId ? { acting_for: opts.userId } : {}),
     ...(opts.confidence !== undefined ? { confidence: opts.confidence } : {}),

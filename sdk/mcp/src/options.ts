@@ -10,6 +10,7 @@ const BOOLEAN = {
   proxy: ["allow-insecure-http", "no-scan-output", "approve-in-chat"],
   add: ["cursor", "claude", "open-code", "vscode", "manual", "write"],
   "reviewer-key": ["stdin", "allow-pipe"],
+  gateway: ["no-scan-output", "approve-in-chat"],
 } as const;
 
 /** Options that need a value. */
@@ -21,14 +22,15 @@ const VALUE = {
   ],
   add: ["mode", "preset", "url", "engine-url", "api-key"],
   "reviewer-key": ["format"],
+  gateway: ["config", "host", "actor", "confidence", "review-timeout", "allow-image-hosts", "user-id", "filter-tools"],
 } as const;
 
-export type Command = "start" | "proxy" | "add" | "reviewer-key";
+export type Command = "start" | "proxy" | "gateway" | "add" | "reviewer-key";
 
-export const COMMANDS: readonly Command[] = ["start", "add", "proxy", "reviewer-key"];
+export const COMMANDS: readonly Command[] = ["start", "add", "proxy", "gateway", "reviewer-key"];
 
 /** These say what their value should be themselves, in cli.ts. */
-const OWN_MISSING_VALUE_MESSAGE = new Set(["audit-file", "url", "header", "allow-image-hosts", "inject-credential"]);
+const OWN_MISSING_VALUE_MESSAGE = new Set(["audit-file", "url", "header", "allow-image-hosts", "inject-credential", "config"]);
 
 const booleans: ReadonlySet<string> = new Set(Object.values(BOOLEAN).flat());
 
@@ -38,6 +40,10 @@ function optionsOf(command: Command): { boolean: readonly string[]; value: reado
     case "proxy": return {
       boolean: [...BOOLEAN.engine, ...BOOLEAN.proxy],
       value: [...VALUE.engine, ...VALUE.proxy],
+    };
+    case "gateway": return {
+      boolean: [...BOOLEAN.engine, ...BOOLEAN.gateway],
+      value: [...VALUE.engine, ...VALUE.gateway],
     };
     default: return { boolean: BOOLEAN[command], value: VALUE[command] };
   }

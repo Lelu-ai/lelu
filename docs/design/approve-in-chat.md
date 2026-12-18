@@ -1,6 +1,6 @@
 # Design: approve a held call in the chat
 
-Status: built; not yet tried in real clients
+Status: built; tried in Claude Code 2.1.352, not yet in VS Code or Cursor
 
 ## Problem
 
@@ -15,6 +15,8 @@ and the client shows it as a form:
 
 ```text
 Lelu is holding a call until you decide.
+    write_file on filesystem
+    {"path":"/home/me/project/config.json","content":"{ \"debug\": true }"}
 
     Server: filesystem
     Call:   write_file
@@ -31,6 +33,11 @@ Approving lets this exact call run once.
 
 Decision:  ( ) Approve this call once   ( ) Deny
 ```
+
+The second and third lines repeat the call and its arguments on one line each,
+cut at 100 characters. Claude Code shows only the first three lines of a
+prompt, blank ones included, and can't expand the rest, so without them it
+showed only the server name.
 
 ## How it works
 
@@ -142,4 +149,6 @@ Arguments come from the model and may be hostile.
 - Host cancels the call: the prompt is withdrawn and nothing runs
 - Hostile arguments: fake prompt text, control characters, very long values
 - The reviewer key never appears in the prompt, the result or the log
-- By hand, before release: Claude Code, VS Code and Cursor
+- By hand, before release: Claude Code (done in 2.1.352: approve, deny,
+  Decline, Esc, and an answer from a terminal that withdraws the prompt),
+  VS Code and Cursor

@@ -279,6 +279,18 @@ describe("the prompt", () => {
     expect(JSON.stringify(p.requestedSchema)).not.toContain("default");
   });
 
+  it("puts the call and its arguments in the first three lines, for clients that show only those", () => {
+    const first = buildPrompt(call, held).message.split("\n").slice(0, 3);
+    expect(first).toEqual([
+      "Lelu is holding a call until you decide.",
+      "    write_file on filesystem",
+      '    {"path":"/a/config.json","content":"debug"}',
+    ]);
+    const long = buildPrompt({ ...call, args: { content: "x\n".repeat(5000) } }, held).message.split("\n");
+    expect(long[2]!.length).toBeLessThanOrEqual(4 + 100 + "… (cut)".length);
+    expect(long[2]).toContain("… (cut)");
+  });
+
   it("never shows the server's own description of the tool", async () => {
     const t = await setup();
     await t.call();

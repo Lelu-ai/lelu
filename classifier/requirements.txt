@@ -1,0 +1,5 @@
+# Runtime: what server.py imports. Pinned so the image is reproducible.
+numpy==2.5.5
+onnxruntime==1.32.0
+# 0.x: tokenizers 1.0 replaced the Tokenizer API this uses.
+tokenizers==0.23.3

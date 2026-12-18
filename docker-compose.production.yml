@@ -126,6 +126,18 @@ services:
       # 0 turns it off. It can raise a call to review, never to deny.
       # See https://github.com/Lelu-ai/lelu/issues/217.
       RISK_INJECTION_WEIGHT: "${RISK_INJECTION_WEIGHT:-1.0}"
+      # Prompt-injection screen backends (#217). "heuristic" is built in; add
+      # "http" to also ask a classifier service. With
+      #   LELU_INJECTION_DETECTORS=heuristic,http \
+      #   LELU_INJECTION_HTTP_URL=http://classifier:8090/classify \
+      #   docker compose --profile classifier up
+      # the local classifier below runs next to the engine. See
+      # docs/INJECTION_CLASSIFIER.md.
+      LELU_INJECTION_DETECTORS: "${LELU_INJECTION_DETECTORS:-heuristic}"
+      LELU_INJECTION_HTTP_URL: "${LELU_INJECTION_HTTP_URL:-}"
+      LELU_INJECTION_HTTP_TOKEN: "${LELU_INJECTION_HTTP_TOKEN:-}"
+      LELU_INJECTION_HTTP_TIMEOUT: "${LELU_INJECTION_HTTP_TIMEOUT:-2s}"
+      LELU_INJECTION_HTTP_MAX_SCORE: "${LELU_INJECTION_HTTP_MAX_SCORE:-0.89}"
     volumes:
       # Policy stays read-only: PUT /v1/policy reports 501 rather than failing
       # at write time. Mount it rw if you want the endpoint live.

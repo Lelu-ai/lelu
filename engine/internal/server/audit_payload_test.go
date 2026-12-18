@@ -50,7 +50,7 @@ func TestPromptInjection_HashModeKeepsPayloadOutOfAuditAndIncidents(t *testing.T
 		Args:     map[string]any{"memo": injected, "account": "acct-99887766"},
 	}
 	rec := httptest.NewRecorder()
-	handled, _ := h.checkPromptInjection(rec, httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", nil), req, nil, time.Now())
+	handled, _, _ := h.checkPromptInjection(rec, httptest.NewRequest(http.MethodPost, "/v1/agent/authorize", nil), req, nil, time.Now())
 	require.True(t, handled)
 	aw.Close()
 

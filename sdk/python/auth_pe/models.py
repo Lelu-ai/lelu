@@ -471,6 +471,12 @@ class AuthDecision(BaseModel):
     risk_criticality: float | None = Field(default=None)
     risk_reliability: float | None = Field(default=None)
     risk_anomaly_factor: float | None = Field(default=None)
+    injection_score: float | None = Field(
+        default=None, description="Prompt-injection screen score (0-1), when it found something"
+    )
+    risk_injection_factor: float | None = Field(
+        default=None, description="Multiplier the injection score put on risk_score"
+    )
     shadow_mode: bool = Field(default=False, description="True when the engine evaluated in shadow mode")
     would_have_allowed: bool | None = Field(default=None, description="Shadow mode: the decision that would have applied")
     would_have_reason: str | None = Field(default=None)

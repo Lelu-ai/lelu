@@ -93,6 +93,8 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		"provider_signal_present": req.ProviderSignalPresent,
 		// "logprobs", "consistency", "self_reported" or "none" (#378).
 		"confidence_source": req.confidenceSource(),
+		// The prompt-injection screen's 0–1 score (#217).
+		"injection_score": req.InjectionScore,
 		// The caller's verified identity and claims (#230); see identity.go.
 		"agent": req.agentPolicyMap(),
 		// The verified user the agent acts for, and whether there is none

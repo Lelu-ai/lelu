@@ -36,7 +36,9 @@ import (
 //	                               human path) and confidence_source
 //	                               (string: "logprobs", "consistency",
 //	                               "self_reported" or "none"; "none" on
-//	                               the human path)
+//	                               the human path) and injection_score
+//	                               (double: the prompt-injection screen's
+//	                               0–1 score; 0 on the human path)
 //
 // agent (map(string, dyn)), the caller's verified identity: verified,
 // method, id, issuer, issuer_name, subject, tenant and claims (see
@@ -159,6 +161,9 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 			// log-probs, e.g. when: 'context.confidence_source ==
 			// "consistency"' → human_review (#378).
 			"confidence_source": req.confidenceSource(),
+			// The prompt-injection screen's 0–1 score, e.g. when:
+			// 'context.injection_score > 0.2' → human_review (#217).
+			"injection_score": req.InjectionScore,
 			// No verified user came with the call: the agent runs in the
 			// background (#231), e.g. when: 'context.user_absent' →
 			// human_review.
@@ -178,6 +183,7 @@ func humanWhenInput(req AuthRequest) whenInput {
 			"resource":                stringMap(req.Resource),
 			"provider_signal_present": false,
 			"confidence_source":       "none",
+			"injection_score":         0.0,
 		},
 	}
 }

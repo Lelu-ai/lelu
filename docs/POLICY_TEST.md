@@ -56,6 +56,7 @@ cases:
 | `confidence` | no | 0 to 1, default 1.0 |
 | `provider_signal_present` | no | Treat the confidence as coming from a provider signal (default false) |
 | `confidence_source` | no | `logprobs`, `consistency` or `self_reported`. Overrides `provider_signal_present`; `consistency` is gated against the consistency thresholds and is not a provider signal (see [CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)) |
+| `injection_score` | no | 0 to 1, default 0. The value policies read as `injection_score` (`when:` and Cedar `context.injection_score`, Rego `input.injection_score`). The injection screen itself does not run in a test |
 | `expect` | yes | `allow`, `review` (or `human_review`), `deny`, `compute` or `read_only` |
 | `reason_contains` | no | The decision's reason must contain this text |
 

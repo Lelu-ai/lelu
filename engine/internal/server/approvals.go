@@ -89,7 +89,7 @@ func checkApproval(item *queue.ReviewRequest, req resolveRequest, reviewerAuthen
 		return "a standing grant needs an authenticated reviewer: set LELU_REVIEWER_KEYS and approve with " + reviewerHeader, http.StatusBadRequest
 	}
 	if !item.GrantEligible {
-		return "this review was raised by a check a standing grant can't cover (MCP tool drift or typosquatting, a destructive tool annotation, a denial spike, or a rule needing several approvals); approve with scope once",
+		return "this review was raised by a check a standing grant can't cover (MCP tool drift or typosquatting, a destructive tool annotation, a possible prompt injection, a denial spike, or a rule needing several approvals); approve with scope once",
 			http.StatusBadRequest
 	}
 	if req.TTLSeconds <= 0 {

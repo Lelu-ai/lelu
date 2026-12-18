@@ -48,6 +48,9 @@ rules:
   - id: mcp-reads
     match: view_mcp_report
     decision: allow
+  - id: report-syncs
+    match: sync_reports
+    decision: allow
 roles: {}
 agent_scopes: {}
 `)

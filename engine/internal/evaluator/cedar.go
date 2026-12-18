@@ -33,7 +33,8 @@ import (
 //	           resource, and for agents: actor, policy_scope, acting_for,
 //	           scope, trust_tier, confidence (decimal), provider_signal_present,
 //	           confidence_source ("logprobs", "consistency", "self_reported";
-//	           "none" for humans),
+//	           "none" for humans), injection_score (decimal, the
+//	           prompt-injection screen's 0–1 score; 0.0 for humans),
 //	           args, code_tool, code_args, code_args_size, and agent (the
 //	           caller's verified identity and claims, a record; see
 //	           identity.go), user (the verified user it acts for, the same
@@ -197,6 +198,7 @@ func (c *cedarPolicy) EvaluateHuman(_ context.Context, req AuthRequest) (*Decisi
 		"resource":                cedarStringRecord(req.Resource),
 		"provider_signal_present": types.False,
 		"confidence_source":       types.String("none"),
+		"injection_score":         cedarConfidence(0),
 	}
 	return c.authorize(types.NewEntityUID("User", types.String(req.UserID)), req.Action, req.Resource, ctx), nil
 }
@@ -226,6 +228,7 @@ func (c *cedarPolicy) EvaluateAgent(_ context.Context, req AgentAuthRequest) (*D
 		"confidence":              cedarConfidence(req.Confidence),
 		"provider_signal_present": types.Boolean(req.ProviderSignalPresent),
 		"confidence_source":       types.String(req.confidenceSource()),
+		"injection_score":         cedarConfidence(req.InjectionScore),
 		"args":                    cedarRecord(req.Args),
 		"code_tool":               types.Boolean(codeTool),
 		"code_args":               types.NewSet(codeSet...),

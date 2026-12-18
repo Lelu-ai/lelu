@@ -49,6 +49,8 @@ Cases file:
       confidence: 0.95               # optional, default 1.0
       provider_signal_present: true  # optional, default false
       confidence_source: logprobs    # optional: logprobs | consistency | self_reported
+      injection_score: 0.3           # optional, 0-1: what policies read as
+                                     # injection_score (the screen does not run)
       expect: allow                  # allow | review | deny | compute | read_only
     - name: big refunds need a human
       actor: billing_bot
@@ -87,6 +89,7 @@ type policyTestCase struct {
 	Confidence            *float64               `yaml:"confidence,omitempty" json:"confidence"`
 	ProviderSignalPresent bool                   `yaml:"provider_signal_present,omitempty" json:"provider_signal_present"`
 	ConfidenceSource      string                 `yaml:"confidence_source,omitempty" json:"confidence_source,omitempty"`
+	InjectionScore        float64                `yaml:"injection_score,omitempty" json:"injection_score,omitempty"`
 	Expect                string                 `yaml:"expect" json:"expect"`
 	ReasonContains        string                 `yaml:"reason_contains,omitempty" json:"reason_contains"`
 }
@@ -247,6 +250,9 @@ func readPolicyTestCases(path string) ([]policyTestCase, error) {
 		if c.Confidence != nil && (*c.Confidence < 0 || *c.Confidence > 1) {
 			return nil, fmt.Errorf("%s: confidence must be between 0 and 1", label)
 		}
+		if !(c.InjectionScore >= 0 && c.InjectionScore <= 1) {
+			return nil, fmt.Errorf("%s: injection_score must be between 0 and 1", label)
+		}
 		args, err := asJSONArgs(c.Args)
 		if err != nil {
 			return nil, fmt.Errorf("%s: args: %w", label, err)
@@ -277,6 +283,7 @@ func runPolicyTestCase(ctx context.Context, sim *simulate.Evaluator, eval *evalu
 		Args:                  c.Args,
 		ProviderSignalPresent: c.ProviderSignalPresent,
 		ConfidenceSource:      c.ConfidenceSource,
+		InjectionScore:        c.InjectionScore,
 	}
 	if kind == "agent" {
 		conf := 1.0

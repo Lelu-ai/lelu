@@ -314,6 +314,11 @@ func cedarConfidence(f float64) types.Value {
 	s := strconv.FormatFloat(f, 'f', -1, 64)
 	if dot := strings.IndexByte(s, '.'); dot >= 0 && len(s)-dot-1 > 4 {
 		s = s[:dot+5]
+	} else if dot < 0 {
+		// A whole number (0 when no confidence was sent, 1 for a perfect
+		// signal) is still a decimal, so rules comparing it never hit a type
+		// error.
+		s += ".0"
 	}
 	if d, ok := cedarDecimal(s); ok {
 		return d

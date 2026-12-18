@@ -226,6 +226,8 @@ func TestCedarValues(t *testing.T) {
 	}
 	require.Equal(t, `decimal("0.8999")`, string(cedarConfidence(0.89999).MarshalCedar()))
 	require.Equal(t, `decimal("0.95")`, string(cedarConfidence(0.95).MarshalCedar()))
+	require.Equal(t, `decimal("1.0")`, string(cedarConfidence(1).MarshalCedar()))
+	require.Equal(t, `decimal("0.0")`, string(cedarConfidence(0).MarshalCedar()))
 	rec := cedarRecord(map[string]interface{}{"a": nil, "b": []interface{}{"x", true}, "c": map[string]interface{}{"d": 1}})
 	got := string(rec.MarshalCedar())
 	require.False(t, strings.Contains(got, `"a"`), got)
@@ -288,4 +290,19 @@ permit (principal, action, resource);
 	h, err := e.Evaluate(ctx, AuthRequest{UserID: "alice", Action: "wire_transfer"})
 	require.NoError(t, err)
 	require.False(t, h.Allowed, "humans have no confidence signal")
+}
+
+func TestCedar_WholeNumberConfidenceCompares(t *testing.T) {
+	e := loadTestCedar(t, `
+permit (principal, action == Action::"refund_payment", resource)
+when { context.confidence.greaterThanOrEqual(decimal("0.8")) };
+`)
+	for _, c := range []struct {
+		conf    float64
+		allowed bool
+	}{{1, true}, {0, false}, {0.9, true}} {
+		d, err := e.EvaluateAgent(context.Background(), AgentAuthRequest{Action: "refund_payment", Confidence: c.conf})
+		require.NoError(t, err)
+		require.Equal(t, c.allowed, d.Allowed, "confidence %v: %s", c.conf, d.Reason)
+	}
 }

@@ -258,3 +258,34 @@ func TestShippedCedarSample(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, h.Allowed, h.Reason)
 }
+
+func TestCedar_ConfidenceSource(t *testing.T) {
+	e := loadTestCedar(t, `
+@id("logprobs-only")
+forbid (principal, action == Action::"wire_transfer", resource)
+unless { context.confidence_source == "logprobs" };
+
+permit (principal, action, resource);
+`)
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		req     AgentAuthRequest
+		allowed bool
+	}{
+		{"log-probs", AgentAuthRequest{Action: "wire_transfer", Confidence: 0.95, ProviderSignalPresent: true}, true},
+		{"explicit log-probs", AgentAuthRequest{Action: "wire_transfer", Confidence: 0.95, ConfidenceSource: "logprobs"}, true},
+		{"consistency", AgentAuthRequest{Action: "wire_transfer", Confidence: 0.95, ConfidenceSource: "consistency"}, false},
+		{"self-reported", AgentAuthRequest{Action: "wire_transfer", Confidence: 0.95}, false},
+		{"other action", AgentAuthRequest{Action: "read_file", Confidence: 0.95, ConfidenceSource: "consistency"}, true},
+	}
+	for _, tc := range cases {
+		d, err := e.EvaluateAgent(ctx, tc.req)
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.allowed, d.Allowed, tc.name)
+	}
+
+	h, err := e.Evaluate(ctx, AuthRequest{UserID: "alice", Action: "wire_transfer"})
+	require.NoError(t, err)
+	require.False(t, h.Allowed, "humans have no confidence signal")
+}

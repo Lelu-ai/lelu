@@ -39,6 +39,7 @@ files are not loaded.
 | `action_normalized` | String | the form used for `action` above |
 | `resource` | Record | the request's resource map (strings) |
 | `provider_signal_present` | Bool | confidence came from a provider signal (#253); always `false` for humans |
+| `confidence_source` | String | where the confidence came from: `logprobs`, `consistency` (lower assurance, see [CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)) or `self_reported`; `none` for humans |
 | `user_id` | String | humans only |
 | `actor` | String | agents: the caller's actor (registry ID) |
 | `policy_scope` | String | agents: the registry scope, or `""` |

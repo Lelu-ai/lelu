@@ -32,6 +32,8 @@ import (
 //	context    kind, tenant_id, action (as sent), action_normalized,
 //	           resource, and for agents: actor, policy_scope, acting_for,
 //	           scope, trust_tier, confidence (decimal), provider_signal_present,
+//	           confidence_source ("logprobs", "consistency", "self_reported";
+//	           "none" for humans),
 //	           args, code_tool, code_args, code_args_size
 //
 // Cedar only has permit and forbid. Lelu reads annotations on the policies
@@ -175,6 +177,7 @@ func (c *cedarPolicy) EvaluateHuman(_ context.Context, req AuthRequest) (*Decisi
 		"action_normalized":       types.String(NormalizeName(req.Action)),
 		"resource":                cedarStringRecord(req.Resource),
 		"provider_signal_present": types.False,
+		"confidence_source":       types.String("none"),
 	}
 	return c.authorize(types.NewEntityUID("User", types.String(req.UserID)), req.Action, req.Resource, ctx), nil
 }
@@ -203,6 +206,7 @@ func (c *cedarPolicy) EvaluateAgent(_ context.Context, req AgentAuthRequest) (*D
 		"trust_tier":              types.String(tier),
 		"confidence":              cedarConfidence(req.Confidence),
 		"provider_signal_present": types.Boolean(req.ProviderSignalPresent),
+		"confidence_source":       types.String(req.confidenceSource()),
 		"args":                    cedarRecord(req.Args),
 		"code_tool":               types.Boolean(codeTool),
 		"code_args":               types.NewSet(codeSet...),

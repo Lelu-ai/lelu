@@ -124,7 +124,9 @@ roadmap above because fixing them is a larger design change:
 
 - **Running more than one engine replica.** The engine keeps state in SQLite
   and process memory.
-- **Making the prompt-injection screen a real defence.** It matches phrases.
-  It will stay advisory: it can make a decision stricter, never looser.
+- **Making the prompt-injection screen a real defence.** It scores requests
+  through a pluggable detector, but the built-in backend still matches
+  phrases; a trained classifier backend (#217) is not shipped yet. It will
+  stay advisory: it can make a decision stricter, never looser.
 - **Verifying confidence signals.** This needs the signal to come from
   something the agent does not control, such as an LLM gateway.

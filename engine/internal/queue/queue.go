@@ -1117,6 +1117,9 @@ type ReviewWhy struct {
 	ConfidenceMissing bool    `json:"confidence_missing,omitempty"`
 	RiskScore         float64 `json:"risk_score,omitempty"`
 	RiskCriticality   float64 `json:"risk_criticality,omitempty"`
+	// InjectionScore is the prompt-injection screen's 0–1 score when it
+	// sent the call to review, 0 otherwise.
+	InjectionScore float64 `json:"injection_score,omitempty"`
 	// RecentDenials is the actor's denials in the anomaly window.
 	RecentDenials int `json:"recent_denials,omitempty"`
 }

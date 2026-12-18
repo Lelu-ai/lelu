@@ -30,6 +30,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/fallback"
 	"github.com/lelu-ai/lelu/engine/internal/identity"
 	"github.com/lelu-ai/lelu/engine/internal/incident"
+	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
@@ -195,8 +196,11 @@ type Handler struct {
 	tokenSvc  *tokens.Service
 	confGate  *confidence.Gate
 	riskModel *riskModel
-	actorStat *actorStats
-	audit     *audit.Writer
+	// injectionScreen scores requests for prompt injection; nil means
+	// injection.DefaultScreen().
+	injectionScreen *injection.Screen
+	actorStat       *actorStats
+	audit           *audit.Writer
 
 	// securityAudit coalesces the audit events for 401 and 429 rejections,
 	// which an unauthenticated caller can trigger at will. See
@@ -633,7 +637,16 @@ func New(
 		log.Printf("risk config: %s", w)
 	}
 
+	injScreen, err := injection.NewScreenFromEnv(nil)
+	if err != nil {
+		return nil, fmt.Errorf("injection screen: %w", err)
+	}
+	if name := injScreen.Detector.Name(); name != injection.HeuristicBackend {
+		log.Printf("injection screen: detectors=%s deny>=%.2f review>=%.2f", name, injScreen.Bands.Deny, injScreen.Bands.Review)
+	}
+
 	h := &Handler{
+		injectionScreen:      injScreen,
 		requireVerifiedActor: requireVerifiedActorFromEnv(),
 		eval:                 eval,
 		tokenSvc:             tokenSvc,

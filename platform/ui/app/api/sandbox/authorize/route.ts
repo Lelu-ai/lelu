@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
   // Fallback path (engine unreachable): run the injection check FIRST, across
   // every field, so the sandbox never silently allows an obvious attack.
   const injection = detectInjection({ tool: toolName, context: contextStr, args: argsObj, resource: resourceObj });
-  if (injection.detected) {
+  if (injection.decision === "deny") {
     const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
     return NextResponse.json({
       requestId: `req_${randomBytes(8).toString("hex")}`,
@@ -139,8 +139,16 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Fallback: local rule evaluator (engine not running)
-  const result = evaluateSandbox(toolName, argsObj);
+  // Fallback: local rule evaluator (engine not running). A review-band
+  // injection hit asks for a human; a policy deny still wins.
+  let result = evaluateSandbox(toolName, argsObj);
+  if (injection.decision === "review" && result.decision !== "deny") {
+    result = {
+      decision: "human_review",
+      reason: `possible prompt injection in ${injection.source} (${injection.method}, score ${injection.score.toFixed(2)}): "${injection.pattern}"; human review required`,
+      rule: "review:prompt-injection",
+    };
+  }
   const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
 
   return NextResponse.json({

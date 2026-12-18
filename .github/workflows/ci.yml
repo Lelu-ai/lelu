@@ -382,7 +382,9 @@ jobs:
 
       - name: Injection benchmark (fallback detector)
         working-directory: platform/ui
-        run: npm run test:injection-benchmark
+        run: |
+          npm run test:injection-benchmark
+          npm run test:injection-shared
 
       - name: Review queue tests
         working-directory: platform/ui

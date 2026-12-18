@@ -466,29 +466,45 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 
 // checkPromptInjection runs the prompt-injection pre-filter.
 //
-// A high-confidence hit (an exact override phrase, decoded smuggled text, a
-// fake tool-result boundary; see injection.Result.HighConfidence) is denied
-// here: the denial response is written and handled is true, so the caller
-// must stop.
+// The screen (h.injectionScreen, see injection.NewScreenFromEnv) scores the
+// request from 0 to 1 and its bands decide. A score in the deny band (default
+// 0.9 and up: an exact override phrase, decoded smuggled text, a fake
+// tool-result boundary; see injection.CalibratedScore) is denied here: the
+// denial response is written and handled is true, so the caller must stop.
 //
-// A low-confidence hit (fuzzy, structural or entropy heuristics, softer
-// phrases, quoted mentions, anything scoring below 0.9) is not reliable enough
-// to deny: those layers flag benign text such as "set CSS override; bypass
-// cache". It is audited and reported, and returned as review so the caller
-// runs the normal pipeline with the outcome raised to at least human review.
-// The policy can still deny, and a standing grant cannot stand in for the
-// reviewer.
+// A score in the review band (default 0.5 to 0.9: fuzzy, structural or
+// entropy heuristics, softer phrases, quoted mentions, a phrase split across
+// fields) is not reliable enough to deny: those layers flag benign text such
+// as "set CSS override; bypass cache". It is audited and reported, and
+// returned as review so the caller runs the normal pipeline with the outcome
+// raised to at least human review. The policy can still deny, and a standing
+// grant cannot stand in for the reviewer.
 func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result) {
-	hit := injection.DetectRequest(req.Action, req.Scope, req.Resource, req.Args)
-	if !hit.Detected {
+	screen := h.injectionScreen
+	if screen == nil {
+		screen = injection.DefaultScreen()
+	}
+	verdict, decision, err := screen.Check(r.Context(), injection.Input{
+		Action: req.Action, Scope: req.Scope, Resource: req.Resource, Args: req.Args,
+	})
+	if err != nil || len(verdict.Errors) > 0 {
+		// A failed backend loses only its own score; the others still count.
+		log.Printf("injection screen (%s): %v %s", screen.Detector.Name(), err, strings.Join(verdict.Errors, "; "))
+	}
+	if span != nil && verdict.Score > 0 {
+		span.SetAttributes(attribute.Float64("injection_score", verdict.Score))
+	}
+	if decision == injection.DecisionAllow {
 		return false, nil
 	}
+	top, _ := verdict.Top()
+	hit := injection.Result{Detected: true, Pattern: top.Pattern, Source: top.Source, Method: top.Method, Score: verdict.Score}
 	injectionAttemptsTotal.Inc()
 	if req.actorVerified && h.reputationMgr != nil {
 		_ = h.reputationMgr.DemoteTrustTier(r.Context(), req.Actor, "prompt_injection")
 	}
 
-	if !hit.HighConfidence() {
+	if decision != injection.DecisionDeny {
 		reason := injectionReviewReason(hit)
 		// Monitoring event, not an authorization decision: the pipeline
 		// still runs and records its own decision for this request.
@@ -1018,6 +1034,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			RiskScore:             riskDec.Score,
 			RiskCriticality:       criticality,
 			RecentDenials:         anomalyCount,
+		}
+		if req.injectionReview != nil {
+			item.Why.InjectionScore = req.injectionReview.Score
 		}
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if errors.Is(err, queue.ErrPendingLimit) {

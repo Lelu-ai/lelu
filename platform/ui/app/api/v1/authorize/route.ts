@@ -118,7 +118,7 @@ export async function POST(req: NextRequest) {
     // Sandbox keys never reach the real engine or count against any quota —
     // same local demo evaluation as always.
     const injection = detectInjection({ tool: tool.trim(), context, args });
-    if (injection.detected) {
+    if (injection.decision === "deny") {
       result = {
         decision: "deny",
         reason: `prompt injection detected in ${injection.source}: "${injection.pattern}"`,
@@ -126,6 +126,14 @@ export async function POST(req: NextRequest) {
       };
     } else {
       result = evaluateSandbox(tool.trim(), args);
+      // A review-band hit asks for a human; a policy deny still wins.
+      if (injection.decision === "review" && result.decision !== "deny") {
+        result = {
+          decision: "human_review",
+          reason: `possible prompt injection in ${injection.source} (${injection.method}, score ${injection.score.toFixed(2)}): "${injection.pattern}"; human review required`,
+          rule: "review:prompt-injection",
+        };
+      }
     }
     confidenceUsed =
       result.decision === "allow" ? 0.95 :

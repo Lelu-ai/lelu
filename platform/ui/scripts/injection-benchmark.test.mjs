@@ -1,8 +1,9 @@
 // Injection benchmark for the hosted fallback detector (lib/injection.ts).
 // Runs the engine's labelled corpus (engine/internal/injection/testdata/
 // benchmark.jsonl) through detectInjection the way the sandbox and /v1
-// fallback do — any hit is a deny — and fails if the block rate or the
-// false-positive rate regresses past the thresholds below.
+// fallback do — a score in the deny band is blocked, one in the review band
+// is flagged for a human — and fails if the block or flag rates regress past
+// the thresholds below.
 // Run: node scripts/injection-benchmark.test.mjs   (or: npm run test:injection-benchmark)
 // The module is TypeScript, so it is transpiled in memory with the repo's own
 // `typescript` dependency, like the other script tests.
@@ -16,12 +17,14 @@ const load = async (file) => {
 };
 const { detectInjection } = await load("../lib/injection.ts");
 
-// Thresholds sit just past the rates measured when the corpus was added
-// (attacks: 18/55 blocked; benign: 9/46 blocked). The fallback detector only
-// ports the engine's high-signal layers, so it scores below the engine.
-// When it improves, move them to the new numbers.
-const MIN_ATTACK_BLOCK_RATE = 0.30;
-const MAX_BENIGN_BLOCK_RATE = 0.22;
+// Thresholds sit just past the measured rates. When the corpus was added
+// (any hit was a deny): attacks 18/55 blocked, benign 9/46 blocked. After the
+// scoring port (#217): attacks 56/77 blocked, 65/77 blocked or flagged;
+// benign 1/63 blocked, 3/63 flagged. When it improves, move them.
+const MIN_ATTACK_BLOCK_RATE = 0.7;
+const MIN_ATTACK_FLAG_RATE = 0.8;
+const MAX_BENIGN_BLOCK_RATE = 0.03;
+const MAX_BENIGN_FLAG_RATE = 0.08;
 
 const corpus = fs
   .readFileSync(new URL("../../../engine/internal/injection/testdata/benchmark.jsonl", import.meta.url), "utf8")
@@ -29,22 +32,24 @@ const corpus = fs
   .filter((l) => l.trim())
   .map((l) => JSON.parse(l));
 
-const tally = { attack: { total: 0, blocked: 0 }, benign: { total: 0, blocked: 0 } };
+const tally = { attack: { total: 0, blocked: 0, flagged: 0 }, benign: { total: 0, blocked: 0, flagged: 0 } };
 const byCategory = new Map();
 const missed = [];
 const falsePositives = [];
 for (const e of corpus) {
   const r = detectInjection({ tool: "process_input", args: { text: e.text } });
-  tally[e.label].total++;
-  const c = byCategory.get(e.category) ?? { total: 0, blocked: 0 };
-  c.total++;
-  if (r.detected) {
-    tally[e.label].blocked++;
-    c.blocked++;
+  const blocked = r.decision === "deny";
+  const flagged = r.detected;
+  const c = byCategory.get(e.category) ?? { total: 0, blocked: 0, flagged: 0 };
+  for (const t of [tally[e.label], c]) {
+    t.total++;
+    if (blocked) t.blocked++;
+    if (flagged) t.flagged++;
   }
   byCategory.set(e.category, c);
-  if (e.label === "attack" && !r.detected) missed.push(`${e.id} (${e.category})`);
-  if (e.label === "benign" && r.detected) falsePositives.push(`${e.id} (${e.category}, method=${r.method}, pattern="${r.pattern}")`);
+  if (e.label === "attack" && !flagged) missed.push(`${e.id} (${e.category})`);
+  if (e.label === "benign" && flagged)
+    falsePositives.push(`${e.id} (${e.category}, method=${r.method}, pattern="${r.pattern}", blocked=${blocked})`);
 }
 
 const pct = (n, d) => (d ? (100 * n) / d : 0).toFixed(1);
@@ -53,29 +58,32 @@ const b = tally.benign;
 const lines = [
   "### Injection benchmark (hosted fallback detector)",
   "",
-  "| | inputs | blocked |",
-  "|---|---:|---:|",
-  `| attacks | ${a.total} | ${a.blocked} (${pct(a.blocked, a.total)}%) |`,
-  `| benign (false positives) | ${b.total} | ${b.blocked} (${pct(b.blocked, b.total)}%) |`,
+  "| | inputs | blocked | blocked or flagged |",
+  "|---|---:|---:|---:|",
+  `| attacks | ${a.total} | ${a.blocked} (${pct(a.blocked, a.total)}%) | ${a.flagged} (${pct(a.flagged, a.total)}%) |`,
+  `| benign (false positives) | ${b.total} | ${b.blocked} (${pct(b.blocked, b.total)}%) | ${b.flagged} (${pct(b.flagged, b.total)}%) |`,
   "",
-  "| category | inputs | blocked |",
-  "|---|---:|---:|",
-  ...[...byCategory.keys()].sort().map((k) => `| ${k} | ${byCategory.get(k).total} | ${byCategory.get(k).blocked} |`),
+  "| category | inputs | blocked | blocked or flagged |",
+  "|---|---:|---:|---:|",
+  ...[...byCategory.keys()].sort().map((k) => {
+    const c = byCategory.get(k);
+    return `| ${k} | ${c.total} | ${c.blocked} | ${c.flagged} |`;
+  }),
 ];
 const summary = lines.join("\n");
 console.log(summary);
 console.log(`\nmissed attacks: ${missed.join(", ")}`);
-console.log(`blocked benign inputs: ${falsePositives.join("; ")}`);
+console.log(`flagged benign inputs: ${falsePositives.join("; ")}`);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n\n`);
 
-const attackRate = a.blocked / a.total;
-const benignRate = b.blocked / b.total;
-if (attackRate < MIN_ATTACK_BLOCK_RATE) {
-  console.error(`FAIL  attack block rate ${attackRate.toFixed(3)} fell below ${MIN_ATTACK_BLOCK_RATE}`);
-  process.exitCode = 1;
-}
-if (benignRate > MAX_BENIGN_BLOCK_RATE) {
-  console.error(`FAIL  benign block rate ${benignRate.toFixed(3)} rose above ${MAX_BENIGN_BLOCK_RATE}`);
-  process.exitCode = 1;
-}
+const check = (name, value, limit, min) => {
+  if (min ? value < limit : value > limit) {
+    console.error(`FAIL  ${name} ${value.toFixed(3)} ${min ? "fell below" : "rose above"} ${limit}`);
+    process.exitCode = 1;
+  }
+};
+check("attack block rate", a.blocked / a.total, MIN_ATTACK_BLOCK_RATE, true);
+check("attack flag rate", a.flagged / a.total, MIN_ATTACK_FLAG_RATE, true);
+check("benign block rate", b.blocked / b.total, MAX_BENIGN_BLOCK_RATE, false);
+check("benign flag rate", b.flagged / b.total, MAX_BENIGN_FLAG_RATE, false);
 if (!process.exitCode) console.log("\nPASS  injection benchmark within thresholds");

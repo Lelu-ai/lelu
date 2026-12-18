@@ -34,6 +34,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
+	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/server"
@@ -141,10 +142,38 @@ func main() {
 	if !credCfg.StrictAuth && credCfg.LegacyAPIKey != "" && !credCfg.HasRoleKeys() {
 		log.Printf("SECURITY WARNING: running in legacy single-key API_KEY mode. Migrate to LELU_AGENT_KEYS, LELU_REVIEWER_KEYS, LELU_ADMIN_KEY and set LELU_STRICT_AUTH=true.")
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_REQUIRE_VERIFIED_ACTOR")), "true") {
-		log.Printf("actor binding: required — agent requests need an agent token, or an agent key named after the actor (LELU_REQUIRE_VERIFIED_ACTOR=true)")
-	} else if len(credCfg.Agents) > 0 {
-		log.Printf("actor binding: optional — an actor that matches its agent key's name is verified; others are accepted unverified. Set LELU_REQUIRE_VERIFIED_ACTOR=true to reject them")
+	verifiedActorMode, err := server.ParseVerifiedActorMode(os.Getenv("LELU_REQUIRE_VERIFIED_ACTOR"))
+	if err != nil {
+		log.Fatalf("invalid configuration: %v", err)
+	}
+	switch {
+	case verifiedActorMode == "deny":
+		log.Printf("actor binding: required — agent requests need an agent token, or an agent key named after the actor; others get 403 (LELU_REQUIRE_VERIFIED_ACTOR=deny)")
+	case verifiedActorMode == "review":
+		log.Printf("actor binding: review — agent requests whose actor is not proven by an agent token or a matching agent key go to human review (LELU_REQUIRE_VERIFIED_ACTOR=review)")
+	case len(credCfg.Agents) > 0:
+		log.Printf("actor binding: optional — an actor that matches its agent key's name is verified; others are accepted unverified. Set LELU_REQUIRE_VERIFIED_ACTOR=review or deny to change that")
+	}
+
+	// Trusted OIDC issuers for agent (and user) tokens (#230).
+	oidcCfg, err := oidcverify.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("invalid trusted issuer configuration: %v", err)
+	}
+	var tokenVerifier *oidcverify.Verifier
+	if oidcCfg != nil {
+		tokenVerifier, err = oidcverify.New(*oidcCfg)
+		if err != nil {
+			log.Fatalf("invalid trusted issuer configuration: %v", err)
+		}
+		log.Printf("trusted token issuers: %s", strings.Join(tokenVerifier.Issuers(), ", "))
+		go func() {
+			warmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			for name, werr := range tokenVerifier.Warm(warmCtx) {
+				log.Printf("warning: trusted issuer %s: could not fetch its keys yet (will retry on first token): %v", name, werr)
+			}
+		}()
 	}
 
 	if isProductionEnv() {
@@ -509,6 +538,9 @@ func main() {
 	}
 	if identityReg != nil {
 		h.SetIdentityRegistry(identityReg)
+	}
+	if tokenVerifier != nil {
+		h.SetTokenVerifier(tokenVerifier)
 	}
 	if mcpAuthSvc != nil {
 		h.SetMCPAuth(mcpAuthSvc)

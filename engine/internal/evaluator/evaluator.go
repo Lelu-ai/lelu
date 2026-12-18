@@ -62,6 +62,10 @@ type AgentAuthRequest struct {
 	// ProviderSignalPresent is set and "self_reported" otherwise, so
 	// callers that predate it see the same values as before.
 	ConfidenceSource string `json:"confidence_source,omitempty"`
+	// Agent is the verified identity of the caller (#230), exposed to
+	// policy as agent (when:), input.agent (Rego) and context.agent
+	// (Cedar). See identity.go.
+	Agent Identity `json:"-"`
 }
 
 // confidenceSource returns ConfidenceSource, or the value implied by

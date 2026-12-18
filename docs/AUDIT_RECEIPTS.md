@@ -320,10 +320,11 @@ prev_hash, seq, tenant_id, trace_id, timestamp, actor, action, resource,
 confidence_score, provider_signal_present, actor_verified, decision, reason,
 downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
-payload_mode, payload_hash, payload_keys, origin
+payload_mode, payload_hash, payload_keys, origin,
+actor_method, actor_issuer
 ```
 
-All fields are always present except the last six, which are left out when
+All fields are always present except the last eight, which are left out when
 empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
@@ -336,6 +337,12 @@ trusting an event's `action`: only an `engine` event named `review:approve` is
 an approval. Logs written before the field existed do not have it and verify
 as before. A log that has it needs a `lelu-cli` at least as new as the engine
 that wrote it; an older one reports bad signatures.
+
+`actor_method` says how a verified actor was proven: `oidc` (a token from a
+trusted issuer, whose `iss` is `actor_issuer`), `registry` (an engine agent
+token) or `agent_key`. Both are empty for an unverified actor, so events
+without a verified identity sign the same bytes as before
+([AGENT_IDENTITY.md](AGENT_IDENTITY.md)).
 
 The engine signs each event as it reads back from its log line, so a field the
 line leaves out is signed with its empty value: an empty `resource` as `null`,

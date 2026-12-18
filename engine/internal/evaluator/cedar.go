@@ -34,7 +34,9 @@ import (
 //	           scope, trust_tier, confidence (decimal), provider_signal_present,
 //	           confidence_source ("logprobs", "consistency", "self_reported";
 //	           "none" for humans),
-//	           args, code_tool, code_args, code_args_size
+//	           args, code_tool, code_args, code_args_size, and agent (the
+//	           caller's verified identity and claims, a record; see
+//	           identity.go)
 //
 // Cedar only has permit and forbid. Lelu reads annotations on the policies
 // that decided the request:
@@ -211,6 +213,7 @@ func (c *cedarPolicy) EvaluateAgent(_ context.Context, req AgentAuthRequest) (*D
 		"code_tool":               types.Boolean(codeTool),
 		"code_args":               types.NewSet(codeSet...),
 		"code_args_size":          types.Long(size),
+		"agent":                   cedarRecord(req.agentPolicyMap()),
 	}
 	d := c.authorize(types.NewEntityUID("Agent", types.String(req.policyActor())), req.Action, req.Resource, ctx)
 	if d.Allowed && !d.Compute {

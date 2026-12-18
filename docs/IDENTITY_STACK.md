@@ -18,8 +18,8 @@ setups depend on, see [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md) and
 | Concern | Owned by | Not owned by Lelu (and tracking issues) |
 |---|---|---|
 | Human login, MFA, directory lifecycle, OAuth consent | IdP (`Okta`, `Microsoft Entra ID`, `Auth0`, `Scalekit`, `Keycloak`) | No SAML/SCIM directory sync ([SSO.md](SSO.md)); no end-user OAuth token verification on `POST /v1/agent/authorize` yet ([#231](https://github.com/Lelu-ai/lelu/issues/231)) |
-| Workload attestation & short-lived upstream credentials | `SPIFFE/SPIRE`, Kubernetes projected tokens, cloud workload identity (`AWS`, `GCP`, `Azure`), secret brokers (`Aembit`, `Vault`) | Does not attest pods/VMs or issue cloud IAM tokens ([#230](https://github.com/Lelu-ai/lelu/issues/230)); `lelu-mcp proxy` does not inject vault tokens into upstream calls yet ([#229](https://github.com/Lelu-ai/lelu/issues/229)) |
-| Binding Lelu's `actor` to the caller's Lelu credential | `lelu-engine` with `LELU_REQUIRE_VERIFIED_ACTOR=true`, named `LELU_AGENT_KEYS`, or `X-Lelu-Agent-Token` ([#128](https://github.com/Lelu-ai/lelu/issues/128)) | External OIDC / SPIFFE JWT-SVID tokens are not yet accepted directly in `X-Lelu-Agent-Token` ([#230](https://github.com/Lelu-ai/lelu/issues/230)) |
+| Workload attestation & short-lived upstream credentials | `SPIFFE/SPIRE`, Kubernetes projected tokens, cloud workload identity (`AWS`, `GCP`, `Azure`), secret brokers (`Aembit`, `Vault`) | Does not attest pods/VMs or issue cloud IAM tokens; it verifies the tokens they issue ([AGENT_IDENTITY.md](AGENT_IDENTITY.md), [#230](https://github.com/Lelu-ai/lelu/issues/230)); `lelu-mcp proxy` does not inject vault tokens into upstream calls yet ([#229](https://github.com/Lelu-ai/lelu/issues/229)) |
+| Binding Lelu's `actor` to the caller's Lelu credential | `lelu-engine` with `LELU_REQUIRE_VERIFIED_ACTOR=deny` (or `review`), named `LELU_AGENT_KEYS`, or `X-Lelu-Agent-Token`: an engine agent token, or an OIDC / SPIFFE JWT-SVID token from a trusted issuer ([#128](https://github.com/Lelu-ai/lelu/issues/128), [#230](https://github.com/Lelu-ai/lelu/issues/230), [AGENT_IDENTITY.md](AGENT_IDENTITY.md)) | Only JWTs: opaque tokens that need introspection, and X.509-SVIDs, are not accepted |
 | Coarse static entitlements (RBAC / ABAC / ReBAC) | External `OPA`, `AWS Cedar`, or API/MCP gateway (`agentgateway`, Envoy `ext_authz`) — or embedded Rego (`REGO_POLICY_PATH`) | Does not evaluate Cedar natively or sync external directory graphs; setting `REGO_POLICY_PATH` replaces YAML evaluation rather than layering on it ([#242](https://github.com/Lelu-ai/lelu/issues/242)) |
 | Per-call behavioral gate, session taint, human approval, audit receipts | `lelu-engine` + enforcement point (`lelu-mcp proxy`, coding-agent hooks, or gateway PEP) | Lelu advises; an enforcement point outside the model must obey the verdict ([README](../README.md#what-lelu-does-not-do)) |
 
@@ -201,12 +201,12 @@ curl -sS -X POST http://127.0.0.1:8080/v1/agent/authorize \
   holding the agent key can set arbitrary `acting_for` labels. Native RFC 8693 /
   signed user-assertion verification and `user.*` intersection rules in CEL and
   Rego are tracked in [#231](https://github.com/Lelu-ai/lelu/issues/231).
-- **No direct IdP OIDC token acceptance for the agent itself yet.** `LELU_REQUIRE_VERIFIED_ACTOR=true`
-  binds the agent to a named key in `LELU_AGENT_KEYS` or an RS256 token minted
-  by Lelu's own agent registry ([#128](https://github.com/Lelu-ai/lelu/issues/128)).
-  Validating external agent tokens from Scalekit, Auth0, Entra Agent ID, or
-  Keycard directly in `X-Lelu-Agent-Token` is tracked in
-  [#230](https://github.com/Lelu-ai/lelu/issues/230).
+- **Agent tokens from your IdP are accepted through generic OIDC.** Besides a
+  named key in `LELU_AGENT_KEYS` or a token minted by Lelu's own agent registry
+  ([#128](https://github.com/Lelu-ai/lelu/issues/128)), `X-Lelu-Agent-Token`
+  accepts JWTs from issuers listed in `LELU_OIDC_ISSUERS_FILE`, including
+  Scalekit, Auth0, Entra Agent ID and Keycard
+  ([AGENT_IDENTITY.md](AGENT_IDENTITY.md), [#230](https://github.com/Lelu-ai/lelu/issues/230)).
 
 ---
 
@@ -258,7 +258,7 @@ flowchart LR
 | **Workload Identity** (`SPIFFE/SPIRE`, K8s projected tokens, AWS/GCP/Azure workload identity) | Cryptographically attests the workload's binary/pod/service-account identity and rotates short-lived SVIDs or OIDC tokens automatically. |
 | **Credential Broker** (`Aembit`, `HashiCorp Vault`, Envoy egress proxy) | Exchanges the workload SVID for short-lived upstream API credentials and injects them on outbound TLS requests so the agent process and LLM context never read raw upstream tokens. |
 | **`lelu-mcp proxy`** | Intercepts every MCP `tools/list`, `tools/call` and `resources/read` outside the model, strips `LELU_*` variables from child server environments, pins tool schemas against rug-pull drift ([`engine/internal/mcptools`](../engine/internal/mcptools)), and blocks calls unless `lelu-engine` allows them. |
-| **`lelu-engine`** | Verifies `X-Lelu-Agent-Token` against [`identity.Registry`](../engine/internal/identity/registry.go) (`LELU_REQUIRE_VERIFIED_ACTOR=true`), maps the agent UUID's `metadata.policy_scope` to an `agent_scopes` policy entry ([#128](https://github.com/Lelu-ai/lelu/issues/128)), tracks session taint across sensitive reads and egress ([SESSION_TAINT.md](SESSION_TAINT.md)), and signs the audit chain. |
+| **`lelu-engine`** | Verifies `X-Lelu-Agent-Token` against [`identity.Registry`](../engine/internal/identity/registry.go) (`LELU_REQUIRE_VERIFIED_ACTOR=deny`), or an OIDC token from a trusted issuer ([AGENT_IDENTITY.md](AGENT_IDENTITY.md)),, maps the agent UUID's `metadata.policy_scope` to an `agent_scopes` policy entry ([#128](https://github.com/Lelu-ai/lelu/issues/128)), tracks session taint across sensitive reads and egress ([SESSION_TAINT.md](SESSION_TAINT.md)), and signs the audit chain. |
 
 ### Working configuration
 
@@ -324,13 +324,13 @@ services instead of `lelu-mcp proxy`, attach `X-Lelu-Agent-Token: $LELU_WORKLOAD
 
 ### What Lelu does not do here
 
-- **No workload attestation or external SVID verification yet.** Lelu does not
-  verify SPIFFE X.509-SVIDs, SPIFFE JWT-SVIDs, Kubernetes projected service
-  account tokens, or AWS/GCP/Azure workload OIDC tokens directly. Today an init
-  container or control-plane job exchanges workload identity for a Lelu agent
-  key or Lelu-issued `X-Lelu-Agent-Token` ([#128](https://github.com/Lelu-ai/lelu/issues/128)).
-  Native JWKS federation for external workload tokens in `X-Lelu-Agent-Token` is
-  tracked in [#230](https://github.com/Lelu-ai/lelu/issues/230).
+- **No workload attestation, and no X.509-SVIDs.** Lelu does not attest
+  workloads itself. It verifies the JWTs your workload identity system issues:
+  SPIFFE JWT-SVIDs, Kubernetes projected service account tokens and
+  AWS/GCP/Azure workload OIDC tokens can be sent directly in
+  `X-Lelu-Agent-Token` once their issuer is trusted, with no exchange for a
+  Lelu token ([AGENT_IDENTITY.md](AGENT_IDENTITY.md), [#230](https://github.com/Lelu-ai/lelu/issues/230)).
+  X.509-SVIDs (mTLS client certificates) are not verified.
 - **No execution-time secret injection in `lelu-mcp proxy` yet.** Lelu's
   `/v1/vault/*` endpoints store encrypted OAuth credentials (`ClassAdmin` only),
   and `GET /v1/vault/token` returns the decrypted token to its caller rather
@@ -519,7 +519,7 @@ lelu-cli policy replay \
 - **Related identity & credential roadmap:** [#128](https://github.com/Lelu-ai/lelu/issues/128)
   (actor-to-credential binding, on `main`), [#229](https://github.com/Lelu-ai/lelu/issues/229)
   (proxy vault credential injection), [#230](https://github.com/Lelu-ai/lelu/issues/230)
-  (external workload identity federation), and [#231](https://github.com/Lelu-ai/lelu/issues/231)
+  (external workload identity federation, [AGENT_IDENTITY.md](AGENT_IDENTITY.md)), and [#231](https://github.com/Lelu-ai/lelu/issues/231)
   (on-behalf-of user intersection).
 
 ---

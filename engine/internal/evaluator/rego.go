@@ -93,6 +93,8 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		"provider_signal_present": req.ProviderSignalPresent,
 		// "logprobs", "consistency", "self_reported" or "none" (#378).
 		"confidence_source": req.confidenceSource(),
+		// The caller's verified identity and claims (#230); see identity.go.
+		"agent": req.agentPolicyMap(),
 	}
 	return r.evaluate(ctx, input)
 }

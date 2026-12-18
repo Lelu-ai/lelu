@@ -38,6 +38,10 @@ import (
 //	                               "self_reported" or "none"; "none" on
 //	                               the human path)
 //
+// agent (map(string, dyn)), the caller's verified identity: verified,
+// method, id, issuer, issuer_name, subject, tenant and claims (see
+// identity.go),
+//
 // and three the engine derives from action and args to find SQL and shell
 // wherever it was sent (see codeargs.go): code_tool (bool), code_args
 // (list(string)) and code_args_size (int).
@@ -78,6 +82,7 @@ func whenEnv() (*cel.Env, error) {
 		cel.Variable("code_tool", cel.BoolType),
 		cel.Variable("code_args", cel.ListType(cel.StringType)),
 		cel.Variable("code_args_size", cel.IntType),
+		cel.Variable("agent", cel.MapType(cel.StringType, cel.DynType)),
 	)
 }
 
@@ -120,6 +125,7 @@ type whenInput struct {
 	codeTool     bool
 	codeArgs     []string
 	codeArgsSize int64
+	agent        map[string]interface{}
 }
 
 // agentWhenInput builds the condition input once per request; the rule loop
@@ -134,6 +140,7 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 		codeTool:     codeTool,
 		codeArgs:     code,
 		codeArgsSize: size,
+		agent:        req.agentPolicyMap(),
 		context: map[string]interface{}{
 			"tenant_id":  req.TenantID,
 			"acting_for": req.ActingFor,
@@ -156,6 +163,7 @@ func humanWhenInput(req AuthRequest) whenInput {
 		action:   req.Action,
 		actor:    req.UserID,
 		codeArgs: []string{},
+		agent:    Identity{}.policyMap(),
 		context: map[string]interface{}{
 			"tenant_id":               req.TenantID,
 			"resource":                stringMap(req.Resource),
@@ -218,6 +226,7 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		"code_tool":      in.codeTool,
 		"code_args":      codeArgsOrEmpty(in.codeArgs),
 		"code_args_size": in.codeArgsSize,
+		"agent":          celArgs(agentOrEmpty(in.agent)),
 	})
 	if err != nil {
 		return false, err
@@ -227,6 +236,13 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		return false, fmt.Errorf("when returned %s, not a bool", out.Type())
 	}
 	return b, nil
+}
+
+func agentOrEmpty(m map[string]interface{}) map[string]interface{} {
+	if m == nil {
+		return Identity{}.policyMap()
+	}
+	return m
 }
 
 func codeArgsOrEmpty(v []string) []string {

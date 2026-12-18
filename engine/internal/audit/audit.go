@@ -82,7 +82,13 @@ type Event struct {
 	// ActorVerified is true only when Actor came from a signed WorkloadToken
 	// validated against the identity registry, not the self-reported "actor"
 	// field.
-	ActorVerified   bool    `json:"actor_verified,omitempty"`
+	ActorVerified bool `json:"actor_verified,omitempty"`
+	// ActorMethod and ActorIssuer say how the actor was proven (#230):
+	// "oidc" with the trusted issuer's iss, "registry" with the engine's own
+	// issuer, or "agent_key". Empty for an unverified actor, and in events
+	// written before these fields existed.
+	ActorMethod     string  `json:"actor_method,omitempty"`
+	ActorIssuer     string  `json:"actor_issuer,omitempty"`
 	Decision        string  `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
 	Reason          string  `json:"reason,omitempty"`
 	DowngradedScope string  `json:"downgraded_scope,omitempty"`
@@ -572,6 +578,10 @@ type receiptCore struct {
 	PayloadHash string   `json:"payload_hash,omitempty"`
 	PayloadKeys []string `json:"payload_keys,omitempty"`
 	Origin      string   `json:"origin,omitempty"`
+	// omitempty for the same reason: events without a verified identity
+	// canonicalize as they did before #230.
+	ActorMethod string `json:"actor_method,omitempty"`
+	ActorIssuer string `json:"actor_issuer,omitempty"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
@@ -604,6 +614,8 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		PayloadHash:                   e.PayloadHash,
 		PayloadKeys:                   e.PayloadKeys,
 		Origin:                        e.Origin,
+		ActorMethod:                   e.ActorMethod,
+		ActorIssuer:                   e.ActorIssuer,
 	})
 }
 

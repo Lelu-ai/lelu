@@ -91,6 +91,12 @@ spec:
               value: {{ .Values.engine.env.LELU_ENGINE_PUBLIC_URL | quote }}
             - name: LELU_DASHBOARD_URL
               value: {{ .Values.engine.env.LELU_DASHBOARD_URL | quote }}
+            - name: LELU_REQUIRE_VERIFIED_ACTOR
+              value: {{ .Values.engine.env.LELU_REQUIRE_VERIFIED_ACTOR | quote }}
+            {{- if .Values.engine.env.LELU_OIDC_ISSUERS }}
+            - name: LELU_OIDC_ISSUERS
+              value: {{ .Values.engine.env.LELU_OIDC_ISSUERS | quote }}
+            {{- end }}
             - name: LELU_TEAMS_APP_PASSWORD
               valueFrom:
                 secretKeyRef:

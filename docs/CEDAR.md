@@ -48,6 +48,7 @@ files are not loaded.
 | `confidence` | decimal | agents: compare with `context.confidence.greaterThanOrEqual(decimal("0.9"))` |
 | `args` | Record | agents: the call's arguments, converted as below |
 | `code_tool`, `code_args`, `code_args_size` | Bool, Set of String, Long | agents: as for YAML `when:` conditions (SQL and shell found in the arguments) |
+| `agent` | Record | agents: the caller's verified identity, `verified`, `method`, `id`, `issuer`, `issuer_name`, `subject`, `tenant` and `claims` (see [AGENT_IDENTITY.md](AGENT_IDENTITY.md)): `context.agent.verified && context.agent.claims.repository == "acme/deploy"` |
 
 Read optional keys with `has` first: `context.args has amount && context.args.amount > 100`.
 

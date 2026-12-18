@@ -35,6 +35,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
 	"github.com/lelu-ai/lelu/engine/internal/observability"
+	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/shadow"
@@ -229,9 +230,10 @@ type Handler struct {
 	credStore   *CredentialStore
 	strictAuth  bool
 	authLogOnce sync.Once
-	// requireVerifiedActor rejects agent requests whose actor isn't proven
-	// by an agent token or a named agent key (LELU_REQUIRE_VERIFIED_ACTOR).
-	requireVerifiedActor bool
+	// verifiedActorMode decides what happens to an agent request whose
+	// actor isn't proven by an agent token or a named agent key
+	// (LELU_REQUIRE_VERIFIED_ACTOR=review|deny; see actor_binding.go).
+	verifiedActorMode verifiedActorMode
 
 	// tokenOwners maps minted JIT token IDs to the CredentialID of the agent
 	// that minted them, so an agent can only revoke its own tokens.
@@ -293,6 +295,9 @@ type Handler struct {
 	// Feature 2: Durable Agent Identity + MCP OAuth 2.1
 	identityReg *identity.Registry
 	mcpAuth     *mcpauth.Server
+	// tokenVerifier verifies agent (and user) tokens from trusted external
+	// OIDC issuers (#230); nil when none are configured.
+	tokenVerifier *oidcverify.Verifier
 
 	// MCP tool definition pinning, description injection screening, and
 	// server-name typosquatting guard (#147).
@@ -658,32 +663,32 @@ func New(
 	}
 
 	h := &Handler{
-		injectionScreen:      injScreen,
-		requireVerifiedActor: requireVerifiedActorFromEnv(),
-		eval:                 eval,
-		tokenSvc:             tokenSvc,
-		confGate:             confGate,
-		confCalibrator:       confidence.NewGateCalibrator(),
-		riskModel:            newRiskModel(riskCfg),
-		actorStat:            newActorStats(),
-		audit:                auditWriter,
-		queue:                q,
-		apiKey:               apiKey,
-		keyVerify:            keyVerify,
-		credStore:            credStore,
-		tokenOwners:          make(map[string]string),
-		advertiseAS:          advertiseAS,
-		metricsPublic:        strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
-		legacyCompute:        strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
-		sessionTaint:         newSessionTaintStore(),
-		confCfg:              confCfg.withDefaults(),
-		mode:                 mode,
-		shadow:               newShadowStats(),
-		incident:             incidentNotifier,
-		anomaly:              newAnomalyTracker(5, 60*time.Second),
-		rateLimit:            rl,
-		fallback:             fb,
-		tracer:               tracer,
+		injectionScreen:   injScreen,
+		verifiedActorMode: verifiedActorModeFromEnv(),
+		eval:              eval,
+		tokenSvc:          tokenSvc,
+		confGate:          confGate,
+		confCalibrator:    confidence.NewGateCalibrator(),
+		riskModel:         newRiskModel(riskCfg),
+		actorStat:         newActorStats(),
+		audit:             auditWriter,
+		queue:             q,
+		apiKey:            apiKey,
+		keyVerify:         keyVerify,
+		credStore:         credStore,
+		tokenOwners:       make(map[string]string),
+		advertiseAS:       advertiseAS,
+		metricsPublic:     strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
+		legacyCompute:     strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
+		sessionTaint:      newSessionTaintStore(),
+		confCfg:           confCfg.withDefaults(),
+		mode:              mode,
+		shadow:            newShadowStats(),
+		incident:          incidentNotifier,
+		anomaly:           newAnomalyTracker(5, 60*time.Second),
+		rateLimit:         rl,
+		fallback:          fb,
+		tracer:            tracer,
 
 		// Phase 1: Enhanced Observability
 		agentTracer:    agentTracer,

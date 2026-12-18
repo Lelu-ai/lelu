@@ -156,6 +156,11 @@ type agentAuthorizeRequest struct {
 	identityResolved bool
 	actorVerified    bool
 	policyScope      string
+	// agentIdentity is the verified identity policy sees as agent.* (#230).
+	agentIdentity evaluator.Identity
+	// unverifiedReview: the actor is not verified and
+	// LELU_REQUIRE_VERIFIED_ACTOR=review, so the call needs a human.
+	unverifiedReview bool
 }
 
 type agentAuthorizeResponse struct {
@@ -804,6 +809,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Scope:       req.Scope,
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
+		Agent:       req.agentIdentity,
 		TrustTier:   trustTier,
 		// Exposed to policy so a rule can require a provider signal (#253)
 		// or tell a consistency signal apart from log-probs (#378).
@@ -924,6 +930,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 		mcpEscalated = true
 	}
+	// LELU_REQUIRE_VERIFIED_ACTOR=review: a call whose actor nothing proves
+	// needs a human, whatever the policy says (#230). It is about who is
+	// calling, not the agent's confidence, so it counts toward nothing.
+	if req.unverifiedReview {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = unverifiedActorReviewReason
+		}
+		mcpEscalated = true
+	}
 
 	// Every check that asked for something stricter than allow, for the
 	// review item's "why" (#237).
@@ -936,6 +952,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if req.injectionReview != nil {
 		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 	}
+	if req.unverifiedReview {
+		whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
+	}
 
 	// A standing grant (approvals.go) can stand in for a human on a
 	// human_review outcome only (never a deny or read_only) and only when the
@@ -944,7 +963,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
@@ -1158,6 +1177,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ProviderSignalPresent:         providerSignalPresent,
 		ConfidenceSource:              string(confSource),
 		ActorVerified:                 actorVerified,
+		ActorMethod:                   req.agentIdentity.Method,
+		ActorIssuer:                   req.agentIdentity.Issuer,
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
 		Reason:                        finalReason,
 		DowngradedScope:               downgradedScope,
@@ -1225,7 +1246,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
-	req, errMsg := decodeAndValidateAgentAuthorizeRequest(r, h.identityReg != nil)
+	req, errMsg := decodeAndValidateAgentAuthorizeRequest(r, h.identityReg != nil || h.tokenVerifier != nil)
 	if errMsg != "" {
 		writeError(w, http.StatusBadRequest, errMsg)
 		return
@@ -1350,7 +1371,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// optional field.
 	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow, policySLA := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
-		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
+		h.logMissingSignalDecision(ctx, req, false, policyReason, start)
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
 		resp := agentAuthorizeResponse{
 			Allowed:               false,
@@ -1417,6 +1438,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// A low-confidence prompt-injection hit tightens this path the same way.
 	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
+	}
+	// So does LELU_REQUIRE_VERIFIED_ACTOR=review for an unverified actor.
+	if req.unverifiedReview && mcpOut.severity() < outcomeReview.severity() {
+		mcpOut, mcpReason = outcomeReview, unverifiedActorReviewReason
 	}
 	if allowed && mcpOut != outcomeAllow {
 		allowed = false
@@ -1492,6 +1517,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 		}
 		whyChecks.add("session_taint", taintOut, taintReason)
+		if req.unverifiedReview {
+			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
+		}
 		item.Why = &queue.ReviewWhy{
 			Checks:            whyChecks,
 			ConfidenceMissing: true,
@@ -1515,7 +1543,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	}
 
 	// Logged after the enqueue, which can turn the review into a denial.
-	h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, allowed, reason, 0, ms(start))
+	h.logMissingSignalDecision(ctx, req, allowed, reason, start)
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	resp := agentAuthorizeResponse{
@@ -1553,6 +1581,7 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		Scope:       req.Scope,
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
+		Agent:       req.agentIdentity,
 		// No confidence was supplied (#378).
 		ConfidenceSource: string(confidence.SourceNone),
 	})
@@ -1578,4 +1607,26 @@ func (c *reviewChecks) add(check string, o decisionOutcome, reason string) {
 		return
 	}
 	*c = append(*c, queue.ReviewCheck{Check: check, Outcome: o.String(), Reason: reason})
+}
+
+// logMissingSignalDecision audits a decision made without a confidence
+// signal. Like LogDecisionArgs, plus who proved the actor (#230).
+func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason string, start time.Time) {
+	decision := "denied"
+	if allowed {
+		decision = "allowed"
+	}
+	h.audit.Log(audit.Event{
+		TenantID:      req.TenantID,
+		Actor:         req.Actor,
+		Action:        req.Action,
+		Resource:      req.Resource,
+		Args:          req.Args,
+		Decision:      decision,
+		Reason:        reason,
+		LatencyMS:     ms(start),
+		ActorVerified: req.actorVerified,
+		ActorMethod:   req.agentIdentity.Method,
+		ActorIssuer:   req.agentIdentity.Issuer,
+	})
 }

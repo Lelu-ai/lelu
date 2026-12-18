@@ -56,6 +56,21 @@ engine:
     INCIDENT_WEBHOOK_EVENTS: ""    # comma-separated event types; empty sends all
     LELU_ENGINE_PUBLIC_URL: ""
     LELU_DASHBOARD_URL: ""         # for the "Open review" link in messages
+    # What happens to an agent call whose actor nothing proves: "" (accept it
+    # unverified), "review" (human review) or "deny" (403). docs/AGENT_IDENTITY.md
+    LELU_REQUIRE_VERIFIED_ACTOR: ""
+    # Trusted OIDC issuers for X-Lelu-Agent-Token (GitHub Actions, Kubernetes,
+    # SPIFFE, cloud workload identity). Empty: none. For example:
+    # LELU_OIDC_ISSUERS: |
+    #   issuers:
+    #     - name: k8s
+    #       issuer: https://kubernetes.default.svc.cluster.local
+    #       audiences: ["https://lelu.example.com"]
+    #       jwks_uri: https://kubernetes.default.svc/openid/v1/jwks
+    #       ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    #       bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    #       require: {sub: "system:serviceaccount:agents:*"}
+    LELU_OIDC_ISSUERS: ""
     # Teams approve/deny buttons through a Bot Framework bot (docs/APPROVALS.md,
     # "Approving from Microsoft Teams"). The app password goes in
     # secrets.engine.teamsAppPassword. Empty LELU_TEAMS_APP_ID: off.

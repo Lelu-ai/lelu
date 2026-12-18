@@ -30,6 +30,9 @@ Two exporters, which can run together:
   in the `unmapped.lelu` object; OTLP records carry them as
   `lelu.payload_mode`, `lelu.payload_hash` and `lelu.payload_keys`. See
   [AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md#payload-privacy).
+- **It says who wrote each record.** `origin` (`lelu.origin` in OTLP) is
+  `engine` or `caller`. A rule that looks for approvals, grants or policy
+  updates should require `engine`.
 - **It is not evidence on its own.** Because it can drop, a SIEM copy can be
   incomplete. Use it for search and alerting. Use the primary log and
   `lelu-cli audit verify` when you need to show the record is complete. The

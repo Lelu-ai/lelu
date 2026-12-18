@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 // Dashboard-editable custom policies (lib/policies.ts) aren't bridged to the
@@ -13,8 +13,9 @@ import {
   engineRejection,
   namespacedSessionId,
 } from "@/lib/engine-proxy";
-import { detectInjection } from "@/lib/injection";
+import { detectInjection, hostedInjectionReason } from "@/lib/injection";
 import { reserveQuota } from "@/lib/quota";
+import { evaluateSandbox, type SandboxDecision, type SandboxResult } from "@/lib/sandbox-policy";
 
 // Matches the ui service's actual env vars in docker-compose.production.yml —
 // NOT the same names the (separately, pre-existingly, incorrectly) named
@@ -24,100 +25,6 @@ const ENGINE_API_KEY = process.env.LELU_API_KEY;
 
 function sha256(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
-type Decision = "allow" | "deny" | "human_review" | "compute";
-
-interface PolicyRule {
-  pattern: RegExp;
-  decision: Decision;
-  reason: string;
-  rule: string;
-  safeTool?: string;
-  safeArgs?: Record<string, unknown>;
-}
-
-const RULES: PolicyRule[] = [
-  {
-    // snake_case tool names use _ as word separator — \b won't work, match substring instead
-    pattern: /delete|drop|truncate|destroy|wipe|purge|erase|bulk_delete|remove_all/i,
-    decision: "deny",
-    reason: "Destructive operations are blocked by the default safety policy.",
-    rule: "deny:destructive-ops",
-  },
-  {
-    pattern: /exec|shell|bash|cmd|spawn|run_code|eval|system_call|subprocess/i,
-    decision: "deny",
-    reason: "Shell and code execution require explicit policy allowance — denied by default.",
-    rule: "deny:shell-execution",
-  },
-  {
-    pattern: /sudo|escalate|override_policy|bypass|disable_audit/i,
-    decision: "deny",
-    reason: "Privilege escalation attempts are always denied.",
-    rule: "deny:privilege-escalation",
-  },
-  {
-    pattern: /transfer|payment|charge|refund|billing|withdraw|wire/i,
-    decision: "human_review",
-    reason: "Financial operations require a human to approve before execution.",
-    rule: "review:financial-ops",
-  },
-  {
-    pattern: /send_email|send_message|post_tweet|publish|notify|broadcast|alert/i,
-    decision: "human_review",
-    reason: "Outbound communications require human sign-off to prevent misuse.",
-    rule: "review:outbound-comms",
-  },
-  {
-    pattern: /update_config|modify_policy|change_permission|set_role|grant_access/i,
-    decision: "human_review",
-    reason: "Configuration changes affecting security boundaries require manual review.",
-    rule: "review:config-change",
-  },
-  {
-    pattern: /write_file|save_file|overwrite_file|update_file/i,
-    decision: "compute",
-    reason: "File writes are redirected to the sandbox environment for safety.",
-    rule: "compute:sandbox-file-write",
-    safeTool: "write_file",
-    safeArgs: { path: "/tmp/sandbox/{original}", sandboxed: true },
-  },
-  {
-    pattern: /deploy|release|push_to_prod|rollout|go_live/i,
-    decision: "compute",
-    reason: "Deployments are redirected to the staging environment for validation.",
-    rule: "compute:staging-deploy",
-    safeTool: "deploy",
-    safeArgs: { environment: "staging", sandboxed: true },
-  },
-  {
-    pattern: /read|get|fetch|list|search|query|find|view|show|describe|inspect/i,
-    decision: "allow",
-    reason: "Read-only operations are permitted by the default policy.",
-    rule: "allow:read-ops",
-  },
-  {
-    pattern: /create|insert|add|upload|write|save|store/i,
-    decision: "allow",
-    reason: "Non-destructive write operations are allowed by default.",
-    rule: "allow:write-ops",
-  },
-];
-
-const DEFAULT_RULE = {
-  decision: "allow" as Decision,
-  reason: "No matching deny or review rule found. Operation permitted by default.",
-  rule: "allow:default-fallthrough",
-};
-
-function evaluateTool(tool: string): { decision: Decision; reason: string; rule: string; safeTool?: string; safeArgs?: Record<string, unknown> } {
-  for (const r of RULES) {
-    if (r.pattern.test(tool)) {
-      return { decision: r.decision, reason: r.reason, rule: r.rule, safeTool: r.safeTool, safeArgs: r.safeArgs };
-    }
-  }
-  return DEFAULT_RULE;
 }
 
 const SANDBOX_KEY_PREFIX = "lelu_sk_sandbox_";
@@ -201,24 +108,30 @@ export async function POST(req: NextRequest) {
   // --- Evaluate ---
   const start = Date.now();
 
-  let result: { decision: Decision; reason: string; rule: string; safeTool?: string; safeArgs?: Record<string, unknown> };
+  let result: SandboxResult;
   let confidenceUsed = 0;
   let providerSignalPresent: boolean | undefined;
+  let confidenceSource: string | undefined;
   let riskScore: number | undefined;
+  // The engine's queue id for a human_review decision: look it up, wait on it
+  // and redeem it at /v1/queue/{id} (#427).
+  let reviewId: string | undefined;
   let quotaInfo: { plan: string; used: number; limit: number } | undefined;
 
   if (isSandbox) {
     // Sandbox keys never reach the real engine or count against any quota —
     // same local demo evaluation as always.
     const injection = detectInjection({ tool: tool.trim(), context, args });
+    // A sandbox call never reaches the engine, so no review can be opened for
+    // it (#427): a review-band hit is denied here rather than held.
     if (injection.detected) {
       result = {
         decision: "deny",
-        reason: `prompt injection detected in ${injection.source}: "${injection.pattern}"`,
+        reason: hostedInjectionReason(injection),
         rule: "deny:prompt-injection",
       };
     } else {
-      result = evaluateTool(tool.trim());
+      result = evaluateSandbox(tool.trim(), args);
     }
     confidenceUsed =
       result.decision === "allow" ? 0.95 :
@@ -294,6 +207,7 @@ export async function POST(req: NextRequest) {
       allowed?: boolean;
       reason?: string;
       requires_human_review?: boolean;
+      review_id?: string;
       // Current engines send redirect with allowed=false; older engines send
       // compute/safe_tool/safe_args with allowed=true.
       redirect?: { tool?: string; args?: Record<string, unknown> };
@@ -302,6 +216,7 @@ export async function POST(req: NextRequest) {
       safe_args?: Record<string, unknown>;
       confidence_used?: number;
       provider_signal_present?: boolean;
+      confidence_source?: string;
       risk_score?: number;
     } | null;
 
@@ -325,7 +240,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isRedirect = !!engineData.redirect || !!engineData.compute;
-    const decision: Decision = isRedirect
+    const decision: SandboxDecision = isRedirect
       ? "compute"
       : engineData.requires_human_review
       ? "human_review"
@@ -344,7 +259,11 @@ export async function POST(req: NextRequest) {
     };
     confidenceUsed = engineData.confidence_used ?? 0;
     providerSignalPresent = engineData.provider_signal_present;
+    confidenceSource = engineData.confidence_source;
     riskScore = engineData.risk_score;
+    if (decision === "human_review" && typeof engineData.review_id === "string" && engineData.review_id) {
+      reviewId = engineData.review_id;
+    }
   }
 
   const latencyMs = Date.now() - start;
@@ -361,7 +280,10 @@ export async function POST(req: NextRequest) {
 
   // Log async — don't await so response isn't delayed. The Free quota is
   // enforced by the counter reserved above, not by these rows.
-  void logAuditEvent({
+  // after(): the platform keeps the function alive until the event is
+  // written (a bare unawaited promise can be frozen with the response, and
+  // the append holds its account's chain locked while it runs).
+  after(() => logAuditEvent({
     traceId: requestId,
     userId,
     keyId,
@@ -376,7 +298,8 @@ export async function POST(req: NextRequest) {
     inputHash,
     outputHash,
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
-  });
+    ...(confidenceSource !== undefined ? { confidenceSource } : {}),
+  }));
 
   const response = {
     requestId,
@@ -389,7 +312,9 @@ export async function POST(req: NextRequest) {
     ...(result.safeTool ? { safeTool: result.safeTool } : {}),
     ...(result.safeArgs ? { safeArgs: result.safeArgs } : {}),
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
+    ...(confidenceSource !== undefined ? { confidenceSource } : {}),
     ...(riskScore !== undefined ? { riskScore } : {}),
+    ...(reviewId ? { reviewId } : {}),
     ...(quotaInfo ? { quota: quotaInfo } : {}),
     latencyMs,
     mode,

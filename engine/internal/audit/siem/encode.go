@@ -205,6 +205,7 @@ func (enc OTLPLogsEncoder) Encode(events []audit.Event) ([]byte, error) {
 		add("lelu.policy_digest", e.PolicyDigest)
 		add("lelu.input_hash", e.InputHash)
 		add("lelu.output_hash", e.OutputHash)
+		add("lelu.origin", e.Origin)
 		add("lelu.payload_mode", e.PayloadMode)
 		add("lelu.payload_hash", e.PayloadHash)
 		if len(e.PayloadKeys) > 0 {

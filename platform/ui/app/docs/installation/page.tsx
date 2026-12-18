@@ -220,6 +220,8 @@ const decision = await lelu.agentAuthorize({
   actor: "billing-agent",
   action: "refund:process",
   resource: { orderId: "ord_123" },
+  // The \`npx lelu-mcp start\` engine accepts a bare number. The hosted cloud
+  // and a default self-hosted engine need context: { signal } instead.
   context: { confidence: 0.85 },
 });
 
@@ -233,7 +235,7 @@ if (decision.decision === "allow") {
   throw new Error(\`Denied: \${decision.reason}\`);
 }`}
               </pre>
-              <CopyBtn text={`import { lelu } from "@/lib/lelu";\n\nconst decision = await lelu.agentAuthorize({\n  actor: "billing-agent",\n  action: "refund:process",\n  resource: { orderId: "ord_123" },\n  context: { confidence: 0.85 },\n});\n\nif (decision.decision === "allow") {\n  // proceed\n} else if (decision.decision === "compute") {\n  // run decision.safeTool with decision.safeArgs, never the original action\n} else if (decision.decision === "human_review") {\n  // queued for human approval (decision.reviewId)\n} else {\n  throw new Error(\`Denied: \${decision.reason}\`);\n}`} id="usage" />
+              <CopyBtn text={`import { lelu } from "@/lib/lelu";\n\nconst decision = await lelu.agentAuthorize({\n  actor: "billing-agent",\n  action: "refund:process",\n  resource: { orderId: "ord_123" },\n  // The \`npx lelu-mcp start\` engine accepts a bare number. The hosted cloud\n  // and a default self-hosted engine need context: { signal } instead.\n  context: { confidence: 0.85 },\n});\n\nif (decision.decision === "allow") {\n  // proceed\n} else if (decision.decision === "compute") {\n  // run decision.safeTool with decision.safeArgs, never the original action\n} else if (decision.decision === "human_review") {\n  // queued for human approval (decision.reviewId)\n} else {\n  throw new Error(\`Denied: \${decision.reason}\`);\n}`} id="usage" />
             </div>
           </div>
         </section>

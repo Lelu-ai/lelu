@@ -1,4 +1,11 @@
-export default function DocsApprovals() {
+import { connection } from "next/server";
+import { hostedReviewQueueEnabled } from "@/lib/hosted-review-queue";
+
+export default async function DocsApprovals() {
+  // The hosted-cloud section describes the hosted queue only once it is live
+  // (#427); until then it says what the cloud answers today.
+  await connection();
+  const hostedReviews = hostedReviewQueueEnabled();
   return (
     <div className="max-w-3xl">
       <div className="mb-10">
@@ -33,6 +40,43 @@ export default function DocsApprovals() {
 
         <section id="hosted-cloud">
           <h2 className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">On the hosted cloud</h2>
+          {hostedReviews ? (
+          <div className="text-zinc-700 dark:text-zinc-300 leading-relaxed space-y-3">
+            <p>
+              The hosted cloud (lelu-ai.com) serves the review queue for your account. A hosted call that comes back 
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">human_review</code> carries a <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">review_id</code>, and the same 
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">/v1/queue/...</code> routes as the engine work with your API key, so 
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">waitAndRedeem()</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">wait_and_redeem()</code> and the Go SDK&apos;s 
+              <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">WaitAndRedeem</code> work unchanged. An approval binds the exact call: the agent redeems it once,
+              within 15 minutes, with the same action, args and resource.
+            </p>
+            <ul className="list-disc pl-5 space-y-2">
+              <li>
+                <strong>Your account only.</strong> Every route answers only for reviews of the account the key belongs to. Another
+                account&apos;s review ID answers 404, the same as one that doesn&apos;t exist.
+              </li>
+              <li>
+                <strong>Who can decide.</strong> Approve or deny on the <a href="/reviews" className="underline underline-offset-2">Reviews</a> page
+                while signed in, or from code with a <em>reviewer key</em> you create on that page: 
+                <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">approveQueueItem(id, &quot;&quot;, note, {"{ reviewerKey }"})</code> sends it as 
+                <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">X-Lelu-Reviewer-Key</code>. Your API keys can list, read, wait on and redeem reviews, but can&apos;t
+                approve or deny them, so an agent can&apos;t approve its own call.
+              </li>
+              <li>
+                <strong>What is recorded.</strong> Each decision names the person: the signed-in email or the reviewer key&apos;s name. It is in
+                the response&apos;s <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">resolved_by</code>, in the review&apos;s <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">resolution_note</code>, on the
+                Reviews page, and in your signed audit log as <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">review:approve</code> or 
+                <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">review:deny</code>, with each redemption as <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">review:redeem</code>. These events
+                don&apos;t count as authorize calls.
+              </li>
+              <li>
+                <strong>Not on the hosted cloud yet:</strong> standing grants (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">scope</code> other than 
+                <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">once</code>, and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">/v1/grants</code>), rules needing several reviewers, and
+                Slack or Teams approve buttons. Those need a self-hosted engine; everything else on this page applies to both.
+              </li>
+            </ul>
+          </div>
+          ) : (
           <div className="p-4 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/[0.08] text-zinc-700 dark:text-zinc-300 leading-relaxed space-y-3">
             <p>
               <strong>The hosted cloud (lelu-ai.com) supports no review flow yet.</strong> It serves the authorize call, so a
@@ -47,6 +91,7 @@ export default function DocsApprovals() {
               <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">npx lelu-mcp start</code> runs or a self-hosted engine; everything on this page applies to those.
             </p>
           </div>
+          )}
         </section>
 
         <section>
@@ -136,7 +181,8 @@ curl -X POST $LELU_ENGINE_URL/v1/queue/$REVIEW_ID/deny \\
         <section>
           <h2 id="escalation" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Notifications, escalation and receipts</h2>
           <ul className="mb-4 space-y-1 text-zinc-600 dark:text-zinc-400">
-            <li>• Set <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">INCIDENT_WEBHOOK_URL</code> to have the engine post each review event, as JSON, to a webhook you route to your team.</li>
+            <li>• Set <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">INCIDENT_WEBHOOK_URL</code> to have the engine post each review event to a webhook. Events are JSON, or Slack, Teams or PagerDuty messages with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">INCIDENT_WEBHOOK_SLACK_MODE</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">INCIDENT_WEBHOOK_TEAMS_MODE</code> or <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">INCIDENT_WEBHOOK_PAGERDUTY_MODE</code> set to <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">true</code>. PagerDuty also needs <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">PAGERDUTY_ROUTING_KEY</code>, and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">https://events.pagerduty.com/v2/enqueue</code> as the URL.</li>
+            <li>• <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">INCIDENT_WEBHOOK_EVENTS</code> limits which event types are sent (comma-separated; all by default). <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_DASHBOARD_URL</code> adds an &ldquo;Open review&rdquo; link to your dashboard&apos;s review queue.</li>
             <li>• <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_REVIEW_ESCALATE_AFTER</code> (for example <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">30m</code>) sends one <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">review.escalated</code> event for a review still pending after that long.</li>
             <li>• While a review is pending, an identical request gets the same <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">review_id</code>; the callers share its one redemption. An actor may have <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">LELU_QUEUE_MAX_PENDING_PER_ACTOR</code> reviews pending (default 100, 0 for no limit); past that, a request needing a new review is denied.</li>
             <li>• After running an approved call, record what happened with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">POST /v1/queue/{"{id}"}/executed</code> (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">reportExecution</code> in the SDK), so the audit log reads proposed, approved, redeemed and executed.</li>

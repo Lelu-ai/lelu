@@ -31,6 +31,7 @@ from .models import (
     AuthorizeRequest,
     ConfidenceProvider,
     ConfidenceSignal,
+    ConsistencySignal,
     # Legacy request types (backward compat)
     AuthRequest,
     AgentAuthRequest,
@@ -72,6 +73,7 @@ from .models import (
     ReviewCheck,
     ReviewItem,
     ReviewWhy,
+    TaskAlignment,
     StandingGrant,
     ExecutionReport,
     ListReviewsResult,
@@ -131,6 +133,7 @@ __all__ = [
     "AuthorizeRequest",
     "ConfidenceProvider",
     "ConfidenceSignal",
+    "ConsistencySignal",
     # Legacy requests
     "AuthRequest",
     "AgentAuthRequest",
@@ -162,6 +165,7 @@ __all__ = [
     "ReviewCheck",
     "ReviewItem",
     "ReviewWhy",
+    "TaskAlignment",
     "StandingGrant",
     "ExecutionReport",
     "ListReviewsResult",

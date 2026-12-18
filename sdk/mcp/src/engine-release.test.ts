@@ -421,6 +421,65 @@ describe("downloadEngineRelease", () => {
   });
 });
 
+describe("downloadEngineRelease continues an unfinished download", () => {
+  const BIN = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
+  const DEAD_PID = 2 ** 30; // above any real pid limit
+  const partial = (pid: number) => `${dest}.partial-${sha256Hex(BIN)}.${pid}`;
+  const leave = (file: string, bytes: Buffer) => {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(file, bytes);
+  };
+  const partials = () => fs.readdirSync(path.dirname(dest)).filter((n) => n.includes(".partial-"));
+
+  async function rangeServer() {
+    const ranges: Array<string | undefined> = [];
+    const { url } = await serve((req, res) => {
+      if (req.url!.endsWith(SUMS)) { res.writeHead(200); res.end(`${sha256Hex(BIN)}  ${ASSET}\n`); return; }
+      ranges.push(req.headers.range);
+      const from = Number(req.headers.range?.match(/^bytes=(\d+)-$/)?.[1] ?? 0);
+      const head = { "Content-Length": BIN.length - from };
+      if (from) res.writeHead(206, { ...head, "Content-Range": `bytes ${from}-${BIN.length - 1}/${BIN.length}` });
+      else res.writeHead(200, head);
+      res.end(BIN.subarray(from));
+    });
+    return { opts: { downloadBase: url, backoffMs: 0 }, ranges };
+  }
+
+  it("takes over the furthest partial of a process that is gone, then cleans up", async () => {
+    leave(partial(DEAD_PID), BIN.subarray(0, 1000));
+    leave(partial(DEAD_PID + 1), BIN.subarray(0, 3000));
+    const { opts, ranges } = await rangeServer();
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, opts);
+    expect(ranges).toEqual(["bytes=3000-"]);
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+    expect(partials()).toEqual([]);
+  });
+
+  it("leaves the partial of a running process alone", async () => {
+    leave(partial(process.ppid), BIN.subarray(0, 1000));
+    const { opts, ranges } = await rangeServer();
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, opts);
+    expect(ranges).toEqual([undefined]);
+    expect(partials()).toEqual([path.basename(partial(process.ppid))]);
+  });
+
+  it("starts again once when the kept bytes turn out to be wrong, and never installs them", async () => {
+    leave(partial(DEAD_PID), Buffer.alloc(1000, 7));
+    const { opts, ranges } = await rangeServer();
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, opts);
+    expect(ranges).toEqual(["bytes=1000-", undefined]);
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+  });
+
+  it("installs a finished partial without downloading it again", async () => {
+    leave(partial(DEAD_PID), BIN);
+    const { opts, ranges } = await rangeServer();
+    await downloadEngineRelease("engine-v0.3.1", ASSET, dest, opts);
+    expect(ranges).toEqual([]);
+    expect(fs.readFileSync(dest).equals(BIN)).toBe(true);
+  });
+});
+
 describe("proxy support", () => {
   const PROXY_ENV = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
   let saved: Record<string, string | undefined>;

@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -308,4 +309,70 @@ func TestDedupKey_EmptyResourceMatchesNone(t *testing.T) {
 	if dedupKeyOf(&a) != dedupKeyOf(&b) {
 		t.Fatal("empty and missing resource give different keys")
 	}
+}
+
+// GHSA-vwwr-g87q-xhcv: the actor is a name the caller chose, so changing it
+// must not get past the cap.
+func TestEnqueue_CapsPendingPerCredential(t *testing.T) {
+	queuesUnderTest(t, func(t *testing.T, q *Queue, tenant string) {
+		ctx := context.Background()
+		q.SetMaxPendingPerCredential(3)
+		pooled := func(i int) ReviewRequest {
+			r := reviewFor(fmt.Sprintf("%s-%d", tenant, i), fmt.Sprintf("bot-%d", i), fmt.Sprintf("fp-%d", i))
+			r.PendingPool = "agent:" + tenant
+			return r
+		}
+		var ids []string
+		for i := 0; i < 3; i++ {
+			ids = append(ids, mustEnqueue(t, q, pooled(i)))
+		}
+		_, err := q.EnqueueRequest(ctx, pooled(3))
+		if !errors.Is(err, ErrCredentialPendingLimit) || !errors.Is(err, ErrPendingLimit) {
+			t.Fatalf("new actor over the cap: err = %v", err)
+		}
+		if id := mustEnqueue(t, q, pooled(0)); id != ids[0] {
+			t.Fatalf("repeat at the cap got %s, want %s", id, ids[0])
+		}
+		// A verified actor is in no pool.
+		mustEnqueue(t, q, reviewFor(tenant, "verified", "fp"))
+		if err := q.Deny(ctx, ids[1], "alice", ""); err != nil {
+			t.Fatal(err)
+		}
+		mustEnqueue(t, q, pooled(3))
+		q.SetMaxPendingPerCredential(0)
+		mustEnqueue(t, q, pooled(4))
+	})
+}
+
+func TestMaxPendingPerCredentialFromEnv(t *testing.T) {
+	for _, c := range []struct {
+		actor, cred string
+		want        int
+	}{
+		{"", "", DefaultMaxPendingPerCredential}, {"0", "", 0}, {"2000", "", 2000}, {"0", "7", 7}, {"", "0", 0}, {"", "x", DefaultMaxPendingPerCredential},
+	} {
+		t.Setenv(MaxPendingPerActorEnv, c.actor)
+		t.Setenv(MaxPendingPerCredentialEnv, c.cred)
+		if got := NewInMemory().MaxPendingPerCredential(); got != c.want {
+			t.Errorf("actor=%q credential=%q: got %d, want %d", c.actor, c.cred, got, c.want)
+		}
+	}
+}
+
+// A stored item keeps the digits a float64 would lose.
+func TestQueue_LargeIntegerSurvivesStorage(t *testing.T) {
+	queuesUnderTest(t, func(t *testing.T, q *Queue, tenant string) {
+		r := reviewFor(tenant, "bot", "fp-big")
+		if err := json.Unmarshal([]byte(`{"n":1234567890123456789,"x":10}`), &r.Args); err != nil {
+			t.Fatal(err)
+		}
+		got, err := q.Get(context.Background(), mustEnqueue(t, q, r))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(got.Args)
+		if want := `{"n":1234567890123456789,"x":10}`; string(b) != want || got.ArgsExact != want {
+			t.Errorf("args %s, exact %q", b, got.ArgsExact)
+		}
+	})
 }

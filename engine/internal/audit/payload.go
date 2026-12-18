@@ -154,6 +154,12 @@ func (p PayloadPolicy) sensitiveKey(k string) bool {
 func (p PayloadPolicy) Apply(e Event) Event {
 	args, payloadText, engine := e.Args, e.PayloadText, e.EngineResource
 	e.Args, e.PayloadText, e.EngineResource = nil, nil, false
+	if e.TaskAlignment != nil && p.Mode() != PayloadModeFull {
+		// The user's request is payload: keep its digest, not its text.
+		ta := *e.TaskAlignment
+		ta.OriginalRequest = ""
+		e.TaskAlignment = &ta
+	}
 
 	switch p.Mode() {
 	case PayloadModeRedact:
@@ -166,6 +172,7 @@ func (p PayloadPolicy) Apply(e Event) Event {
 		}
 		sensitive = append(sensitive, p.sensitiveArgValues(args)...)
 		e.Reason = p.redactText(e.Reason, sensitive)
+		e.Justification = p.redactText(e.Justification, sensitive)
 	case PayloadModeHash:
 		e.PayloadMode = string(PayloadModeHash)
 		var values []string
@@ -181,6 +188,10 @@ func (p PayloadPolicy) Apply(e Event) Event {
 			values = append(values, v)
 		}
 		values = collectScalars(args, values)
+		if e.Justification != "" {
+			values = append(values, e.Justification)
+			e.Justification = ""
+		}
 		if engine {
 			e.Resource = scrubMap(e.Resource)
 			if _, ok := e.Resource["injection_pattern"]; ok {

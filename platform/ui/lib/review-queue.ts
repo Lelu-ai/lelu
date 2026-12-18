@@ -22,6 +22,8 @@ export interface ReviewWhy {
   checks: ReviewCheck[];
   confidence: number;
   provider_signal_present: boolean;
+  /** "logprobs", "consistency" (lower assurance), "self_reported" or "none". Absent from older engines. */
+  confidence_source?: string;
   confidence_missing?: boolean;
   risk_score?: number;
   risk_criticality?: number;
@@ -38,6 +40,8 @@ export interface ReviewItem {
   acting_for?: string;
   scope?: string;
   args?: Record<string, unknown>;
+  /** args as JSON text, sent when args holds a number JavaScript would round. */
+  args_exact?: string;
   args_truncated?: boolean;
   args_redacted?: boolean;
   confidence_score: number;

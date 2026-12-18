@@ -69,6 +69,14 @@ spec:
                 secretKeyRef:
                   name: lelu-api-key
                   key: latest
+            # Hosted review queue (#427). Uncomment once setup.sh has created the
+            # secret ("lelu-cloud:<secret>"); the UI needs the same <secret> as
+            # LELU_HOSTED_REVIEWER_KEY. Without both, /v1/queue answers 501.
+            # - name: LELU_REVIEWER_KEYS
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: lelu-engine-reviewer-keys
+            #       key: latest
             # REDIS_ADDR intentionally omitted — engine runs in-memory mode until
             # VPC connector is provisioned (open a GCP support ticket for code-13 error)
           startupProbe:

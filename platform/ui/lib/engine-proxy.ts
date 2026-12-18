@@ -55,16 +55,41 @@ function numberArray(v: unknown): number[] | null {
 export const ENGINE_TIMEOUT_MS = 4_000;
 
 // Copies only the fields of confidence.Signal (engine/internal/confidence/
-// extract.go). The engine does the real validation and scoring; this only
+// extract.go and consistency.go). The engine does the real validation and scoring; this only
 // stops unexpected keys and types from being forwarded.
 export function cleanConfidenceSignal(
   v: unknown,
 ): { ok: true; signal: Record<string, unknown> } | { ok: false; error: string } {
   if (!isPlainObject(v)) return { ok: false, error: "'confidence_signal' must be an object." };
-  if (typeof v.provider !== "string" || !v.provider) {
+  const hasConsistency = v.consistency !== undefined && v.consistency !== null;
+  // A consistency signal (#378) may leave the provider out; a token-level
+  // one names it.
+  if (v.provider !== undefined && v.provider !== null && typeof v.provider !== "string") {
+    return { ok: false, error: "'confidence_signal.provider' must be a string." };
+  }
+  if (!hasConsistency && !v.provider) {
     return { ok: false, error: "'confidence_signal.provider' is required." };
   }
-  const signal: Record<string, unknown> = { provider: v.provider };
+  const signal: Record<string, unknown> = v.provider ? { provider: v.provider } : {};
+  if (hasConsistency) {
+    const c = v.consistency;
+    if (!isPlainObject(c)) return { ok: false, error: "'confidence_signal.consistency' must be an object." };
+    const consistency: Record<string, unknown> = {};
+    if (c.method !== undefined && c.method !== null) {
+      if (typeof c.method !== "string") return { ok: false, error: "'confidence_signal.consistency.method' must be a string." };
+      consistency.method = c.method;
+    }
+    for (const key of ["samples", "agreeing"] as const) {
+      if (c[key] === undefined || c[key] === null) continue;
+      if (!Number.isInteger(c[key])) return { ok: false, error: `'confidence_signal.consistency.${key}' must be an integer.` };
+      consistency[key] = c[key];
+    }
+    if (c.score !== undefined && c.score !== null) {
+      if (!isFiniteNumber(c.score)) return { ok: false, error: "'confidence_signal.consistency.score' must be a number." };
+      consistency.score = c.score;
+    }
+    signal.consistency = consistency;
+  }
   for (const key of ["token_logprobs", "token_probabilities"] as const) {
     if (v[key] === undefined || v[key] === null) continue;
     const arr = numberArray(v[key]);
@@ -145,10 +170,18 @@ export function buildEngineAuthorizeBody(input: unknown, userId: string): BuildR
 
   if (input.resource !== undefined && input.resource !== null) {
     const r = input.resource;
-    if (!isPlainObject(r) || !Object.values(r).every((x) => typeof x === "string")) {
-      return { ok: false, error: "'resource' must be an object of string values." };
+    if (!isPlainObject(r)) {
+      return { ok: false, error: "'resource' must be an object of string, number or boolean values." };
     }
-    body.resource = r as Record<string, string>;
+    // Sent on as strings, the form the engine turns numbers and booleans into.
+    const resource: [string, string][] = [];
+    for (const [k, v] of Object.entries(r)) {
+      if (typeof v !== "string" && typeof v !== "boolean" && !(typeof v === "number" && Number.isFinite(v))) {
+        return { ok: false, error: `'resource.${k}' must be a string, number or boolean.` };
+      }
+      resource.push([k, String(v)]);
+    }
+    body.resource = Object.fromEntries(resource);
   }
 
   // The SDKs send context.sessionId as top-level session_id.
@@ -230,6 +263,19 @@ export const HUMAN_REVIEW_DOCS_URL = "https://lelu-ai.com/docs/approvals#hosted-
  */
 export function unsupportedEngineRoute(path: readonly string[]): { status: 501; body: { error: string; docs: string; path: string } } {
   const p = `/v1/${path.map((s) => encodeURIComponent(s)).join("/")}`;
+  if (path[0] === "grants") {
+    return {
+      status: 501,
+      body: {
+        error:
+          "standing grants are not available on the hosted cloud yet: approve each review with scope \"once\" (the default) through /v1/queue/{id}/approve or the dashboard.",
+        docs: HUMAN_REVIEW_DOCS_URL,
+        path: p,
+      },
+    };
+  }
+  // Only while the hosted queue is off (LELU_HOSTED_REVIEWER_KEY unset):
+  // otherwise app/v1/queue serves these paths (lib/hosted-review-queue.ts).
   if (path[0] === "queue") {
     return {
       status: 501,

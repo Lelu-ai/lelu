@@ -135,3 +135,32 @@ func TestNoRedirectOnPlainAllow(t *testing.T) {
 	assert.True(t, res.resp.Allowed)
 	assert.Nil(t, res.resp.Redirect)
 }
+
+func TestComputeRedirect_FillsInOriginal(t *testing.T) {
+	h := newDecisionHandler(t, ConfidenceConfig{AllowUnverifiedConfidence: true})
+	require.NoError(t, h.eval.LoadPolicyBytes([]byte(`
+version: "1.0"
+rules:
+  - id: sandbox-writes
+    match: view_*_prod
+    decision: compute
+    safe_tool: write_file
+    safe_args:
+      path: "/tmp/lelu-sandbox/{original}"
+roles: {}
+agent_scopes: {}
+`)))
+	// Two calls in a row: the first must not change the policy's own safe_args.
+	for target, want := range map[string]string{
+		"app.yaml":         "/tmp/lelu-sandbox/app.yaml",
+		"../../etc/passwd": "/tmp/lelu-sandbox/etc_passwd",
+	} {
+		res, handled, _ := evaluate(t, h, agentAuthorizeRequest{
+			Actor: "bot", Action: "view_config_prod", Confidence: f64(0.95), Resource: map[string]string{"id": target},
+		})
+		require.False(t, handled)
+		require.NotNil(t, res.resp.Redirect)
+		assert.Equal(t, want, res.resp.Redirect.Args["path"])
+		assert.Equal(t, want, res.resp.SafeArgs["path"], "the older field agrees")
+	}
+}

@@ -37,7 +37,7 @@ sequenceDiagram
 1. **`allow`**: Safe tool execution is allowed immediately (e.g. `read_customer_data`).
 2. **`human_review`**: Destructive or high-value operations pause execution and require explicit approval (e.g. `issue_refund`).
 3. **`deny`**: Unsafe or forbidden operations are blocked (e.g. `delete_production_database`).
-4. **`compute`**: Lelu redirects the call to a safer tool/args (`safe_tool`/`safe_args`) instead of running what was asked for — this example runs the redirected call, never the original. `allowed: true` on the wire looks identical to a clean allow, so this and the scope-downgrade case are checked explicitly rather than trusting `allowed` alone.
+4. **`compute`**: Lelu redirects the call to a safer tool/args (`redirect.tool`/`redirect.args`, also exposed as `safe_tool`/`safe_args`) with `allowed: false` instead of running what was asked for — this example runs the redirected call, never the original. (Only legacy `LELU_LEGACY_COMPUTE=true` sends `allowed: true` here.)
 5. **Fail-Closed**: If the Lelu engine is unreachable or offline, tool execution is blocked by default.
 
 ---
@@ -49,11 +49,17 @@ sequenceDiagram
 Run the Lelu decision engine:
 
 ```bash
-# From the repository root (Go engine)
-go run ./engine/cmd/engine
-# Or via Docker
-docker run -p 8080:8080 ghcr.io/lelu-ai/lelu-engine:latest
+# From the repository root (Go engine with the example policy)
+(cd engine && CONFIDENCE_MISSING_MODE=review CONFIDENCE_ALLOW_UNVERIFIED=true \
+  POLICY_PATH=../examples/mcp/policy.yaml go run ./cmd/engine)
+# Or build and run via Docker
+docker build -t lelu-engine -f engine/Dockerfile .
+docker run -p 8080:8080 -v "$PWD/examples/mcp/policy.yaml:/etc/lelu/auth.yaml:ro" -e POLICY_PATH=/etc/lelu/auth.yaml \
+  -e CONFIDENCE_MISSING_MODE=review -e CONFIDENCE_ALLOW_UNVERIFIED=true lelu-engine
 ```
+
+The two `CONFIDENCE_*` settings are for local development only. This example sends
+no confidence signal, and by default the engine denies such calls.
 
 The engine listens on `:8080` by default (override with `LISTEN_ADDR`) — that's what `LELU_URL` below points at.
 

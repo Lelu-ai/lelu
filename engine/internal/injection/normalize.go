@@ -313,3 +313,54 @@ func isHiddenFromReader(r rune) bool {
 	}
 	return isInvisibleRune(r) || unicode.Is(unicode.Cf, r) || unicode.IsControl(r)
 }
+
+// leetMap maps the digits and symbols leetspeak uses for letters.
+var leetMap = [256]byte{
+	'0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't',
+	'@': 'a', '$': 's', '!': 'i',
+}
+
+// maxLeetToken is the longest token leetFold rewrites.
+const maxLeetToken = 24
+
+// leetFold rewrites leetspeak in folded, single-spaced text s:
+// "1gn0r3 pr3v10u5" -> "ignore previous". Only a token that also holds an
+// ASCII letter is rewritten, so numbers ("2024", "1.5") stay as they are. It
+// returns s and false when nothing changed.
+func leetFold(s string) (string, bool) {
+	var out []byte
+	for start := 0; start < len(s); {
+		end := strings.IndexByte(s[start:], ' ')
+		if end < 0 {
+			end = len(s)
+		} else {
+			end += start
+		}
+		tok := s[start:end]
+		hasLetter, hasLeet := false, false
+		for i := 0; i < len(tok); i++ {
+			if isASCIILetter(tok[i]) {
+				hasLetter = true
+			} else if leetMap[tok[i]] != 0 {
+				hasLeet = true
+			}
+		}
+		// Leetspeak words are short; long tokens are identifiers,
+		// hashes and encoded runs, which the other layers handle.
+		if hasLetter && hasLeet && len(tok) <= maxLeetToken {
+			if out == nil {
+				out = []byte(s)
+			}
+			for i := start; i < end; i++ {
+				if m := leetMap[s[i]]; m != 0 {
+					out[i] = m
+				}
+			}
+		}
+		start = end + 1
+	}
+	if out == nil {
+		return s, false
+	}
+	return string(out), true
+}

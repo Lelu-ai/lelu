@@ -65,5 +65,8 @@ injection filter catches it before the tool runs).
 
 The `actor` / `action` map to your Lelu policy (see
 [../quickstart/policy.yaml](../quickstart/policy.yaml)): `invoice_bot` may
-`approve_refunds` above 0.90 confidence, is held for review at 0.70–0.89, and
+`approve_refunds` above 0.90 confidence (note: high-criticality actions like
+`approve_refunds` are floored at `human_review` by default unless
+`RISK_HIGH_CRITICALITY_FLOOR=allow` is set on the engine; use `read_invoices`
+for an unfloored auto-allow), is held for review at 0.70–0.89, and
 hard-denied below 0.50. Tune the thresholds there.

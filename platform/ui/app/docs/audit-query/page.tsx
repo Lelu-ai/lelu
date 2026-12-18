@@ -4,7 +4,7 @@ export default function DocsAuditQuery() {
       <div className="mb-10">
         <h1 className="text-4xl font-bold text-zinc-900 dark:text-white mb-4 tracking-tight">Audit Query API</h1>
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
-          Query the immutable audit log programmatically. Filter by actor, action, decision
+          Query your audit log programmatically. Filter by actor, action, decision
           or trace ID, and page through the results with a cursor. Useful for compliance reports, incident investigations, and
           building custom dashboards.
         </p>
@@ -57,15 +57,30 @@ export default function DocsAuditQuery() {
       "confidence": 0.94,
       "latency_ms": 41,
       "mode": "live",
-      "created_at": "2026-12-05T10:34:21.512Z"
+      "created_at": "2026-12-05T10:34:21.512Z",
+      "chain_id": "usr_8c1e...",
+      "seq": 311,
+      "prev_hash": "q0Xb5Jw0...",
+      "hash": "Zt7mY1aR...",
+      "signature": "c2lnbmF0dXJl...",
+      "kid": "Wm2v0b7sQnE"
     }
   ],
   "count": 1,
   "limit": 20,
   "cursor": 0,
-  "next_cursor": 0
+  "next_cursor": 0,
+  "integrity": { "signing": "enabled", "kid": "Wm2v0b7sQnE" }
 }`}</pre>
           </div>
+          <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
+            <code>seq</code> is your account&apos;s own sequence number, with no gaps; <code>prev_hash</code> links each
+            event to the one before it, and <code>signature</code>/<code>kid</code> sign it. They are null on events
+            recorded before the chain existed, and <code>signature</code>/<code>kid</code> are null when the deployment has
+            no signing key (<code>integrity.signing</code> is then <code>disabled</code>). To check the chain, use the
+            export, <code>GET /api/v1/audit/export</code>: see{" "}
+            <a href="/docs/audit-trail#hosted" className="underline underline-offset-2">Verify a hosted log</a>.
+          </p>
         </section>
 
         <section>

@@ -253,18 +253,32 @@ func TestMintAndRevokeToken(t *testing.T) {
 }
 
 func TestIsHealthy(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/api/config-check" {
-			t.Fatalf("unexpected route: %s %s", r.Method, r.URL.Path)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
-	}))
-	defer ts.Close()
+	cases := []struct {
+		name   string
+		routes map[string]int // path -> status; anything else is 404
+		want   bool
+	}{
+		{"engine", map[string]int{"/healthz": 200}, true},
+		{"platform without /healthz", map[string]int{"/api/config-check": 200}, true},
+		{"unhealthy engine is not masked by the fallback", map[string]int{"/healthz": 503, "/api/config-check": 200}, false},
+		{"neither route", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				status, ok := tc.routes[r.URL.Path]
+				if !ok {
+					status = http.StatusNotFound
+				}
+				w.WriteHeader(status)
+			}))
+			defer ts.Close()
 
-	c := NewClient(ClientConfig{BaseURL: ts.URL, Timeout: 2 * time.Second})
-	if !c.IsHealthy(context.Background()) {
-		t.Fatalf("expected healthy=true")
+			c := NewClient(ClientConfig{BaseURL: ts.URL, Timeout: 2 * time.Second})
+			if got := c.IsHealthy(context.Background()); got != tc.want {
+				t.Fatalf("IsHealthy = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -390,5 +404,78 @@ func TestNewClient_DefaultURL(t *testing.T) {
 	c3 := NewClient(ClientConfig{APIKey: "lelu_sk_test", BaseURL: "http://custom:9090"})
 	if c3.baseURL != "http://custom:9090" {
 		t.Fatalf("expected custom URL, got %s", c3.baseURL)
+	}
+}
+
+// #378: a Claude-based agent sends a consistency signal and reads where the
+// engine's confidence came from.
+func TestAuthorize_ConsistencySignal(t *testing.T) {
+	var body map[string]any
+	ts := engineServer(t, map[string]any{
+		"allowed":                 false,
+		"reason":                  "lower-assurance consistency signal: confidence 80% requires human approval (threshold 95%)",
+		"trace_id":                "trace-c",
+		"requires_human_review":   true,
+		"confidence_used":         0.8,
+		"provider_signal_present": false,
+		"confidence_source":       "consistency",
+	}, &body)
+
+	c := NewClient(ClientConfig{BaseURL: ts.URL})
+	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "send_email", Signal: ConsistencySignalFor(5, 4)})
+	if err != nil {
+		t.Fatalf("authorize failed: %v", err)
+	}
+	sig, _ := body["confidence_signal"].(map[string]any)
+	cons, _ := sig["consistency"].(map[string]any)
+	if sig["provider"] != "anthropic" || cons["method"] != "self_consistency" || cons["samples"] != float64(5) || cons["agreeing"] != float64(4) {
+		t.Fatalf("unexpected confidence_signal: %v", body["confidence_signal"])
+	}
+	if _, ok := sig["token_logprobs"]; ok {
+		t.Fatalf("token_logprobs must not be sent with consistency: %v", sig)
+	}
+	if res.ConfidenceSource != "consistency" || res.ProviderSignalPresent {
+		t.Fatalf("confidence source not mapped: %+v", res)
+	}
+
+	v := VerifierSignalFor(0.9)
+	if v.Consistency.Method != "verifier" || *v.Consistency.Score != 0.9 {
+		t.Fatalf("unexpected verifier signal: %+v", v.Consistency)
+	}
+}
+
+// #380: original_request goes to the engine, and the auto-approve fields
+// come back.
+func TestAuthorize_OriginalRequestAndTaskAlignment(t *testing.T) {
+	var body map[string]any
+	ts := engineServer(t, map[string]any{
+		"allowed": true, "reason": "auto-approved: task-aligned", "trace_id": "t-1",
+		"auto_approved": true,
+		"task_alignment": map[string]any{
+			"mode": "task_aligned", "rule": "issue-reads", "auto_approved": true,
+			"original_request_bytes": 20,
+			"judgment": map[string]any{"judge": "lexical-v1", "aligned": true, "reason": "ok",
+				"fields": []any{map[string]any{"field": "action", "grounded": true, "how": "word"}}},
+		},
+	}, &body)
+	c := NewClient(ClientConfig{BaseURL: ts.URL})
+	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "list_issues", OriginalRequest: "list the open issues"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["original_request"] != "list the open issues" {
+		t.Fatalf("original_request not sent: %v", body)
+	}
+	if !res.AutoApproved || res.TaskAlignment == nil || res.TaskAlignment.Rule != "issue-reads" ||
+		res.TaskAlignment.Judgment == nil || !res.TaskAlignment.Judgment.Aligned || len(res.TaskAlignment.Judgment.Fields) != 1 {
+		t.Fatalf("task alignment not mapped: %+v", res)
+	}
+
+	body = nil
+	if _, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["original_request"]; ok {
+		t.Fatalf("original_request sent when unset: %v", body)
 	}
 }

@@ -29,7 +29,7 @@ export function discoverLocalEngine(): LocalEngineInfo {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const path = require("node:path") as typeof import("node:path");
 
-    const home = process.env["LELU_HOME"] ?? path.join(os.homedir(), ".lelu");
+    const home = process.env["LELU_HOME"] || path.join(os.homedir(), ".lelu");
 
     const runtime = JSON.parse(
       fs.readFileSync(path.join(home, "engine.json"), "utf8")

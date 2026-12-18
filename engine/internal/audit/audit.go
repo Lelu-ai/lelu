@@ -47,6 +47,25 @@ import (
 
 // ─── Event ────────────────────────────────────────────────────────────────────
 
+// TaskAlignment is the audit record of a task-aligned auto-approve decision
+// (#380). Its shape is fixed because it is signed. It names fields, never
+// their values. OriginalRequest is the user's request text as the agent sent
+// it; the redact and hash payload modes remove it and keep only its digest.
+type TaskAlignment struct {
+	Mode                  string   `json:"mode"`
+	Rule                  string   `json:"rule,omitempty"`
+	Judge                 string   `json:"judge,omitempty"`
+	Aligned               bool     `json:"aligned"`
+	AutoApproved          bool     `json:"auto_approved"`
+	Excluded              []string `json:"excluded,omitempty"`
+	Reason                string   `json:"reason,omitempty"`
+	Grounded              []string `json:"grounded,omitempty"`
+	Ungrounded            []string `json:"ungrounded,omitempty"`
+	OriginalRequestSHA256 string   `json:"original_request_sha256,omitempty"`
+	OriginalRequestBytes  int      `json:"original_request_bytes"`
+	OriginalRequest       string   `json:"original_request,omitempty"`
+}
+
 // Event represents a single immutable audit record.
 type Event struct {
 	// Seq is a per-log monotonic sequence number assigned in Log(), before
@@ -56,17 +75,17 @@ type Event struct {
 	// drop decision, a dropped event leaves no trace anywhere and a verified
 	// chain says nothing about completeness. Gaps in Seq are the signal.
 	// Persisted across restarts via Config.StatePath, so it does not reset.
-	Seq             uint64            `json:"seq"`
-	TenantID        string            `json:"tenant_id,omitempty"`
-	TraceID         string            `json:"trace_id"`
-	Timestamp       time.Time         `json:"timestamp"`
-	Actor           string            `json:"actor"`
-	Action          string            `json:"action"`
-	Resource        map[string]string `json:"resource,omitempty"`
-	ConfidenceScore      float64 `json:"confidence_score,omitempty"`
-	RawConfidence        float64 `json:"raw_confidence,omitempty"`
-	CalibratedConfidence float64 `json:"calibrated_confidence,omitempty"`
-	TrustTier            string  `json:"trust_tier,omitempty"`
+	Seq                  uint64            `json:"seq"`
+	TenantID             string            `json:"tenant_id,omitempty"`
+	TraceID              string            `json:"trace_id"`
+	Timestamp            time.Time         `json:"timestamp"`
+	Actor                string            `json:"actor"`
+	Action               string            `json:"action"`
+	Resource             map[string]string `json:"resource,omitempty"`
+	ConfidenceScore      float64           `json:"confidence_score,omitempty"`
+	RawConfidence        float64           `json:"raw_confidence,omitempty"`
+	CalibratedConfidence float64           `json:"calibrated_confidence,omitempty"`
+	TrustTier            string            `json:"trust_tier,omitempty"`
 	// ProviderSignalPresent is true only when ConfidenceScore came from a
 	// caller-submitted provider signal rather than the self-reported
 	// fallback — not a claim that the signal was confirmed against the
@@ -74,15 +93,31 @@ type Event struct {
 	// the server package for the full explanation; renamed from
 	// ConfidenceVerified for the same reason.
 	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
+	// ConfidenceSource says where ConfidenceScore came from: "logprobs",
+	// "consistency" (a lower-assurance signal for providers without
+	// log-probs, #378) or "self_reported". Empty on events that predate it
+	// and on decisions made without any confidence.
+	ConfidenceSource string `json:"confidence_source,omitempty"`
 	// ActorVerified is true only when Actor came from a signed WorkloadToken
 	// validated against the identity registry, not the self-reported "actor"
 	// field.
-	ActorVerified   bool    `json:"actor_verified,omitempty"`
-	Decision        string  `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected" | "requires_justification"
-	Reason          string  `json:"reason,omitempty"`
-	Justification   string  `json:"justification,omitempty"`
-	DowngradedScope string  `json:"downgraded_scope,omitempty"`
-	LatencyMS       float64 `json:"latency_ms"`
+	ActorVerified bool `json:"actor_verified,omitempty"`
+	// ActorMethod and ActorIssuer say how the actor was proven (#230):
+	// "oidc" with the trusted issuer's iss, "registry" with the engine's own
+	// issuer, or "agent_key". Empty for an unverified actor, and in events
+	// written before these fields existed.
+	ActorMethod string `json:"actor_method,omitempty"`
+	ActorIssuer string `json:"actor_issuer,omitempty"`
+	// DelegationChain records who the call was made for and through whom
+	// (#231): the user first, then any agents named in the user token's
+	// RFC 8693 act claim, then the calling agent. Empty when the call names
+	// no user, as before.
+	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected" | "requires_justification"
+	Reason          string           `json:"reason,omitempty"`
+	Justification   string           `json:"justification,omitempty"`
+	DowngradedScope string           `json:"downgraded_scope,omitempty"`
+	LatencyMS       float64          `json:"latency_ms"`
 	// InputHash is the SHA-256 of the normalized request payload — tamper-proof
 	// record of exactly what the agent asked for.
 	InputHash string `json:"input_hash,omitempty"`
@@ -114,6 +149,21 @@ type Event struct {
 	// "args.<key>" and "resource.<key>", sorted.
 	PayloadKeys []string `json:"payload_keys,omitempty"`
 
+	// Origin says who chose this event's action and resource: OriginEngine
+	// for a record the engine wrote about something it did (a review
+	// verdict, a grant, a policy update), OriginCaller for a decision about
+	// a call whose action and resource came from a request. Without it, a
+	// caller could authorize an action named "review:approve" and leave an
+	// event that reads like a verdict. Log sets it on every event, and it is
+	// signed. Empty only in logs written before the field existed.
+	Origin string `json:"origin,omitempty"`
+
+	// TaskAlignment is set when the call was held by a policy rule that
+	// opted into auto_approve: task_aligned (#380). It records whether the
+	// engine approved the call without a reviewer, why or why not, and the
+	// inputs of that judgment. Signed; absent on every other event.
+	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
+
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
 	//
@@ -124,7 +174,8 @@ type Event struct {
 	// EngineResource marks a Resource the engine built itself (review,
 	// grant, delegation and MCP pin records) rather than copied from a
 	// caller's request. Hash mode keeps it: it is evidence about the engine,
-	// not the caller's payload.
+	// not the caller's payload. It also makes the event OriginEngine, so never
+	// set it on an event whose action came from a request.
 	EngineResource bool `json:"-"`
 	// PayloadText lists substrings of Reason that came from a person or a
 	// tool (a reviewer's note, a tool's error text). Hash mode removes them.
@@ -162,6 +213,8 @@ type Writer struct {
 	batchSize   int
 	flushEvery  time.Duration
 	blockOnFull bool
+	// logMu keeps queue order the same as sequence order; see Log.
+	logMu       sync.Mutex
 	statePath   string
 	signWorkers int
 	payload     PayloadPolicy
@@ -523,36 +576,43 @@ func DeriveKeyID(pub *rsa.PublicKey) (string, error) {
 // failure mode. Map fields (Resource) are safe here because encoding/json
 // sorts map keys, so the encoding is deterministic.
 type receiptCore struct {
-	PrevHash                      string            `json:"prev_hash"`
-	Seq                           uint64            `json:"seq"`
-	TenantID                      string            `json:"tenant_id"`
-	TraceID                       string            `json:"trace_id"`
-	Timestamp                     time.Time         `json:"timestamp"`
-	Actor                         string            `json:"actor"`
-	Action                        string            `json:"action"`
-	Resource                      map[string]string `json:"resource"`
-	ConfidenceScore               float64           `json:"confidence_score"`
-	RawConfidence                 float64           `json:"raw_confidence,omitempty"`
-	CalibratedConfidence          float64           `json:"calibrated_confidence,omitempty"`
-	TrustTier                     string            `json:"trust_tier,omitempty"`
-	ProviderSignalPresent         bool              `json:"provider_signal_present"`
-	ActorVerified                 bool              `json:"actor_verified"`
-	Decision                      string            `json:"decision"`
-	Reason                        string            `json:"reason"`
-	Justification                 string            `json:"justification,omitempty"`
-	DowngradedScope               string            `json:"downgraded_scope"`
-	LatencyMS                     float64           `json:"latency_ms"`
-	InputHash                     string            `json:"input_hash"`
-	OutputHash                    string            `json:"output_hash"`
-	PolicyDigest                  string            `json:"policy_digest"`
-	ExternalEvidenceRef           string            `json:"external_evidence_ref,omitempty"`
-	ExternalEvidenceReceiptDigest string            `json:"external_evidence_receipt_digest,omitempty"`
+	ConfidenceSource              string  `json:"confidence_source,omitempty"`
+	ActorVerified                 bool    `json:"actor_verified"`
+	Decision                      string  `json:"decision"`
+	Reason                        string  `json:"reason"`
+	Justification                 string  `json:"justification,omitempty"`
+	DowngradedScope               string  `json:"downgraded_scope"`
 	// omitempty, like the two fields above, so events written before these
 	// fields existed (and every full-mode event) canonicalize exactly as
 	// they did when they were signed.
 	PayloadMode string   `json:"payload_mode,omitempty"`
 	PayloadHash string   `json:"payload_hash,omitempty"`
 	PayloadKeys []string `json:"payload_keys,omitempty"`
+	Origin      string   `json:"origin,omitempty"`
+	// omitempty for the same reason: events without a verified identity
+	// canonicalize as they did before #230.
+	ActorMethod string `json:"actor_method,omitempty"`
+	ActorIssuer string `json:"actor_issuer,omitempty"`
+	// Omitted when empty, like the fields above (#231).
+	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+	// omitempty: events without a task alignment canonicalize as before.
+	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
+}
+
+// DelegationLink is one principal in an audit event's delegation chain.
+type DelegationLink struct {
+	// Role is "user", "agent" (the first agent acting for the user) or
+	// "sub_agent" (an agent acting for that agent).
+	Role string `json:"role"`
+	ID   string `json:"id"`
+	// Issuer is the iss of the token that proved or named this principal.
+	Issuer string `json:"issuer,omitempty"`
+	// Verified: a signed token or credential proved this principal.
+	Verified bool `json:"verified"`
+	// Source says how: "token" (its own verified token), "act" (named in
+	// the act claim of the verified user token), "registry", "agent_key",
+	// or "claimed" (only the request body says so).
+	Source string `json:"source"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
@@ -570,6 +630,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		CalibratedConfidence:          e.CalibratedConfidence,
 		TrustTier:                     e.TrustTier,
 		ProviderSignalPresent:         e.ProviderSignalPresent,
+		ConfidenceSource:              e.ConfidenceSource,
 		ActorVerified:                 e.ActorVerified,
 		Decision:                      e.Decision,
 		Reason:                        e.Reason,
@@ -584,6 +645,11 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		PayloadMode:                   e.PayloadMode,
 		PayloadHash:                   e.PayloadHash,
 		PayloadKeys:                   e.PayloadKeys,
+		Origin:                        e.Origin,
+		ActorMethod:                   e.ActorMethod,
+		ActorIssuer:                   e.ActorIssuer,
+		DelegationChain:               e.DelegationChain,
+		TaskAlignment:                 e.TaskAlignment,
 	})
 }
 
@@ -595,6 +661,10 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 // meaning if two events could compute their PrevHash concurrently from the
 // same prior state.
 func signEvent(signer *rsa.PrivateKey, keyID string, e Event, prevHash string) (Event, string, error) {
+	e, err := storedForm(e)
+	if err != nil {
+		return e, prevHash, err
+	}
 	core, err := canonicalizeReceipt(e, prevHash)
 	if err != nil {
 		return e, prevHash, err
@@ -656,6 +726,11 @@ type ChainReport struct {
 	// sequence high-water mark. Without it, truncation of the tail is
 	// undetectable and completeness cannot be certified at all.
 	HighWaterKnown bool `json:"high_water_known"`
+	// StateMismatch is true when the chain state file does not describe this
+	// log: the hash it holds is of no event here, though nothing else is
+	// wrong. The high-water mark then belongs to another log and says nothing
+	// about this one's end. Set only by VerifyLog.
+	StateMismatch bool `json:"state_mismatch,omitempty"`
 	// HeadMissing is how many sequence numbers are absent before the first
 	// event, when the log was verified as starting from genesis. Set only by
 	// VerifyLog.
@@ -687,7 +762,7 @@ func (r ChainReport) Complete() bool {
 		r.HeadMissing == 0 &&
 		len(r.OutOfOrder) == 0 &&
 		r.Unnumbered == 0 &&
-		r.HighWaterKnown && r.Truncated == 0
+		r.HighWaterKnown && r.Truncated == 0 && !r.StateMismatch
 }
 
 // VerifyChainReportAt is VerifyChainReport plus the writer's sequence
@@ -804,16 +879,8 @@ func VerifyChain(events []Event, pub *rsa.PublicKey, genesisPrevHash string) int
 		if e.PrevHash != prevHash {
 			return i
 		}
-		core, err := canonicalizeReceipt(e, e.PrevHash)
-		if err != nil {
-			return i
-		}
-		digest := sha256.Sum256(core)
-		sig, err := base64.RawURLEncoding.DecodeString(e.Signature)
-		if err != nil {
-			return i
-		}
-		if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig); err != nil {
+		digest, ok, err := receiptDigest(e, signedBy(pub, e.Signature))
+		if err != nil || !ok {
 			return i
 		}
 		prevHash = base64.RawURLEncoding.EncodeToString(digest[:])
@@ -836,7 +903,15 @@ func VerifyChain(events []Event, pub *rsa.PublicKey, genesisPrevHash string) int
 // The payload policy is applied first, so the queued event is already what
 // will be stored: the chain and the signature cover exactly the stored bytes,
 // and raw arguments never sit in the queue.
+//
+// Origin becomes OriginCaller unless the event is explicitly the engine's
+// own, so a call site that forgets to say is never trusted as engine-written.
 func (w *Writer) Log(e Event) {
+	if e.EngineResource || e.Origin == OriginEngine {
+		e.Origin = OriginEngine
+	} else {
+		e.Origin = OriginCaller
+	}
 	e = w.payload.Apply(e)
 	if e.TraceID == "" {
 		e.TraceID = uuid.NewString()
@@ -844,6 +919,11 @@ func (w *Writer) Log(e Event) {
 	if e.Timestamp.IsZero() {
 		e.Timestamp = time.Now().UTC()
 	}
+	// Numbering and queueing are one step: otherwise two concurrent calls
+	// could queue their events in the opposite order to their numbers, and an
+	// untouched log would fail verification for order.
+	w.logMu.Lock()
+	defer w.logMu.Unlock()
 	e.Seq = w.seq.Add(1)
 
 	// A send on a closed queue (Log racing Close during shutdown) must not
@@ -1054,7 +1134,13 @@ func (w *Writer) start(seedHash string) {
 			chainHashes := make([]string, 0, len(buf))
 			h := lastHash
 			for i, e := range buf {
-				core, err := canonicalizeReceipt(e, h)
+				// Sign what a verifier will read back, not what is in
+				// memory: see storedForm.
+				e, err := storedForm(e)
+				var core []byte
+				if err == nil {
+					core, err = canonicalizeReceipt(e, h)
+				}
 				if err != nil {
 					// Cannot chain past an event we cannot canonicalize;
 					// abandon the rest of the batch and count it. The seq

@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 )
 
 // The review item's copy of the call arguments.
@@ -78,6 +80,7 @@ func (q *Queue) argsPrivacy() ArgsPrivacy {
 // under a privacy mode, then capped at MaxReviewArgsBytes.
 func prepareArgs(req *ReviewRequest, p ArgsPrivacy) {
 	req.ArgsTruncated, req.ArgsBytes, req.ArgsRedacted, req.ArgsCleared = false, 0, false, false
+	req.ArgsExact = ""
 	if req.Args == nil {
 		return
 	}
@@ -105,6 +108,11 @@ func prepareArgs(req *ReviewRequest, p ArgsPrivacy) {
 	}
 	preview, truncated := PreviewArgs(cp, MaxReviewArgsBytes)
 	req.Args = preview
+	if exactjson.HasInexact(preview) {
+		if b, err := json.Marshal(preview); err == nil {
+			req.ArgsExact = string(b)
+		}
+	}
 	if truncated {
 		req.ArgsTruncated = true
 		req.ArgsBytes = len(full)
@@ -117,7 +125,7 @@ func clearResolvedArgs(req *ReviewRequest, drop bool) bool {
 	if !drop || req.Args == nil || req.expiredIfStale() == StatusPending {
 		return false
 	}
-	req.Args = nil
+	req.Args, req.ArgsExact = nil, ""
 	req.ArgsCleared = true
 	return true
 }

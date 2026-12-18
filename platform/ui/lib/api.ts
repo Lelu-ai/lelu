@@ -33,6 +33,11 @@ export interface AuditEvent {
    * the agent reported it. Absent when not recorded (#253).
    */
   provider_signal_present?: boolean | null;
+  /**
+   * "logprobs", "consistency" (a lower-assurance signal for providers without
+   * log-probs, #378), "self_reported" or "none". Absent when not recorded.
+   */
+  confidence_source?: string | null;
   decision: "allowed" | "denied" | "human_review" | "compute" | "requires_justification";
   reason?: string;
   justification?: string;

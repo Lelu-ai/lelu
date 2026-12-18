@@ -29,7 +29,7 @@ input error (nothing written).
 | `summary.md` | Integrity result, decision counts, every human review, standing grants, policy versions, and the limits of this evidence |
 | `verification.json` | The full chain check ([AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md)): signatures, links, order, gaps, truncation |
 | `counts.json` | Events by kind; authorize decisions by decision, actor and action; how many came from a verified agent identity or carried a provider confidence signal |
-| `events.csv` | Every event in the window, in log order, with its kind |
+| `events.csv` | Every event in the window, in log order, with its kind and `origin` (whether the engine or a caller chose the action) |
 | `reviews.json`, `reviews.csv` | One row per human review: reviewers and whether they were authenticated, quorum votes, redemption results, the execution receipt, and any standing grant the approval created |
 | `grants.json`, `grants.csv` | Standing grants: who granted what to whom, scope, expiry, revocation, and how many decisions used them |
 | `policies.json` | Policy digests in force (first and last seen) and policy updates made through the API |
@@ -59,6 +59,20 @@ Wrote evidence bundle to evidence/ (11 files)
 | 92cb47dd-218 | refund_payment | approved | alice, bob | 2 of 2 | allowed | failed |
 | d69d453f-337 | update_record | denied | bob | 0 of 1 | - | - |
 ```
+
+## What counts as a review, grant or policy update
+
+Only records the engine wrote about itself, marked `origin: engine` inside the
+signed receipt. The action and resource of an authorize call come from the
+caller, so such a call is always reported as an authorize decision, whatever
+its action is named. The engine also refuses requests whose action starts with
+`review:`, `grant:` or `policy:` (HTTP 400).
+
+Logs from older engines have no `origin`. For those, a review, grant or policy
+record is accepted only if its decision and reason are the ones the engine
+writes, and `summary.md` says how many events this applies to. Rebuild any
+bundle made with an older `lelu-cli`
+([GHSA-4776-q2q8-7qxr](https://github.com/Lelu-ai/lelu/security/advisories/GHSA-4776-q2q8-7qxr)).
 
 ## Limits
 

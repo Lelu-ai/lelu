@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "lelu": {
+      "command": "npx",
+      "args": ["-y", "lelu-mcp", "start", "--transport", "stdio", "--preset", "coding-agent"]
+    }
+  }
+}

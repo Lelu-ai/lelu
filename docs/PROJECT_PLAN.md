@@ -119,7 +119,9 @@ Every `POST /v1/agent/authorize` request flows through these layers in order:
 | `INCIDENT_WEBHOOK_TEAMS_MODE` | `false` | Format as Teams Adaptive Card |
 | `INCIDENT_WEBHOOK_PAGERDUTY_MODE` | `false` | Format as PagerDuty Events v2 |
 | `PAGERDUTY_ROUTING_KEY` | — | PagerDuty integration key |
-| `LELU_ENGINE_PUBLIC_URL` | — | Public URL for action buttons in notifications |
+| `INCIDENT_WEBHOOK_EVENTS` | all | Comma-separated event types to send |
+| `LELU_DASHBOARD_URL` | — | Dashboard base URL, for the "Open review" link in notifications |
+| `LELU_ENGINE_PUBLIC_URL` | — | Public engine URL, named in notifications that point at the full review item |
 | `OTEL_ENABLED` | `false` | Enable OpenTelemetry tracing |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `localhost:4317` | OTLP collector endpoint |
 | `DATABASE_PATH` | `/var/lib/lelu/lelu.db` | SQLite path for behavioral analytics |

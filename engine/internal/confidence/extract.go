@@ -20,13 +20,49 @@ type Signal struct {
 	TokenProbabilities []float64 `json:"token_probabilities,omitempty"`
 	Entropy            *float64  `json:"entropy,omitempty"`
 	EntropyMax         *float64  `json:"entropy_max,omitempty"`
+	// Consistency carries a lower-assurance signal for providers without
+	// log-probs (#378). When set, the signal is scored from it alone, as
+	// SourceConsistency, and may not also carry token-level data.
+	Consistency *Consistency `json:"consistency,omitempty"`
 }
 
+// ExtractScore returns the score of a signal. It is Extract without the
+// source, using the default minimum sample count.
 func ExtractScore(sig *Signal) (float64, error) {
-	if sig == nil {
-		return 0, fmt.Errorf("missing confidence signal")
-	}
+	score, _, err := Extract(sig, DefaultConsistencyMinSamples)
+	return score, err
+}
 
+// Extract returns the score of a signal and its source: SourceLogProbs for
+// token-level data, SourceConsistency for a consistency block. A
+// self-consistency block must report at least minSamples samples.
+func Extract(sig *Signal, minSamples int) (float64, Source, error) {
+	if sig == nil {
+		return 0, SourceNone, fmt.Errorf("missing confidence signal")
+	}
+	if sig.Consistency != nil {
+		if len(sig.TokenLogProbs) > 0 || len(sig.TokenProbabilities) > 0 || sig.Entropy != nil || sig.EntropyMax != nil {
+			return 0, SourceNone, fmt.Errorf("a confidence_signal carries either token-level data or a consistency block, not both")
+		}
+		switch sig.Provider {
+		case "", ProviderOpenAI, ProviderAnthropic, ProviderBedrock, ProviderLocal:
+		default:
+			return 0, SourceNone, fmt.Errorf("unsupported confidence provider %q", sig.Provider)
+		}
+		score, err := scoreConsistency(sig.Consistency, minSamples)
+		if err != nil {
+			return 0, SourceNone, err
+		}
+		return score, SourceConsistency, nil
+	}
+	score, err := extractTokenScore(sig)
+	if err != nil {
+		return 0, SourceNone, err
+	}
+	return score, SourceLogProbs, nil
+}
+
+func extractTokenScore(sig *Signal) (float64, error) {
 	switch sig.Provider {
 	case ProviderOpenAI:
 		return scoreFromLogProbs(sig.TokenLogProbs)
@@ -35,8 +71,9 @@ func ExtractScore(sig *Signal) (float64, error) {
 		// all, on any model. Any token_logprobs/token_probabilities attached to
 		// an "anthropic" signal cannot have come from a real API response —
 		// accepting them here would let a caller fabricate a "verified" score.
-		// Always fail so the caller omits the signal and MissingSignalMode decides.
-		return 0, fmt.Errorf("provider %q exposes no token-level confidence data — Anthropic models cannot yield a verified signal; omit the signal to use MissingSignalMode", sig.Provider)
+		// Always fail so the caller omits the signal and MissingSignalMode decides,
+		// or sends a lower-assurance consistency block instead (#378).
+		return 0, fmt.Errorf("provider %q exposes no token-level confidence data — Anthropic models cannot yield a log-prob signal; send a consistency block (lower assurance) or omit the signal to use MissingSignalMode", sig.Provider)
 	case ProviderBedrock:
 		// Amazon Bedrock fronts many model families; token-level signals are only
 		// exposed by some (e.g. Cohere token likelihoods, Llama/Titan logprobs).

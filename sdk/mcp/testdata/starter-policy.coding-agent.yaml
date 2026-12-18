@@ -1,0 +1,306 @@
+version: "1.0"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lelu starter policy (preset: coding-agent) — created by lelu-mcp on first run.
+#
+# Edit this file, then restart lelu-mcp to apply changes.
+# Rules are evaluated top to bottom; the first match on the action wins, so
+# keep deny/review rules above allow rules. Matching is on the action name the
+# agent supplies — list the synonyms you care about. A rule's "when:" can also
+# look at the call's arguments (see review-secret-path).
+# Globs: "read_*" (prefix), "*_prod" or "*:read" (suffix), "*delete*" (contains), "*" (all)
+# "except:" lists names a rule skips even though "match" fits: "*delete*" with
+# except ["undelete_*"] still denies "deleteall" but not "undelete_backup",
+# which goes on to the rules below. An exception covers the whole name.
+# Decisions: allow | deny | human_review | compute
+#
+# Omitting the confidence value never loosens a deny: an action this policy
+# denies stays denied, and one it reviews is still reviewed. An action an
+# allow rule below names is allowed unless it is high-risk; other actions
+# without confidence go to human review.
+# ─────────────────────────────────────────────────────────────────────────────
+
+rules:
+  # ── Destructive operations are always denied (synonyms included) ────────
+  - id: deny-delete
+    match: "*delete*"
+    except: ["undelete", "undelete_*"]
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-drop
+    match: "*drop*"
+    except: ["dropdown", "dropdown_*"]
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-wipe
+    match: "*wipe*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-destroy
+    match: "*destroy*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-truncate
+    match: "*truncate*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-purge
+    match: "*purge*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-erase
+    match: "*erase*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-remove
+    match: "remove_*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-rm
+    match: "rm_*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+  - id: deny-unlink
+    match: "unlink_*"
+    decision: deny
+    reason: "Destructive operations are blocked by the starter policy."
+
+  # ── Shell / code / SQL execution is denied by default ───────────────────
+  - id: deny-exec
+    match: "*exec*"
+    decision: deny
+    reason: "Code execution requires an explicit allow rule."
+  - id: deny-shell
+    match: "*shell*"
+    decision: deny
+    reason: "Code execution requires an explicit allow rule."
+  - id: deny-bash
+    match: "bash*"
+    decision: deny
+    reason: "Code execution requires an explicit allow rule."
+  - id: deny-command
+    match: "*command*"
+    decision: deny
+    reason: "Code execution requires an explicit allow rule."
+  - id: deny-eval
+    match: "eval*"
+    decision: deny
+    reason: "Code execution requires an explicit allow rule."
+  - id: deny-sql
+    match: "*sql*"
+    decision: deny
+    reason: "Code execution requires an explicit allow rule."
+
+  # ── Secrets: checked before the allow prefixes, so "read_secrets" and ───
+  #    "get_aws_credentials" are not allowed by "read_*" / "get_*" ──────────
+  - id: review-secret
+    match: "*secret*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-credential
+    match: "*credential*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-password
+    match: "*password*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-env-file
+    match: "*env_file*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-dotenv
+    match: "*dotenv*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-private-key
+    match: "*private_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-api-key
+    match: "*api_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-ssh-key
+    match: "*ssh_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-secret-path
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$")
+        && (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == string
+        && (size(string(v)) > 512 || string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$")))))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+  - id: review-secret-path-nested
+    match: "*"
+    when: >-
+      args.exists(a, (type(args[a]) == list ? args[a] : [args[a]]).exists(o,
+        type(o) == map && o.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$")
+        && (type(o[k]) == list ? o[k] : [o[k]]).exists(v, type(v) == string
+        && (size(string(v)) > 512 || string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$"))))))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files need human sign-off."
+
+  # ── Money and outbound communication need a human ─────────────────────────
+  - id: review-payments
+    match: "*payment*"
+    decision: human_review
+    reason: "Financial operations require human approval."
+  - id: review-transfers
+    match: "*transfer*"
+    decision: human_review
+    reason: "Financial operations require human approval."
+  - id: review-refunds
+    match: "*refund*"
+    decision: human_review
+    reason: "Financial operations require human approval."
+  - id: review-email
+    match: "send_*"
+    decision: human_review
+    reason: "Outbound communication requires human sign-off."
+  - id: review-send-verb
+    match: "*:send"
+    decision: human_review
+    reason: "Outbound communication requires human sign-off."
+
+  # ── Leaves the machine or changes dependencies: a human decides ───────────
+  - id: deny-force
+    match: "*force*"
+    decision: deny
+    reason: "Force operations rewrite shared history and are blocked by the starter policy."
+  - id: review-install
+    match: "*install*"
+    decision: human_review
+    reason: "Package installs run third-party code; a human approves them."
+  - id: review-push
+    match: "*push*"
+    decision: human_review
+    reason: "Pushing changes leaves this machine; a human approves it."
+  - id: review-merge
+    match: "*merge*"
+    decision: human_review
+    reason: "Merges change shared branches; a human approves them."
+  - id: review-deploy
+    match: "*deploy*"
+    decision: human_review
+    reason: "Deploys need human sign-off."
+  - id: review-publish
+    match: "*publish*"
+    decision: human_review
+    reason: "Publishing needs human sign-off."
+  - id: review-release
+    match: "*release*"
+    decision: human_review
+    reason: "Releases need human sign-off."
+
+  # ── Risky writes are redirected to a sandbox instead of blocked ───────────
+  - id: compute-prod-writes
+    match: "write_*_prod"
+    decision: compute
+    safe_tool: write_file
+    safe_args:
+      path: "/tmp/lelu-sandbox/{original}"
+      sandboxed: true
+    reason: "Production writes are redirected to a sandbox path."
+
+  # ── The everyday coding loop is allowed ───────────────────────────────────
+  - id: allow-edit
+    match: "edit_*"
+    decision: allow
+  - id: allow-write
+    match: "write_*"
+    decision: allow
+  - id: allow-run-tests
+    match: "run_*test*"
+    decision: allow
+  - id: allow-test
+    match: "test_*"
+    decision: allow
+  - id: allow-tests-suffix
+    match: "*_test"
+    decision: allow
+  - id: allow-tests-suffix2
+    match: "*_tests"
+    decision: allow
+  - id: allow-lint
+    match: "lint*"
+    decision: allow
+  - id: allow-format
+    match: "format*"
+    decision: allow
+  - id: allow-build
+    match: "build*"
+    decision: allow
+  - id: allow-run-build
+    match: "run_build*"
+    decision: allow
+  - id: allow-typecheck
+    match: "typecheck*"
+    decision: allow
+  - id: allow-git-status
+    match: "git_status"
+    decision: allow
+  - id: allow-git-diff
+    match: "git_diff"
+    decision: allow
+  - id: allow-git-log
+    match: "git_log"
+    decision: allow
+  - id: allow-git-add
+    match: "git_add"
+    decision: allow
+  - id: allow-git-commit
+    match: "git_commit"
+    decision: allow
+  - id: allow-git-branch
+    match: "git_branch"
+    decision: allow
+  - id: allow-git-checkout
+    match: "git_checkout"
+    decision: allow
+
+  # ── Read-only and low-risk operations are allowed ─────────────────────────
+  - id: allow-read
+    match: "read_*"
+    decision: allow
+  - id: allow-get
+    match: "get_*"
+    decision: allow
+  - id: allow-list
+    match: "list_*"
+    decision: allow
+  - id: allow-search
+    match: "search_*"
+    decision: allow
+  - id: allow-view
+    match: "view_*"
+    decision: allow
+  - id: allow-create
+    match: "create_*"
+    decision: allow
+  - id: allow-read-verb
+    match: "*:read"
+    decision: allow
+  - id: allow-get-verb
+    match: "*:get"
+    decision: allow
+  - id: allow-list-verb
+    match: "*:list"
+    decision: allow
+  - id: allow-search-verb
+    match: "*:search"
+    decision: allow
+  - id: allow-view-verb
+    match: "*:view"
+    decision: allow
+  - id: allow-create-verb
+    match: "*:create"
+    decision: allow
+
+  # ── Everything else: default deny ──────────────────────────────────────────
+  - id: default-deny
+    match: "*"
+    decision: deny
+    reason: "Default-deny: no rule allows this action. Add one to ~/.lelu/policy.yaml and restart."

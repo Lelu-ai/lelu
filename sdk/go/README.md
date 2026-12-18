@@ -54,10 +54,10 @@ func main() {
 	})
 
 	req := lelu.AuthorizeRequest{
-		Tool:     "git_push",
-		Actor:    "triage_bot",
-		Resource: map[string]string{"repo": "acme/api"},
-		Args:     map[string]interface{}{"branch": "fix-login"},
+		Tool:     "read_invoices",
+		Actor:    "invoice_bot",
+		Resource: map[string]string{"tenant": "acme"},
+		Args:     map[string]interface{}{"invoice_id": "INV-1001"},
 		// Raw confidence data from your LLM provider. The engine derives the
 		// score from it. (Confidence, a self-reported score, is honored only
 		// by engines run with CONFIDENCE_ALLOW_UNVERIFIED=true.)
@@ -110,7 +110,7 @@ client := lelu.NewClient(lelu.ClientConfig{
 - `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`.
 - `MintToken(ctx, req)` — mint JIT tokens via `/v1/tokens/mint`
 - `RevokeToken(ctx, tokenID)` — revoke token via `DELETE /v1/tokens/{tokenID}`
-- `IsHealthy(ctx)` — reachability check via the hosted platform's `GET /api/config-check` (the engine serves `/healthz`)
+- `IsHealthy(ctx)` — reachability check via the engine's `GET /healthz`, falling back to the hosted platform's `GET /api/config-check` when `/healthz` is not found
 
 ## Tests
 

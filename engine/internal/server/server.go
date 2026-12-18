@@ -24,16 +24,19 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/lelu-ai/lelu/engine/internal/alignment"
 	"github.com/lelu-ai/lelu/engine/internal/audit"
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 	"github.com/lelu-ai/lelu/engine/internal/fallback"
 	"github.com/lelu-ai/lelu/engine/internal/identity"
 	"github.com/lelu-ai/lelu/engine/internal/incident"
+	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
 	"github.com/lelu-ai/lelu/engine/internal/observability"
+	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/shadow"
@@ -60,6 +63,11 @@ var (
 		Name: "lelu_auth_decisions_total",
 		Help: "Total number of authorization decisions",
 	}, []string{"type", "allowed"})
+
+	autoApproveTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "lelu_task_aligned_auto_approve_total",
+		Help: "Calls held by a rule with auto_approve: task_aligned, by whether the engine approved them (#380)",
+	}, []string{"approved"})
 
 	injectionAttemptsTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "lelu_injection_attempts_total",
@@ -195,8 +203,14 @@ type Handler struct {
 	tokenSvc  *tokens.Service
 	confGate  *confidence.Gate
 	riskModel *riskModel
-	actorStat *actorStats
-	audit     *audit.Writer
+	// injectionScreen scores requests for prompt injection; nil means
+	// injection.DefaultScreen().
+	injectionScreen *injection.Screen
+	// alignmentJudge judges task alignment for auto_approve: task_aligned
+	// rules (#380); nil means alignment.Lexical. See SetAlignmentJudge.
+	alignmentJudge alignment.Judge
+	actorStat      *actorStats
+	audit          *audit.Writer
 
 	// securityAudit coalesces the audit events for 401 and 429 rejections,
 	// which an unauthenticated caller can trigger at will. See
@@ -206,6 +220,10 @@ type Handler struct {
 	// slack handles the Slack approve and deny buttons; nil unless
 	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go, #383).
 	slack *slackInteractions
+	// teams is the Teams bot that sends review cards with Approve and Deny
+	// buttons and takes the clicks; nil unless LELU_TEAMS_APP_ID is set
+	// (teams_bot.go, #387).
+	teams *teamsBot
 
 	// escalateAfter is LELU_REVIEW_ESCALATE_AFTER, the default review SLA
 	// for items whose rule sets none; 0 when unset (#382).
@@ -221,9 +239,10 @@ type Handler struct {
 	credStore   *CredentialStore
 	strictAuth  bool
 	authLogOnce sync.Once
-	// requireVerifiedActor rejects agent requests whose actor isn't proven
-	// by an agent token or a named agent key (LELU_REQUIRE_VERIFIED_ACTOR).
-	requireVerifiedActor bool
+	// verifiedActorMode decides what happens to an agent request whose
+	// actor isn't proven by an agent token or a named agent key
+	// (LELU_REQUIRE_VERIFIED_ACTOR=review|deny; see actor_binding.go).
+	verifiedActorMode verifiedActorMode
 
 	// tokenOwners maps minted JIT token IDs to the CredentialID of the agent
 	// that minted them, so an agent can only revoke its own tokens.
@@ -290,6 +309,9 @@ type Handler struct {
 	// Feature 2: Durable Agent Identity + MCP OAuth 2.1
 	identityReg *identity.Registry
 	mcpAuth     *mcpauth.Server
+	// tokenVerifier verifies agent (and user) tokens from trusted external
+	// OIDC issuers (#230); nil when none are configured.
+	tokenVerifier *oidcverify.Verifier
 
 	// MCP tool definition pinning, description injection screening, and
 	// server-name typosquatting guard (#147).
@@ -511,11 +533,20 @@ const (
 type ConfidenceConfig struct {
 	AllowUnverifiedConfidence bool
 	MissingSignalMode         MissingConfidenceMode
+	// Consistency holds the thresholds and minimum sample count for a
+	// lower-assurance consistency signal (#378). Zero values take the
+	// defaults in the confidence package; a threshold below its log-prob
+	// counterpart is raised to it.
+	Consistency confidence.ConsistencyConfig
 }
 
 func (c ConfidenceConfig) withDefaults() ConfidenceConfig {
 	if c.MissingSignalMode == "" {
 		c.MissingSignalMode = MissingConfidenceDeny
+	}
+	// New has already rejected a config this fails on.
+	if cc, err := c.Consistency.WithDefaults(); err == nil {
+		c.Consistency = cc
 	}
 	return c
 }
@@ -549,6 +580,9 @@ func New(
 	tp *telemetry.Provider,
 	db *sql.DB,
 ) (*Handler, error) {
+	if _, err := confCfg.Consistency.WithDefaults(); err != nil {
+		return nil, fmt.Errorf("confidence: %w", err)
+	}
 	if mode == "" {
 		mode = EnforcementModeEnforce
 	}
@@ -634,32 +668,42 @@ func New(
 		log.Printf("risk config: %s", w)
 	}
 
+	injScreen, err := injection.NewScreenFromEnv(nil)
+	if err != nil {
+		return nil, fmt.Errorf("injection screen: %w", err)
+	}
+	if name := injScreen.Detector.Name(); name != injection.HeuristicBackend {
+		log.Printf("injection screen: detectors=%s deny>=%.2f review>=%.2f", name, injScreen.Bands.Deny, injScreen.Bands.Review)
+	}
+
 	h := &Handler{
-		requireVerifiedActor: requireVerifiedActorFromEnv(),
-		eval:                 eval,
-		tokenSvc:             tokenSvc,
-		confGate:             confGate,
-		confCalibrator:       confidence.NewGateCalibrator(),
-		riskModel:            newRiskModel(riskCfg),
-		actorStat:            newActorStats(),
-		audit:                auditWriter,
-		queue:                q,
-		apiKey:               apiKey,
-		keyVerify:            keyVerify,
-		credStore:            credStore,
-		tokenOwners:          make(map[string]string),
-		advertiseAS:          advertiseAS,
-		metricsPublic:        strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
-		legacyCompute:        strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
-		sessionTaint:         newSessionTaintStore(),
-		confCfg:              confCfg.withDefaults(),
-		mode:                 mode,
-		shadow:               newShadowStats(),
-		incident:             incidentNotifier,
-		anomaly:              newAnomalyTracker(5, 60*time.Second),
-		rateLimit:            rl,
-		fallback:             fb,
-		tracer:               tracer,
+		injectionScreen:   injScreen,
+		alignmentJudge:    alignment.Lexical{},
+		verifiedActorMode: verifiedActorModeFromEnv(),
+		eval:              eval,
+		tokenSvc:          tokenSvc,
+		confGate:          confGate,
+		confCalibrator:    confidence.NewGateCalibrator(),
+		riskModel:         newRiskModel(riskCfg),
+		actorStat:         newActorStats(),
+		audit:             auditWriter,
+		queue:             q,
+		apiKey:            apiKey,
+		keyVerify:         keyVerify,
+		credStore:         credStore,
+		tokenOwners:       make(map[string]string),
+		advertiseAS:       advertiseAS,
+		metricsPublic:     strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_METRICS_PUBLIC")), "true"),
+		legacyCompute:     strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_LEGACY_COMPUTE")), "true"),
+		sessionTaint:      newSessionTaintStore(),
+		confCfg:           confCfg.withDefaults(),
+		mode:              mode,
+		shadow:            newShadowStats(),
+		incident:          incidentNotifier,
+		anomaly:           newAnomalyTracker(5, 60*time.Second),
+		rateLimit:         rl,
+		fallback:          fb,
+		tracer:            tracer,
 
 		// Phase 1: Enhanced Observability
 		agentTracer:    agentTracer,
@@ -700,6 +744,13 @@ func New(
 	// Escalates reviews past their deadline: the rule's review_sla, or
 	// LELU_REVIEW_ESCALATE_AFTER (approvals.go, #382).
 	h.slack = slackInteractionsFromEnv(h.slackReviewerNames())
+	h.teams = teamsBotFromEnv(h.slackReviewerNames())
+	if h.teams != nil && h.teams.canSend() {
+		if h.incident == nil {
+			h.incident = incident.New(incident.Config{})
+		}
+		h.incident.SetTeamsBot(h.teams)
+	}
 	h.escalateAfter = reviewEscalateAfter()
 	h.startReviewEscalation()
 
@@ -845,6 +896,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	mux.HandleFunc("POST /v1/queue/{id}/redeem", h.handleQueueRedeem)
 	mux.HandleFunc("POST /v1/queue/{id}/executed", h.handleQueueExecuted)
 	mux.HandleFunc("POST "+slackInteractionsPath, h.handleSlackInteraction)
+	mux.HandleFunc("POST "+teamsMessagesPath, h.handleTeamsMessages)
 	mux.HandleFunc("GET /v1/grants", h.handleGrantList)
 	mux.HandleFunc("DELETE /v1/grants/{id}", h.handleGrantRevoke)
 
@@ -1059,7 +1111,9 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// Slack's button callbacks carry no Lelu credential; the handler
 		// authenticates them by Slack's request signature instead, and
 		// answers 404 when LELU_SLACK_SIGNING_SECRET is unset.
-		if r.URL.Path == slackInteractionsPath {
+		// The same for the Teams bot, authenticated by the Bot Framework's
+		// JWT, and 404 when LELU_TEAMS_APP_ID is unset.
+		if r.URL.Path == slackInteractionsPath || r.URL.Path == teamsMessagesPath {
 			next.ServeHTTP(w, r)
 			return
 		}

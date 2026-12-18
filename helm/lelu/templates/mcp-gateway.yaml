@@ -1,0 +1,117 @@
+{{- if .Values.mcpGateway.enabled }}
+{{- $tokens := dig "mcpGateway" "tokens" "" .Values.secrets -}}
+{{- if not $tokens }}
+{{- fail "mcpGateway.enabled needs secrets.mcpGateway.tokens: the gateway listens beyond loopback and refuses to start without client tokens" }}
+{{- end }}
+{{- $env := dig "mcpGateway" "env" dict .Values.secrets }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lelu-mcp-gateway
+data:
+  gateway.json: {{ .Values.mcpGateway.config | toJson | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lelu-mcp-gateway-env
+type: Opaque
+{{- if $env }}
+stringData:
+{{- range $k, $v := $env }}
+  {{ $k }}: {{ $v | quote }}
+{{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lelu-mcp-gateway
+spec:
+  replicas: {{ .Values.mcpGateway.replicaCount }}
+  selector:
+    matchLabels:
+      app: lelu-mcp-gateway
+  template:
+    metadata:
+      labels:
+        app: lelu-mcp-gateway
+      annotations:
+        checksum/config: {{ .Values.mcpGateway.config | toJson | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: gateway
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          image: {{ .Values.mcpGateway.image }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          args: ["node", "dist/cli.js", "gateway", "--transport", "http", "--actor", {{ .Values.mcpGateway.actor | quote }}]
+          ports:
+            - containerPort: {{ .Values.mcpGateway.port }}
+          envFrom:
+            - secretRef:
+                name: lelu-mcp-gateway-env
+          env:
+            - name: MCP_BIND_ADDR
+              value: "0.0.0.0"
+            - name: MCP_PORT
+              value: {{ .Values.mcpGateway.port | quote }}
+            - name: LELU_GATEWAY_CONFIG
+              value: /etc/lelu-gateway/gateway.json
+            - name: LELU_ENGINE_URL
+              value: "http://lelu-engine:{{ .Values.engine.servicePort }}"
+            - name: LELU_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: engineApiKey
+            - name: LELU_GATEWAY_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: mcpGatewayTokens
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.mcpGateway.port }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.mcpGateway.port }}
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+{{ toYaml .Values.mcpGateway.resources | indent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/lelu-gateway
+              readOnly: true
+            # Scratch space (/tmp) for stdio upstreams.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: lelu-mcp-gateway
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lelu-mcp-gateway
+spec:
+  selector:
+    app: lelu-mcp-gateway
+  ports:
+    - port: {{ .Values.mcpGateway.servicePort }}
+      targetPort: {{ .Values.mcpGateway.port }}
+{{- end }}

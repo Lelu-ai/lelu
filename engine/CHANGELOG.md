@@ -4,6 +4,10 @@
 
 ### Features
 
+* **The prompt-injection score counts below the review band** ([#217](https://github.com/Lelu-ai/lelu/issues/217)). A score under `LELU_INJECTION_REVIEW_SCORE`, for example 0.3 from a classifier on the `http` backend, used to be thrown away. It now multiplies the risk score by `1 + RISK_INJECTION_WEIGHT × score` (default weight 1.0; `0` turns it off). That can raise a call as far as review, never to deny; only `LELU_INJECTION_DENY_SCORE` denies on the score. Policies read the score as `injection_score` (`when:` and Cedar `context.injection_score`, Rego `input.injection_score`), and `lelu-cli policy test` cases can set it. The authorize response reports `injection_score` and `risk_injection_factor`. With the default `heuristic` backend, whose scores are 0 or at least 0.5, a call whose hit already sent it to review can now get a higher `risk_score`, but the outcome stays at review.
+
+* **Cedar policies next to YAML and Rego** ([#376](https://github.com/Lelu-ai/lelu/issues/376)). A policy file ending in `.cedar` is evaluated with cedar-go: set `POLICY_PATH` to it on the engine, or pass it to `lelu-cli policy test`, `policy replay` and `lelu-cli -policy`. The request maps to `Agent::"<scope>"` or `User::"<id>"`, `Action::"<normalized action>"`, `Resource::"<resource.id>"` and a context with args, confidence, `provider_signal_present` and the other fields YAML and Rego see. Annotations on permits give `human_review` and `compute` decisions; a forbid always denies, and an evaluation error denies. Like Rego, Cedar replaces YAML evaluation, and `PUT /v1/policy` answers 409 while it is active. See docs/CEDAR.md.
+
 * **Reviewers can be configured by digest with `LELU_REVIEWER_KEY_HASHES`** ([#220](https://github.com/Lelu-ai/lelu/issues/220)). `name:<sha256 hex>` pairs, where the hex is the SHA-256 of the reviewer's secret. The reviewer presents the secret as before, in `X-Lelu-Reviewer-Key` or as a Bearer token; the engine keeps only the digest, so reading its environment or config files does not let anyone approve a review. It combines with `LELU_REVIEWER_KEYS` (a name may appear in only one) and satisfies `LELU_STRICT_AUTH=true`. `lelu-mcp reviewer-key` uses it to keep the local reviewer secret off the agent's machine.
 
 * **`LELU_REVIEWER_KEY_HASHES` accepts salted scrypt digests** ([#340](https://github.com/Lelu-ai/lelu/issues/340)). Besides `name:<sha256 hex>`, an entry may be `name:scrypt$N$r$p$<salt hex>$<key hex>`, so a reviewer secret that isn't random can't be recovered quickly from the engine's environment. Parameters outside N a power of two from 2^14 to 2^17, r = 8, p 1 to 4 with N·p at most 2^17, and more than 8 scrypt entries, are refused at start. A scrypt reviewer presents the secret in `X-Lelu-Reviewer-Key`; Bearer resolution, which runs on every request, never computes scrypt, and scrypt checks run one at a time. `lelu-mcp reviewer-key --format scrypt` writes this form.
@@ -23,6 +27,37 @@
 * **`TENANT_AUTH_RATE_LIMIT=0` and `TENANT_MINT_RATE_LIMIT=0` disable the limit, as documented** ([#195](https://github.com/Lelu-ai/lelu/issues/195)). A value of `0` was replaced by the default (6000/min for authorize, 600/min for mint), so the tenant rate limiter could not be turned off and the "tenant rate limiting is DISABLED" warning could not be reached. `0` now removes the ceiling for that endpoint: with both at `0` the limiter is not built, and with one at `0` only that endpoint is unlimited. A negative or non-numeric value still falls back to the default, and the engine now logs a line saying the value was ignored. If you already set either variable to `0`, that endpoint loses its ceiling when you upgrade; remove the setting to keep the default.
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
+
+## [0.4.9](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.8...engine-v0.4.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* **engine:** give each engine its own audit chain state file ([26ad1f8](https://github.com/Lelu-ai/lelu/commit/26ad1f80b59913834e9cb0cd589dceaf457242f0))
+* **engine:** keep every digit of numbers in args, and cap pending reviews per agent key ([8e62db8](https://github.com/Lelu-ai/lelu/commit/8e62db8694888a6655646355acf7354edd0a89c4))
+
+## [0.4.8](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.7...engine-v0.4.8) (2026-12-16)
+
+
+### Bug Fixes
+
+* **engine:** sign audit events as they are stored, so an empty resource verifies ([31629ad](https://github.com/Lelu-ai/lelu/commit/31629ad131a2a28374e6dded5c6a58dd0f444432))
+
+## [0.4.7](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.6...engine-v0.4.7) (2026-12-16)
+
+
+### Bug Fixes
+
+* **engine:** keep caller-named actions out of the evidence bundle's reviews, grants and policy updates ([0674b57](https://github.com/Lelu-ai/lelu/commit/0674b573d21e2681f8743d7550ac71949363de4e))
+
+## [0.4.6](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.5...engine-v0.4.6) (2026-12-16)
+
+
+### Bug Fixes
+
+* **engine:** confine account-bound keys to their own account outside strict mode ([ff57d49](https://github.com/Lelu-ai/lelu/commit/ff57d494c7e2c268cb5969431161d58a5fc5d3d1))
+* **mcp:** answer the client while the engine downloads, and recover when it dies ([#424](https://github.com/Lelu-ai/lelu/issues/424)) ([bfb2552](https://github.com/Lelu-ai/lelu/commit/bfb25527c10dd7438a8a7011e73a91c9c2307242))
+* resource values, starter policy gaps and hosted feature claims from the test report ([#432](https://github.com/Lelu-ai/lelu/issues/432)) ([f5b3322](https://github.com/Lelu-ai/lelu/commit/f5b3322b9714b00d016b73b7a05471d5eee7e76b))
 
 ## [0.4.5](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.4...engine-v0.4.5) (2026-12-13)
 

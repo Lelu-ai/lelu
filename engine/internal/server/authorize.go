@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -17,23 +18,26 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/lelu-ai/lelu/engine/internal/alignment"
 	"github.com/lelu-ai/lelu/engine/internal/audit"
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
+	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/observability"
+	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 )
 
 // ─── Authorize ────────────────────────────────────────────────────────────────
 
 type authorizeRequest struct {
-	TenantID string            `json:"tenant_id"`
-	UserID   string            `json:"user_id"`
-	Action   string            `json:"action"`
-	Resource map[string]string `json:"resource"`
+	TenantID string         `json:"tenant_id"`
+	UserID   string         `json:"user_id"`
+	Action   string         `json:"action"`
+	Resource resourceFields `json:"resource"`
 }
 
 type authorizeResponse struct {
@@ -50,6 +54,11 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	var req authorizeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if audit.IsReservedAction(req.Action) {
+		writeError(w, http.StatusBadRequest, reservedActionError(req.Action))
 		return
 	}
 
@@ -201,7 +210,7 @@ type agentAuthorizeRequest struct {
 	TenantID   string             `json:"tenant_id"`
 	Actor      string             `json:"actor"`
 	Action     string             `json:"action"`
-	Resource   map[string]string  `json:"resource"`
+	Resource   resourceFields     `json:"resource"`
 	Confidence *float64           `json:"confidence,omitempty"`
 	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
 	ActingFor  string             `json:"acting_for"`
@@ -210,7 +219,8 @@ type agentAuthorizeRequest struct {
 	// (#151). Optional and chosen by the caller.
 	SessionID string `json:"session_id,omitempty"`
 	// Args are structured call arguments forwarded to Rego as input.args.
-	Args map[string]interface{} `json:"args,omitempty"`
+	// Their numbers keep every digit: the fingerprint covers them.
+	Args exactjson.Args `json:"args,omitempty"`
 	// MCPTool optionally carries the MCP tool definition (name, title,
 	// description, inputSchema, outputSchema, annotations) for pinning, drift
 	// detection, description injection scanning, and server typosquat checks.
@@ -219,12 +229,22 @@ type agentAuthorizeRequest struct {
 	Justification string `json:"justification,omitempty"`
 	// JustificationToken binds a justification retry to the original challenge's call fingerprint.
 	JustificationToken string `json:"justification_token,omitempty"`
+	// OriginalRequest is the user's request that started the agent's task,
+	// as the agent's harness captured it (for example Claude Code's
+	// UserPromptSubmit prompt). It is used only by a policy rule with
+	// auto_approve: task_aligned (#380), and it is a claim by the caller:
+	// see docs/TASK_ALIGNED_AUTO_APPROVE.md.
+	OriginalRequest string `json:"original_request,omitempty"`
 
 	// injectionReview is set by checkPromptInjection when the screen found a
 	// low-confidence injection signal. The request still goes through the
 	// policy pipeline, which then requires human review at least. Never
 	// decoded from the request body.
 	injectionReview *injection.Result
+	// injectionScore is the screen's 0–1 score, set by checkPromptInjection
+	// in every band, so a score below the review band still reaches the risk
+	// model and the policy (#217). Never decoded from the request body.
+	injectionScore float64
 
 	// Set by resolveAgentActor (actor_binding.go); never decoded from the
 	// request body. actorVerified: a signed agent token or a named agent key
@@ -233,6 +253,15 @@ type agentAuthorizeRequest struct {
 	identityResolved bool
 	actorVerified    bool
 	policyScope      string
+	// agentIdentity is the verified identity policy sees as agent.* (#230).
+	agentIdentity evaluator.Identity
+	// userIdentity is the verified user from X-Lelu-User-Token (#231),
+	// policy's user.*; userAct is that token's RFC 8693 act chain.
+	userIdentity evaluator.Identity
+	userAct      []oidcverify.Actor
+	// unverifiedReview: the actor is not verified and
+	// LELU_REQUIRE_VERIFIED_ACTOR=review, so the call needs a human.
+	unverifiedReview bool
 }
 
 type agentAuthorizeResponse struct {
@@ -252,6 +281,9 @@ type agentAuthorizeResponse struct {
 	// not just "a well-formed value was present" — named to reflect that
 	// difference, not to match it.
 	ActorVerified bool `json:"actor_verified"`
+	// UserVerified is true when acting_for came from a verified user token
+	// (X-Lelu-User-Token, #231) rather than the request body.
+	UserVerified bool `json:"user_verified,omitempty"`
 	// ReviewID is the queue item ID when RequiresHumanReview is true — the
 	// caller needs this to poll GET /v1/queue/{id}, long-poll
 	// /v1/queue/{id}/wait, or resolve it via approve/deny. Without it, a
@@ -262,7 +294,7 @@ type agentAuthorizeResponse struct {
 	CalibratedConfidence *float64 `json:"calibrated_confidence,omitempty"`
 	TrustTier            string   `json:"trust_tier,omitempty"`
 	// ProviderSignalPresent is true only when ConfidenceUsed came from a
-	// caller-submitted confidence_signal (confidence.ExtractScore) rather
+	// caller-submitted token-level confidence_signal (confidence.Extract) rather
 	// than the AllowUnverifiedConfidence self-reported fallback or a missing
 	// signal. Deliberately not called "verified": Lelu never calls the
 	// provider itself to confirm token_logprobs/token_probabilities actually
@@ -272,14 +304,24 @@ type agentAuthorizeResponse struct {
 	// fabricated numbers shaped like a real signal for OpenAI/Bedrock and
 	// this will be true. Was named ConfidenceVerified until Nate Howard's
 	// review pointed out that name claimed more than the check establishes.
-	ProviderSignalPresent bool    `json:"provider_signal_present"`
-	RiskScore             float64 `json:"risk_score,omitempty"`
-	RiskCriticality       float64 `json:"risk_criticality,omitempty"`
+	ProviderSignalPresent bool `json:"provider_signal_present"`
+	// ConfidenceSource says where ConfidenceUsed came from: "logprobs" (a
+	// token-level confidence_signal), "consistency" (a lower-assurance
+	// consistency block for providers without log-probs, scored against
+	// its own thresholds, #378), "self_reported" or "none". A consistency
+	// signal never sets ProviderSignalPresent.
+	ConfidenceSource string  `json:"confidence_source,omitempty"`
+	RiskScore        float64 `json:"risk_score,omitempty"`
+	RiskCriticality  float64 `json:"risk_criticality,omitempty"`
 	// RiskCriticalitySource says where risk_criticality came from: policy,
 	// annotation, keyword or default (#251).
-	RiskCriticalitySource        string  `json:"risk_criticality_source,omitempty"`
-	RiskReliability              float64 `json:"risk_reliability,omitempty"`
-	RiskAnomalyFactor            float64 `json:"risk_anomaly_factor,omitempty"`
+	RiskCriticalitySource string  `json:"risk_criticality_source,omitempty"`
+	RiskReliability       float64 `json:"risk_reliability,omitempty"`
+	RiskAnomalyFactor     float64 `json:"risk_anomaly_factor,omitempty"`
+	// InjectionScore is the prompt-injection screen's 0–1 score and
+	// RiskInjectionFactor the multiplier it put on risk_score (#217).
+	InjectionScore               float64 `json:"injection_score,omitempty"`
+	RiskInjectionFactor          float64 `json:"risk_injection_factor,omitempty"`
 	ShadowMode                   bool    `json:"shadow_mode,omitempty"`
 	WouldHaveAllowed             *bool   `json:"would_have_allowed,omitempty"`
 	WouldHaveReason              string  `json:"would_have_reason,omitempty"`
@@ -304,6 +346,14 @@ type agentAuthorizeResponse struct {
 	MCPChangedFields  []string `json:"mcp_changed_fields,omitempty"`
 	MCPDriftSeverity  string   `json:"mcp_drift_severity,omitempty"`
 	MCPTyposquatMatch string   `json:"mcp_typosquat_match,omitempty"`
+
+	// AutoApproved is true when the call was allowed without a reviewer by
+	// a rule with auto_approve: task_aligned (#380).
+	AutoApproved bool `json:"auto_approved,omitempty"`
+	// TaskAlignment is set when the rule that held the call opted into
+	// auto-approve: whether it applied, what ruled it out, and the judge's
+	// verdict.
+	TaskAlignment *alignment.Decision `json:"task_alignment,omitempty"`
 }
 
 // computeRedirect names the safe alternative a compute decision routes to.
@@ -428,11 +478,30 @@ func effectFingerprintOf(actor, tenantID, action string, resource map[string]str
 	})
 }
 
-// pendingLimitReason is the denial reason when the actor's pending reviews
-// are at LELU_QUEUE_MAX_PENDING_PER_ACTOR.
-func (h *Handler) pendingLimitReason() string {
+// pendingLimitReason is the denial reason for an enqueue refused with
+// queue.ErrPendingLimit: it names the cap that was reached.
+func (h *Handler) pendingLimitReason(err error) string {
+	if errors.Is(err, queue.ErrCredentialPendingLimit) {
+		return fmt.Sprintf("denied: the actors using this credential already have %d reviews awaiting a human decision, the most allowed together (%s); wait for them to be resolved before requesting more",
+			h.queue.MaxPendingPerCredential(), queue.MaxPendingPerCredentialEnv)
+	}
 	return fmt.Sprintf("denied: this actor already has %d reviews awaiting a human decision, the most allowed (%s); wait for them to be resolved before requesting more",
 		h.queue.MaxPendingPerActor(), queue.MaxPendingPerActorEnv)
+}
+
+// pendingPool names the pool a review counts toward for the per-credential
+// cap. A named agent key is one pool whatever tenant_id and actor it sends, since
+// both are the caller's to choose. Everything else is pooled by tenant: an
+// account-bound key has its tenant fixed, and an operator key can be
+// shared by every tenant of a hosted engine. A verified actor is in no pool.
+func pendingPool(ctx context.Context, tenantID string, actorVerified bool) string {
+	if actorVerified {
+		return ""
+	}
+	if p, ok := principalFromContext(ctx); ok && p.Class == ClassAgent && p.CredentialName != "" && p.UserID == "" {
+		return "agent:" + p.CredentialName
+	}
+	return "tenant:" + tenantID
 }
 
 // reviewItemFor builds the review item for an agent call: the effect fields,
@@ -527,29 +596,53 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 
 // checkPromptInjection runs the prompt-injection pre-filter.
 //
-// A high-confidence hit (an exact override phrase, decoded smuggled text, a
-// fake tool-result boundary; see injection.Result.HighConfidence) is denied
-// here: the denial response is written and handled is true, so the caller
-// must stop.
+// The screen (h.injectionScreen, see injection.NewScreenFromEnv) scores the
+// request from 0 to 1 and its bands decide. A score in the deny band (default
+// 0.9 and up: an exact override phrase, decoded smuggled text, a fake
+// tool-result boundary; see injection.CalibratedScore) is denied here: the
+// denial response is written and handled is true, so the caller must stop.
 //
-// A low-confidence hit (fuzzy, structural or entropy heuristics, softer
-// phrases, quoted mentions, anything scoring below 0.9) is not reliable enough
-// to deny: those layers flag benign text such as "set CSS override; bypass
-// cache". It is audited and reported, and returned as review so the caller
-// runs the normal pipeline with the outcome raised to at least human review.
-// The policy can still deny, and a standing grant cannot stand in for the
-// reviewer.
-func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result) {
-	hit := injection.DetectRequest(req.Action, req.Scope, req.Resource, req.Args)
-	if !hit.Detected {
-		return false, nil
+// A score in the review band (default 0.5 to 0.9: fuzzy, structural or
+// entropy heuristics, softer phrases, quoted mentions, a phrase split across
+// fields) is not reliable enough to deny: those layers flag benign text such
+// as "set CSS override; bypass cache". It is audited and reported, and
+// returned as review so the caller runs the normal pipeline with the outcome
+// raised to at least human review. The policy can still deny, and a standing
+// grant cannot stand in for the reviewer.
+//
+// score is the screen's 0–1 score in every band. Below the review band it
+// does not change the decision here; the caller passes it to the risk model
+// and the policy (#217).
+func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result, score float64) {
+	screen := h.injectionScreen
+	if screen == nil {
+		screen = injection.DefaultScreen()
 	}
+	verdict, decision, err := screen.Check(r.Context(), injection.Input{
+		Action: req.Action, Scope: req.Scope, Resource: req.Resource, Args: req.Args,
+	})
+	if err != nil || len(verdict.Errors) > 0 {
+		// A failed backend loses only its own score; the others still count.
+		log.Printf("injection screen (%s): %v %s", screen.Detector.Name(), err, strings.Join(verdict.Errors, "; "))
+	}
+	if span != nil && verdict.Score > 0 {
+		span.SetAttributes(attribute.Float64("injection_score", verdict.Score))
+	}
+	score = verdict.Score
+	if math.IsNaN(score) || score < 0 {
+		score = 0
+	}
+	if decision == injection.DecisionAllow {
+		return false, nil, score
+	}
+	top, _ := verdict.Top()
+	hit := injection.Result{Detected: true, Pattern: top.Pattern, Source: top.Source, Method: top.Method, Score: verdict.Score}
 	injectionAttemptsTotal.Inc()
 	if req.actorVerified && h.reputationMgr != nil {
 		_ = h.reputationMgr.DemoteTrustTier(r.Context(), req.Actor, "prompt_injection")
 	}
 
-	if !hit.HighConfidence() {
+	if decision != injection.DecisionDeny {
 		reason := injectionReviewReason(hit)
 		// Monitoring event, not an authorization decision: the pipeline
 		// still runs and records its own decision for this request.
@@ -573,7 +666,7 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 			RequiresHumanReview: true,
 			Resource:            req.Resource,
 		}, false, true)
-		return false, &hit
+		return false, &hit, score
 	}
 
 	traceID := audit.NewTraceID()
@@ -606,7 +699,7 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 		Reason:  reason,
 		TraceID: traceID,
 	}))
-	return true, nil
+	return true, nil, score
 }
 
 // injectionReviewReason is the decision reason for a low-confidence
@@ -754,18 +847,38 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		return agentDecisionResult{}, true
 	}
 
-	confidenceScore, missingSignal, providerSignalPresent, err := h.resolveConfidence(req)
+	confidenceScore, missingSignal, confSource, err := h.resolveConfidence(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
 		return agentDecisionResult{}, true
 	}
+	// A consistency signal is lower assurance than log-probs and is never
+	// reported or treated as a provider signal (#378).
+	providerSignalPresent := confSource == confidence.SourceLogProbs
 
 	// Record confidence score metrics
 	observability.RecordConfidenceScore(req.Actor, req.Action, confidenceScore)
 
+	// Screen any supplied justification up front (before missingSignal) so both
+	// paths enforce the length cap, injection screen, and audit recording.
+	trimmedJust := strings.TrimSpace(req.Justification)
+	if len(trimmedJust) > maxJustificationLen {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("justification exceeds maximum length of %d characters", maxJustificationLen))
+		return agentDecisionResult{}, true
+	}
+	var justReviewReason string
+	if trimmedJust != "" {
+		if len(trimmedJust) < minJustificationLen {
+			justReviewReason = fmt.Sprintf("justification must be at least %d characters; escalated to human review", minJustificationLen)
+		} else if hit := injection.Detect("", map[string]string{"justification": trimmedJust}); hit.Detected {
+			injectionAttemptsTotal.Inc()
+			justReviewReason = fmt.Sprintf("prompt injection suspected in justification (%s); escalated to human review", hit.Pattern)
+		}
+	}
+
 	if missingSignal {
 		traceID := audit.NewTraceID()
-		resp := h.decisionForMissingSignal(r.Context(), req, traceID, start, mcpRes)
+		resp := h.decisionForMissingSignal(r.Context(), req, traceID, start, mcpRes, trimmedJust, justReviewReason)
 
 		// Record enhanced metrics
 		observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "missing_signal")
@@ -820,28 +933,12 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			calibratedScore = adj
 		}
 	}
-	confDec, err := h.confGate.Evaluate(r.Context(), calibratedScore, nil)
+	// A consistency signal is gated against its own, stricter thresholds.
+	confDec, err := h.confGate.EvaluateSource(r.Context(), calibratedScore, confSource, h.confCfg.Consistency)
 	confLatency := ms(confStart)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
 		return agentDecisionResult{}, true
-	}
-
-	// Screen any supplied justification up front so rules using `when: justification...`
-	// cannot bypass length/injection checks or audit recording.
-	trimmedJust := strings.TrimSpace(req.Justification)
-	if len(trimmedJust) > maxJustificationLen {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("justification exceeds maximum length of %d characters", maxJustificationLen))
-		return agentDecisionResult{}, true
-	}
-	var justReviewReason string
-	if trimmedJust != "" {
-		if len(trimmedJust) < minJustificationLen {
-			justReviewReason = fmt.Sprintf("justification must be at least %d characters; escalated to human review", minJustificationLen)
-		} else if hit := injection.Detect("", map[string]string{"justification": trimmedJust}); hit.Detected {
-			injectionAttemptsTotal.Inc()
-			justReviewReason = fmt.Sprintf("prompt injection suspected in justification (%s); escalated to human review", hit.Pattern)
-		}
 	}
 
 	// 2. Policy evaluator with timing
@@ -856,10 +953,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Scope:       req.Scope,
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
+		Agent:       req.agentIdentity,
+		User:        req.userIdentity,
 		TrustTier:   trustTier,
-		// Exposed to policy so a rule can require a provider signal (#253).
+		// Exposed to policy so a rule can require a provider signal (#253)
+		// or tell a consistency signal apart from log-probs (#378).
 		ProviderSignalPresent: providerSignalPresent,
-		Justification:         req.Justification,
+		ConfidenceSource:      string(confSource),
+		// Lets a rule act on a score below the screen's review band (#217).
+		InjectionScore: req.injectionScore,
+		Justification:  req.Justification,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -908,7 +1011,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	const anomalyFactorCap = 0.5
 	anomalyFactor := 1.0 + minFloat(float64(anomalyCount)/anomalyFactorDivisor, anomalyFactorCap)
 	criticality, criticalitySource := h.criticalityFor(req)
-	riskDec := h.riskModel.evaluateCriticality(criticality, criticalitySource, confidenceScore, reliability, anomalyFactor)
+	riskDec := h.riskModel.evaluateWithInjection(criticality, criticalitySource, confidenceScore, reliability, anomalyFactor, req.injectionScore)
 	riskLatency := ms(riskStart)
 
 	// Record risk score metrics
@@ -977,6 +1080,21 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 		mcpEscalated = true
 	}
+	// The same holds when the injection score is what raised the risk
+	// outcome (#217).
+	if riskDec.InjectionRaised {
+		mcpEscalated = true
+	}
+	// LELU_REQUIRE_VERIFIED_ACTOR=review: a call whose actor nothing proves
+	// needs a human, whatever the policy says (#230). It is about who is
+	// calling, not the agent's confidence, so it counts toward nothing.
+	if req.unverifiedReview {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = unverifiedActorReviewReason
+		}
+		mcpEscalated = true
+	}
 
 	// Every check that asked for something stricter than allow, for the
 	// review item's "why" (#237).
@@ -991,6 +1109,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if req.injectionReview != nil {
 		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 	}
+	if req.unverifiedReview {
+		whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
+	}
 
 	// A standing grant (approvals.go) can stand in for a human on a
 	// human_review outcome only (never a deny or read_only) and only when the
@@ -999,12 +1120,44 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || riskDec.InjectionRaised || req.unverifiedReview || taintEscalated || justReviewReason != "", anomalyCount, approvalsRequired)
+	grantApplied := false
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
 			finalReason = grantReason(g)
+			grantApplied = true
 		}
+	}
+
+	// Task-aligned auto-approve (#380, task_alignment.go): only for a call
+	// held by a rule that opted in, and only when nothing else flagged it.
+	var taskAlign *alignment.Decision
+	if evalDec.AutoApprove == evaluator.AutoApproveTaskAligned && evalDec.RequiresHumanReview && !grantApplied {
+		reqInjection, reqUnscreened := h.screenOriginalRequest(ctx, req.OriginalRequest)
+		taskAlign = h.decideTaskAlignment(ctx, req, evalDec.RuleID, autoApproveFacts{
+			outcome:           finalOutcome,
+			confidenceSource:  confSource,
+			confidenceOutcome: confidenceOutcome(confDec),
+			riskOutcome:       riskDec.Outcome,
+			criticality:       criticality,
+			destructive:       isDestructiveCall(req),
+			mcpOutcome:        mcpOut,
+			taintEscalated:    taintEscalated,
+			sessionTainted:    h.sessionTainted(ctx, req, actorVerified, time.Now()),
+			injection:         req.injectionReview != nil,
+			approvalsRequired: approvalsRequired,
+			recentDenials:     anomalyCount,
+			request:           req.OriginalRequest,
+			requestInjection:  reqInjection,
+			requestUnscreened: reqUnscreened,
+			actorUnverified:   req.unverifiedReview,
+		})
+		if taskAlign.AutoApproved && finalOutcome == outcomeReview {
+			finalOutcome = outcomeAllow
+			finalReason = autoApproveReason(taskAlign, finalReason)
+		}
+		autoApproveTotal.WithLabelValues(fmt.Sprintf("%t", taskAlign.AutoApproved)).Inc()
 	}
 
 	allowed := false
@@ -1124,15 +1277,21 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ReputationActor = reputationActor
 		item.ApprovalsRequired = approvalsRequired
 		item.ActorVerified = actorVerified
+		item.PendingPool = pendingPool(r.Context(), req.TenantID, actorVerified)
 		item.GrantEligible = grantEligible
 		item.DueAt = h.reviewDueAt(evalDec.ReviewSLA, time.Now())
 		item.Why = &queue.ReviewWhy{
 			Checks:                whyChecks,
 			Confidence:            confidenceScore,
 			ProviderSignalPresent: providerSignalPresent,
+			ConfidenceSource:      string(confSource),
 			RiskScore:             riskDec.Score,
 			RiskCriticality:       criticality,
 			RecentDenials:         anomalyCount,
+			TaskAlignment:         taskAlign,
+		}
+		if req.injectionScore > 0 {
+			item.Why.InjectionScore = req.injectionScore
 		}
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if errors.Is(err, queue.ErrPendingLimit) {
@@ -1140,7 +1299,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			// Deny: answering human_review would promise a review that was
 			// never created.
 			allowed, requiresReview, outcome = false, false, "denied"
-			finalReason = h.pendingLimitReason()
+			finalReason = h.pendingLimitReason(err)
 		} else if err != nil {
 			observability.RecordHumanReview(req.Actor, finalReason)
 			// The decision itself still stands and is audit-logged below — but
@@ -1181,8 +1340,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// redirect field yet.
 	respAllowed := allowed
 	var redirect *computeRedirect
+	safeArgs := evalDec.SafeArgs
 	if isCompute {
-		redirect = &computeRedirect{Tool: evalDec.SafeTool, Args: evalDec.SafeArgs}
+		safeArgs = expandSafeArgs(evalDec.SafeArgs, req.Args, req.Resource, req.Action)
+		redirect = &computeRedirect{Tool: evalDec.SafeTool, Args: safeArgs}
 		respAllowed = h.legacyCompute
 	}
 
@@ -1205,17 +1366,25 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		CalibratedConfidence:  &calConfCopy,
 		TrustTier:             trustTier,
 		ProviderSignalPresent: providerSignalPresent,
+		ConfidenceSource:      string(confSource),
 		ActorVerified:         actorVerified,
+		UserVerified:          req.userIdentity.Verified,
 		RiskScore:             riskDec.Score,
 		RiskCriticality:       riskDec.Criticality,
 		RiskCriticalitySource: riskDec.CriticalitySource,
 		RiskReliability:       riskDec.Reliability,
 		RiskAnomalyFactor:     riskDec.AnomalyFactor,
+		InjectionScore:        riskDec.InjectionScore,
+		RiskInjectionFactor:   riskDec.InjectionFactor,
 		Compute:               isCompute,
 		SafeTool:              evalDec.SafeTool,
-		SafeArgs:              evalDec.SafeArgs,
+		SafeArgs:              safeArgs,
 		PolicyDigest:          evalDec.PolicyDigest,
 		InputHash:             inputHash,
+	}
+	if taskAlign != nil {
+		resp.TaskAlignment = taskAlign
+		resp.AutoApproved = taskAlign.AutoApproved && allowed
 	}
 	attachMCPFields(&resp, mcpRes)
 	resp.OutputHash = payloadHash(struct {
@@ -1243,7 +1412,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		CalibratedConfidence:          calibratedScore,
 		TrustTier:                     trustTier,
 		ProviderSignalPresent:         providerSignalPresent,
+		ConfidenceSource:              string(confSource),
 		ActorVerified:                 actorVerified,
+		ActorMethod:                   req.agentIdentity.Method,
+		ActorIssuer:                   req.agentIdentity.Issuer,
+		DelegationChain:               delegationChain(req),
 		Decision:                      auditDecision,
 		Reason:                        finalReason,
 		Justification:                 recordedJustification,
@@ -1254,6 +1427,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		PolicyDigest:                  evalDec.PolicyDigest,
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
+		TaskAlignment:                 auditTaskAlignment(taskAlign, req.OriginalRequest),
 	})
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.
@@ -1275,8 +1449,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	reviewIncidentFields(&evt, req, resp.ReviewID)
 	h.notifyIncidentArgs(r.Context(), req.Args, evt, permitted, resp.RequiresHumanReview)
 
-	// Anomaly tracking — record denials to the sliding window tracker.
-	if !permitted && !resp.RequiresHumanReview {
+	// Anomaly tracking — record denials to the sliding window tracker (challenges are not denials).
+	if !permitted && !resp.RequiresHumanReview && !resp.RequiresJustification {
 		if spike := h.anomaly.record(req.Actor); spike {
 			anomalyAlertsTotal.WithLabelValues(req.Actor).Inc()
 			observability.UpdateAgentAnomalyScore(req.Actor, 1.0) // High anomaly score during spike
@@ -1312,7 +1486,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
-	req, errMsg := decodeAndValidateAgentAuthorizeRequest(r, h.identityReg != nil)
+	req, errMsg := decodeAndValidateAgentAuthorizeRequest(r, h.identityReg != nil || h.tokenVerifier != nil)
 	if errMsg != "" {
 		writeError(w, http.StatusBadRequest, errMsg)
 		return
@@ -1381,11 +1555,12 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── Prompt injection pre-filter (fastest path, before confidence gate) ──
-	handled, injectionReview := h.checkPromptInjection(w, r, req, span, start)
+	handled, injectionReview, injectionScore := h.checkPromptInjection(w, r, req, span, start)
 	if handled {
 		return
 	}
 	req.injectionReview = injectionReview
+	req.injectionScore = injectionScore
 
 	res, handled := h.evaluateAgentDecision(ctx, w, r, req, span, start, inputHash)
 	if handled {
@@ -1407,18 +1582,23 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 // confidence.ExtractScore accepted the signal's shape for that provider —
 // not that Lelu confirmed it against the provider itself. See
 // ProviderSignalPresent's doc comment on agentAuthorizeResponse.
-func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, missingSignal bool, providerSignalPresent bool, err error) {
+//
+// source says where the score came from (#378): SourceLogProbs for a
+// token-level signal, SourceConsistency for a lower-assurance consistency
+// block, SourceSelfReported for the fallback, SourceNone when missing. Only
+// SourceLogProbs counts as a provider signal.
+func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, missingSignal bool, source confidence.Source, err error) {
 	if req.Signal != nil {
-		score, err = confidence.ExtractScore(req.Signal)
-		return score, false, true, err
+		score, source, err = confidence.Extract(req.Signal, h.confCfg.Consistency.MinSamples)
+		return score, false, source, err
 	}
 	if h.confCfg.AllowUnverifiedConfidence && req.Confidence != nil {
-		return *req.Confidence, false, false, nil
+		return *req.Confidence, false, confidence.SourceSelfReported, nil
 	}
-	return 0, true, false, nil
+	return 0, true, confidence.SourceNone, nil
 }
 
-func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time, mcpRes *mcptools.CheckResult) agentAuthorizeResponse {
+func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time, mcpRes *mcptools.CheckResult, trimmedJust, justReviewReason string) agentAuthorizeResponse {
 	var reason string
 	var allowed bool
 	var requiresReview bool
@@ -1432,7 +1612,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// optional field.
 	policyDenied, policyReview, policyJustify, policyReason, policyApprovals, policyExplicitAllow, policySLA := h.policyVerdictAtFullConfidence(ctx, req)
 	if policyDenied {
-		h.audit.LogDecisionArgs(ctx, req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, policyReason, 0, ms(start))
+		h.logMissingSignalDecision(ctx, req, false, policyReason, start)
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
 		resp := agentAuthorizeResponse{
 			Allowed:               false,
@@ -1440,6 +1620,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			TraceID:               traceID,
 			ConfidenceUsed:        0,
 			ProviderSignalPresent: false,
+			ConfidenceSource:      string(confidence.SourceNone),
 		}
 		attachMCPFields(&resp, mcpRes)
 		return resp
@@ -1448,16 +1629,6 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	var requiresJustification bool
 	var justificationPrompt string
 	var justificationToken string
-	trimmedJust := strings.TrimSpace(req.Justification)
-	var justReviewReason string
-	if trimmedJust != "" {
-		if len(trimmedJust) < minJustificationLen {
-			justReviewReason = fmt.Sprintf("justification must be at least %d characters; escalated to human review", minJustificationLen)
-		} else if hit := injection.Detect("", map[string]string{"justification": trimmedJust}); hit.Detected {
-			injectionAttemptsTotal.Inc()
-			justReviewReason = fmt.Sprintf("prompt injection suspected in justification (%s); escalated to human review", hit.Pattern)
-		}
-	}
 
 	// Only point at CONFIDENCE_MISSING_MODE=review when it isn't already the
 	// mode — telling a user to set what lelu-mcp already set is confusing.
@@ -1501,9 +1672,23 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 				reason = justReviewReason
 				break
 			}
-			missingOut = outcomeAllow
-			allowed = true
-			reason = "action justified and authorized (no confidence signal was supplied)"
+			// After a valid justification, apply the same check as explicitAllowWithoutSignal
+			// so `justify` never loosens `allow` on missing-signal or high-criticality calls.
+			if h.confCfg.AllowUnverifiedConfidence && criticality < criticalityHigh {
+				missingOut = outcomeAllow
+				allowed = true
+				reason = "action justified and authorized (no confidence signal was supplied)"
+			} else {
+				missingOut = outcomeReview
+				requiresReview = true
+				reason = "action justified, but requires human review (no confidence signal was supplied)"
+			}
+			break
+		}
+		if justReviewReason != "" {
+			missingOut = outcomeReview
+			requiresReview = true
+			reason = justReviewReason
 			break
 		}
 		missingOut = outcomeReview
@@ -1537,6 +1722,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// A low-confidence prompt-injection hit tightens this path the same way.
 	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
+	}
+	// So does LELU_REQUIRE_VERIFIED_ACTOR=review for an unverified actor.
+	if req.unverifiedReview && mcpOut.severity() < outcomeReview.severity() {
+		mcpOut, mcpReason = outcomeReview, unverifiedActorReviewReason
 	}
 	if allowed && mcpOut != outcomeAllow {
 		allowed = false
@@ -1576,7 +1765,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if policyReview {
 		approvalsRequired = policyApprovals
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated || justReviewReason != "", h.anomaly.currentCount(req.Actor), approvalsRequired)
 	if requiresReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, req.actorVerified); g != nil {
 			requiresReview = false
@@ -1591,6 +1780,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if p, ok := principalFromContext(ctx); ok && p.Class == ClassAgent {
 			item.CredentialName = p.CredentialName
 		}
+		item.PendingPool = pendingPool(ctx, req.TenantID, req.actorVerified)
 		item.Reason = reason
 		if trimmedJust != "" {
 			item.Reason = fmt.Sprintf("%s (justification: %q)", reason, trimmedJust)
@@ -1614,15 +1804,19 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 		}
 		whyChecks.add("session_taint", taintOut, taintReason)
+		if req.unverifiedReview {
+			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
+		}
 		item.Why = &queue.ReviewWhy{
 			Checks:            whyChecks,
 			ConfidenceMissing: true,
+			ConfidenceSource:  string(confidence.SourceNone),
 			RecentDenials:     h.anomaly.currentCount(req.Actor),
 		}
 		id, err := h.queue.EnqueueRequest(ctx, item)
 		if errors.Is(err, queue.ErrPendingLimit) {
 			allowed, requiresReview = false, false
-			reason = h.pendingLimitReason()
+			reason = h.pendingLimitReason(err)
 		} else if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
@@ -1641,18 +1835,22 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		msDecision = "requires_justification"
 	}
 	h.audit.Log(audit.Event{
-		TenantID:      req.TenantID,
-		TraceID:       traceID,
-		Actor:         req.Actor,
-		Action:        req.Action,
-		Resource:      req.Resource,
-		Args:          req.Args,
-		Decision:      msDecision,
-		Reason:        reason,
-		Justification: trimmedJust,
-		LatencyMS:     ms(start),
-		PolicyDigest:  h.eval.PolicyDigest(),
-		Timestamp:     time.Now().UTC(),
+		TenantID:        req.TenantID,
+		TraceID:         traceID,
+		Actor:           req.Actor,
+		ActorVerified:   req.actorVerified,
+		ActorMethod:     req.agentIdentity.Method,
+		ActorIssuer:     req.agentIdentity.Issuer,
+		DelegationChain: delegationChain(req),
+		Action:          req.Action,
+		Resource:        req.Resource,
+		Args:            req.Args,
+		Decision:        msDecision,
+		Reason:          reason,
+		Justification:   trimmedJust,
+		LatencyMS:       ms(start),
+		PolicyDigest:    h.eval.PolicyDigest(),
+		Timestamp:       time.Now().UTC(),
 	})
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
@@ -1668,7 +1866,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		ReviewID:              reviewID,
 		ConfidenceUsed:        0,
 		ProviderSignalPresent: false,
+		ConfidenceSource:      string(confidence.SourceNone),
 		ActorVerified:         req.actorVerified,
+		UserVerified:          req.userIdentity.Verified,
 	}
 	attachMCPFields(&resp, mcpRes)
 	return resp
@@ -1684,16 +1884,21 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		return false, false, false, "", 0, false, 0
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
-		TenantID:      req.TenantID,
-		Actor:         req.Actor,
-		Action:        req.Action,
-		Resource:      req.Resource,
-		Confidence:    1.0,
-		ActingFor:     req.ActingFor,
-		Scope:         req.Scope,
-		Args:          req.Args,
-		PolicyScope:   req.policyScope,
-		Justification: req.Justification,
+		TenantID:    req.TenantID,
+		Actor:       req.Actor,
+		Action:      req.Action,
+		Resource:    req.Resource,
+		Confidence:  1.0,
+		ActingFor:   req.ActingFor,
+		Scope:       req.Scope,
+		Args:        req.Args,
+		PolicyScope: req.policyScope,
+		Agent:       req.agentIdentity,
+		User:        req.userIdentity,
+		// No confidence was supplied (#378).
+		ConfidenceSource: string(confidence.SourceNone),
+		InjectionScore:   req.injectionScore,
+		Justification:    req.Justification,
 	})
 	if err != nil || dec == nil {
 		return false, false, false, "", 0, false, 0
@@ -1720,4 +1925,28 @@ func (c *reviewChecks) add(check string, o decisionOutcome, reason string) {
 		return
 	}
 	*c = append(*c, queue.ReviewCheck{Check: check, Outcome: o.String(), Reason: reason})
+}
+
+// logMissingSignalDecision audits a decision made without a confidence
+// signal. Like LogDecisionArgs, plus who proved the actor (#230).
+func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason string, start time.Time) {
+	decision := "denied"
+	if allowed {
+		decision = "allowed"
+	}
+	h.audit.Log(audit.Event{
+		TenantID:      req.TenantID,
+		Actor:         req.Actor,
+		Action:        req.Action,
+		Resource:      req.Resource,
+		Args:          req.Args,
+		Decision:      decision,
+		Reason:        reason,
+		LatencyMS:     ms(start),
+		ActorVerified: req.actorVerified,
+		ActorMethod:   req.agentIdentity.Method,
+		ActorIssuer:   req.agentIdentity.Issuer,
+		// #231
+		DelegationChain: delegationChain(req),
+	})
 }

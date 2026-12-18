@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { agentDecisionStatus, formatAgentDecision, type EngineAgentDecision } from "./server.js";
+import { agentDecisionStatus, consistencySignal, formatAgentDecision, type EngineAgentDecision } from "./server.js";
 
 const base: EngineAgentDecision = {
   allowed: false,
@@ -53,5 +53,21 @@ describe("formatAgentDecision", () => {
     expect(out).not.toHaveProperty("review_id");
     expect(out).not.toHaveProperty("compute");
     expect(out).not.toHaveProperty("safe_tool");
+  });
+});
+
+describe("consistency signal (#378)", () => {
+  it("builds a self-consistency or verifier confidence_signal", () => {
+    expect(consistencySignal({ samples: 5, agreeing: 4 })).toEqual({
+      consistency: { method: "self_consistency", samples: 5, agreeing: 4 },
+    });
+    expect(consistencySignal({ verifier_score: 0.9 })).toEqual({
+      consistency: { method: "verifier", score: 0.9 },
+    });
+  });
+
+  it("passes confidence_source through when the engine sends it", () => {
+    expect(formatAgentDecision({ ...base, confidence_source: "consistency" })["confidence_source"]).toBe("consistency");
+    expect(formatAgentDecision(base)).not.toHaveProperty("confidence_source");
   });
 });

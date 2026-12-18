@@ -19,8 +19,14 @@
     "test:sso": "node scripts/sso.test.mjs",
     "test:security": "node scripts/security.test.mjs",
     "test:audit": "node scripts/audit.test.mjs",
+    "test:audit-chain": "node scripts/audit-chain.test.mjs",
     "test:injection-benchmark": "node scripts/injection-benchmark.test.mjs",
-    "test:review-queue": "node scripts/review-queue.test.mjs"
+    "test:injection-shared": "node scripts/injection-shared.test.mjs",
+    "test:review-queue": "node scripts/review-queue.test.mjs",
+    "test:hosted-review-queue": "node scripts/hosted-review-queue.test.mjs",
+    "test:hosted-review-queue-db": "node scripts/hosted-review-queue-db.test.mjs",
+    "test:review-claims": "node scripts/review-claims.test.mjs",
+    "test:sandbox-policy": "node scripts/sandbox-policy.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1187.0",

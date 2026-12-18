@@ -304,7 +304,7 @@ describe("remote upstream over Streamable HTTP", () => {
     }]);
 
     expect(remote.calls).toEqual(["echo", "fetch_page"]);
-    expect(fake.authorized.map((b) => [b.action, b.session_id, b.mcp_tool.server]))
+    expect(fake.authorized.map((b) => [b.action, b.session_id, b.mcp_tool!.server]))
       .toEqual([["echo", session.id, identity], ["delete_repo", session.id, identity], ["fetch_page", session.id, identity]]);
     expect(remote.auth.length).toBeGreaterThan(0);
     expect(remote.auth.every((a) => a === "Bearer tok-123")).toBe(true);

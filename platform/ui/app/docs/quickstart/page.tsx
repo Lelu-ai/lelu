@@ -247,8 +247,7 @@ if (result.decision === "allow") {
 } else if (result.decision === "human_review") {
   // queued — wait for a reviewer, then re-check this exact request
   // against the approval (keyed by result.reviewId, not result.requestId).
-  // Local and self-hosted engines only: the hosted cloud has no review queue
-  // yet, so there treat human_review as not allowed.
+  // On the hosted cloud, approve it on the Reviews page.
   const outcome = await auth.api.waitAndRedeem(result, request);
   if (!outcome.allowed) throw new Error(\`Not approved: \${outcome.reason}\`);
 } else {
@@ -278,8 +277,10 @@ if (result.decision === "allow") {
                     cloud policy; to enforce your own rules today, self-host the engine.
                   </li>
                   <li>
-                    Human review has no path on the cloud yet: a hosted <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">human_review</code> decision cannot be
-                    looked up, approved or redeemed there (see <a href="/docs/approvals#hosted-cloud" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Approvals</a>).
+                    A hosted <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">human_review</code> decision waits on the{" "}
+                    <a href="/reviews" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Reviews</a> page; approve it there or with a
+                    reviewer key, and the agent&apos;s <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">waitAndRedeem</code> goes on. Standing grants and Slack buttons
+                    need a self-hosted engine (see <a href="/docs/approvals#hosted-cloud" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Approvals</a>).
                   </li>
                 </ul>
               </div>
@@ -375,7 +376,7 @@ if (result.decision === "allow") {
                 { field: 'decision: "allow"', desc: "Action is permitted — proceed immediately." },
                 {
                   field: 'decision: "human_review"',
-                  desc: "Action needs a human. On a local or self-hosted engine the SDK decision carries a reviewId — wait on it with waitAndRedeem(decision, request). requestId is only the trace ID and is not a queue key. The hosted cloud has no review queue yet: there a human_review decision cannot be looked up, approved or redeemed, so treat it as not allowed.",
+                  desc: "Action needs a human. The SDK decision carries a reviewId (reviewId in this REST response too) — wait on it with waitAndRedeem(decision, request). requestId is only the trace ID and is not a queue key. On the hosted cloud, approve or deny it on the Reviews page or with a reviewer key.",
                 },
                 {
                   field: 'decision: "deny"',

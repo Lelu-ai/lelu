@@ -358,3 +358,14 @@ func TestFromEnv(t *testing.T) {
 	_, err = FromEnv(env(map[string]string{"LELU_SIEM_URL": "https://x", "LELU_SIEM_BATCH_SIZE": "0"}), "v")
 	assert.Error(t, err)
 }
+
+// #378: confidence_source reaches the OCSF export when recorded.
+func TestToOCSF_ConfidenceSource(t *testing.T) {
+	e := sampleEvent(1, "human_review")
+	e.ConfidenceSource = "consistency"
+	lelu := ToOCSF(e, product)["unmapped"].(map[string]any)["lelu"].(map[string]any)
+	assert.Equal(t, "consistency", lelu["confidence_source"])
+
+	lelu = ToOCSF(sampleEvent(2, "allowed"), product)["unmapped"].(map[string]any)["lelu"].(map[string]any)
+	assert.NotContains(t, lelu, "confidence_source")
+}

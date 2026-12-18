@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 export default function DocsConceptCli() {
-  const [quickTab, setQuickTab] = useState<"Cursor" | "Claude Code" | "Open Code" | "Manual">(
+  const [quickTab, setQuickTab] = useState<"Cursor" | "VS Code" | "Claude Code" | "Open Code" | "Manual">(
     "Cursor",
   );
   const [configTab, setConfigTab] = useState<"SSE (Docker)" | "stdio (npx)" | "Claude Code">(
@@ -15,6 +15,8 @@ export default function DocsConceptCli() {
     // tab; --write adds it to the project's config file, keeping other servers.
     Cursor: `# Adds lelu to .cursor/mcp.json in this project (drop --write to only print it)
 npx lelu-mcp add --cursor --write`,
+    "VS Code": `# Adds lelu to .vscode/mcp.json in this project (drop --write to only print it)
+npx lelu-mcp add --vscode --write`,
     "Claude Code": "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent",
     "Open Code": `# Adds lelu to ./opencode.json (drop --write to only print it)
 npx lelu-mcp add --open-code --write`,
@@ -364,7 +366,7 @@ curl http://localhost:3003/healthz
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
               <div className="flex items-center gap-3">
                 <div className="flex flex-wrap gap-2">
-                  {(["Cursor", "Claude Code", "Open Code", "Manual"] as const).map((tab) => (
+                  {(["Cursor", "VS Code", "Claude Code", "Open Code", "Manual"] as const).map((tab) => (
                     <button
                       key={tab}
                       onClick={() => setQuickTab(tab)}
@@ -451,8 +453,8 @@ curl http://localhost:3003/healthz
             Audit and policy tools: lelu-cli
           </h2>
           <p className="text-zinc-600 dark:text-zinc-400 mb-4">
-            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-cli</code> is the engine&apos;s Go command-line tool. Build it from the
-            repository with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">go build ./cmd/cli</code> in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">engine/</code>. It works on
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-cli</code> is the engine&apos;s Go command-line tool. Download <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-cli-&lt;os&gt;-&lt;arch&gt;</code> from
+            an engine release after 0.4.9, or build it with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">go build -o lelu-cli ./cmd/cli</code> in <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">engine/</code>. It works on
             files, so it needs no running engine.
           </p>
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-6">

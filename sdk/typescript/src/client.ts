@@ -5,6 +5,7 @@ import {
   MintTokenRequestSchema,
   DelegateScopeRequestSchema,
   type AuthDecision,
+  type TaskAlignment,
   type AgentAuthDecision,
   type RedeemResult,
   type ApprovalScope,
@@ -67,6 +68,11 @@ import { discoverLocalEngine } from "./local.js";
 /** Added to errors for a response that suggests the endpoint isn't served here. */
 const MISSING_ENDPOINT_HINT =
   "This endpoint may not exist on this server; the hosted cloud (lelu-ai.com) does not serve the review queue yet.";
+
+/** Number and boolean resource values as the strings the engine uses. */
+function resourceStrings(resource: Record<string, string | number | boolean>): Record<string, string> {
+  return Object.fromEntries(Object.entries(resource).map(([k, v]) => [k, String(v)]));
+}
 
 /** Longest piece of a non-JSON body kept on an error. */
 const BODY_PREVIEW_CHARS = 100;
@@ -266,10 +272,36 @@ export class LeluClient {
 
     /**
      * Anthropic does not expose token-level log-probs — always returns null.
-     * Omit the signal and let the engine's MissingSignalMode decide.
+     * Send a lower-assurance `signalFrom.consistency(...)` instead, or omit
+     * the signal and let the engine's MissingSignalMode decide.
      */
     anthropic(_response: unknown): null {
       return null;
+    },
+
+    /**
+     * Lower-assurance signal for providers without log-probs (e.g. Claude):
+     * sample the model `samples` times for the next tool call and count how
+     * many `agreeing` samples proposed the same call. The engine scores it
+     * against its own, stricter thresholds and reports
+     * `confidenceSource: "consistency"`.
+     */
+    consistency(
+      data: { samples: number; agreeing: number },
+      provider: ConfidenceSignal["provider"] = "anthropic"
+    ): ConfidenceSignal {
+      return { provider, consistency: { method: "self_consistency", samples: data.samples, agreeing: data.agreeing } };
+    },
+
+    /**
+     * Lower-assurance signal from a verifier model's score in [0,1] for the
+     * proposed tool call. Scored like `consistency`.
+     */
+    verifier(
+      score: number,
+      provider: ConfidenceSignal["provider"] = "anthropic"
+    ): ConfidenceSignal {
+      return { provider, consistency: { method: "verifier", score } };
     },
 
     /**
@@ -378,14 +410,16 @@ export class LeluClient {
         ...(sig.tokenProbabilities ? { token_probabilities: sig.tokenProbabilities } : {}),
         ...(sig.entropy    !== undefined ? { entropy:     sig.entropy    } : {}),
         ...(sig.entropyMax !== undefined ? { entropy_max: sig.entropyMax } : {}),
+        ...(sig.consistency ? { consistency: sig.consistency } : {}),
       };
     }
     if (ctx?.confidence !== undefined) body.confidence = ctx.confidence;
     if (ctx?.actingFor)                body.acting_for = ctx.actingFor;
     if (ctx?.scope)                    body.scope       = ctx.scope;
     if (ctx?.sessionId)                body.session_id  = ctx.sessionId;
+    if (ctx?.originalRequest)          body.original_request = ctx.originalRequest;
     if (validated.args)                body.args        = validated.args;
-    if (validated.resource)            body.resource    = validated.resource;
+    if (validated.resource)            body.resource    = resourceStrings(validated.resource);
     return body;
   }
 
@@ -410,6 +444,9 @@ export class LeluClient {
       output_hash?: string;
       policy_digest?: string;
       provider_signal_present?: boolean;
+      confidence_source?: "logprobs" | "consistency" | "self_reported" | "none";
+      auto_approved?: boolean;
+      task_alignment?: TaskAlignment;
     }>("/v1/agent/authorize", body);
 
     // A compute decision redirects to a safe alternative. Current engines
@@ -464,6 +501,11 @@ export class LeluClient {
       ...(typeof data.provider_signal_present === "boolean"
         ? { providerSignalPresent: data.provider_signal_present }
         : {}),
+      ...(typeof data.confidence_source === "string"
+        ? { confidenceSource: data.confidence_source }
+        : {}),
+      ...(data.auto_approved === true ? { autoApproved: true } : {}),
+      ...(data.task_alignment ? { taskAlignment: data.task_alignment } : {}),
     };
   }
 
@@ -869,13 +911,13 @@ export class LeluClient {
    */
   async scanToolResult(
     output: string,
-    meta?: { actor?: string; action?: string; resource?: Record<string, string> }
+    meta?: { actor?: string; action?: string; resource?: Record<string, string | number | boolean> }
   ): Promise<ToolOutputScanResult> {
     return this.post<ToolOutputScanResult>("/v1/scan/output", {
       output,
       ...(meta?.actor    !== undefined ? { actor:    meta.actor    } : {}),
       ...(meta?.action   !== undefined ? { action:   meta.action   } : {}),
-      ...(meta?.resource !== undefined ? { resource: meta.resource } : {}),
+      ...(meta?.resource !== undefined ? { resource: resourceStrings(meta.resource) } : {}),
     });
   }
 

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { PassThrough } from "node:stream";
-import { createLeluMcpServer, resolveTokenIdArg, runStdio } from "./server.js";
+import { createLeluMcpServer, LELU_MCP_VERSION, resolveTokenIdArg, reviewNextStep, runStdio } from "./server.js";
 
 // A stand-in engine that records the requests the MCP tools make.
 const servers: http.Server[] = [];
@@ -25,6 +26,7 @@ async function fakeEngine(): Promise<{ url: string; requests: Array<{ method?: s
     } else if (req.method === "GET" && req.url === "/v1/queue/rv-1") {
       res.end(JSON.stringify({
         id: "rv-1", actor: "mailer", action: "send_customer_email", status: "pending", reason: "emails need a person",
+        resource: { id: "/app/.env" },
         args: { to: "entire-customer-list@example.com" }, scope: "outbound", args_truncated: true,
       }));
     } else {
@@ -90,6 +92,38 @@ describe("lelu_get_review", () => {
     expect(item.scope).toBe("outbound");
     expect(item.args_truncated).toBe(true);
     expect(item.args_redacted).toBeUndefined();
+  });
+
+  it("says which resource is under review and what to do next", async () => {
+    const engine = await fakeEngine();
+    const client = await connect(engine.url);
+    const item = JSON.parse(text(await client.callTool({ name: "lelu_get_review", arguments: { review_id: "rv-1" } })));
+    expect(item.resource).toEqual({ id: "/app/.env" });
+    expect(item.next_step).toMatch(/Do not run the action yet/);
+  });
+
+  it("tells the agent to run an approved action once, without asking again", () => {
+    expect(reviewNextStep("approved")).toMatch(/once.*Do not call lelu_agent_authorize/);
+    expect(reviewNextStep("denied")).toMatch(/Do not run/);
+    expect(reviewNextStep("expired")).toMatch(/Do not run/);
+    expect(reviewNextStep("something-new")).toBeUndefined();
+  });
+});
+
+describe("the server", () => {
+  it("reports the package's version", async () => {
+    const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect(LELU_MCP_VERSION).toBe(pkg.version);
+    const client = await connect("http://127.0.0.1:9");
+    expect(client.getServerVersion()?.version).toBe(pkg.version);
+  });
+
+  it("explains an unreachable engine, and says it is not an allow", async () => {
+    const client = await connect("http://127.0.0.1:9");
+    const res = await client.callTool({ name: "lelu_agent_authorize", arguments: { actor: "a", action: "read_x" } });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toMatch(/Could not reach the Lelu engine at http:\/\/127\.0\.0\.1:9 \(.+\)\. No decision was made/);
+    expect(text(res)).not.toContain("ALLOWED");
   });
 });
 

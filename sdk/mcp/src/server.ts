@@ -3,8 +3,10 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
 import * as http from "http";
 import * as crypto from "crypto";
+import { createRequire } from "module";
 import type { Readable, Writable } from "stream";
 import { z } from "zod";
+import { describeFetchError } from "./local-engine.js";
 import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -16,7 +18,20 @@ export interface LeluMcpConfig {
   apiKey?: string;
   /** Request timeout in ms. Default: 10_000 */
   timeoutMs?: number;
+  /**
+   * Gives the engine to call, waiting for it if it is still starting. Asked
+   * before every request and used instead of engineUrl and apiKey. A rejection
+   * becomes the tool call's error, so it never reads as a decision.
+   */
+  resolveEngine?: () => Promise<{ engineUrl: string; apiKey?: string }>;
 }
+
+/** lelu-mcp's own version. package.json sits one level above both src/ and dist/. */
+export const LELU_MCP_VERSION: string =
+  (createRequire(import.meta.url)("../package.json") as { version: string }).version;
+
+/** Ends every "couldn't ask the engine" error: the agent must not read one as a yes. */
+export const NO_DECISION = "No decision was made, so do not treat the action as allowed.";
 
 // ─── HTTP helper ──────────────────────────────────────────────────────────────
 
@@ -33,12 +48,19 @@ async function call<T>(
   try {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
-    const res = await fetch(`${baseUrl}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: ctrl.signal,
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      });
+    } catch (err) {
+      // Node says only "fetch failed"; say what failed and what it means.
+      const why = ctrl.signal.aborted ? `no answer within ${timeoutMs}ms` : describeFetchError(err);
+      throw new Error(`Could not reach the Lelu engine at ${baseUrl} (${why}). ${NO_DECISION}`);
+    }
     const read = await readEngineBody(res);
     if (!read.ok) throw nonJsonError(method, path, res.status, read);
     const json = read.json;
@@ -57,6 +79,28 @@ async function call<T>(
   }
 }
 
+// ─── Consistency signal ───────────────────────────────────────────────────────
+
+/** The lelu_agent_authorize `consistency` parameter. */
+export interface ConsistencyParam {
+  samples?: number;
+  agreeing?: number;
+  verifier_score?: number;
+}
+
+/**
+ * Builds the engine's confidence_signal from the `consistency` parameter: a
+ * lower-assurance signal for models without log-probs, such as Claude
+ * (#378). The provider is left out because the MCP server does not know
+ * which model the client runs; the engine accepts that for consistency.
+ */
+export function consistencySignal(c: ConsistencyParam): Record<string, unknown> {
+  if (c.verifier_score !== undefined) {
+    return { consistency: { method: "verifier", score: c.verifier_score } };
+  }
+  return { consistency: { method: "self_consistency", samples: c.samples, agreeing: c.agreeing } };
+}
+
 // ─── Agent decision formatting ────────────────────────────────────────────────
 
 /** Subset of the engine's /v1/agent/authorize response that the tool surfaces. */
@@ -67,6 +111,8 @@ export interface EngineAgentDecision {
   requires_human_review: boolean;
   confidence_used: number;
   provider_signal_present?: boolean;
+  /** "logprobs", "consistency", "self_reported" or "none" (#378). Absent from older engines. */
+  confidence_source?: string;
   downgraded_scope?: string;
   review_id?: string;
   /** Current engines: the safe alternative, sent with allowed=false. */
@@ -112,8 +158,32 @@ export function formatAgentDecision(d: EngineAgentDecision): Record<string, unkn
     // confirmed against the provider itself, only that one was submitted and
     // well-formed.
     provider_signal_present: d.provider_signal_present ?? false,
+    // "consistency" marks a lower-assurance signal the engine gated against
+    // its own, stricter thresholds (#378).
+    ...(d.confidence_source ? { confidence_source: d.confidence_source } : {}),
     ...(d.downgraded_scope ? { downgraded_scope: d.downgraded_scope } : {}),
   };
+}
+
+/**
+ * What an agent should do with a review in `status`. Without this, an agent
+ * told "approved" tends to call lelu_agent_authorize again, which opens a
+ * second review for the action a person just approved.
+ */
+export function reviewNextStep(status: string): string | undefined {
+  switch (status) {
+    case "pending":
+      return "Wait for a person to decide, then call lelu_get_review again. Do not run the action yet.";
+    case "approved":
+      return "Run exactly this action, once, with the same resource and arguments. Do not call lelu_agent_authorize " +
+        "for it again: that opens a new review. Anything different needs its own authorization.";
+    case "denied":
+      return "Do not run the action.";
+    case "expired":
+      return "Nobody decided in time. Do not run the action; to ask again, call lelu_agent_authorize.";
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -136,20 +206,19 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
   const apiKey   = cfg.apiKey      ?? process.env["LELU_API_KEY"];
   const timeout  = cfg.timeoutMs   ?? 10_000;
 
-  const post = <T>(path: string, body: unknown) =>
-    call<T>("POST", baseUrl, apiKey, timeout, path, body);
-
-  const get = <T>(path: string) =>
-    call<T>("GET", baseUrl, apiKey, timeout, path);
-
-  const del = <T>(path: string) =>
-    call<T>("DELETE", baseUrl, apiKey, timeout, path);
+  const request = async <T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> => {
+    const engine = cfg.resolveEngine ? await cfg.resolveEngine() : { engineUrl: baseUrl, apiKey };
+    return call<T>(method, engine.engineUrl, engine.apiKey, timeout, path, body);
+  };
+  const post = <T>(path: string, body: unknown) => request<T>("POST", path, body);
+  const get = <T>(path: string) => request<T>("GET", path);
+  const del = <T>(path: string) => request<T>("DELETE", path);
 
   // ── MCP Server ──────────────────────────────────────────────────────────────
 
   const server = new McpServer({
     name:    "lelu",
-    version: "1.0.0",
+    version: LELU_MCP_VERSION,
   });
 
   // ── Tool: agent_authorize ──────────────────────────────────────────────────
@@ -159,7 +228,8 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
     "Lelu evaluates the action against your policy using behavioral signals. " +
     "In production, confidence comes from a submitted provider signal (logprobs/entropy), never agent self-reports. " +
     "Returns status ALLOWED | DENIED | REQUIRES_HUMAN_REVIEW | COMPUTE. On REQUIRES_HUMAN_REVIEW the result " +
-    "carries review_id, which lelu_get_review accepts. On COMPUTE, do not run the original action: run safe_tool " +
+    "carries review_id: check it with lelu_get_review, and do not ask again here for the same action, because every call " +
+    "that needs review opens a new one, even after an approval. On COMPUTE, do not run the original action: run safe_tool " +
     "with safe_args instead (a sandboxed alternative chosen by policy).",
     {
       actor:     z.string().describe("The agent or bot performing the action, e.g. 'invoice_bot'"),
@@ -174,8 +244,21 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         "CONFIDENCE_MISSING_MODE decides (local default: an action a policy allow rule names is allowed " +
         "unless it is high-risk; anything else goes to human review)."
       ),
+      consistency: z.union([
+        z.object({
+          samples:  z.number().int().min(1),
+          agreeing: z.number().int().min(0),
+        }).strict().refine((c) => c.agreeing <= c.samples, "agreeing cannot exceed samples"),
+        z.object({ verifier_score: z.number().min(0).max(1) }).strict(),
+      ]).optional().describe(
+        "Lower-assurance confidence for models without log-probs (such as Claude). Either " +
+        "{samples, agreeing}: you sampled the next tool call `samples` times (at least 3) and " +
+        "`agreeing` of them proposed this same call; or {verifier_score}: a separate verifier " +
+        "model's 0–1 score for this call. The engine gates it against stricter thresholds than " +
+        "log-probs and reports confidence_source: \"consistency\". Report real counts only."
+      ),
     },
-    async ({ actor, action, resource, actingFor, scope, confidence }) => {
+    async ({ actor, action, resource, actingFor, scope, confidence, consistency }) => {
       const data = await post<EngineAgentDecision>("/v1/agent/authorize", {
         actor,
         action,
@@ -184,6 +267,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         acting_for: actingFor,
         scope,
         ...(confidence !== undefined ? { confidence } : {}),
+        ...(consistency ? { confidence_signal: consistencySignal(consistency) } : {}),
       });
 
       return {
@@ -200,8 +284,9 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
   server.tool(
     "lelu_get_review",
     "Look up a human-review item by the review_id returned from lelu_agent_authorize. " +
-    "Returns its status (pending | approved | denied | expired), the args and scope the reviewer is shown and the approval binds, " +
+    "Returns its status (pending | approved | denied | expired), the resource, args and scope the reviewer is shown and the approval binds, " +
     "and, once resolved, who resolved it and their note. " +
+    "next_step says what to do with that status. " +
     "Read-only: reviews are resolved by a human, not by the agent.",
     {
       // snake_case on purpose: it is the same name lelu_agent_authorize returns
@@ -215,6 +300,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         action: string;
         status: string;
         reason?: string;
+        resource?: Record<string, string>;
         args?: Record<string, unknown>;
         scope?: string;
         args_truncated?: boolean;
@@ -236,6 +322,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
                 actor:           item.actor,
                 action:          item.action,
                 reason:          item.reason,
+                ...(item.resource && Object.keys(item.resource).length > 0 ? { resource: item.resource } : {}),
                 // What the approval binds: redeem must repeat exactly these.
                 ...(item.args !== undefined ? { args: item.args } : {}),
                 ...(item.scope ? { scope: item.scope } : {}),
@@ -245,6 +332,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
                 ...(item.resolved_at     ? { resolved_at: item.resolved_at } : {}),
                 ...(item.resolved_by     ? { resolved_by: item.resolved_by } : {}),
                 ...(item.resolution_note ? { resolution_note: item.resolution_note } : {}),
+                ...(reviewNextStep(item.status) ? { next_step: reviewNextStep(item.status) } : {}),
               },
               null,
               2
@@ -405,8 +493,10 @@ export interface StdioStreams {
  * client that exited or closed the pipe used to leave this process, and the
  * local engine it spawned, running until something sent SIGTERM. Callers
  * should shut down when this resolves; the CLI stops the engine and exits.
+ *
+ * Resolves with how many requests the client made.
  */
-export async function runStdio(cfg?: LeluMcpConfig, streams: StdioStreams = {}): Promise<void> {
+export async function runStdio(cfg?: LeluMcpConfig, streams: StdioStreams = {}): Promise<{ requests: number }> {
   const stdin  = streams.stdin  ?? process.stdin;
   const stdout = streams.stdout ?? process.stdout;
   const ended = new Promise<void>((resolve) => {
@@ -423,12 +513,13 @@ export async function runStdio(cfg?: LeluMcpConfig, streams: StdioStreams = {}):
   // last request and then closes stdin (e.g. `echo ... | lelu-mcp`) still
   // gets the response before shutdown.
   let pending = 0;
+  let requests = 0;
   let onIdle: (() => void) | undefined;
   const isRequest = (m: object) => "method" in m && "id" in m;
   const isResponse = (m: object) => "id" in m && ("result" in m || "error" in m);
   const onmessage = transport.onmessage;
   transport.onmessage = (message, ...rest) => {
-    if (isRequest(message)) pending++;
+    if (isRequest(message)) { pending++; requests++; }
     onmessage?.(message, ...rest);
   };
   const send = transport.send.bind(transport);
@@ -442,13 +533,15 @@ export async function runStdio(cfg?: LeluMcpConfig, streams: StdioStreams = {}):
 
   await ended;
   if (pending > 0) {
-    const graceMs = (cfg?.timeoutMs ?? 10_000) + 2_000;
+    // With resolveEngine, a call may wait once for the engine and once for its answer.
+    const graceMs = (cfg?.timeoutMs ?? 10_000) * (cfg?.resolveEngine ? 2 : 1) + 2_000;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, graceMs);
       onIdle = () => { clearTimeout(timer); resolve(); };
     });
   }
   await server.close();
+  return { requests };
 }
 
 // ─── HTTP/SSE runner ──────────────────────────────────────────────────────────

@@ -28,6 +28,12 @@ describe("lelu-mcp add defaults", () => {
     });
   });
 
+  it("--vscode gives the same command under VS Code's \"servers\" key", () => {
+    expect(clientConfig(opts({ vscode: "true" }))).toEqual({
+      servers: { lelu: { type: "stdio", command: "npx", args: STDIO_ARGS } },
+    });
+  });
+
   it("--claude matches the documented Claude Code command", () => {
     expect(claudeCommand(opts({ claude: "true" }))).toBe(
       "claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent"
@@ -68,6 +74,9 @@ describe("lelu-mcp add --mode sse", () => {
     expect(clientConfig(opts({ "open-code": "true", mode: "sse" }))).toMatchObject({
       mcp: { servers: { lelu: { type: "remote", url: "http://localhost:3003/sse", headers: { Authorization: "Bearer <MCP_AUTH_TOKEN>" } } } },
     });
+    expect(clientConfig(opts({ vscode: "true", mode: "sse" }))).toEqual({
+      servers: { lelu: { type: "sse", url: "http://localhost:3003/sse", headers: { Authorization: "Bearer <MCP_AUTH_TOKEN>" } } },
+    });
     expect(claudeCommand(opts({ claude: "true", mode: "sse" }))).toBe(
       'claude mcp add --transport sse lelu http://localhost:3003/sse --header "Authorization: Bearer $MCP_AUTH_TOKEN"'
     );
@@ -88,6 +97,7 @@ describe("pasteInstructions", () => {
   it("names each client's config file", () => {
     expect(pasteInstructions(opts({ cursor: "true" }))).toMatch(/\.cursor\/mcp\.json.*~\/\.cursor\/mcp\.json/s);
     expect(pasteInstructions(opts({ "open-code": "true" }))).toMatch(/opencode\.json.*~\/\.config\/opencode\/opencode\.json/s);
+    expect(pasteInstructions(opts({ vscode: "true" }))).toMatch(/\.vscode\/mcp\.json.*"servers"/s);
   });
 });
 
@@ -133,6 +143,25 @@ describe("writeClientConfig", () => {
     fs.writeFileSync(path.join(dir, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { other: { command: "x" } } }));
     const file = await writeClientConfig(dir, opts({ cursor: "true" }));
     expect(Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers)).toEqual(["other", "lelu"]);
+  });
+
+  it("creates .vscode/mcp.json, and keeps the servers and inputs already in one", async () => {
+    const o = opts({ vscode: "true" });
+    const file = await writeClientConfig(dir, o);
+    expect(file).toBe(path.join(dir, ".vscode", "mcp.json"));
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(clientConfig(o));
+
+    const other = { type: "http", url: "https://example.com/mcp" };
+    fs.writeFileSync(file, JSON.stringify({ inputs: [{ id: "token" }], servers: { other, lelu: { command: "old" } } }));
+    await writeClientConfig(dir, o);
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({
+      inputs: [{ id: "token" }],
+      servers: { other, lelu: { type: "stdio", command: "npx", args: STDIO_ARGS } },
+    });
+
+    // VS Code allows comments here; rewriting the file would drop them.
+    fs.writeFileSync(file, '{ // mine\n "servers": {} }');
+    await expect(writeClientConfig(dir, o)).rejects.toThrow(/not valid JSON/);
   });
 
   it("refuses to overwrite a file it can't parse", async () => {

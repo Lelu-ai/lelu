@@ -144,3 +144,84 @@ func TestQueue_AccountKeysCannotReachAnotherAccountsReviews(t *testing.T) {
 	// So it is still there for B's agent.
 	assert.Equal(t, http.StatusOK, doAs(t, srv, keyAcctB, http.MethodPost, "/v1/queue/"+reviewID+"/redeem", payload).StatusCode)
 }
+
+// A LELU_REVIEWER_KEYS reviewer can approve any item by ID, so the list must
+// show them those items (#409). Filtering by the key's empty account hid every
+// tenant-tagged review.
+func TestQueue_ReviewerListsTenantTaggedReviews(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "alice:tenant-test-reviewer-key")
+	q := queue.NewInMemory()
+	srv := newTestHTTPServerWithConfig(t, samplePolicy, staticAdminKey, q)
+	t.Cleanup(srv.Close)
+
+	ids := map[string]string{}
+	for _, tenant := range []string{"", "default", "acme"} {
+		id, err := q.Enqueue(t.Context(), tenant, "bot", "action", nil, 0.5, "reason", "", "fp-"+tenant)
+		require.NoError(t, err)
+		ids[tenant] = id
+	}
+
+	list := func(key, query string) []string {
+		resp := doAs(t, srv, key, http.MethodGet, "/v1/queue/pending"+query, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var body struct {
+			Items []queue.ReviewRequest `json:"items"`
+			Total int                   `json:"total"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		var got []string
+		for _, it := range body.Items {
+			got = append(got, it.ID)
+		}
+		assert.Len(t, got, body.Total)
+		return got
+	}
+
+	for _, key := range []string{"tenant-test-reviewer-key", staticAdminKey} {
+		assert.ElementsMatch(t, []string{ids[""], ids["default"], ids["acme"]}, list(key, ""))
+		assert.ElementsMatch(t, []string{ids["acme"]}, list(key, "?tenant_id=acme"))
+		// "" and "default" are the same tenant, as in sameTenant.
+		assert.ElementsMatch(t, []string{ids[""], ids["default"]}, list(key, "?tenant_id=default"))
+		assert.Empty(t, list(key, "?tenant_id=other"))
+	}
+}
+
+// ?tenant_id= must not widen what an account-bound key sees.
+func TestQueue_AccountKeyCannotListAnotherTenantByQuery(t *testing.T) {
+	srv := newTwoAccountServer(t)
+	resp := doAs(t, srv, keyAcctB, http.MethodPost, "/v1/agent/authorize", map[string]any{
+		"actor": "invoice_bot", "action": "approve_refunds",
+		"confidence_signal": map[string]any{"provider": "openai", "token_logprobs": []float64{-0.001}},
+	})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_, total := pendingAs(t, srv, keyAcctB)
+	require.Equal(t, float64(1), total, "fixture must queue a review")
+
+	listed := doAs(t, srv, keyAcctA, http.MethodGet, "/v1/queue/pending?tenant_id=acct-b", nil)
+	require.Equal(t, http.StatusOK, listed.StatusCode)
+	var body struct {
+		Total int `json:"total"`
+	}
+	require.NoError(t, json.NewDecoder(listed.Body).Decode(&body))
+	assert.Zero(t, body.Total)
+}
+
+// Without reviewer credentials no approval can work, so the first answer says
+// that rather than asking for a resolved_by that would not help (#413).
+func TestQueue_ApproveWithoutReviewerKeysSaysSoFirst(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "")
+	t.Setenv("LELU_REVIEWER_KEY_HASHES", "")
+	q := queue.NewInMemory()
+	srv := newTestHTTPServerWithConfig(t, samplePolicy, staticAdminKey, q)
+	t.Cleanup(srv.Close)
+	id, err := q.Enqueue(t.Context(), "", "bot", "action", nil, 0.5, "reason", "", "fp")
+	require.NoError(t, err)
+
+	resp := doAs(t, srv, staticAdminKey, http.MethodPost, "/v1/queue/"+id+"/approve", map[string]any{})
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	var body struct {
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Contains(t, body.Error, "LELU_REVIEWER_KEYS")
+}

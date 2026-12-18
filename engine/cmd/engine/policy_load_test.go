@@ -61,3 +61,25 @@ func TestLoadStartupPolicies_WarnsWhenRegoReplacesYAML(t *testing.T) {
 		t.Fatalf("expected exactly 1 warning naming %s, got %d (logs: %v)", yamlPath, warnings, logs)
 	}
 }
+
+func TestLoadStartupPolicies_CedarByExtension(t *testing.T) {
+	dir := t.TempDir()
+	cedarPath := filepath.Join(dir, "auth.cedar")
+	if err := os.WriteFile(cedarPath, []byte(`permit (principal, action == Action::"read", resource);`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eval := evaluator.New()
+	if err := loadStartupPolicies(eval, cedarPath, "", "data.lelu.authz", nil); err != nil {
+		t.Fatalf("loadStartupPolicies: %v", err)
+	}
+	if eval.PolicyFormat() != "cedar" {
+		t.Fatalf("format = %q", eval.PolicyFormat())
+	}
+
+	if err := loadStartupPolicies(evaluator.New(), cedarPath, filepath.Join(dir, "x.rego"), "data.lelu.authz", nil); err == nil {
+		t.Fatal("Cedar and Rego together should be refused")
+	}
+	if err := loadStartupPolicies(evaluator.New(), filepath.Join(dir, "missing.cedar"), "", "data.lelu.authz", nil); err == nil {
+		t.Fatal("a missing .cedar file should fail startup, not start with an empty policy")
+	}
+}

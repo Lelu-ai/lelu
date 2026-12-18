@@ -351,6 +351,14 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only the principal that registered the client may get a code for it,
+	// unless the caller is the operator. Same answer as for an unknown client,
+	// so client IDs can't be probed across accounts.
+	if !IsAdminFromContext(r.Context()) && client.Owner != OwnerFromContext(r.Context()) {
+		writeError(w, http.StatusUnauthorized, "invalid_client", "unknown or revoked client_id")
+		return
+	}
+
 	// Bind the scope now, at the point it is requested, and store the bound
 	// value rather than the raw query parameter. Storing the request verbatim
 	// meant the only check on a token's authority happened nowhere: authorize
@@ -751,7 +759,7 @@ func (s *Server) handleRevokeClient(w http.ResponseWriter, r *http.Request) {
 	// Only the principal that registered the client may revoke it, unless the
 	// caller is the operator's admin credential.
 	owner := OwnerFromContext(r.Context())
-	if !IsAdminFromContext(r.Context()) && client.Owner != "" && client.Owner != owner {
+	if !IsAdminFromContext(r.Context()) && client.Owner != owner {
 		writeError(w, http.StatusForbidden, "access_denied", "this client belongs to another principal")
 		return
 	}

@@ -8,12 +8,25 @@ import (
 )
 
 // loadStartupPolicies loads the YAML policy (if present) and optional Rego
-// policy. When both are configured, it logs a clear one-time warning naming
+// policy, or the Cedar policy when policyPath ends in .cedar. When both are configured, it logs a clear one-time warning naming
 // the ignored YAML policy file because Rego replaces YAML evaluation rather
 // than layering on top of it (issue #242).
 func loadStartupPolicies(eval *evaluator.Evaluator, policyPath, regoPolicyPath, regoPolicyQuery string, logf func(string, ...any)) error {
 	if logf == nil {
 		logf = func(string, ...any) {}
+	}
+
+	// A POLICY_PATH ending in .cedar selects Cedar (#376). Cedar replaces
+	// YAML evaluation, like Rego, so the two cannot both be set.
+	if policyPath != "" && evaluator.IsCedarPath(policyPath) {
+		if regoPolicyPath != "" {
+			return fmt.Errorf("POLICY_PATH=%s is a Cedar policy and REGO_POLICY_PATH=%s is set: choose one policy language", policyPath, regoPolicyPath)
+		}
+		if err := eval.LoadCedarPolicy(policyPath); err != nil {
+			return fmt.Errorf("failed to load cedar policy from %s: %w", policyPath, err)
+		}
+		logf("cedar policy loaded from %s", policyPath)
+		return nil
 	}
 
 	yamlLoaded := false

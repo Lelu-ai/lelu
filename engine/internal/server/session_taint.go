@@ -516,6 +516,7 @@ func (h *Handler) handleSessionTaint(w http.ResponseWriter, r *http.Request) {
 		Actor:         auditActor,
 		ActorVerified: actorVerified,
 		Action:        "session:taint",
+		Origin:        audit.OriginEngine,
 		Resource: map[string]string{
 			"session_id":      sessionID,
 			"source":          source,

@@ -32,6 +32,31 @@ services:
       INCIDENT_WEBHOOK_PAGERDUTY_MODE: "${INCIDENT_WEBHOOK_PAGERDUTY_MODE:-}"
       PAGERDUTY_ROUTING_KEY: "${PAGERDUTY_ROUTING_KEY:-}"
       LELU_ENGINE_PUBLIC_URL: "${LELU_ENGINE_PUBLIC_URL:-}"
+      # Comma-separated event types to send; empty sends all. docs/APPROVALS.md.
+      INCIDENT_WEBHOOK_EVENTS: "${INCIDENT_WEBHOOK_EVENTS:-}"
+      # Dashboard base URL, for the "Open review" link in review messages.
+      LELU_DASHBOARD_URL: "${LELU_DASHBOARD_URL:-}"
+      # Approve and Deny buttons in Slack. See docs/APPROVALS.md.
+      LELU_SLACK_SIGNING_SECRET: "${LELU_SLACK_SIGNING_SECRET:-}"
+      LELU_SLACK_REVIEWERS: "${LELU_SLACK_REVIEWERS:-}"
+      LELU_SLACK_TEAM_ID: "${LELU_SLACK_TEAM_ID:-}"
+      # Approve and Deny buttons in Microsoft Teams, through a Bot Framework bot.
+      # See docs/APPROVALS.md.
+      LELU_TEAMS_APP_ID: "${LELU_TEAMS_APP_ID:-}"
+      LELU_TEAMS_APP_PASSWORD: "${LELU_TEAMS_APP_PASSWORD:-}"
+      LELU_TEAMS_TENANT_ID: "${LELU_TEAMS_TENANT_ID:-}"
+      LELU_TEAMS_REVIEWERS: "${LELU_TEAMS_REVIEWERS:-}"
+      LELU_TEAMS_CONVERSATION_ID: "${LELU_TEAMS_CONVERSATION_ID:-}"
+      LELU_TEAMS_SERVICE_URL: "${LELU_TEAMS_SERVICE_URL:-}"
+      # name:secret pairs (secret 16+ characters). Without one, no review can be
+      # approved.
+      LELU_REVIEWER_KEYS: "${LELU_REVIEWER_KEYS:-}"
+      # true accepts a bare "confidence" number; by default the engine wants a
+      # confidence_signal from the model provider.
+      CONFIDENCE_ALLOW_UNVERIFIED: "${CONFIDENCE_ALLOW_UNVERIFIED:-false}"
+      # Set it to a file under /var/lib/lelu to keep the audit log when the
+      # container is recreated. Empty writes it to the container's stdout.
+      LELU_AUDIT_LOG_PATH: "${LELU_AUDIT_LOG_PATH:-}"
       TENANT_AUTH_RATE_LIMIT: "${TENANT_AUTH_RATE_LIMIT:-0}"
       TENANT_MINT_RATE_LIMIT: "${TENANT_MINT_RATE_LIMIT:-0}"
       FALLBACK_REDIS_MODE: "${FALLBACK_REDIS_MODE:-closed}"
@@ -56,8 +81,15 @@ services:
       # They do not build per-actor reputation. 1.0 keeps the new-actor default; 0.5 is stricter.
       # See https://github.com/Lelu-ai/lelu/issues/18.
       RISK_UNVERIFIED_ACTOR_RELIABILITY: "${RISK_UNVERIFIED_ACTOR_RELIABILITY:-1.0}"
+      # How much the prompt-injection score raises the risk score: × (1 + weight × score).
+      # 0 turns it off. It can raise a call to review, never to deny.
+      # See https://github.com/Lelu-ai/lelu/issues/217.
+      RISK_INJECTION_WEIGHT: "${RISK_INJECTION_WEIGHT:-1.0}"
     volumes:
       - ./config:/etc/lelu:ro
+      # Signing key, database, audit chain state, and the audit log when
+      # LELU_AUDIT_LOG_PATH points here.
+      - engine-data:/var/lib/lelu
     depends_on:
       redis:
         condition: service_healthy
@@ -162,6 +194,16 @@ services:
       LELU_API_KEY:     "${API_KEY:-lelu-dev-key}"
       # Single-tenant self-hosting: every signed-in user sees this tenant's traces.
       LELU_DASHBOARD_TENANT: "${LELU_DASHBOARD_TENANT:-default}"
+      # Accounts and sessions, in the same database as the control plane (the
+      # dashboard's tables are prefixed lelu_).
+      DATABASE_URL:     "postgres://lelu:${POSTGRES_PASSWORD:-lelu-dev-secret}@postgres:5432/lelu?sslmode=disable"
+      # Signs dashboard sessions. Set your own outside local development.
+      JWT_SECRET:       "${JWT_SECRET:-change-me-in-dev}"
+      # The review queue page (/reviews): "on" to enable, a reviewer secret from
+      # LELU_REVIEWER_KEYS to decide with, and who may open it.
+      LELU_DASHBOARD_REVIEW_QUEUE: "${LELU_DASHBOARD_REVIEW_QUEUE:-}"
+      LELU_DASHBOARD_REVIEWER_KEY: "${LELU_DASHBOARD_REVIEWER_KEY:-}"
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
     depends_on:
       platform:
         condition: service_healthy
@@ -230,6 +272,7 @@ services:
 # ─────────────────────────────────────────────────────────────────────────────
 
 volumes:
+  engine-data:
   redis-data:
   postgres-data:
 

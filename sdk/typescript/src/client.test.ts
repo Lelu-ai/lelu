@@ -322,13 +322,21 @@ describe("LeluClient", () => {
       expect(dec.confidenceUsed).toBe(0);
     });
 
-    it("rejects a resource with non-string values", async () => {
+    it("sends number and boolean resource values as strings", async () => {
+      mockOK(authorizeResponse("allow", "t-scalar"));
+      await client.agentAuthorize({ actor: "bot", action: "act", resource: { id: 7, rate: 0.5, test: true, name: "x" } });
+      const body = JSON.parse((mockFetch.mock.calls[0][1] as { body: string }).body);
+      expect(body.resource).toEqual({ id: "7", rate: "0.5", test: "true", name: "x" });
+    });
+
+    it("rejects a resource with object or non-finite values", async () => {
+      await expect(client.agentAuthorize({ actor: "bot", action: "act", resource: { id: NaN } })).rejects.toThrow();
       await expect(
         client.agentAuthorize({
           actor: "bot",
           action: "act",
-          // @ts-expect-error – resource values must be strings
-          resource: { id: 7 },
+          // @ts-expect-error – resource values must be strings, numbers or booleans
+          resource: { id: { n: 7 } },
         })
       ).rejects.toThrow();
     });

@@ -74,6 +74,7 @@ export default function PoliciesConceptPage() {
               { label: "allow", color: "text-emerald-500", desc: "The action runs. The response has allowed: true." },
               { label: "deny", color: "text-red-500", desc: "The action is blocked, with a reason. The decision is logged." },
               { label: "human_review", color: "text-amber-500", desc: "The action is queued. The agent waits until a reviewer approves or denies it." },
+              { label: "justify", color: "text-purple-500", desc: "The agent must retry with a justification bound to a challenge token; the explanation is screened and audited." },
               { label: "compute", color: "text-sky-500", desc: "The original action must not run. The response's redirect names a safer tool to run instead." },
             ].map((o) => (
               <div key={o.label} className="rounded-lg border border-zinc-200 dark:border-white/[0.08] p-4">
@@ -119,7 +120,8 @@ agent_scopes:
       - hard_deny_if_confidence_below: 0.50`}</Snippet>
           <p className={`${PARA} mt-4`}>
             A rule&apos;s <code className={CODE}>decision</code> is <code className={CODE}>allow</code>,{" "}
-            <code className={CODE}>deny</code>, <code className={CODE}>human_review</code> or{" "}
+            <code className={CODE}>deny</code>, <code className={CODE}>human_review</code>,{" "}
+            <code className={CODE}>justify</code> or{" "}
             <code className={CODE}>compute</code> (with <code className={CODE}>safe_tool</code> and{" "}
             <code className={CODE}>safe_args</code>). <code className={CODE}>match</code> takes{" "}
             <code className={CODE}>*</code> wildcards. See{" "}
@@ -166,7 +168,7 @@ agent_scopes:
             whatever the action is called.
           </p>
           <ul className="mt-3 space-y-1.5 text-[14px] text-zinc-600 dark:text-zinc-400 list-disc pl-5">
-            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource, provider_signal_present), plus{" "}
+            <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource, provider_signal_present, confidence_source), plus{" "}
               <code className={CODE}>code_tool</code>, <code className={CODE}>code_args</code> and{" "}
               <code className={CODE}>code_args_size</code>: every string argument that may hold SQL or shell, at any depth,
               with SQL comments removed and whitespace collapsed.</li>
@@ -174,7 +176,13 @@ agent_scopes:
               <code className={CODE}>confidence_signal</code> (provider log-probs) rather than a self-reported number. Use{" "}
               <code className={CODE}>when: &quot;!context.provider_signal_present&quot;</code> with{" "}
               <code className={CODE}>decision: human_review</code> to hold high-risk actions whose confidence the agent
-              reported itself. It checks the signal&apos;s shape, not that a provider produced it.</li>
+              reported itself. It checks the signal&apos;s shape, not that a provider produced it. A consistency signal
+              does not set it.</li>
+            <li><code className={CODE}>context.confidence_source</code> is <code className={CODE}>&quot;logprobs&quot;</code>,{" "}
+              <code className={CODE}>&quot;consistency&quot;</code> (a lower-assurance signal for providers without log-probs, gated
+              against stricter thresholds), <code className={CODE}>&quot;self_reported&quot;</code> or <code className={CODE}>&quot;none&quot;</code>.
+              Use <code className={CODE}>when: &apos;context.confidence_source == &quot;consistency&quot;&apos;</code> to treat it differently
+              from log-probs. See <a href="/docs/confidence#consistency" className="underline">Confidence</a>.</li>
             <li>A condition that doesn&apos;t compile, isn&apos;t a boolean, or is over 2048 characters is rejected when the policy loads.</li>
             <li>If a condition can&apos;t be evaluated, the stricter outcome wins: deny and human_review rules apply, allow rules don&apos;t, compute rules deny. Write <code className={CODE}>has(args.x)</code> where a missing argument should count as false.</li>
           </ul>
@@ -196,6 +204,13 @@ agent_scopes:
             review item then carries <code className={CODE}>due_at</code>, reads{" "}
             <code className={CODE}>sla_breached: true</code> once it is late, and is escalated to your incident webhook.
             Rules without one use <code className={CODE}>LELU_REVIEW_ESCALATE_AFTER</code>.
+          </p>
+          <p className={`${PARA} mt-3`}>
+            A rule can opt into <code className={CODE}>auto_approve: task_aligned</code>: the engine then approves a
+            held call without a reviewer when it is low risk, nothing else flagged it, and its action and arguments
+            appear in the user&apos;s original request (sent as <code className={CODE}>original_request</code>). It is
+            off by default and the original request is a claim by the caller; read the{" "}
+            <Ext href={`${GH}/docs/TASK_ALIGNED_AUTO_APPROVE.md`}>threat model</Ext> first.
           </p>
         </section>
 
@@ -265,7 +280,8 @@ agent_scopes:
                   ["input.args", "object", "The call's arguments"],
                   ["input.resource", "map of strings", "What the action targets (optional)"],
                   ["input.confidence", "number", "0.0–1.0, from the confidence signal"],
-                  ["input.provider_signal_present", "boolean", "True when confidence came from a confidence_signal rather than a self-reported number"],
+                  ["input.provider_signal_present", "boolean", "True when confidence came from a token-level confidence_signal (log-probs) rather than a consistency signal or a self-reported number"],
+                  ["input.confidence_source", "string", '"logprobs", "consistency" (lower assurance), "self_reported" or "none"'],
                   ["input.acting_for", "string", "The user the agent acts for (optional)"],
                   ["input.scope", "string", "The requested scope (optional)"],
                 ].map(([field, type, desc], i) => (

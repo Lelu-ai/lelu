@@ -18,7 +18,7 @@ export default function DocsAuditTrail() {
           items={[
             <><strong>Self-hosted engine:</strong> one JSON line per event on the engine&apos;s stdout. Capture it to durable storage, for example <C>lelu-engine &gt; audit.jsonl</C> or your log shipper. This is the primary record.</>,
             <><strong>A SIEM copy</strong> (OCSF, Splunk HEC, Elastic or OpenTelemetry logs) with <C>LELU_SIEM_URL</C> or <C>LELU_OTLP_LOGS_ENDPOINT</C>. See <A href="/docs/audit-siem">SIEM Export</A>. The copy is best effort.</>,
-            <><strong>Hosted cloud:</strong> the dashboard&apos;s Audit page and the <A href="/docs/audit-query">Audit Query API</A>.</>,
+            <><strong>Hosted cloud:</strong> the dashboard&apos;s Audit page, the <A href="/docs/audit-query">Audit Query API</A>, and an export in the same receipt format. See <A href="#hosted">Verify a hosted log</A>.</>,
           ]}
         />
         <Note kind="warning">
@@ -86,6 +86,32 @@ export default function DocsAuditTrail() {
         <P>
           Keep <C>LELU_AUDIT_STATE_PATH</C> on persistent storage so the chain continues across restarts. Format and
           options: <A href={`${GITHUB}/docs/AUDIT_RECEIPTS.md`}>docs/AUDIT_RECEIPTS.md</A>.
+        </P>
+      </Section>
+
+      <Section title="Verify a hosted log" id="hosted">
+        <P>
+          On the hosted cloud each account has its own chain: every event gets the account&apos;s next sequence number
+          (no gaps), the hash of the event before it, and an RS256 signature with the cloud&apos;s audit key. The export
+          is in the engine&apos;s receipt format, so the same verifier checks it, against the cloud&apos;s public keys and
+          without trusting the dashboard.
+        </P>
+        <CodeBlock file="terminal">{`curl -sS -D headers.txt -H "Authorization: Bearer $LELU_API_KEY" \\
+  https://lelu-ai.com/api/v1/audit/export > hosted-audit.jsonl
+lelu-cli audit verify hosted-audit.jsonl \\
+  --jwks https://lelu-ai.com/api/v1/audit/jwks \\
+  --high-water "$(grep -i '^x-lelu-audit-head-seq' headers.txt | tr -dc 0-9)"`}</CodeBlock>
+        <List
+          items={[
+            <>An edited event fails its signature; a removed event leaves a gap in <C>seq</C> and a broken link; reordered events break links. <C>--high-water</C> (the <C>X-Lelu-Audit-Head-Seq</C> header) reports events cut from the end.</>,
+            <>Events written before the chain existed are not in the export and have <C>seq: null</C> in the API. Each account&apos;s chain starts at <C>seq</C> 1.</>,
+            <>Keep your exports. Pass <C>after_seq</C> to export only newer events, and verify that segment with <C>--genesis-prev-hash</C> set to the last <C>hash</C> you already hold: a later rewrite of events you exported earlier then shows up.</>,
+            <>On the Free plan the export covers the plan&apos;s audit history; its first event continues from an earlier one, so pass that event&apos;s <C>prev_hash</C> as <C>--genesis-prev-hash</C>.</>,
+            <>If the <C>X-Lelu-Audit-Signing</C> header says <C>disabled</C>, the deployment has no signing key: events are chained but unsigned, and only <C>--no-signatures</C> (gaps and order) applies.</>,
+          ]}
+        />
+        <P>
+          Format and key rotation: <A href={`${GITHUB}/docs/AUDIT_RECEIPTS.md#hosted-cloud-logs`}>docs/AUDIT_RECEIPTS.md</A>.
         </P>
       </Section>
 

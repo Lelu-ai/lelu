@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.4](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.3...go-sdk-v0.2.4) (2026-12-18)
+
+
+### Features
+
+* hosted review queue, MCP gateway, verified agent and user identity, task-aligned auto-approve ([#464](https://github.com/Lelu-ai/lelu/issues/464)) ([e03cc40](https://github.com/Lelu-ai/lelu/commit/e03cc408745e7796cefa1af95eb4357153d08106))
+* signed hosted audit log, Teams approvals, Cedar policies, consistency confidence and injection scoring ([#462](https://github.com/Lelu-ai/lelu/issues/462)) ([52a7e27](https://github.com/Lelu-ai/lelu/commit/52a7e27faec488616328f3201927dc78b3fd4d37))
+
+
+### Bug Fixes
+
+* ten open issues: reviewer queue, notifications, SDK waits and health, compose settings, VS Code setup and release checks ([#458](https://github.com/Lelu-ai/lelu/issues/458)) ([31c6ed6](https://github.com/Lelu-ai/lelu/commit/31c6ed6da87650851fbd0b894c343495b68f68e4))
+
 ## [0.2.3](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.2...go-sdk-v0.2.3) (2026-12-17)
 
 

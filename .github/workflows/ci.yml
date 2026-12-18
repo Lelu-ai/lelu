@@ -391,6 +391,7 @@ jobs:
         run: |
           npm run test:review-queue
           npm run test:hosted-review-queue
+          npm run test:review-claims
 
       - name: Hosted request and sandbox policy tests
         working-directory: platform/ui

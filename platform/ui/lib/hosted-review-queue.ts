@@ -60,6 +60,11 @@ export function hostedQueueConfig(env: Record<string, string | undefined> = proc
 
 // ── Talking to the engine ───────────────────────────────────────────────────
 
+/** Whether the hosted review queue is live: read per request, so flipping the secret needs no rebuild. */
+export function hostedReviewQueueEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return hostedQueueConfig(env).enabled;
+}
+
 export type EngineReply = { status: number; text: string };
 export type EngineCall = (
   path: string,

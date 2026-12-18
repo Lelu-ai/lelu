@@ -25,6 +25,7 @@
     "test:review-queue": "node scripts/review-queue.test.mjs",
     "test:hosted-review-queue": "node scripts/hosted-review-queue.test.mjs",
     "test:hosted-review-queue-db": "node scripts/hosted-review-queue-db.test.mjs",
+    "test:review-claims": "node scripts/review-claims.test.mjs",
     "test:sandbox-policy": "node scripts/sandbox-policy.test.mjs"
   },
   "dependencies": {

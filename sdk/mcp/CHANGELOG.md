@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.10](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.9...lelu-mcp-v0.1.10) (2026-12-18)
+
+
+### Features
+
+* hosted review queue, MCP gateway, verified agent and user identity, task-aligned auto-approve ([#464](https://github.com/Lelu-ai/lelu/issues/464)) ([e03cc40](https://github.com/Lelu-ai/lelu/commit/e03cc408745e7796cefa1af95eb4357153d08106))
+* **mcp:** approve a held call in the chat with --approve-in-chat ([#461](https://github.com/Lelu-ai/lelu/issues/461)) ([c5451b9](https://github.com/Lelu-ai/lelu/commit/c5451b93cd067728366603b4267f3d8c18c985a1))
+* **mcp:** list lelu-mcp in Cursor Directory ([165459f](https://github.com/Lelu-ai/lelu/commit/165459f9af997f0062e2007afe41674cdee77bda))
+* signed hosted audit log, Teams approvals, Cedar policies, consistency confidence and injection scoring ([#462](https://github.com/Lelu-ai/lelu/issues/462)) ([52a7e27](https://github.com/Lelu-ai/lelu/commit/52a7e27faec488616328f3201927dc78b3fd4d37))
+
+
+### Bug Fixes
+
+* **mcp:** show the held call and its arguments in the first lines of the chat prompt ([#463](https://github.com/Lelu-ai/lelu/issues/463)) ([8249683](https://github.com/Lelu-ai/lelu/commit/82496836bf3bef02bead18948cf2f8121709f80a))
+* ten open issues: reviewer queue, notifications, SDK waits and health, compose settings, VS Code setup and release checks ([#458](https://github.com/Lelu-ai/lelu/issues/458)) ([31c6ed6](https://github.com/Lelu-ai/lelu/commit/31c6ed6da87650851fbd0b894c343495b68f68e4))
+
 ## [0.1.9](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.8...lelu-mcp-v0.1.9) (2026-12-17)
 
 

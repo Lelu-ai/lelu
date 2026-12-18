@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -128,6 +129,34 @@ type Notifier struct {
 	slackInteractive    bool
 	events              []string
 	retryDelay          time.Duration
+	// teamsBot, when set, sends Teams cards through the engine's Teams bot
+	// instead of a webhook (#387). See SetTeamsBot.
+	teamsBot TeamsBot
+}
+
+// TeamsBot posts a message activity (an Adaptive Card from TeamsMessage) to
+// the review channel through the Teams bot.
+type TeamsBot interface {
+	SendTeamsMessage(ctx context.Context, activity map[string]any) error
+}
+
+// SetTeamsBot sends events to Teams through bot, as cards with Approve and
+// Deny buttons, from now on. With INCIDENT_WEBHOOK_TEAMS_MODE on, the bot
+// replaces the webhook, which would post the same card a second time without
+// buttons; a webhook in another format keeps getting events. Call it before
+// the first Notify.
+func (n *Notifier) SetTeamsBot(bot TeamsBot) {
+	if n != nil {
+		n.teamsBot = bot
+	}
+}
+
+// Links are the base URLs this notifier's messages point at.
+func (n *Notifier) Links() Links {
+	if n == nil {
+		return Links{}
+	}
+	return n.links
 }
 
 // maxAttempts bounds how often one event is posted. Retries also stop when
@@ -245,17 +274,36 @@ func envBool(key string) bool {
 }
 
 func (n *Notifier) Enabled() bool {
-	return n != nil && n.webhookURL != ""
+	return n != nil && (n.webhookURL != "" || n.teamsBot != nil)
+}
+
+// webhookOn reports whether events go to the webhook: one is set, and it
+// isn't a Teams webhook the bot replaces.
+func (n *Notifier) webhookOn() bool {
+	return n.webhookURL != "" && !(n.teamsBot != nil && n.teamsMode && !n.slackMode)
 }
 
 func (n *Notifier) Notify(ctx context.Context, event Event) error {
-	if !n.Enabled() || !n.wants(event.Type) {
+	if !n.Enabled() {
 		return nil
 	}
 	if event.Timestamp == "" {
 		event.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
+	var botErr error
+	if n.teamsBot != nil && event.Type != EventReviewResolved && n.wantsType(event.Type) {
+		if err := n.teamsBot.SendTeamsMessage(ctx, TeamsMessage(TeamsCard(event, n.links, true))); err != nil {
+			botErr = fmt.Errorf("incident notifier: teams bot: %w", err)
+		}
+	}
+	if !n.webhookOn() || !n.wants(event.Type) {
+		return botErr
+	}
+	return errors.Join(botErr, n.notifyWebhook(ctx, event))
+}
 
+// notifyWebhook posts event to the webhook in its configured format.
+func (n *Notifier) notifyWebhook(ctx context.Context, event Event) error {
 	var payload any = event
 	switch {
 	case n.slackMode:
@@ -294,6 +342,11 @@ func (n *Notifier) wants(eventType string) bool {
 	if eventType == EventReviewResolved {
 		return n.pagerDutyMode && !n.slackMode && !n.teamsMode
 	}
+	return n.wantsType(eventType)
+}
+
+// wantsType applies INCIDENT_WEBHOOK_EVENTS.
+func (n *Notifier) wantsType(eventType string) bool {
 	return len(n.events) == 0 || slices.Contains(n.events, eventType)
 }
 

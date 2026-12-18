@@ -60,6 +60,12 @@ explicitly, in both the configured and unconfigured cases.
 | `LELU_SLACK_SIGNING_SECRET` | unset | A Slack app's signing secret. Set, Slack review messages get Approve and Deny buttons that post to `/integrations/slack/interactions`, authenticated by Slack's signature. See [APPROVALS.md](APPROVALS.md#approving-from-slack). |
 | `LELU_SLACK_REVIEWERS` | unset | `SLACK_USER_ID=reviewer_name,...`. Only these Slack users can decide, each as the named reviewer credential. |
 | `LELU_SLACK_TEAM_ID` | unset | When set, clicks from any other Slack workspace are refused. |
+| `LELU_TEAMS_APP_ID` | unset | An Azure Bot's Microsoft App ID. Set, the engine serves the bot at `/integrations/teams/messages`, authenticated by the Bot Framework JWT (signature from Microsoft's keys, issuer, audience = this ID, expiry, `serviceurl`). See [APPROVALS.md](APPROVALS.md#approving-from-microsoft-teams). |
+| `LELU_TEAMS_APP_PASSWORD` | unset | The bot's client secret, for sending review cards. A secret. |
+| `LELU_TEAMS_TENANT_ID` | unset | When set, clicks from any other Microsoft Entra tenant are refused, and the bot's token comes from this tenant. |
+| `LELU_TEAMS_REVIEWERS` | unset | `ENTRA_OBJECT_ID=reviewer_name,...`. Only these Teams users can decide, each as the named reviewer credential. |
+| `LELU_TEAMS_CONVERSATION_ID` | unset | The Teams channel review cards are posted to through the bot (with `LELU_TEAMS_APP_PASSWORD`). Replaces a Teams-format incident webhook. |
+| `LELU_TEAMS_SERVICE_URL` | `https://smba.trafficmanager.net/teams/` | The Bot Connector URL used until the channel has been heard from. |
 | `LELU_DASHBOARD_REVIEW_QUEUE` | off | Dashboard only. `on` serves the review queue page (`/reviews`) to dashboard admins. It lists every tenant's reviews, so leave it off on a multi-tenant deployment. See [APPROVALS.md](APPROVALS.md#in-the-dashboard-self-hosted). |
 | `LELU_DASHBOARD_REVIEWER_KEY` | unset | Dashboard only. A reviewer key the review queue page approves and denies with. Unset leaves the page read-only. |
 | `LELU_ALLOWED_IMAGE_HOSTS` | empty | Comma-separated trusted image hostnames (use `.example.com` for subdomains; suffix spoofing is rejected). Applies to image URLs in **tool arguments only** — not a global URL allowlist. When empty, all external image hosts are checked for short/templated query, fragment, or placeholder exfiltration. Allowlisted hosts waive only the short/templated heuristic; long/opaque secret detection remains active for all hosts. |

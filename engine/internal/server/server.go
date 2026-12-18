@@ -206,6 +206,10 @@ type Handler struct {
 	// slack handles the Slack approve and deny buttons; nil unless
 	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go, #383).
 	slack *slackInteractions
+	// teams is the Teams bot that sends review cards with Approve and Deny
+	// buttons and takes the clicks; nil unless LELU_TEAMS_APP_ID is set
+	// (teams_bot.go, #387).
+	teams *teamsBot
 
 	// escalateAfter is LELU_REVIEW_ESCALATE_AFTER, the default review SLA
 	// for items whose rule sets none; 0 when unset (#382).
@@ -695,6 +699,13 @@ func New(
 	// Escalates reviews past their deadline: the rule's review_sla, or
 	// LELU_REVIEW_ESCALATE_AFTER (approvals.go, #382).
 	h.slack = slackInteractionsFromEnv(h.slackReviewerNames())
+	h.teams = teamsBotFromEnv(h.slackReviewerNames())
+	if h.teams != nil && h.teams.canSend() {
+		if h.incident == nil {
+			h.incident = incident.New(incident.Config{})
+		}
+		h.incident.SetTeamsBot(h.teams)
+	}
 	h.escalateAfter = reviewEscalateAfter()
 	h.startReviewEscalation()
 
@@ -840,6 +851,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	mux.HandleFunc("POST /v1/queue/{id}/redeem", h.handleQueueRedeem)
 	mux.HandleFunc("POST /v1/queue/{id}/executed", h.handleQueueExecuted)
 	mux.HandleFunc("POST "+slackInteractionsPath, h.handleSlackInteraction)
+	mux.HandleFunc("POST "+teamsMessagesPath, h.handleTeamsMessages)
 	mux.HandleFunc("GET /v1/grants", h.handleGrantList)
 	mux.HandleFunc("DELETE /v1/grants/{id}", h.handleGrantRevoke)
 
@@ -1054,7 +1066,9 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// Slack's button callbacks carry no Lelu credential; the handler
 		// authenticates them by Slack's request signature instead, and
 		// answers 404 when LELU_SLACK_SIGNING_SECRET is unset.
-		if r.URL.Path == slackInteractionsPath {
+		// The same for the Teams bot, authenticated by the Bot Framework's
+		// JWT, and 404 when LELU_TEAMS_APP_ID is unset.
+		if r.URL.Path == slackInteractionsPath || r.URL.Path == teamsMessagesPath {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -254,6 +254,11 @@ type Handler struct {
 	injectGrantsMu   sync.Mutex
 	injectGrants     map[string]injectGrant
 	injectGrantOrder []string
+
+	// justifyPending stores short-lived call fingerprints for `decision: justify`
+	// challenges so retries with a justification are bound to the same call.
+	justifyMu      sync.Mutex
+	justifyPending map[string]justifyChallenge
 	// advertiseAS gates the /.well-known/ authorization-server documents.
 	// Off unless LELU_ADVERTISE_AUTH_SERVER=true.
 	advertiseAS bool

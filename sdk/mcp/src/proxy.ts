@@ -90,6 +90,8 @@ export interface ProxyAuthorizeBody {
   mcp_tool?: McpToolDefinition;
   /** Set for a resource read, so the audit event names what was read. */
   resource?: Record<string, string>;
+  justification?: string;
+  justification_token?: string;
 }
 
 /** The body of POST /v1/scan/output. */
@@ -140,6 +142,9 @@ export interface ProxyEngineDecision {
   reason: string;
   trace_id?: string;
   requires_human_review: boolean;
+  requires_justification?: boolean;
+  justification_prompt?: string;
+  justification_token?: string;
   review_id?: string;
   redirect?: { tool?: string; args?: Record<string, unknown> };
   /** Older engines: compute/safe_tool/safe_args, sent with allowed=true. */
@@ -1152,6 +1157,15 @@ async function obtainVerdict(
     opts.onPolicyDigest?.(d.policy_digest);
   }
 
+  if (d.requires_justification) {
+    const prompt = d.justification_prompt ?? d.reason;
+    const tokHint = d.justification_token ? ` and "_lelu_justification_token": "${d.justification_token}"` : "";
+    return refuse(
+      `Lelu requires a justification before calling "${name}": ${prompt}. Retry this exact call with "_lelu_justification": "<your reason>"${tokHint} in the arguments.`,
+      d.trace_id,
+    );
+  }
+
   if (d.requires_human_review) {
     if (!d.review_id) return refuse(`${d.reason} (no review_id was returned)`, d.trace_id);
     log(`${name}: held for human review ${d.review_id} (${d.reason})`);
@@ -1231,14 +1245,26 @@ export async function gateToolCall(
   signal?: AbortSignal,
 ): Promise<CallToolResult> {
   const log = opts.log ?? (() => {});
-  const args = rawArgs ?? {};
+  const rawObj = rawArgs ?? {};
+  const justification = typeof rawObj["_lelu_justification"] === "string" ? rawObj["_lelu_justification"] : undefined;
+  const args: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    if (k !== "_lelu_justification" && k !== "_lelu_justification_token") args[k] = v;
+  }
 
   // Only forward calls to tools the server actually lists, so the engine
   // always sees (and pins) the definition the call is made against.
   const def = await upstream.toolDefinition(name);
   if (!def) return blocked(name, "the server does not offer a tool by that name");
 
-  const verdict = await obtainVerdict(name, authorizeBody(def, args, opts), engine, opts, signal);
+  const body: ProxyAuthorizeBody = {
+    ...authorizeBody(def, args, opts),
+    ...(justification !== undefined ? { justification } : {}),
+    ...(typeof rawObj["_lelu_justification_token"] === "string"
+      ? { justification_token: rawObj["_lelu_justification_token"] }
+      : {}),
+  };
+  const verdict = await obtainVerdict(name, body, engine, opts, signal);
   if (verdict.refused !== undefined) return blocked(name, verdict.refused, verdict.traceId);
   const d = verdict.decision;
 

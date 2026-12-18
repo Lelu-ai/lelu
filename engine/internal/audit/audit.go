@@ -113,8 +113,9 @@ type Event struct {
 	// RFC 8693 act claim, then the calling agent. Empty when the call names
 	// no user, as before.
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
-	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
+	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected" | "requires_justification"
 	Reason          string           `json:"reason,omitempty"`
+	Justification   string           `json:"justification,omitempty"`
 	DowngradedScope string           `json:"downgraded_scope,omitempty"`
 	LatencyMS       float64          `json:"latency_ms"`
 	// InputHash is the SHA-256 of the normalized request payload — tamper-proof
@@ -594,6 +595,7 @@ type receiptCore struct {
 	ActorVerified                 bool    `json:"actor_verified"`
 	Decision                      string  `json:"decision"`
 	Reason                        string  `json:"reason"`
+	Justification                 string  `json:"justification,omitempty"`
 	DowngradedScope               string  `json:"downgraded_scope"`
 	LatencyMS                     float64 `json:"latency_ms"`
 	InputHash                     string  `json:"input_hash"`
@@ -653,6 +655,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		ActorVerified:                 e.ActorVerified,
 		Decision:                      e.Decision,
 		Reason:                        e.Reason,
+		Justification:                 e.Justification,
 		DowngradedScope:               e.DowngradedScope,
 		LatencyMS:                     e.LatencyMS,
 		InputHash:                     e.InputHash,

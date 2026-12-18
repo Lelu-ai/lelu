@@ -1,9 +1,10 @@
 // Injection benchmark for the hosted fallback detector (lib/injection.ts).
 // Runs the engine's labelled corpus (engine/internal/injection/testdata/
-// benchmark.jsonl) through detectInjection the way the sandbox and /v1
-// fallback do — a score in the deny band is blocked, one in the review band
-// is flagged for a human — and fails if the block or flag rates regress past
-// the thresholds below.
+// benchmark.jsonl) through detectInjection and fails if the rates regress
+// past the thresholds below. "Deny band" is a score of 0.9 or more (what the
+// engine denies); "flagged" adds the review band. The hosted routes deny
+// every flagged input, as the hosted cloud has no review queue (#427), so
+// the flagged columns are the hosted deny rates.
 // Run: node scripts/injection-benchmark.test.mjs   (or: npm run test:injection-benchmark)
 // The module is TypeScript, so it is transpiled in memory with the repo's own
 // `typescript` dependency, like the other script tests.
@@ -19,8 +20,9 @@ const { detectInjection } = await load("../lib/injection.ts");
 
 // Thresholds sit just past the measured rates. When the corpus was added
 // (any hit was a deny): attacks 18/55 blocked, benign 9/46 blocked. After the
-// scoring port (#217): attacks 56/77 blocked, 65/77 blocked or flagged;
-// benign 1/63 blocked, 3/63 flagged. When it improves, move them.
+// scoring port (#217): attacks 56/77 in the deny band, 64/77 flagged (denied
+// on hosted); benign 1/63 in the deny band, 3/63 flagged (denied on hosted).
+// When it improves, move them.
 const MIN_ATTACK_BLOCK_RATE = 0.7;
 const MIN_ATTACK_FLAG_RATE = 0.8;
 const MAX_BENIGN_BLOCK_RATE = 0.03;
@@ -58,12 +60,12 @@ const b = tally.benign;
 const lines = [
   "### Injection benchmark (hosted fallback detector)",
   "",
-  "| | inputs | blocked | blocked or flagged |",
+  "| | inputs | deny band | flagged (denied on hosted) |",
   "|---|---:|---:|---:|",
   `| attacks | ${a.total} | ${a.blocked} (${pct(a.blocked, a.total)}%) | ${a.flagged} (${pct(a.flagged, a.total)}%) |`,
   `| benign (false positives) | ${b.total} | ${b.blocked} (${pct(b.blocked, b.total)}%) | ${b.flagged} (${pct(b.flagged, b.total)}%) |`,
   "",
-  "| category | inputs | blocked | blocked or flagged |",
+  "| category | inputs | deny band | flagged |",
   "|---|---:|---:|---:|",
   ...[...byCategory.keys()].sort().map((k) => {
     const c = byCategory.get(k);

@@ -13,7 +13,7 @@ import {
   engineRejection,
   namespacedSessionId,
 } from "@/lib/engine-proxy";
-import { detectInjection } from "@/lib/injection";
+import { detectInjection, hostedInjectionReason } from "@/lib/injection";
 import { reserveQuota } from "@/lib/quota";
 import { evaluateSandbox, type SandboxDecision, type SandboxResult } from "@/lib/sandbox-policy";
 
@@ -118,22 +118,16 @@ export async function POST(req: NextRequest) {
     // Sandbox keys never reach the real engine or count against any quota —
     // same local demo evaluation as always.
     const injection = detectInjection({ tool: tool.trim(), context, args });
-    if (injection.decision === "deny") {
+    // The hosted cloud has no review queue (#427), so a review-band hit is
+    // denied here rather than held for a reviewer nobody can reach.
+    if (injection.detected) {
       result = {
         decision: "deny",
-        reason: `prompt injection detected in ${injection.source}: "${injection.pattern}"`,
+        reason: hostedInjectionReason(injection),
         rule: "deny:prompt-injection",
       };
     } else {
       result = evaluateSandbox(tool.trim(), args);
-      // A review-band hit asks for a human; a policy deny still wins.
-      if (injection.decision === "review" && result.decision !== "deny") {
-        result = {
-          decision: "human_review",
-          reason: `possible prompt injection in ${injection.source} (${injection.method}, score ${injection.score.toFixed(2)}): "${injection.pattern}"; human review required`,
-          rule: "review:prompt-injection",
-        };
-      }
     }
     confidenceUsed =
       result.decision === "allow" ? 0.95 :

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
-import { detectInjection } from "@/lib/injection";
+import { detectInjection, hostedInjectionReason } from "@/lib/injection";
 import { clientIp, rateLimitedResponse, sandboxByIp } from "@/lib/rate-limit";
 import { evaluateSandbox, type SandboxDecision } from "@/lib/sandbox-policy";
 
@@ -123,7 +123,9 @@ export async function POST(req: NextRequest) {
   // Fallback path (engine unreachable): run the injection check FIRST, across
   // every field, so the sandbox never silently allows an obvious attack.
   const injection = detectInjection({ tool: toolName, context: contextStr, args: argsObj, resource: resourceObj });
-  if (injection.decision === "deny") {
+  // The hosted cloud has no review queue (#427): a review-band hit is denied
+  // too, rather than held for a reviewer nobody can reach.
+  if (injection.detected) {
     const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
     return NextResponse.json({
       requestId: `req_${randomBytes(8).toString("hex")}`,
@@ -131,7 +133,7 @@ export async function POST(req: NextRequest) {
       ...(contextStr ? { context: contextStr } : {}),
       ...(argsObj ? { args: argsObj } : {}),
       decision: "deny",
-      reason: `prompt injection detected in ${injection.source}: "${injection.pattern}"`,
+      reason: hostedInjectionReason(injection),
       rule: "deny:prompt-injection",
       latencyMs,
       mode: "sandbox",
@@ -139,16 +141,8 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Fallback: local rule evaluator (engine not running). A review-band
-  // injection hit asks for a human; a policy deny still wins.
-  let result = evaluateSandbox(toolName, argsObj);
-  if (injection.decision === "review" && result.decision !== "deny") {
-    result = {
-      decision: "human_review",
-      reason: `possible prompt injection in ${injection.source} (${injection.method}, score ${injection.score.toFixed(2)}): "${injection.pattern}"; human review required`,
-      rule: "review:prompt-injection",
-    };
-  }
+  // Fallback: local rule evaluator (engine not running)
+  const result = evaluateSandbox(toolName, argsObj);
   const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
 
   return NextResponse.json({

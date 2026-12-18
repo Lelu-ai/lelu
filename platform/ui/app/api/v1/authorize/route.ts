@@ -113,6 +113,9 @@ export async function POST(req: NextRequest) {
   let providerSignalPresent: boolean | undefined;
   let confidenceSource: string | undefined;
   let riskScore: number | undefined;
+  // The engine's queue id for a human_review decision: look it up, wait on it
+  // and redeem it at /v1/queue/{id} (#427).
+  let reviewId: string | undefined;
   let quotaInfo: { plan: string; used: number; limit: number } | undefined;
 
   if (isSandbox) {
@@ -204,6 +207,7 @@ export async function POST(req: NextRequest) {
       allowed?: boolean;
       reason?: string;
       requires_human_review?: boolean;
+      review_id?: string;
       // Current engines send redirect with allowed=false; older engines send
       // compute/safe_tool/safe_args with allowed=true.
       redirect?: { tool?: string; args?: Record<string, unknown> };
@@ -257,6 +261,9 @@ export async function POST(req: NextRequest) {
     providerSignalPresent = engineData.provider_signal_present;
     confidenceSource = engineData.confidence_source;
     riskScore = engineData.risk_score;
+    if (decision === "human_review" && typeof engineData.review_id === "string" && engineData.review_id) {
+      reviewId = engineData.review_id;
+    }
   }
 
   const latencyMs = Date.now() - start;
@@ -307,6 +314,7 @@ export async function POST(req: NextRequest) {
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
     ...(confidenceSource !== undefined ? { confidenceSource } : {}),
     ...(riskScore !== undefined ? { riskScore } : {}),
+    ...(reviewId ? { reviewId } : {}),
     ...(quotaInfo ? { quota: quotaInfo } : {}),
     latencyMs,
     mode,

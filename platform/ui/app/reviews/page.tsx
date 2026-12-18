@@ -1,14 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Clock, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, KeyRound, RefreshCw, Trash2, X } from "lucide-react";
 import { DECISION_COLOR, ui } from "@/lib/ui";
 import { hasHiddenChars, visibleText } from "@/lib/visible-text";
 import type { ReviewItem } from "@/lib/review-queue";
 
-// Self-hosted review queue (#381): calls the engine held for a person, why
-// each was held, and approve or deny. Served only to dashboard admins when
-// LELU_DASHBOARD_REVIEW_QUEUE is on (see lib/review-queue.ts). Everything an
+// Review queue: calls the engine held for a person, why each was held, and
+// approve or deny. On the hosted cloud every account sees and decides its own
+// reviews (#427, lib/hosted-review-queue.ts), and creates reviewer keys for
+// the SDKs here. On a self-hosted dashboard it is served to admins when
+// LELU_DASHBOARD_REVIEW_QUEUE is on (#381, lib/review-queue.ts). Everything an
 // agent controls is shown through visibleText: React escapes markup, and
 // visibleText writes out characters a reader would not see.
 
@@ -109,6 +111,147 @@ function Args({ item }: { item: ReviewItem }) {
         <pre className={`${ui.code} max-h-96 overflow-auto whitespace-pre-wrap break-all`}>{json}</pre>
       )}
     </div>
+  );
+}
+
+type Mode = "hosted" | "self-hosted";
+
+interface Decision {
+  reviewId: string;
+  decision: "approved" | "denied" | "approval_vote";
+  via: "dashboard" | "reviewer_key";
+  reviewerLabel: string;
+  note: string;
+  createdAt: string;
+}
+
+interface ReviewerKey {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revoked: boolean;
+}
+
+function RecentDecisions({ decisions }: { decisions: Decision[] }) {
+  if (decisions.length === 0) return null;
+  return (
+    <section className={`${ui.card} mt-8 p-5`}>
+      <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Recently decided</h2>
+      <ul className="mt-3 divide-y divide-zinc-200 dark:divide-white/[0.06]">
+        {decisions.map((d, i) => (
+          <li key={`${d.reviewId}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-[13px]">
+            <span
+              className="font-medium"
+              style={{ color: d.decision === "denied" ? DECISION_COLOR.deny : DECISION_COLOR.allow }}
+            >
+              {d.decision === "approval_vote" ? "approval recorded" : d.decision}
+            </span>
+            <span className="font-mono text-[12px] text-zinc-500">{d.reviewId}</span>
+            <span className="text-zinc-700 dark:text-zinc-300">
+              by <Untrusted text={d.reviewerLabel} /> ({d.via === "dashboard" ? "dashboard" : "reviewer key"})
+            </span>
+            <span className="text-zinc-500">{ago(d.createdAt)}</span>
+            {d.note ? <Untrusted text={d.note} className="basis-full text-zinc-600 dark:text-zinc-400" /> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Reviewer keys: approve and deny from the SDKs (X-Lelu-Reviewer-Key). Hosted only. */
+function ReviewerKeys() {
+  const [keys, setKeys] = useState<ReviewerKey[]>([]);
+  const [name, setName] = useState("");
+  const [created, setCreated] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/reviewer-keys", { cache: "no-store" });
+    const body = (await res.json().catch(() => ({}))) as { keys?: ReviewerKey[] };
+    if (res.ok) setKeys(body.keys ?? []);
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function create() {
+    setBusy(true);
+    setError("");
+    setCreated("");
+    try {
+      const res = await fetch("/api/reviewer-keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { fullKey?: string; error?: string };
+      if (!res.ok || !body.fullKey) throw new Error(body.error ?? `Failed (${res.status})`);
+      setCreated(body.fullKey);
+      setName("");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    await fetch(`/api/reviewer-keys/${encodeURIComponent(id)}`, { method: "DELETE" });
+    load();
+  }
+
+  const active = keys.filter((k) => !k.revoked);
+  return (
+    <section className={`${ui.card} mt-8 p-5`}>
+      <h2 className="flex items-center gap-2 text-[15px] font-semibold text-zinc-950 dark:text-white">
+        <KeyRound className="h-4 w-4" /> Reviewer keys
+      </h2>
+      <p className="mt-1 text-[13px] text-zinc-600 dark:text-zinc-400">
+        To approve or deny from code or chat, give a person a reviewer key and send it as{" "}
+        <code className="font-mono">X-Lelu-Reviewer-Key</code> (the SDKs&apos; <code className="font-mono">reviewerKey</code>{" "}
+        option). Your API keys can read and redeem reviews but can&apos;t decide them, so an agent can&apos;t approve its own
+        calls. Each decision is recorded under the key&apos;s name.
+      </p>
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+        <label className="flex-1">
+          <span className={ui.label}>Who will use it</span>
+          <input className={ui.input} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} placeholder="alice" />
+        </label>
+        <button type="button" className={ui.btnPrimary} disabled={busy || !name.trim()} onClick={create}>
+          {busy ? "Creating…" : "Create reviewer key"}
+        </button>
+      </div>
+      {created && (
+        <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">
+          Copy it now; it is not shown again.
+          <pre className={`${ui.code} mt-2 select-all whitespace-pre-wrap break-all`}>{created}</pre>
+        </div>
+      )}
+      {error && <p className="mt-2 text-[12px] text-red-600 dark:text-red-400">{error}</p>}
+      {active.length > 0 && (
+        <ul className="mt-4 divide-y divide-zinc-200 dark:divide-white/[0.06]">
+          {active.map((k) => (
+            <li key={k.id} className="flex items-center justify-between gap-3 py-2 text-[13px]">
+              <span>
+                <span className="font-medium text-zinc-900 dark:text-white">
+                  <Untrusted text={k.name} />
+                </span>{" "}
+                <span className="font-mono text-[12px] text-zinc-500">lelu_rk_{k.keyPrefix}_…</span>{" "}
+                <span className="text-zinc-500">{k.lastUsedAt ? `used ${ago(k.lastUsedAt)}` : "never used"}</span>
+              </span>
+              <button type="button" className={ui.btnGhost} onClick={() => revoke(k.id)} aria-label={`Revoke ${k.name}`}>
+                <Trash2 className="h-4 w-4" /> Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -246,13 +389,15 @@ export default function ReviewsPage() {
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [total, setTotal] = useState(0);
   const [canResolve, setCanResolve] = useState(false);
+  const [mode, setMode] = useState<Mode>("self-hosted");
+  const [decisions, setDecisions] = useState<Decision[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "unavailable" | "error">("loading");
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/reviews?limit=50", { cache: "no-store" });
-      if (res.status === 404) {
+      if (res.status === 404 || res.status === 401) {
         setState("unavailable");
         return;
       }
@@ -260,12 +405,16 @@ export default function ReviewsPage() {
         items?: ReviewItem[];
         total?: number;
         canResolve?: boolean;
+        mode?: Mode;
+        decisions?: Decision[];
         error?: string;
       };
       if (!res.ok) throw new Error(body.error ?? `Failed (${res.status})`);
       setItems(body.items ?? []);
       setTotal(body.total ?? 0);
       setCanResolve(Boolean(body.canResolve));
+      setMode(body.mode === "hosted" ? "hosted" : "self-hosted");
+      setDecisions(body.decisions ?? []);
       setState("ready");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed");
@@ -287,7 +436,9 @@ export default function ReviewsPage() {
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Reviews</h1>
           <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-            Calls your engine held for a person, and why each one was held.
+            {mode === "hosted"
+              ? "Calls of yours the engine held for a person, and why each one was held. Approve or deny them here, or with a reviewer key."
+              : "Calls your engine held for a person, and why each one was held."}
           </p>
         </div>
         {state === "ready" && (
@@ -302,7 +453,7 @@ export default function ReviewsPage() {
 
       {state === "unavailable" && (
         <div className={`${ui.card} p-6 text-[14px] text-zinc-600 dark:text-zinc-400`}>
-          The review queue is available on self-hosted dashboards, to admins, when{" "}
+          The review queue is not turned on for this dashboard. On a self-hosted dashboard, admins can turn it on with{" "}
           <code className="font-mono">LELU_DASHBOARD_REVIEW_QUEUE=on</code>. See the approvals docs.
         </div>
       )}
@@ -328,6 +479,8 @@ export default function ReviewsPage() {
               ))}
             </div>
           )}
+          {mode === "hosted" && <RecentDecisions decisions={decisions} />}
+          {mode === "hosted" && <ReviewerKeys />}
         </>
       )}
     </main>

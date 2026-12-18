@@ -388,7 +388,9 @@ jobs:
 
       - name: Review queue tests
         working-directory: platform/ui
-        run: npm run test:review-queue
+        run: |
+          npm run test:review-queue
+          npm run test:hosted-review-queue
 
       - name: Hosted request and sandbox policy tests
         working-directory: platform/ui

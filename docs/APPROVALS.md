@@ -311,14 +311,53 @@ off by default:
 | `LELU_DASHBOARD_REVIEWER_KEY` | A reviewer key from the engine's `LELU_REVIEWER_KEYS`. Approvals and denials are sent with it, so the engine records that reviewer as the resolver; the note says which admin clicked. Without it the page is read-only |
 
 Keep it off on a multi-tenant deployment: the page shows every tenant's
-queue to the dashboard's admins. The hosted cloud doesn't serve the review
-queue.
+queue to the dashboard's admins. A multi-tenant dashboard uses the hosted
+mode below instead.
 
 Everything the agent controls is shown as text, never markup, and characters
 a reader wouldn't see (zero-width, bidi controls, Unicode tags) are written
 out as `[U+XXXX]`, with a warning on the item, as in the chat messages above.
 Long arguments are collapsed. The dashboard approves with scope `once` only;
 use the API to create a standing grant.
+
+### On the hosted cloud
+
+The hosted cloud (lelu-ai.com) serves `/v1/queue/pending`, `/v1/queue/{id}`,
+`/wait`, `/approve`, `/deny`, `/redeem` and `/executed` with the same request
+and response bodies as the engine, so the SDKs' `waitAndRedeem`,
+`wait_and_redeem`, `WaitAndRedeem`, `approveQueueItem` and the rest work
+against it unchanged. The queue is still the engine's: the cloud forwards to
+the engine its authorize calls go to (`platform/ui/lib/hosted-review-queue.ts`).
+What the cloud adds:
+
+- **One account's reviews only.** Every item carries the `tenant_id` the
+  cloud set from the API key at authorize time. Each route loads the item
+  first and answers 404, as for a missing one, when it belongs to another
+  account; the pending list is filtered by tenant and checked again.
+- **A person decides.** `/approve` and `/deny` take a *reviewer key*
+  (`lelu_rk_…`, created on the dashboard's Reviews page, sent as
+  `X-Lelu-Reviewer-Key` or alone as Bearer) or a signed-in dashboard session.
+  The account's API keys can list, read, wait on, redeem and report, never
+  resolve, so an agent can't approve its own call.
+- **Who decided is recorded** in the response's `resolved_by`, in
+  `resolution_note` (the cloud appends `[hosted reviewer: <name> (<how>,
+  account <id>)]`), in `lelu_review_decisions`, and as `review:approve`,
+  `review:deny` and `review:redeem` events in the account's signed audit log
+  (mode `review`; not counted as authorize calls). The engine itself names
+  the cloud's reviewer credential as the resolver.
+- **Redeem is bound to the call.** The redeem body is shaped exactly like an
+  authorize call (actor, `tenant_id` and `acting_for` come from the key, never
+  the body), so the engine's fingerprint check and single redemption apply.
+
+Not on the hosted cloud yet: standing grants (`scope` other than `once`,
+`/v1/grants` answers 501), rules needing several reviewers, and Slack or
+Teams buttons (they are configured per engine, not per account).
+
+Operator setup: add a reviewer to the engine, `LELU_REVIEWER_KEYS=lelu-cloud:<secret>`,
+and give the cloud the same secret as `LELU_HOSTED_REVIEWER_KEY`. Without it
+every `/v1/queue/...` route answers 501 as before. The engine keeps the queue
+in memory unless `REDIS_ADDR` (or SQLite) is set, so reviews pending during
+an engine restart are lost; their redeem then fails closed.
 
 ## Standing grants: approve once, for a while
 

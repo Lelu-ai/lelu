@@ -263,6 +263,19 @@ export const HUMAN_REVIEW_DOCS_URL = "https://lelu-ai.com/docs/approvals#hosted-
  */
 export function unsupportedEngineRoute(path: readonly string[]): { status: 501; body: { error: string; docs: string; path: string } } {
   const p = `/v1/${path.map((s) => encodeURIComponent(s)).join("/")}`;
+  if (path[0] === "grants") {
+    return {
+      status: 501,
+      body: {
+        error:
+          "standing grants are not available on the hosted cloud yet: approve each review with scope \"once\" (the default) through /v1/queue/{id}/approve or the dashboard.",
+        docs: HUMAN_REVIEW_DOCS_URL,
+        path: p,
+      },
+    };
+  }
+  // Only while the hosted queue is off (LELU_HOSTED_REVIEWER_KEY unset):
+  // otherwise app/v1/queue serves these paths (lib/hosted-review-queue.ts).
   if (path[0] === "queue") {
     return {
       status: 501,

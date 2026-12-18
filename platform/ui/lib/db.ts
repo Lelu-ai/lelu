@@ -351,6 +351,53 @@ async function applySchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_lelu_agents_user ON lelu_agents (user_id, status)
   `;
 
+  // Reviewer keys for the hosted review queue (#427): a person's credential
+  // to approve or deny the account's reviews from the SDKs
+  // (X-Lelu-Reviewer-Key). Kept apart from lelu_api_keys so the API key an
+  // agent runs with can never resolve its own reviews. Only the SHA-256 of
+  // the key is stored.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_reviewer_keys (
+      id           TEXT PRIMARY KEY,
+      user_id      TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      name         TEXT NOT NULL,
+      key_prefix   TEXT NOT NULL,
+      key_hash     TEXT NOT NULL UNIQUE,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_used_at TIMESTAMPTZ,
+      revoked      BOOLEAN NOT NULL DEFAULT FALSE,
+      revoked_at   TIMESTAMPTZ
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_reviewer_keys_user ON lelu_reviewer_keys (user_id, revoked)
+  `;
+
+  // Who approved or denied each hosted review (#427). The engine records the
+  // cloud's own reviewer credential as the resolver, so the person (a
+  // dashboard user or a reviewer key) is kept here, and in the note the
+  // engine audits. reviewer_id is the user id for a dashboard decision, the
+  // reviewer key's id otherwise.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_review_decisions (
+      id             BIGSERIAL PRIMARY KEY,
+      review_id      TEXT NOT NULL,
+      user_id        TEXT NOT NULL REFERENCES lelu_users(id) ON DELETE CASCADE,
+      decision       TEXT NOT NULL CHECK (decision IN ('approved', 'denied', 'approval_vote')),
+      via            TEXT NOT NULL CHECK (via IN ('dashboard', 'reviewer_key')),
+      reviewer_id    TEXT NOT NULL,
+      reviewer_label TEXT NOT NULL,
+      note           TEXT NOT NULL DEFAULT '',
+      created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_review_decisions_user ON lelu_review_decisions (user_id, created_at DESC)
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_lelu_review_decisions_review ON lelu_review_decisions (review_id)
+  `;
+
   await sql`
     CREATE TABLE IF NOT EXISTS lelu_rate_limits (
       key      TEXT PRIMARY KEY,

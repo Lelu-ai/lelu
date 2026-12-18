@@ -23,6 +23,8 @@
     "test:injection-benchmark": "node scripts/injection-benchmark.test.mjs",
     "test:injection-shared": "node scripts/injection-shared.test.mjs",
     "test:review-queue": "node scripts/review-queue.test.mjs",
+    "test:hosted-review-queue": "node scripts/hosted-review-queue.test.mjs",
+    "test:hosted-review-queue-db": "node scripts/hosted-review-queue-db.test.mjs",
     "test:sandbox-policy": "node scripts/sandbox-policy.test.mjs"
   },
   "dependencies": {

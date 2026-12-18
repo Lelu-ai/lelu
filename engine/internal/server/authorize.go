@@ -1269,6 +1269,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ActorIssuer:                   req.agentIdentity.Issuer,
 		DelegationChain:               delegationChain(req),
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
+		ShadowMode:                    h.mode == EnforcementModeShadow,
+		ReviewID:                      reviewID,
 		Reason:                        finalReason,
 		DowngradedScope:               downgradedScope,
 		LatencyMS:                     totalLatency,

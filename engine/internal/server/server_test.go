@@ -883,7 +883,7 @@ func TestRateLimit_AuthEndpoint(t *testing.T) {
 	assert.Equal(t, true, got["rate_limited"])
 	assert.EqualValues(t, retry, got["retry_after"])
 	assert.Contains(t, got["reason"], "rate limit exceeded")
-	assert.Equal(t, "rate limit exceeded for tenant", got["error"])
+	assert.Equal(t, "rate limit exceeded for credential", got["error"])
 }
 
 // Issue #113: with a single static API key, callers can rotate the

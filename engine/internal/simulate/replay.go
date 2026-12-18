@@ -115,13 +115,19 @@ type ArgsDependence struct {
 	// replaced or absent.
 	ResourceAll   bool
 	ResourceRules []ArgsRule
+	// ResourceReason explains ResourceAll. Empty means the Rego wording.
+	ResourceReason string
 }
 
 // ExplainResource returns why action can't be replayed from an event whose
 // resource values were not stored, or "".
 func (d ArgsDependence) ExplainResource(action, mode string) string {
 	if d.ResourceAll {
-		return "the Rego policy reads input.resource, and this event was written with payload_mode=" + mode + ", which does not keep resource values"
+		what := d.ResourceReason
+		if what == "" {
+			what = "the Rego policy reads input.resource"
+		}
+		return what + ", and this event was written with payload_mode=" + mode + ", which does not keep resource values"
 	}
 	for _, r := range d.ResourceRules {
 		if globMatch(r.Match, action) {
@@ -161,6 +167,30 @@ var (
 	regoArgsRef     = regexp.MustCompile(`input\s*(\.\s*args\b|\[\s*"args"\s*\])`)
 	regoResourceRef = regexp.MustCompile(`input\s*(\.\s*resource\b|\[\s*"resource"\s*\])`)
 )
+
+var (
+	// A Cedar policy reads arguments through context.args, or through
+	// context.code_args / code_args_size, which are built from them.
+	cedarArgsRef = regexp.MustCompile(`context\s*(\.\s*(args|code_args|code_args_size)\b|\[\s*"(args|code_args|code_args_size)"\s*\])`)
+	// The resource map is the resource entity (its id and attributes) and
+	// context.resource.
+	cedarResourceRef = regexp.MustCompile(`\bresource\s*(\.|\[|has\b|==|!=|in\b|is\b)|context\s*(\.\s*resource\b|\[\s*"resource"\s*\])`)
+)
+
+// AnalyzeCedarPolicy reports how a Cedar policy depends on call arguments and
+// resource values. Like the Rego analysis it is a text search, so a mention
+// in a comment counts too, which only errs toward "not replayable".
+func AnalyzeCedarPolicy(data []byte) ArgsDependence {
+	dep := ArgsDependence{}
+	if cedarResourceRef.Match(data) {
+		dep.ResourceAll = true
+		dep.ResourceReason = "the Cedar policy reads the resource"
+	}
+	if cedarArgsRef.Match(data) {
+		dep.All, dep.Reason = true, "the Cedar policy reads context.args, which the audit log does not record"
+	}
+	return dep
+}
 
 // AnalyzePolicy reports how a policy file depends on call arguments. isRego
 // selects the format; YAML is parsed loosely so a field this package does not

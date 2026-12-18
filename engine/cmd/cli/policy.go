@@ -28,8 +28,8 @@ const (
 )
 
 const policyUsage = `Usage:
-  lelu-cli policy replay --audit <audit.jsonl|-> --policy <proposed.yaml|.rego> [options]
-  lelu-cli policy test --policy <policy.yaml|.rego> --cases <cases.yaml> [options]
+  lelu-cli policy replay --audit <audit.jsonl|-> --policy <proposed.yaml|.rego|.cedar> [options]
+  lelu-cli policy test --policy <policy.yaml|.rego|.cedar> --cases <cases.yaml> [options]
 
 ` + "`policy test`" + ` runs table-driven cases against a policy; see
 ` + "`lelu-cli policy test --help`" + `. The rest of this text covers replay.
@@ -40,7 +40,8 @@ shadow mode, or on a pull request that changes the policy.
 
 Options:
   --audit path               audit log (JSON lines from the engine's audit sink), or - for stdin
-  --policy path              proposed policy: YAML, or Rego (.rego file or a directory)
+  --policy path              proposed policy: YAML, Rego (.rego file or a directory)
+                             or Cedar (.cedar file)
   --current path             current policy; "before" is evaluated with it. Without it,
                              "before" is the decision the engine recorded
   --rego-query query         Rego query for Rego policies (default "data.lelu.authz")
@@ -244,14 +245,25 @@ func parseSince(v string, now time.Time) (time.Time, error) {
 	return now.Add(-d), nil
 }
 
-// loadPolicyFile loads a YAML or Rego policy and analyzes its use of call
-// arguments. A directory or a .rego file is Rego.
+// loadPolicyFile loads a YAML, Rego or Cedar policy and analyzes its use of
+// call arguments. A .cedar file is Cedar; a directory or a .rego file is Rego;
+// anything else is YAML.
 func loadPolicyFile(p, regoQuery string) (*evaluator.Evaluator, simulate.ArgsDependence, error) {
 	st, err := os.Stat(p)
 	if err != nil {
 		return nil, simulate.ArgsDependence{}, err
 	}
 	ev := evaluator.New()
+	if !st.IsDir() && evaluator.IsCedarPath(p) {
+		if err := ev.LoadCedarPolicy(p); err != nil {
+			return nil, simulate.ArgsDependence{}, err
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return nil, simulate.ArgsDependence{}, err
+		}
+		return ev, simulate.AnalyzeCedarPolicy(src), nil
+	}
 	if st.IsDir() || simulate.IsRegoPath(p) {
 		if err := ev.LoadRegoPolicy(p, regoQuery); err != nil {
 			return nil, simulate.ArgsDependence{}, err

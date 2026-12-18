@@ -41,7 +41,7 @@ described in [SECURITY.md](SECURITY.md).
 | `sdk/openclaw/` | OpenClaw guard plugin. | Node 20+ |
 | `platform/` | Control-plane API for the hosted dashboard. Uses Postgres. | Go |
 | `platform/ui/` | Next.js dashboard and the lelu-ai.com site. | Node 20+ |
-| `config/` | Sample YAML policy (`auth.yaml`) and Rego policies (`auth.rego`, `skills/*.rego`). | YAML, Rego |
+| `config/` | Sample YAML policy (`auth.yaml`), Rego policies (`auth.rego`, `skills/*.rego`) and a Cedar policy (`auth.cedar`). | YAML, Rego, Cedar |
 | `examples/` | Runnable examples, one directory each. | |
 | `docs/` | Design notes, security roadmap, deployment guidance. | |
 

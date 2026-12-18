@@ -54,10 +54,12 @@ import {
   type CallToolResult,
   type GetPromptResult,
   type ReadResourceResult,
+  type RequestId,
   type ServerNotification,
   type ServerCapabilities,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
+import { askInChat, httpReviewApi, type ReviewApi } from "./chat-approval.js";
 import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
 import { stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
 import { connectUpstream, normalizeServerUrl, withInjectedHeaders, type UpstreamSpec } from "./upstream.js";
@@ -525,6 +527,11 @@ export interface GateOptions extends OutputScreenOptions {
   reviewTimeoutMs: number;
   /** Called about every wait slice while a call is held for review. */
   onWaiting?: (reviewId: string, elapsedMs: number) => void;
+  /**
+   * Asks the person at the MCP client about a held call, next to the wait.
+   * Must not reject. The signal aborts as soon as the wait ends.
+   */
+  askInChat?: (reviewId: string, body: ProxyAuthorizeBody, signal: AbortSignal) => Promise<void>;
   /** Called with the engine's policy_digest on each authorize response. */
   onPolicyDigest?: (digest: string) => void;
   /** Credentials to fetch from the vault and inject at execution time after allow. */
@@ -1142,11 +1149,20 @@ async function obtainVerdict(
     if (!d.review_id) return refuse(`${d.reason} (no review_id was returned)`, d.trace_id);
     log(`${name}: held for human review ${d.review_id} (${d.reason})`);
     let state: ReviewState;
+    // An answer in the chat resolves the review, which ends the wait below.
+    const prompt = new AbortController();
+    const withdraw = () => prompt.abort();
+    if (signal?.aborted) withdraw();
+    signal?.addEventListener("abort", withdraw, { once: true });
+    void opts.askInChat?.(d.review_id, body, prompt.signal);
     try {
       state = await waitForVerdict(engine, d.review_id, opts, signal);
     } catch (err) {
       log(`waiting on review ${d.review_id} failed: ${err instanceof Error ? err.message : err}`);
       return refuse(`waiting for review ${d.review_id} failed`, d.trace_id);
+    } finally {
+      withdraw();
+      signal?.removeEventListener("abort", withdraw);
     }
     if (state.status === "timeout") {
       return refuse(`review ${d.review_id} was not resolved within ${Math.round(opts.reviewTimeoutMs / 1000)}s`, d.trace_id);
@@ -1293,6 +1309,8 @@ export interface ProxyConfig {
   upstreamTimeoutMs?: number;
   /** Filter always-denied tools from tools/list (default true). */
   filterTools?: boolean;
+  /** Ask about held calls in the chat too, approving with this reviewer key. */
+  chatApproval?: { reviewerKey: string };
 }
 
 /**
@@ -1356,6 +1374,8 @@ export interface ProxyServerOptions {
   upstreamTimeoutMs?: number;
   /** Filter always-denied tools from tools/list (default true). */
   filterTools?: boolean;
+  /** Set to ask about held calls in the chat too (--approve-in-chat). */
+  reviewApi?: ReviewApi;
   /**
    * Optional callback to run a stdio tool call with injected env vars in an
    * isolated per-call child process. Trade-off: upstream session state is not
@@ -1446,13 +1466,54 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     return { ...res, tools: visible };
   });
 
+  if (o.reviewApi) {
+    server.oninitialized = () => {
+      if (server?.getClientCapabilities()?.elicitation?.form === undefined) {
+        log("this MCP client can't show approval prompts, so held calls wait for an answer elsewhere");
+        return;
+      }
+      // Clients built on the TypeScript SDK (1.32.2 at least) ignore the
+      // cancellation of request 0, so the first prompt could not be withdrawn.
+      // This uses that id up.
+      void server.ping().catch(() => {});
+    };
+  }
+
+  // Asks the person at the host about a held call (--approve-in-chat).
+  const chatPrompt = (api: ReviewApi, relatedRequestId: RequestId): NonNullable<GateOptions["askInChat"]> =>
+    (reviewId, body, signal) => {
+      const tool = body.mcp_tool;
+      const clientName = server?.getClientVersion()?.name;
+      return askInChat(
+        {
+          reviewId,
+          serverName: gate.serverName,
+          action: body.action,
+          args: body.args ?? {},
+          ...(tool?.annotations ? { annotations: tool.annotations } : {}),
+        },
+        {
+          api,
+          canAsk: () => server?.getClientCapabilities()?.elicitation?.form !== undefined,
+          // The SDK would give up after 60 seconds; the review timeout decides.
+          ask: (prompt, sig) =>
+            server!.elicitInput(prompt, { signal: sig, timeout: gate.reviewTimeoutMs, relatedRequestId }),
+          ...(tool ? { toolStatus: async () => (await engine.checkTool(gate.actor, tool)).status } : {}),
+          ...(clientName ? { clientName } : {}),
+          log,
+        },
+        signal,
+      );
+    };
+
   // The gate options for one request from the host.
   const callGate = (
     progressToken: string | number | undefined,
-    extra: { sendNotification: (n: ServerNotification) => Promise<void> },
+    extra: { requestId: RequestId; sendNotification: (n: ServerNotification) => Promise<void> },
   ): GateOptions => ({
     ...gate,
     log,
+    ...(o.reviewApi ? { askInChat: chatPrompt(o.reviewApi, extra.requestId) } : {}),
     onPolicyDigest: (digest) => policyFilter?.observePolicyDigest(digest),
     // Progress while held for review, so hosts that reset their request
     // timeout on progress don't give up on a call a person is looking at.
@@ -1527,6 +1588,9 @@ export async function runProxy(cfg: ProxyConfig): Promise<void> {
     log,
     ...(cfg.upstreamTimeoutMs !== undefined ? { upstreamTimeoutMs: cfg.upstreamTimeoutMs } : {}),
     ...(cfg.filterTools !== undefined ? { filterTools: cfg.filterTools } : {}),
+    ...(cfg.chatApproval
+      ? { reviewApi: httpReviewApi(cfg.engineUrl, cfg.apiKey, cfg.chatApproval.reviewerKey, cfg.timeoutMs) }
+      : {}),
     ...(spec.kind === "stdio"
       ? {
           callWithInjectedEnv: async (name, args, env, signal) => {

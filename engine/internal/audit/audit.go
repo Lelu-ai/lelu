@@ -576,12 +576,33 @@ func DeriveKeyID(pub *rsa.PublicKey) (string, error) {
 // failure mode. Map fields (Resource) are safe here because encoding/json
 // sorts map keys, so the encoding is deterministic.
 type receiptCore struct {
+	PrevHash              string            `json:"prev_hash"`
+	Seq                   uint64            `json:"seq"`
+	TenantID              string            `json:"tenant_id"`
+	TraceID               string            `json:"trace_id"`
+	Timestamp             time.Time         `json:"timestamp"`
+	Actor                 string            `json:"actor"`
+	Action                string            `json:"action"`
+	Resource              map[string]string `json:"resource"`
+	ConfidenceScore       float64           `json:"confidence_score"`
+	RawConfidence         float64           `json:"raw_confidence,omitempty"`
+	CalibratedConfidence  float64           `json:"calibrated_confidence,omitempty"`
+	TrustTier             string            `json:"trust_tier,omitempty"`
+	ProviderSignalPresent bool              `json:"provider_signal_present"`
+	// omitempty so events written before it existed canonicalize as they
+	// did when they were signed.
 	ConfidenceSource              string  `json:"confidence_source,omitempty"`
 	ActorVerified                 bool    `json:"actor_verified"`
 	Decision                      string  `json:"decision"`
 	Reason                        string  `json:"reason"`
 	Justification                 string  `json:"justification,omitempty"`
 	DowngradedScope               string  `json:"downgraded_scope"`
+	LatencyMS                     float64 `json:"latency_ms"`
+	InputHash                     string  `json:"input_hash"`
+	OutputHash                    string  `json:"output_hash"`
+	PolicyDigest                  string  `json:"policy_digest"`
+	ExternalEvidenceRef           string  `json:"external_evidence_ref,omitempty"`
+	ExternalEvidenceReceiptDigest string  `json:"external_evidence_receipt_digest,omitempty"`
 	// omitempty, like the two fields above, so events written before these
 	// fields existed (and every full-mode event) canonicalize exactly as
 	// they did when they were signed.

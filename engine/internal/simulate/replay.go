@@ -411,7 +411,7 @@ func Replay(ctx context.Context, events []audit.Event, opts ReplayOptions) Repla
 		}
 
 		conf := e.ConfidenceScore
-		tr := Trace{Kind: "agent", TenantID: e.TenantID, Actor: e.Actor, Action: e.Action, Resource: e.Resource, Confidence: &conf, ProviderSignalPresent: e.ProviderSignalPresent}
+		tr := Trace{Kind: "agent", TenantID: e.TenantID, Actor: e.Actor, Action: e.Action, Resource: e.Resource, Confidence: &conf, ProviderSignalPresent: e.ProviderSignalPresent, ConfidenceSource: e.ConfidenceSource}
 		before := recorded
 		if opts.Current != nil {
 			d, err := opts.Sim.Evaluate(ctx, opts.Current, tr)

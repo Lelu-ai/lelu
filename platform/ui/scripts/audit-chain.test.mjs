@@ -377,7 +377,7 @@ if (PGLITE) {
     traceId: `req_${userId}_${i}`, userId, keyId: "key_1", actor: `agent-${i % 3}`, action: "refund_payment",
     decision: i % 5 ? "allowed" : "denied", reason: `r${i} <&>`, rule: "engine", confidence: 0.91234, latencyMs: i,
     mode: userId ? "live" : "sandbox", inputHash: "cd".repeat(32), outputHash: "ef".repeat(32),
-    ...(i % 2 ? { providerSignalPresent: true, trustTier: "high" } : {}), ...over,
+    ...(i % 2 ? { providerSignalPresent: true, trustTier: "high", confidenceSource: "logprobs" } : { confidenceSource: "consistency" }), ...over,
   });
   const exportChain = async (chainId) => {
     const head = await audit.getAuditChainHead(chainId);

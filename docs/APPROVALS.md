@@ -103,6 +103,7 @@ score, a risky action or a tainted session:
   ],
   "confidence": 0.94,
   "provider_signal_present": false,
+  "confidence_source": "self_reported",
   "risk_score": 0.31,
   "risk_criticality": 0.6
 }
@@ -114,7 +115,9 @@ score, a risky action or a tainted session:
 is `true`). Each `outcome` is what that check alone asked for; the item exists
 because the strictest of them, after standing grants, was a review.
 `provider_signal_present` is `false` when the agent reported its confidence
-itself. A reason is engine text but can quote the call, so render it as
+itself or sent a consistency signal; `confidence_source` says which:
+`logprobs`, `consistency` (lower assurance, see
+[CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)), `self_reported` or `none`. A reason is engine text but can quote the call, so render it as
 untrusted. Items enqueued before this field existed, and tool-definition
 reviews, have no `why`.
 

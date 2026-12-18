@@ -514,11 +514,20 @@ const (
 type ConfidenceConfig struct {
 	AllowUnverifiedConfidence bool
 	MissingSignalMode         MissingConfidenceMode
+	// Consistency holds the thresholds and minimum sample count for a
+	// lower-assurance consistency signal (#378). Zero values take the
+	// defaults in the confidence package; a threshold below its log-prob
+	// counterpart is raised to it.
+	Consistency confidence.ConsistencyConfig
 }
 
 func (c ConfidenceConfig) withDefaults() ConfidenceConfig {
 	if c.MissingSignalMode == "" {
 		c.MissingSignalMode = MissingConfidenceDeny
+	}
+	// New has already rejected a config this fails on.
+	if cc, err := c.Consistency.WithDefaults(); err == nil {
+		c.Consistency = cc
 	}
 	return c
 }
@@ -552,6 +561,9 @@ func New(
 	tp *telemetry.Provider,
 	db *sql.DB,
 ) (*Handler, error) {
+	if _, err := confCfg.Consistency.WithDefaults(); err != nil {
+		return nil, fmt.Errorf("confidence: %w", err)
+	}
 	if mode == "" {
 		mode = EnforcementModeEnforce
 	}

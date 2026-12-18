@@ -46,7 +46,9 @@ export default function DocsApiAuthorize() {
   "confidence_signal": {           // Required in practice: the hosted engine denies a call
     "provider": "openai",          // without one. Token log-probs of the model response
     "token_logprobs": [-0.02, -0.11, -0.05]   // that proposed the call.
-  },
+  },                               // Claude has no log-probs: send instead
+                                   // "consistency": {"samples": 5, "agreeing": 4}
+                                   // (lower assurance, see /docs/confidence#consistency)
   "context": "optional context",   // Optional: free-form context string
   "args": {                        // Optional: structured tool arguments
     "to": "user@example.com"
@@ -92,6 +94,7 @@ export default function DocsApiAuthorize() {
   "reason": "action authorized",
   "rule": "engine",
   "providerSignalPresent": true,
+  "confidenceSource": "logprobs",
   "quota": { "plan": "free", "used": 42, "limit": 1000 },
   "latencyMs": 38,
   "mode": "live",
@@ -124,6 +127,7 @@ export default function DocsApiAuthorize() {
   "reason": "confidence 82% requires human approval (threshold 90%)",
   "rule": "engine",
   "providerSignalPresent": true,
+  "confidenceSource": "logprobs",
   "quota": { "plan": "free", "used": 43, "limit": 1000 },
   "latencyMs": 40,
   "mode": "live",
@@ -152,6 +156,7 @@ export default function DocsApiAuthorize() {
   "reason": "no confidence signal detected; request denied. The hosted engine requires a confidence signal derived from your LLM provider's response: … See https://lelu-ai.com/docs/confidence#providing-confidence",
   "rule": "engine",
   "providerSignalPresent": false,
+  "confidenceSource": "none",
   "quota": { "plan": "free", "used": 44, "limit": 1000 },
   "latencyMs": 35,
   "mode": "live",

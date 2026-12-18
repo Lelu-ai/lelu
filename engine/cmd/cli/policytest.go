@@ -48,6 +48,7 @@ Cases file:
                                      # and Cedar context.args
       confidence: 0.95               # optional, default 1.0
       provider_signal_present: true  # optional, default false
+      confidence_source: logprobs    # optional: logprobs | consistency | self_reported
       expect: allow                  # allow | review | deny | compute | read_only
     - name: big refunds need a human
       actor: billing_bot
@@ -85,6 +86,7 @@ type policyTestCase struct {
 	Scope                 string                 `yaml:"scope,omitempty" json:"scope"`
 	Confidence            *float64               `yaml:"confidence,omitempty" json:"confidence"`
 	ProviderSignalPresent bool                   `yaml:"provider_signal_present,omitempty" json:"provider_signal_present"`
+	ConfidenceSource      string                 `yaml:"confidence_source,omitempty" json:"confidence_source,omitempty"`
 	Expect                string                 `yaml:"expect" json:"expect"`
 	ReasonContains        string                 `yaml:"reason_contains,omitempty" json:"reason_contains"`
 }
@@ -274,6 +276,7 @@ func runPolicyTestCase(ctx context.Context, sim *simulate.Evaluator, eval *evalu
 		Scope:                 c.Scope,
 		Args:                  c.Args,
 		ProviderSignalPresent: c.ProviderSignalPresent,
+		ConfidenceSource:      c.ConfidenceSource,
 	}
 	if kind == "agent" {
 		conf := 1.0

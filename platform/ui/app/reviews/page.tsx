@@ -72,6 +72,8 @@ function Why({ item }: { item: ReviewItem }) {
             Confidence {(why.confidence * 100).toFixed(0)}%{" "}
             {why.provider_signal_present ? (
               <span className="text-emerald-700 dark:text-emerald-300">(provider signal)</span>
+            ) : why.confidence_source === "consistency" ? (
+              <span className="text-sky-700 dark:text-sky-300">(consistency, lower assurance)</span>
             ) : (
               <span className="text-amber-700 dark:text-amber-300">(self-reported)</span>
             )}

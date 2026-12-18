@@ -108,6 +108,7 @@ export async function POST(req: NextRequest) {
         policy_digest?: string;
         trust_tier?: string;
         provider_signal_present?: boolean;
+        confidence_source?: string;
         error?: string;
       } & Record<string, unknown>)
     | null;
@@ -165,6 +166,7 @@ export async function POST(req: NextRequest) {
     ...(typeof data.provider_signal_present === "boolean"
       ? { providerSignalPresent: data.provider_signal_present }
       : {}),
+    ...(typeof data.confidence_source === "string" ? { confidenceSource: data.confidence_source } : {}),
   }));
 
   return NextResponse.json(data);

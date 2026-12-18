@@ -481,6 +481,16 @@ func main() {
 	h, err := server.New(eval, tokenSvc, confGate, auditWriter, reviewQueue, apiKey, server.ConfidenceConfig{
 		AllowUnverifiedConfidence: allowUnverifiedConfidence,
 		MissingSignalMode:         missingConfidenceMode,
+		// Lower-assurance consistency signal (#378). Unset or unparseable
+		// values take the defaults (0.95 / 0.80 / 0.60, 3 samples), a value
+		// above 1 or out of order stops startup, and a
+		// threshold below its log-prob counterpart is raised to it.
+		Consistency: confidence.ConsistencyConfig{
+			FullPermissionAbove: parseFloatOr(envOr("CONFIDENCE_CONSISTENCY_FULL", ""), 0),
+			HumanReviewAbove:    parseFloatOr(envOr("CONFIDENCE_CONSISTENCY_REVIEW", ""), 0),
+			HardDenyBelow:       parseFloatOr(envOr("CONFIDENCE_CONSISTENCY_DENY", ""), 0),
+			MinSamples:          parseIntOr(envOr("CONFIDENCE_CONSISTENCY_MIN_SAMPLES", ""), 0),
+		},
 	}, enforcementMode, incidentNotifier, rl, fb, tp, db)
 	if err != nil {
 		log.Fatalf("server init: %v", err)

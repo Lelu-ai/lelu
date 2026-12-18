@@ -55,6 +55,25 @@ type AgentAuthRequest struct {
 	// high-risk actions (#253). It is a shape check, not proof the log-probs
 	// came from a real provider response.
 	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
+	// ConfidenceSource says where Confidence came from: "logprobs",
+	// "consistency" (a lower-assurance signal, #378), "self_reported" or
+	// "none". Policies read it as context.confidence_source (when:) or
+	// input.confidence_source (Rego). Empty means "logprobs" when
+	// ProviderSignalPresent is set and "self_reported" otherwise, so
+	// callers that predate it see the same values as before.
+	ConfidenceSource string `json:"confidence_source,omitempty"`
+}
+
+// confidenceSource returns ConfidenceSource, or the value implied by
+// ProviderSignalPresent when it is empty.
+func (r AgentAuthRequest) confidenceSource() string {
+	if r.ConfidenceSource != "" {
+		return r.ConfidenceSource
+	}
+	if r.ProviderSignalPresent {
+		return "logprobs"
+	}
+	return "self_reported"
 }
 
 // policyActor is the name rules and agent_scopes are matched against.

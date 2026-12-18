@@ -33,6 +33,12 @@ export interface AuditEventRow {
   trust_tier: string | null;
   /** Whether confidence came from a provider signal; null when not recorded. */
   provider_signal_present: boolean | null;
+  /**
+   * Where the confidence came from: "logprobs", "consistency" (a
+   * lower-assurance signal, #378), "self_reported" or "none"; null when not
+   * recorded.
+   */
+  confidence_source: string | null;
   created_at: string;
   /**
    * The account's hash chain (lib/audit-chain.ts). seq is this account's own
@@ -66,6 +72,7 @@ export interface LogAuditEventInput {
   policyDigest?: string;
   trustTier?: string;
   providerSignalPresent?: boolean;
+  confidenceSource?: string;
 }
 
 // The subset of the postgres.js client appendAuditEvent uses: a tagged
@@ -107,6 +114,7 @@ export async function appendAuditEvent(sql: AuditSql, input: LogAuditEventInput)
     confidence: storedConfidence(input.confidence),
     trustTier: input.trustTier === undefined ? null : storedText(input.trustTier),
     providerSignalPresent: input.providerSignalPresent ?? null,
+    confidenceSource: input.confidenceSource === undefined ? null : storedText(input.confidenceSource),
     decision: input.decision,
     reason: storedText(input.reason),
     latencyMs: Number.isFinite(input.latencyMs) ? Math.max(0, Math.round(input.latencyMs)) : 0,
@@ -139,13 +147,13 @@ export async function appendAuditEvent(sql: AuditSql, input: LogAuditEventInput)
       INSERT INTO lelu_audit_events
         (trace_id, user_id, key_id, actor, action, decision, reason, rule, policy_name,
          confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
-         provider_signal_present, created_at, chain_id, seq, prev_hash, hash, signature, kid)
+         provider_signal_present, confidence_source, created_at, chain_id, seq, prev_hash, hash, signature, kid)
       VALUES
         (${c.traceId}, ${input.userId}, ${c.keyId}, ${c.actor}, ${c.action},
          ${c.decision}, ${c.reason}, ${c.rule}, ${c.policyName},
          ${c.confidence}, ${c.latencyMs}, ${c.mode},
          ${c.inputHash}, ${c.outputHash}, ${c.policyDigest}, ${c.trustTier},
-         ${c.providerSignalPresent}, ${c.createdAt}, ${c.chainId}, ${seq}, ${prevHash}, ${hash},
+         ${c.providerSignalPresent}, ${c.confidenceSource}, ${c.createdAt}, ${c.chainId}, ${seq}, ${prevHash}, ${hash},
          ${signature}, ${kid})
     `;
     await tx`
@@ -261,7 +269,7 @@ export async function listAuditEvents(opts: {
   const rows = await sql`
     SELECT id, trace_id, user_id, key_id, actor, action, decision, reason, rule,
            policy_name, confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
-           provider_signal_present, created_at, chain_id, seq, prev_hash, hash, signature, kid
+           provider_signal_present, confidence_source, created_at, chain_id, seq, prev_hash, hash, signature, kid
     FROM lelu_audit_events
     WHERE
       (
@@ -301,6 +309,7 @@ function toAuditEventRow(r: Record<string, unknown>): AuditEventRow {
     policy_digest: (r.policy_digest as string | null) ?? null,
     trust_tier: (r.trust_tier as string | null) ?? null,
     provider_signal_present: (r.provider_signal_present as boolean | null) ?? null,
+    confidence_source: (r.confidence_source as string | null) ?? null,
     created_at: r.created_at as string,
     chain_id: (r.chain_id as string | null) ?? null,
     seq: r.seq === null || r.seq === undefined ? null : Number(r.seq),
@@ -372,7 +381,7 @@ export async function listChainEvents(opts: {
   const rows = await sql`
     SELECT id, trace_id, user_id, key_id, actor, action, decision, reason, rule,
            policy_name, confidence, latency_ms, mode, input_hash, output_hash, policy_digest, trust_tier,
-           provider_signal_present, created_at, chain_id, seq, prev_hash, hash, signature, kid
+           provider_signal_present, confidence_source, created_at, chain_id, seq, prev_hash, hash, signature, kid
     FROM lelu_audit_events
     WHERE chain_id = ${opts.chainId}
       AND seq > ${opts.afterSeq} AND seq <= ${opts.upToSeq}
@@ -401,6 +410,7 @@ export function toReceiptEvent(r: AuditEventRow): ReceiptEvent {
       confidence: r.confidence,
       trustTier: r.trust_tier,
       providerSignalPresent: r.provider_signal_present,
+      confidenceSource: r.confidence_source,
       decision: r.decision,
       reason: r.reason,
       latencyMs: r.latency_ms,

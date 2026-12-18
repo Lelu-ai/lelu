@@ -32,6 +32,7 @@ export interface ReceiptEvent {
   calibrated_confidence?: number;
   trust_tier?: string;
   provider_signal_present?: boolean;
+  confidence_source?: string;
   actor_verified?: boolean;
   decision: string;
   reason?: string;
@@ -65,6 +66,8 @@ export interface HostedEventContent {
   confidence: number;
   trustTier: string | null;
   providerSignalPresent: boolean | null;
+  /** Where the confidence came from (#378); null when not recorded. */
+  confidenceSource: string | null;
   decision: string;
   reason: string;
   latencyMs: number;
@@ -182,6 +185,7 @@ export function canonicalReceipt(e: ReceiptEvent): string {
   if (e.calibrated_confidence) num("calibrated_confidence", e.calibrated_confidence);
   if (e.trust_tier) str("trust_tier", e.trust_tier);
   f.push(`"provider_signal_present":${e.provider_signal_present === true}`);
+  if (e.confidence_source) str("confidence_source", e.confidence_source);
   f.push(`"actor_verified":${e.actor_verified === true}`);
   str("decision", e.decision);
   str("reason", e.reason);
@@ -227,6 +231,7 @@ export function receiptEventFor(
     confidence_score: storedConfidence(c.confidence),
     ...(c.trustTier ? { trust_tier: c.trustTier } : {}),
     provider_signal_present: c.providerSignalPresent === true,
+    ...(c.confidenceSource ? { confidence_source: c.confidenceSource } : {}),
     decision: c.decision,
     reason: c.reason,
     latency_ms: c.latencyMs,

@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
   let result: SandboxResult;
   let confidenceUsed = 0;
   let providerSignalPresent: boolean | undefined;
+  let confidenceSource: string | undefined;
   let riskScore: number | undefined;
   let quotaInfo: { plan: string; used: number; limit: number } | undefined;
 
@@ -211,6 +212,7 @@ export async function POST(req: NextRequest) {
       safe_args?: Record<string, unknown>;
       confidence_used?: number;
       provider_signal_present?: boolean;
+      confidence_source?: string;
       risk_score?: number;
     } | null;
 
@@ -253,6 +255,7 @@ export async function POST(req: NextRequest) {
     };
     confidenceUsed = engineData.confidence_used ?? 0;
     providerSignalPresent = engineData.provider_signal_present;
+    confidenceSource = engineData.confidence_source;
     riskScore = engineData.risk_score;
   }
 
@@ -288,6 +291,7 @@ export async function POST(req: NextRequest) {
     inputHash,
     outputHash,
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
+    ...(confidenceSource !== undefined ? { confidenceSource } : {}),
   }));
 
   const response = {
@@ -301,6 +305,7 @@ export async function POST(req: NextRequest) {
     ...(result.safeTool ? { safeTool: result.safeTool } : {}),
     ...(result.safeArgs ? { safeArgs: result.safeArgs } : {}),
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
+    ...(confidenceSource !== undefined ? { confidenceSource } : {}),
     ...(riskScore !== undefined ? { riskScore } : {}),
     ...(quotaInfo ? { quota: quotaInfo } : {}),
     latencyMs,

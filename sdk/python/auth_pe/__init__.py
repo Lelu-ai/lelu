@@ -31,6 +31,7 @@ from .models import (
     AuthorizeRequest,
     ConfidenceProvider,
     ConfidenceSignal,
+    ConsistencySignal,
     # Legacy request types (backward compat)
     AuthRequest,
     AgentAuthRequest,
@@ -131,6 +132,7 @@ __all__ = [
     "AuthorizeRequest",
     "ConfidenceProvider",
     "ConfidenceSignal",
+    "ConsistencySignal",
     # Legacy requests
     "AuthRequest",
     "AgentAuthRequest",

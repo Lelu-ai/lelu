@@ -339,3 +339,33 @@ func TestPolicyTest_JSON(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", r.Results[1])
 	}
 }
+
+// #378: a case can say its confidence came from a consistency signal, which
+// is gated against stricter thresholds and is not a provider signal.
+func TestPolicyTest_ConfidenceSource(t *testing.T) {
+	cases := writeCases(t, `
+cases:
+  - name: consistency at 0.92 needs a human
+    actor: billing_bot
+    action: view_reports
+    confidence: 0.92
+    confidence_source: consistency
+    expect: review
+  - name: log-probs at 0.92 go through
+    actor: billing_bot
+    action: view_reports
+    confidence: 0.92
+    confidence_source: logprobs
+    expect: allow
+  - name: consistency is not a provider signal
+    actor: billing_bot
+    action: wire_transfer
+    confidence_source: consistency
+    expect: review
+    reason_contains: self-reported confidence on a wire transfer
+`)
+	code, out, errs := runPT(t, "--policy", policyTestPolicy, "--cases", cases)
+	if code != policyTestOK {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out, errs)
+	}
+}

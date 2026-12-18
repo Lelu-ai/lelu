@@ -195,4 +195,31 @@ await test("provider_signal_present is written and read back, null when not reco
   assert.deepEqual(events.map((e) => [Number(e.id), e.provider_signal_present]), [[3, null], [2, false], [1, true]]);
 });
 
+await test("confidence_source is written and read back, null when not recorded (#378)", async () => {
+  calls.length = 0;
+  await audit.logAuditEvent({
+    traceId: "tr_cons", userId: "u1", keyId: "k1", actor: "bot", action: "send_email",
+    decision: "human_review", reason: "", rule: "engine", confidence: 0.8, latencyMs: 3, mode: "live",
+    providerSignalPresent: false, confidenceSource: "consistency",
+  });
+  const insert = calls.find((c) => /INSERT INTO lelu_audit_events/.test(c.text));
+  // The column list and the VALUES list are in the same order.
+  const sourceAt = (ins) => {
+    const cols = /\(([^)]*confidence_source[^)]*)\)/.exec(ins.text)[1].split(",").map((c) => c.trim());
+    return ins.values[cols.indexOf("confidence_source")];
+  };
+  assert.equal(sourceAt(insert), "consistency");
+
+  calls.length = 0;
+  await audit.logAuditEvent({
+    traceId: "tr_old", userId: "u1", keyId: "k1", actor: "bot", action: "read",
+    decision: "allowed", reason: "", rule: "engine", confidence: 0.9, latencyMs: 3, mode: "live",
+  });
+  assert.equal(sourceAt(calls.find((c) => /INSERT INTO lelu_audit_events/.test(c.text))), null, "absent source is stored as NULL");
+
+  ROWS = [row(1, { confidence_source: "logprobs" }), row(2, { confidence_source: "consistency" }), row(3)];
+  const events = await audit.listAuditEvents({ userId: "u1", sinceDays: null, limit: 10 });
+  assert.deepEqual(events.map((e) => [Number(e.id), e.confidence_source]), [[3, null], [2, "consistency"], [1, "logprobs"]]);
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

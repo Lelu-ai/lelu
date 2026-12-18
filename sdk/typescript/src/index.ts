@@ -26,6 +26,8 @@ export type {
   AuthRequest,
   AgentAuthRequest,
   AgentContext,
+  ConfidenceSignal,
+  ConsistencySignal,
   MintTokenRequest,
   DelegateScopeRequest,
   AuthDecision,
@@ -77,6 +79,8 @@ export {
   AuthRequestSchema,
   AgentAuthRequestSchema,
   AgentContextSchema,
+  ConfidenceSignalSchema,
+  ConsistencySignalSchema,
   MintTokenRequestSchema,
   DelegateScopeRequestSchema,
 } from "./types.js";

@@ -56,17 +56,17 @@ type Event struct {
 	// drop decision, a dropped event leaves no trace anywhere and a verified
 	// chain says nothing about completeness. Gaps in Seq are the signal.
 	// Persisted across restarts via Config.StatePath, so it does not reset.
-	Seq             uint64            `json:"seq"`
-	TenantID        string            `json:"tenant_id,omitempty"`
-	TraceID         string            `json:"trace_id"`
-	Timestamp       time.Time         `json:"timestamp"`
-	Actor           string            `json:"actor"`
-	Action          string            `json:"action"`
-	Resource        map[string]string `json:"resource,omitempty"`
-	ConfidenceScore      float64 `json:"confidence_score,omitempty"`
-	RawConfidence        float64 `json:"raw_confidence,omitempty"`
-	CalibratedConfidence float64 `json:"calibrated_confidence,omitempty"`
-	TrustTier            string  `json:"trust_tier,omitempty"`
+	Seq                  uint64            `json:"seq"`
+	TenantID             string            `json:"tenant_id,omitempty"`
+	TraceID              string            `json:"trace_id"`
+	Timestamp            time.Time         `json:"timestamp"`
+	Actor                string            `json:"actor"`
+	Action               string            `json:"action"`
+	Resource             map[string]string `json:"resource,omitempty"`
+	ConfidenceScore      float64           `json:"confidence_score,omitempty"`
+	RawConfidence        float64           `json:"raw_confidence,omitempty"`
+	CalibratedConfidence float64           `json:"calibrated_confidence,omitempty"`
+	TrustTier            string            `json:"trust_tier,omitempty"`
 	// ProviderSignalPresent is true only when ConfidenceScore came from a
 	// caller-submitted provider signal rather than the self-reported
 	// fallback — not a claim that the signal was confirmed against the
@@ -74,6 +74,11 @@ type Event struct {
 	// the server package for the full explanation; renamed from
 	// ConfidenceVerified for the same reason.
 	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
+	// ConfidenceSource says where ConfidenceScore came from: "logprobs",
+	// "consistency" (a lower-assurance signal for providers without
+	// log-probs, #378) or "self_reported". Empty on events that predate it
+	// and on decisions made without any confidence.
+	ConfidenceSource string `json:"confidence_source,omitempty"`
 	// ActorVerified is true only when Actor came from a signed WorkloadToken
 	// validated against the identity registry, not the self-reported "actor"
 	// field.
@@ -172,7 +177,7 @@ type Writer struct {
 	flushEvery  time.Duration
 	blockOnFull bool
 	// logMu keeps queue order the same as sequence order; see Log.
-	logMu sync.Mutex
+	logMu       sync.Mutex
 	statePath   string
 	signWorkers int
 	payload     PayloadPolicy
@@ -534,29 +539,32 @@ func DeriveKeyID(pub *rsa.PublicKey) (string, error) {
 // failure mode. Map fields (Resource) are safe here because encoding/json
 // sorts map keys, so the encoding is deterministic.
 type receiptCore struct {
-	PrevHash                      string            `json:"prev_hash"`
-	Seq                           uint64            `json:"seq"`
-	TenantID                      string            `json:"tenant_id"`
-	TraceID                       string            `json:"trace_id"`
-	Timestamp                     time.Time         `json:"timestamp"`
-	Actor                         string            `json:"actor"`
-	Action                        string            `json:"action"`
-	Resource                      map[string]string `json:"resource"`
-	ConfidenceScore               float64           `json:"confidence_score"`
-	RawConfidence                 float64           `json:"raw_confidence,omitempty"`
-	CalibratedConfidence          float64           `json:"calibrated_confidence,omitempty"`
-	TrustTier                     string            `json:"trust_tier,omitempty"`
-	ProviderSignalPresent         bool              `json:"provider_signal_present"`
-	ActorVerified                 bool              `json:"actor_verified"`
-	Decision                      string            `json:"decision"`
-	Reason                        string            `json:"reason"`
-	DowngradedScope               string            `json:"downgraded_scope"`
-	LatencyMS                     float64           `json:"latency_ms"`
-	InputHash                     string            `json:"input_hash"`
-	OutputHash                    string            `json:"output_hash"`
-	PolicyDigest                  string            `json:"policy_digest"`
-	ExternalEvidenceRef           string            `json:"external_evidence_ref,omitempty"`
-	ExternalEvidenceReceiptDigest string            `json:"external_evidence_receipt_digest,omitempty"`
+	PrevHash              string            `json:"prev_hash"`
+	Seq                   uint64            `json:"seq"`
+	TenantID              string            `json:"tenant_id"`
+	TraceID               string            `json:"trace_id"`
+	Timestamp             time.Time         `json:"timestamp"`
+	Actor                 string            `json:"actor"`
+	Action                string            `json:"action"`
+	Resource              map[string]string `json:"resource"`
+	ConfidenceScore       float64           `json:"confidence_score"`
+	RawConfidence         float64           `json:"raw_confidence,omitempty"`
+	CalibratedConfidence  float64           `json:"calibrated_confidence,omitempty"`
+	TrustTier             string            `json:"trust_tier,omitempty"`
+	ProviderSignalPresent bool              `json:"provider_signal_present"`
+	// omitempty so events written before it existed canonicalize as they
+	// did when they were signed.
+	ConfidenceSource              string  `json:"confidence_source,omitempty"`
+	ActorVerified                 bool    `json:"actor_verified"`
+	Decision                      string  `json:"decision"`
+	Reason                        string  `json:"reason"`
+	DowngradedScope               string  `json:"downgraded_scope"`
+	LatencyMS                     float64 `json:"latency_ms"`
+	InputHash                     string  `json:"input_hash"`
+	OutputHash                    string  `json:"output_hash"`
+	PolicyDigest                  string  `json:"policy_digest"`
+	ExternalEvidenceRef           string  `json:"external_evidence_ref,omitempty"`
+	ExternalEvidenceReceiptDigest string  `json:"external_evidence_receipt_digest,omitempty"`
 	// omitempty, like the two fields above, so events written before these
 	// fields existed (and every full-mode event) canonicalize exactly as
 	// they did when they were signed.
@@ -581,6 +589,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		CalibratedConfidence:          e.CalibratedConfidence,
 		TrustTier:                     e.TrustTier,
 		ProviderSignalPresent:         e.ProviderSignalPresent,
+		ConfidenceSource:              e.ConfidenceSource,
 		ActorVerified:                 e.ActorVerified,
 		Decision:                      e.Decision,
 		Reason:                        e.Reason,

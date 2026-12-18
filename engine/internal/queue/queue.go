@@ -1113,6 +1113,9 @@ type ReviewWhy struct {
 	// ProviderSignalPresent is true when Confidence came from a provider
 	// signal rather than a self-reported number (#253).
 	ProviderSignalPresent bool `json:"provider_signal_present"`
+	// ConfidenceSource is "logprobs", "consistency" (lower assurance,
+	// #378), "self_reported" or "none".
+	ConfidenceSource string `json:"confidence_source,omitempty"`
 	// ConfidenceMissing is true when the call sent no confidence at all.
 	ConfidenceMissing bool    `json:"confidence_missing,omitempty"`
 	RiskScore         float64 `json:"risk_score,omitempty"`

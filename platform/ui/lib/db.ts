@@ -273,6 +273,9 @@ async function applySchema(): Promise<void> {
   // True when the engine's confidence came from a provider signal (log-probs),
   // false when it was self-reported; NULL for rows written before (#253).
   await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS provider_signal_present BOOLEAN`;
+  // "logprobs", "consistency" (lower assurance), "self_reported" or "none";
+  // NULL for rows written before (#378).
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS confidence_source TEXT`;
 
   // Each account's hash chain (#428; lib/audit-chain.ts). chain_id is the
   // account's user id ('sandbox' for the shared sandbox), seq its own gapless

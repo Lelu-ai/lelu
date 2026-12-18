@@ -55,6 +55,7 @@ cases:
 | `resource`, `tenant_id`, `acting_for`, `scope` | no | As on `/v1/agent/authorize` |
 | `confidence` | no | 0 to 1, default 1.0 |
 | `provider_signal_present` | no | Treat the confidence as coming from a provider signal (default false) |
+| `confidence_source` | no | `logprobs`, `consistency` or `self_reported`. Overrides `provider_signal_present`; `consistency` is gated against the consistency thresholds and is not a provider signal (see [CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)) |
 | `expect` | yes | `allow`, `review` (or `human_review`), `deny`, `compute` or `read_only` |
 | `reason_contains` | no | The decision's reason must contain this text |
 

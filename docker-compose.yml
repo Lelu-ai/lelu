@@ -81,6 +81,10 @@ services:
       # They do not build per-actor reputation. 1.0 keeps the new-actor default; 0.5 is stricter.
       # See https://github.com/Lelu-ai/lelu/issues/18.
       RISK_UNVERIFIED_ACTOR_RELIABILITY: "${RISK_UNVERIFIED_ACTOR_RELIABILITY:-1.0}"
+      # How much the prompt-injection score raises the risk score: × (1 + weight × score).
+      # 0 turns it off. It can raise a call to review, never to deny.
+      # See https://github.com/Lelu-ai/lelu/issues/217.
+      RISK_INJECTION_WEIGHT: "${RISK_INJECTION_WEIGHT:-1.0}"
     volumes:
       - ./config:/etc/lelu:ro
       # Signing key, database, audit chain state, and the audit log when

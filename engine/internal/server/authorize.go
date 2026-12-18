@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -156,6 +157,10 @@ type agentAuthorizeRequest struct {
 	// policy pipeline, which then requires human review at least. Never
 	// decoded from the request body.
 	injectionReview *injection.Result
+	// injectionScore is the screen's 0–1 score, set by checkPromptInjection
+	// in every band, so a score below the review band still reaches the risk
+	// model and the policy (#217). Never decoded from the request body.
+	injectionScore float64
 
 	// Set by resolveAgentActor (actor_binding.go); never decoded from the
 	// request body. actorVerified: a signed agent token or a named agent key
@@ -223,9 +228,13 @@ type agentAuthorizeResponse struct {
 	RiskCriticality  float64 `json:"risk_criticality,omitempty"`
 	// RiskCriticalitySource says where risk_criticality came from: policy,
 	// annotation, keyword or default (#251).
-	RiskCriticalitySource        string  `json:"risk_criticality_source,omitempty"`
-	RiskReliability              float64 `json:"risk_reliability,omitempty"`
-	RiskAnomalyFactor            float64 `json:"risk_anomaly_factor,omitempty"`
+	RiskCriticalitySource string  `json:"risk_criticality_source,omitempty"`
+	RiskReliability       float64 `json:"risk_reliability,omitempty"`
+	RiskAnomalyFactor     float64 `json:"risk_anomaly_factor,omitempty"`
+	// InjectionScore is the prompt-injection screen's 0–1 score and
+	// RiskInjectionFactor the multiplier it put on risk_score (#217).
+	InjectionScore               float64 `json:"injection_score,omitempty"`
+	RiskInjectionFactor          float64 `json:"risk_injection_factor,omitempty"`
 	ShadowMode                   bool    `json:"shadow_mode,omitempty"`
 	WouldHaveAllowed             *bool   `json:"would_have_allowed,omitempty"`
 	WouldHaveReason              string  `json:"would_have_reason,omitempty"`
@@ -513,7 +522,11 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 // returned as review so the caller runs the normal pipeline with the outcome
 // raised to at least human review. The policy can still deny, and a standing
 // grant cannot stand in for the reviewer.
-func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result) {
+//
+// score is the screen's 0–1 score in every band. Below the review band it
+// does not change the decision here; the caller passes it to the risk model
+// and the policy (#217).
+func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result, score float64) {
 	screen := h.injectionScreen
 	if screen == nil {
 		screen = injection.DefaultScreen()
@@ -528,8 +541,12 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 	if span != nil && verdict.Score > 0 {
 		span.SetAttributes(attribute.Float64("injection_score", verdict.Score))
 	}
+	score = verdict.Score
+	if math.IsNaN(score) || score < 0 {
+		score = 0
+	}
 	if decision == injection.DecisionAllow {
-		return false, nil
+		return false, nil, score
 	}
 	top, _ := verdict.Top()
 	hit := injection.Result{Detected: true, Pattern: top.Pattern, Source: top.Source, Method: top.Method, Score: verdict.Score}
@@ -562,7 +579,7 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 			RequiresHumanReview: true,
 			Resource:            req.Resource,
 		}, false, true)
-		return false, &hit
+		return false, &hit, score
 	}
 
 	traceID := audit.NewTraceID()
@@ -595,7 +612,7 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 		Reason:  reason,
 		TraceID: traceID,
 	}))
-	return true, nil
+	return true, nil, score
 }
 
 // injectionReviewReason is the decision reason for a low-confidence
@@ -839,6 +856,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		// or tell a consistency signal apart from log-probs (#378).
 		ProviderSignalPresent: providerSignalPresent,
 		ConfidenceSource:      string(confSource),
+		// Lets a rule act on a score below the screen's review band (#217).
+		InjectionScore: req.injectionScore,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -887,7 +906,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	const anomalyFactorCap = 0.5
 	anomalyFactor := 1.0 + minFloat(float64(anomalyCount)/anomalyFactorDivisor, anomalyFactorCap)
 	criticality, criticalitySource := h.criticalityFor(req)
-	riskDec := h.riskModel.evaluateCriticality(criticality, criticalitySource, confidenceScore, reliability, anomalyFactor)
+	riskDec := h.riskModel.evaluateWithInjection(criticality, criticalitySource, confidenceScore, reliability, anomalyFactor, req.injectionScore)
 	riskLatency := ms(riskStart)
 
 	// Record risk score metrics
@@ -954,6 +973,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 		mcpEscalated = true
 	}
+	// The same holds when the injection score is what raised the risk
+	// outcome (#217).
+	if riskDec.InjectionRaised {
+		mcpEscalated = true
+	}
 	// LELU_REQUIRE_VERIFIED_ACTOR=review: a call whose actor nothing proves
 	// needs a human, whatever the policy says (#230). It is about who is
 	// calling, not the agent's confidence, so it counts toward nothing.
@@ -987,7 +1011,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || riskDec.InjectionRaised || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
 	grantApplied := false
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
@@ -1124,8 +1148,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			RecentDenials:         anomalyCount,
 			TaskAlignment:         taskAlign,
 		}
-		if req.injectionReview != nil {
-			item.Why.InjectionScore = req.injectionReview.Score
+		if req.injectionScore > 0 {
+			item.Why.InjectionScore = req.injectionScore
 		}
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if errors.Is(err, queue.ErrPendingLimit) {
@@ -1205,6 +1229,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		RiskCriticalitySource: riskDec.CriticalitySource,
 		RiskReliability:       riskDec.Reliability,
 		RiskAnomalyFactor:     riskDec.AnomalyFactor,
+		InjectionScore:        riskDec.InjectionScore,
+		RiskInjectionFactor:   riskDec.InjectionFactor,
 		Compute:               isCompute,
 		SafeTool:              evalDec.SafeTool,
 		SafeArgs:              safeArgs,
@@ -1379,11 +1405,12 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── Prompt injection pre-filter (fastest path, before confidence gate) ──
-	handled, injectionReview := h.checkPromptInjection(w, r, req, span, start)
+	handled, injectionReview, injectionScore := h.checkPromptInjection(w, r, req, span, start)
 	if handled {
 		return
 	}
 	req.injectionReview = injectionReview
+	req.injectionScore = injectionScore
 
 	res, handled := h.evaluateAgentDecision(ctx, w, r, req, span, start, inputHash)
 	if handled {
@@ -1650,6 +1677,7 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		User:        req.userIdentity,
 		// No confidence was supplied (#378).
 		ConfidenceSource: string(confidence.SourceNone),
+		InjectionScore:   req.injectionScore,
 	})
 	if err != nil || dec == nil {
 		return false, false, "", 0, false, 0

@@ -369,3 +369,55 @@ cases:
 		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out, errs)
 	}
 }
+
+// #217: a case can set the injection_score a policy reads.
+func TestPolicyTest_InjectionScore(t *testing.T) {
+	dir := t.TempDir()
+	policy := filepath.Join(dir, "policy.yaml")
+	if err := os.WriteFile(policy, []byte(`
+version: "1.0"
+rules:
+  - id: suspicious-exports
+    match: "export_reports"
+    when: "context.injection_score > 0.2"
+    decision: human_review
+    reason: possible injection
+roles:
+  reports_agent:
+    allow: [export_reports]
+agent_scopes:
+  reports_bot:
+    inherits: reports_agent
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := writeCases(t, `
+cases:
+  - name: a clean export goes through
+    actor: reports_bot
+    action: export_reports
+    expect: allow
+  - name: a suspicious export needs a human
+    actor: reports_bot
+    action: export_reports
+    injection_score: 0.3
+    expect: review
+    reason_contains: possible injection
+`)
+	code, out, errs := runPT(t, "--policy", policy, "--cases", cases)
+	if code != policyTestOK {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out, errs)
+	}
+
+	bad := writeCases(t, `
+cases:
+  - actor: reports_bot
+    action: export_reports
+    injection_score: 1.5
+    expect: allow
+`)
+	code, _, errs = runPT(t, "--policy", policy, "--cases", bad)
+	if code != policyTestUsage || !strings.Contains(errs, "injection_score must be between 0 and 1") {
+		t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+}

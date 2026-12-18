@@ -43,6 +43,10 @@ type Trace struct {
 	// "logprobs", "consistency" (gated against the consistency thresholds,
 	// #378) or "self_reported". A confidence_signal sets it from the signal.
 	ConfidenceSource string `json:"confidence_source,omitempty"`
+	// InjectionScore simulates the prompt-injection screen's 0–1 score that
+	// policies read as injection_score (#217). The screen itself does not
+	// run; this only feeds the value to the policy.
+	InjectionScore float64 `json:"injection_score,omitempty"`
 }
 
 // Decision is the simulated result.
@@ -144,6 +148,7 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 			// signal; a bare confidence number is self-reported.
 			ProviderSignalPresent: source == confidence.SourceLogProbs,
 			ConfidenceSource:      string(source),
+			InjectionScore:        tr.InjectionScore,
 		})
 		if err != nil {
 			return Decision{}, err

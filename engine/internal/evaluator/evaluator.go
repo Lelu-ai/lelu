@@ -62,6 +62,13 @@ type AgentAuthRequest struct {
 	// ProviderSignalPresent is set and "self_reported" otherwise, so
 	// callers that predate it see the same values as before.
 	ConfidenceSource string `json:"confidence_source,omitempty"`
+	// InjectionScore is the prompt-injection screen's 0–1 score for this
+	// call, 0 when nothing was found. A score at or above the screen's
+	// review band already sends the call to review; this lets a rule act on
+	// a lower one, e.g. when: 'context.injection_score > 0.2' →
+	// human_review. Policies read it as context.injection_score (when: and
+	// Cedar, a decimal there) or input.injection_score (Rego). See #217.
+	InjectionScore float64 `json:"injection_score,omitempty"`
 	// Agent is the verified identity of the caller (#230), exposed to
 	// policy as agent (when:), input.agent (Rego) and context.agent
 	// (Cedar). See identity.go.

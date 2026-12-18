@@ -75,6 +75,15 @@ type riskDecision struct {
 	CriticalitySource string
 	Reliability       float64
 	AnomalyFactor     float64
+	// InjectionScore is the prompt-injection screen's 0–1 score, and
+	// InjectionFactor the multiplier it put on the risk score (#217).
+	InjectionScore  float64
+	InjectionFactor float64
+	// InjectionRaised is true when the injection factor made the outcome
+	// more restrictive than it would have been without it. Such a review is
+	// about the request's content, so, like an injection review, it is not
+	// covered by a standing grant and doesn't count toward reputation.
+	InjectionRaised bool
 }
 
 // riskBandThresholds are score ceilings in ascending restrictiveness order:
@@ -123,6 +132,15 @@ type RiskConfig struct {
 	// existing new-actor behaviour; stricter deployments can set 0.5.
 	// See https://github.com/Lelu-ai/lelu/issues/18.
 	UnverifiedActorReliability float64
+
+	// InjectionWeight scales how much the prompt-injection screen's score
+	// raises the risk score: the score is multiplied by 1 + weight × score,
+	// so at the default 1.0 a score of 0.3 raises it by 30%. 0 turns it off.
+	// The screen's own bands still deny and review on their own; this keeps
+	// the score below the review band from being thrown away. It can raise
+	// the risk outcome to review at most, never to deny. See
+	// https://github.com/Lelu-ai/lelu/issues/217.
+	InjectionWeight float64
 }
 
 func DefaultRiskConfig() RiskConfig {
@@ -137,6 +155,8 @@ func DefaultRiskConfig() RiskConfig {
 		HighCriticalityFloor: outcomeReview,
 
 		UnverifiedActorReliability: 1.0,
+
+		InjectionWeight: 1.0,
 	}
 }
 
@@ -205,6 +225,7 @@ func NewRiskConfigFromEnv() (RiskConfig, error) {
 	cfg.HighCriticalityMin = getEnvFloatInRange("RISK_CRITICALITY_HIGH_MIN", cfg.HighCriticalityMin, 0, 1)
 	cfg.MidCriticalityMin = getEnvFloatInRange("RISK_CRITICALITY_MID_MIN", cfg.MidCriticalityMin, 0, 1)
 	cfg.UnverifiedActorReliability = getEnvFloatInRange("RISK_UNVERIFIED_ACTOR_RELIABILITY", cfg.UnverifiedActorReliability, 0, 1)
+	cfg.InjectionWeight = getEnvFloatInRange("RISK_INJECTION_WEIGHT", cfg.InjectionWeight, 0, maxInjectionWeight)
 
 	// An unknown floor is an error, not a fallback: a typo here would
 	// silently keep the default floor and leave the operator believing the
@@ -322,10 +343,50 @@ func (m *riskModel) evaluate(action string, confidenceScore float64, reliability
 	return m.evaluateCriticality(c, src, confidenceScore, reliability, anomalyFactor)
 }
 
+// maxInjectionWeight bounds RISK_INJECTION_WEIGHT.
+const maxInjectionWeight = 4.0
+
+// injectionFactor is the risk multiplier for a prompt-injection score:
+// 1 + weight × score, with the score clamped to 0–1.
+func (m *riskModel) injectionFactor(score float64) float64 {
+	if math.IsNaN(score) || score <= 0 || m.cfg.InjectionWeight <= 0 {
+		return 1
+	}
+	return 1 + m.cfg.InjectionWeight*math.Min(score, 1)
+}
+
 // evaluateCriticality is evaluate with the action's criticality already
 // resolved (see Handler.criticalityFor).
 func (m *riskModel) evaluateCriticality(criticality float64, source string, confidenceScore float64, reliability float64, anomalyFactor float64) riskDecision {
-	riskScore := riskScore(criticality, confidenceScore, reliability, anomalyFactor)
+	return m.evaluateWithInjection(criticality, source, confidenceScore, reliability, anomalyFactor, 0)
+}
+
+// evaluateWithInjection is evaluateCriticality with the prompt-injection
+// screen's 0–1 score folded in as one more multiplier (#217). The factor can
+// raise the outcome to review at most: a call the rest of the formula would
+// not deny is never denied because of the screen's score, since the screen
+// denies on its own when it is sure (LELU_INJECTION_DENY_SCORE).
+func (m *riskModel) evaluateWithInjection(criticality float64, source string, confidenceScore float64, reliability float64, anomalyFactor float64, injectionScore float64) riskDecision {
+	injFactor := m.injectionFactor(injectionScore)
+	d := m.evaluateScored(criticality, source, confidenceScore, reliability, anomalyFactor, injFactor)
+	if injFactor > 1 && d.Outcome != outcomeAllow {
+		without := m.evaluateScored(criticality, source, confidenceScore, reliability, anomalyFactor, 1)
+		if d.Outcome == outcomeDeny && without.Outcome != outcomeDeny {
+			d.Outcome = outcomeReview
+			d.Reason += " — held for review, not denied: a prompt-injection score alone never denies"
+		}
+		if d.Outcome.severity() > without.Outcome.severity() {
+			d.InjectionRaised = true
+			d.Reason = fmt.Sprintf("possible prompt injection (score %.2f) raised the risk: ", injectionScore) + d.Reason
+		}
+	}
+	d.InjectionScore = injectionScore
+	d.InjectionFactor = injFactor
+	return d
+}
+
+func (m *riskModel) evaluateScored(criticality float64, source string, confidenceScore float64, reliability float64, anomalyFactor float64, injFactor float64) riskDecision {
+	riskScore := riskScore(criticality, confidenceScore, reliability, anomalyFactor*injFactor)
 
 	allowThreshold := m.cfg.LowBand.Allow
 	readOnlyThreshold := m.cfg.LowBand.ReadOnly
@@ -356,7 +417,11 @@ func (m *riskModel) evaluateCriticality(criticality float64, source string, conf
 		outcome = outcomeDeny
 	}
 
-	reason := fmt.Sprintf("risk score %.3f (criticality=%.2f from %s, confidence=%.2f, reliability=%.2f, anomaly_factor=%.2f)", riskScore, criticality, source, confidenceScore, reliability, anomalyFactor)
+	reason := fmt.Sprintf("risk score %.3f (criticality=%.2f from %s, confidence=%.2f, reliability=%.2f, anomaly_factor=%.2f", riskScore, criticality, source, confidenceScore, reliability, anomalyFactor)
+	if injFactor > 1 {
+		reason += fmt.Sprintf(", injection_factor=%.2f", injFactor)
+	}
+	reason += ")"
 
 	// Criticality floor: the risk score is criticality * (1-confidence) * ...,
 	// so a high enough confidence always drives the score toward zero

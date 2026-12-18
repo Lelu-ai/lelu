@@ -251,6 +251,17 @@ test("the review queue answers a JSON 501 that says human review is not on the c
   assert.equal(r.body.docs, m.HUMAN_REVIEW_DOCS_URL);
   assert.equal(r.body.path, "/v1/queue/rev_123/wait");
 });
+test("standing grants answer a JSON 501 saying to approve with scope once", () => {
+  const r = m.unsupportedEngineRoute(["grants"]);
+  assert.equal(r.status, 501);
+  assert.match(r.body.error, /^standing grants are not available on the hosted cloud yet/);
+  assert.equal(r.body.docs, m.HUMAN_REVIEW_DOCS_URL);
+});
+test("the hosted queue routes exist next to the catch-all", () => {
+  for (const f of ["pending/route.ts", "[id]/route.ts", "[id]/wait/route.ts", "[id]/approve/route.ts", "[id]/deny/route.ts", "[id]/redeem/route.ts", "[id]/executed/route.ts"]) {
+    assert.ok(fs.existsSync(new URL(`../app/v1/queue/${f}`, import.meta.url)), f);
+  }
+});
 test("other engine routes answer a JSON 501 naming the path", () => {
   for (const p of [["scan", "output"], ["mcp", "tools", "check"], ["sessions", "s1", "taint"], ["audit"], ["tokens", "mint"]]) {
     const r = m.unsupportedEngineRoute(p);

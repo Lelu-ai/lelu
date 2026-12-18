@@ -338,6 +338,8 @@ export async function getAuditStats(userId?: string | null, sinceDays?: number |
     SELECT decision, COUNT(*)::int AS cnt
     FROM lelu_audit_events
     WHERE user_id = ${userId}
+      -- Review decisions (mode 'review', #427) are in the chain but are not calls.
+      AND mode <> 'review'
       AND (${since}::timestamptz IS NULL OR created_at >= ${since})
     GROUP BY decision
   `;

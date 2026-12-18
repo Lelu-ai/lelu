@@ -7,6 +7,7 @@
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+ *   npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
  *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
@@ -44,7 +45,10 @@ import { runAdd } from "./add.js";
 import { LELU_MCP_VERSION, NO_DECISION, runStdio, runHttp } from "./server.js";
 import { COMMANDS, engineUrlError, optionError, parseArgs, type Command } from "./options.js";
 import { chatReviewerKey } from "./chat-approval.js";
-import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
+import { describeUpstream, httpEngine, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
+import { httpReviewApi } from "./chat-approval.js";
+import { checkTokens, loadGatewayConfig, parseEnvTokens, type GatewayConfig } from "./gateway-config.js";
+import { Gateway, gatewayListenError, runGatewayHttp, runGatewayStdio } from "./gateway.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
 import {
@@ -80,6 +84,7 @@ Usage:
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+  npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
   npx lelu-mcp --version
 
@@ -183,6 +188,23 @@ the redirect's tool instead. The engine options above apply. Give either
                           user or on another host.
   --user-id <id>          User identity for vault credential injection (default: "default";
                           also sent as acting_for on authorize requests)
+
+Gateway command: several MCP servers behind one endpoint, each gated like
+"proxy" gates one. Servers, labels, client tokens and the listen address come
+from a JSON config (see the README). Tools are named server__tool; the server
+name and labels reach policy as resource.mcp_server and resource.mcp_label_<key>.
+A server that fails is left out and reconnected; the others keep working.
+  --config <file>         Gateway config (or LELU_GATEWAY_CONFIG)
+  --transport stdio|http  stdio (default) for one desktop client; http serves
+                          Streamable HTTP at listen.path (default /mcp) for many
+  --host <addr>           HTTP listen address (or MCP_BIND_ADDR; default 127.0.0.1).
+                          Anything but loopback needs client tokens
+  --port <port>           HTTP port (or MCP_PORT; default listen.port or 3002)
+  --actor <name>          Actor for clients whose token names none (default mcp_gateway)
+  --confidence, --review-timeout, --no-scan-output, --allow-image-hosts,
+  --user-id, --filter-tools: as for proxy. --approve-in-chat: stdio only
+  LELU_GATEWAY_TOKENS     Client bearer tokens, comma-separated, each "token" or
+                          "actor:token" (16+ chars), added to auth.tokens
 
 Tools exposed to the AI agent:
   lelu_agent_authorize   Authorize an agent action (confidence-aware)
@@ -323,6 +345,36 @@ async function serveWhileEngineStarts(
   process.exit(0);
 }
 
+// ─── Gate settings shared by proxy and gateway ────────────────────────────────
+
+const OFF = ["off", "false", "0", "no"];
+
+/** The gate settings proxy and gateway take from flags and env; exits on a bad value. */
+function gateFlags(flags: Record<string, string>) {
+  const confFlag = flags["confidence"] ?? "1";
+  const confidence = confFlag === "none" ? undefined : Number(confFlag);
+  if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) {
+    console.error(`--confidence must be a number from 0 to 1, or none; got: ${confFlag}`);
+    process.exit(1);
+  }
+  const reviewTimeoutMs = flags["review-timeout"] ? parseInt(flags["review-timeout"], 10) : 300_000;
+  if (isNaN(reviewTimeoutMs) || reviewTimeoutMs < 1) {
+    console.error("--review-timeout must be a positive integer (milliseconds)");
+    process.exit(1);
+  }
+  const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
+  const scanOutputs = flags["no-scan-output"] !== "true" && !OFF.includes(scanEnv);
+  if (flags["allow-image-hosts"] === "true") {
+    console.error("--allow-image-hosts needs a comma-separated list of hosts");
+    process.exit(1);
+  }
+  const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
+  const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
+  const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
+  const filterTools = !OFF.includes(filterToolsFlag) && !OFF.includes(filterToolsEnv);
+  return { confidence, reviewTimeoutMs, scanOutputs, imageAllowlist, filterTools };
+}
+
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 const MIN_NODE_MAJOR = 20;
@@ -411,6 +463,38 @@ async function main() {
       const [upstreamCommand, ...upstreamArgs] = upstreamArgv as [string, ...string[]];
       upstream = { kind: "stdio", command: upstreamCommand, args: upstreamArgs };
       upstreamIdentity = upstreamCommand;
+    }
+  }
+
+  // The gateway's config, read before an engine is started so a bad file fails fast.
+  let gatewayConfig: GatewayConfig | undefined;
+  if (command === "gateway") {
+    const file = flags["config"] ?? process.env["LELU_GATEWAY_CONFIG"];
+    if (!file || file === "true") {
+      console.error("Usage: npx lelu-mcp gateway --config gateway.json [options]  (or set LELU_GATEWAY_CONFIG)");
+      process.exit(1);
+    }
+    try {
+      gatewayConfig = loadGatewayConfig(file);
+      const envTokens = parseEnvTokens(process.env["LELU_GATEWAY_TOKENS"]);
+      gatewayConfig.tokens = [...gatewayConfig.tokens, ...envTokens];
+      checkTokens(gatewayConfig.tokens);
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    const gwTransport = flags["transport"] ?? process.env["MCP_TRANSPORT"] ?? "stdio";
+    if (gwTransport === "http") {
+      const host = flags["host"] ?? process.env["MCP_BIND_ADDR"] ?? gatewayConfig.listen.host ?? "127.0.0.1";
+      const bad = gatewayListenError(host, gatewayConfig.tokens);
+      if (bad) {
+        console.error(`[lelu-mcp] ${bad}`);
+        process.exit(1);
+      }
+      if (flags["approve-in-chat"] === "true") {
+        console.error("--approve-in-chat only works with the stdio transport: on a shared gateway a client could approve its own calls");
+        process.exit(1);
+      }
     }
   }
 
@@ -526,25 +610,80 @@ async function main() {
     console.error(`[lelu-mcp] --no-local was given but no engine answers at ${engineUrl}/healthz; tool calls will fail until one does.`);
   }
 
+  if (command === "gateway") {
+    const cfg = gatewayConfig!;
+    const { confidence, reviewTimeoutMs, scanOutputs, imageAllowlist, filterTools } = gateFlags(flags);
+    const actor = flags["actor"] ?? cfg.actor ?? "mcp_gateway";
+    const host = flags["host"] ?? process.env["MCP_BIND_ADDR"] ?? cfg.listen.host ?? "127.0.0.1";
+    const gwPort = flags["port"] ? parseInt(flags["port"], 10)
+      : process.env["MCP_PORT"] ? parseInt(process.env["MCP_PORT"], 10)
+      : cfg.listen.port ?? 3002;
+    let reviewApi;
+    if (flags["approve-in-chat"] === "true") {
+      const chat = await chatReviewerKey(localEngine !== undefined);
+      console.error(`[lelu-mcp]   Chat approval: ${chat.reviewerKey ? "on; an approval is only as trustworthy as the MCP client" : `off: ${chat.unavailable}`}`);
+      if (chat.reviewerKey) reviewApi = httpReviewApi(engineUrl, apiKey, chat.reviewerKey, timeoutMs);
+    }
+    const log = (m: string) => console.error(`[lelu-mcp gateway] ${m}`);
+    console.error(`[lelu-mcp] Starting gateway`);
+    console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
+    for (const s of cfg.servers) {
+      const labels = Object.entries(s.labels).map(([k, v]) => `${k}=${v}`).join(", ");
+      console.error(`[lelu-mcp]   Server     : ${s.name} -> ${describeUpstream(s.spec)}${s.pinName !== s.name ? ` (pins: ${s.pinName})` : ""}${labels ? ` [${labels}]` : ""}`);
+    }
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; shadowing: ${cfg.shadowing}`);
+    const gateway = new Gateway({
+      config: cfg,
+      engine: httpEngine(engineUrl, apiKey, timeoutMs),
+      gate: {
+        actor,
+        ...(confidence !== undefined ? { confidence } : {}),
+        reviewTimeoutMs,
+        scanOutputs,
+        imageAllowlist,
+        ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),
+      },
+      filterTools,
+      log,
+      ...(reviewApi ? { reviewApi } : {}),
+    });
+    const shutdown = async (code: number) => {
+      await gateway.close().catch(() => {});
+      await localEngine?.stopAndWait();
+      process.exit(code);
+    };
+    try {
+      await gateway.start();
+      if (transport === "http") {
+        if (!(gwPort >= 0 && gwPort <= 65_535)) {
+          console.error("--port must be a number from 0 to 65535");
+          await shutdown(1);
+        }
+        const srv = await runGatewayHttp(gateway, {
+          host,
+          port: gwPort,
+          ...(cfg.listen.path ? { path: cfg.listen.path } : {}),
+          tokens: cfg.tokens,
+          defaultActor: actor,
+          version: LELU_MCP_VERSION,
+          log,
+        });
+        const stop = () => { void srv.close().finally(() => shutdown(0)); };
+        process.once("SIGTERM", stop);
+        process.once("SIGINT", stop);
+        await new Promise<never>(() => {});
+      }
+      await runGatewayStdio(gateway, actor, LELU_MCP_VERSION);
+      log("client closed stdin; shutting down");
+      await shutdown(0);
+    } catch (err) {
+      console.error("[lelu-mcp] Gateway failed:", err instanceof Error ? err.message : err);
+      await shutdown(1);
+    }
+  }
+
   if (command === "proxy") {
-    const confFlag = flags["confidence"] ?? "1";
-    const confidence = confFlag === "none" ? undefined : Number(confFlag);
-    if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) {
-      console.error(`--confidence must be a number from 0 to 1, or none; got: ${confFlag}`);
-      process.exit(1);
-    }
-    const reviewTimeoutMs = flags["review-timeout"] ? parseInt(flags["review-timeout"], 10) : 300_000;
-    if (isNaN(reviewTimeoutMs) || reviewTimeoutMs < 1) {
-      console.error("--review-timeout must be a positive integer (milliseconds)");
-      process.exit(1);
-    }
-    const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
-    const scanOutputs = flags["no-scan-output"] !== "true" && !["off", "false", "0", "no"].includes(scanEnv);
-    if (flags["allow-image-hosts"] === "true") {
-      console.error("--allow-image-hosts needs a comma-separated list of hosts");
-      process.exit(1);
-    }
-    const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
+    const { confidence, reviewTimeoutMs, scanOutputs, imageAllowlist, filterTools } = gateFlags(flags);
     // Pins are kept per server name: the command for stdio (unchanged), the
     // normalized URL (origin + path) for a remote server.
     const injectSpecsRaw = flagValues(optionArgv, "inject-credential");
@@ -556,9 +695,6 @@ async function main() {
       process.exit(1);
     }
     const proxyApiKey = flags["proxy-api-key"] ?? process.env["LELU_PROXY_API_KEY"];
-    const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
-    const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
-    const filterTools = !["off", "false", "0", "no"].includes(filterToolsFlag) && !["off", "false", "0", "no"].includes(filterToolsEnv);
     const serverName = flags["server-name"] ?? upstreamIdentity;
     const spec = upstream!;
     for (const ic of injectCredentials) {

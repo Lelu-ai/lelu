@@ -47,6 +47,25 @@ import (
 
 // ─── Event ────────────────────────────────────────────────────────────────────
 
+// TaskAlignment is the audit record of a task-aligned auto-approve decision
+// (#380). Its shape is fixed because it is signed. It names fields, never
+// their values. OriginalRequest is the user's request text as the agent sent
+// it; the redact and hash payload modes remove it and keep only its digest.
+type TaskAlignment struct {
+	Mode                  string   `json:"mode"`
+	Rule                  string   `json:"rule,omitempty"`
+	Judge                 string   `json:"judge,omitempty"`
+	Aligned               bool     `json:"aligned"`
+	AutoApproved          bool     `json:"auto_approved"`
+	Excluded              []string `json:"excluded,omitempty"`
+	Reason                string   `json:"reason,omitempty"`
+	Grounded              []string `json:"grounded,omitempty"`
+	Ungrounded            []string `json:"ungrounded,omitempty"`
+	OriginalRequestSHA256 string   `json:"original_request_sha256,omitempty"`
+	OriginalRequestBytes  int      `json:"original_request_bytes"`
+	OriginalRequest       string   `json:"original_request,omitempty"`
+}
+
 // Event represents a single immutable audit record.
 type Event struct {
 	// Seq is a per-log monotonic sequence number assigned in Log(), before
@@ -82,11 +101,22 @@ type Event struct {
 	// ActorVerified is true only when Actor came from a signed WorkloadToken
 	// validated against the identity registry, not the self-reported "actor"
 	// field.
-	ActorVerified   bool    `json:"actor_verified,omitempty"`
-	Decision        string  `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
-	Reason          string  `json:"reason,omitempty"`
-	DowngradedScope string  `json:"downgraded_scope,omitempty"`
-	LatencyMS       float64 `json:"latency_ms"`
+	ActorVerified bool `json:"actor_verified,omitempty"`
+	// ActorMethod and ActorIssuer say how the actor was proven (#230):
+	// "oidc" with the trusted issuer's iss, "registry" with the engine's own
+	// issuer, or "agent_key". Empty for an unverified actor, and in events
+	// written before these fields existed.
+	ActorMethod string `json:"actor_method,omitempty"`
+	ActorIssuer string `json:"actor_issuer,omitempty"`
+	// DelegationChain records who the call was made for and through whom
+	// (#231): the user first, then any agents named in the user token's
+	// RFC 8693 act claim, then the calling agent. Empty when the call names
+	// no user, as before.
+	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
+	Reason          string           `json:"reason,omitempty"`
+	DowngradedScope string           `json:"downgraded_scope,omitempty"`
+	LatencyMS       float64          `json:"latency_ms"`
 	// InputHash is the SHA-256 of the normalized request payload — tamper-proof
 	// record of exactly what the agent asked for.
 	InputHash string `json:"input_hash,omitempty"`
@@ -126,6 +156,12 @@ type Event struct {
 	// event that reads like a verdict. Log sets it on every event, and it is
 	// signed. Empty only in logs written before the field existed.
 	Origin string `json:"origin,omitempty"`
+
+	// TaskAlignment is set when the call was held by a policy rule that
+	// opted into auto_approve: task_aligned (#380). It records whether the
+	// engine approved the call without a reviewer, why or why not, and the
+	// inputs of that judgment. Signed; absent on every other event.
+	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
 
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
@@ -572,6 +608,30 @@ type receiptCore struct {
 	PayloadHash string   `json:"payload_hash,omitempty"`
 	PayloadKeys []string `json:"payload_keys,omitempty"`
 	Origin      string   `json:"origin,omitempty"`
+	// omitempty for the same reason: events without a verified identity
+	// canonicalize as they did before #230.
+	ActorMethod string `json:"actor_method,omitempty"`
+	ActorIssuer string `json:"actor_issuer,omitempty"`
+	// Omitted when empty, like the fields above (#231).
+	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+	// omitempty: events without a task alignment canonicalize as before.
+	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
+}
+
+// DelegationLink is one principal in an audit event's delegation chain.
+type DelegationLink struct {
+	// Role is "user", "agent" (the first agent acting for the user) or
+	// "sub_agent" (an agent acting for that agent).
+	Role string `json:"role"`
+	ID   string `json:"id"`
+	// Issuer is the iss of the token that proved or named this principal.
+	Issuer string `json:"issuer,omitempty"`
+	// Verified: a signed token or credential proved this principal.
+	Verified bool `json:"verified"`
+	// Source says how: "token" (its own verified token), "act" (named in
+	// the act claim of the verified user token), "registry", "agent_key",
+	// or "claimed" (only the request body says so).
+	Source string `json:"source"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
@@ -604,6 +664,10 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		PayloadHash:                   e.PayloadHash,
 		PayloadKeys:                   e.PayloadKeys,
 		Origin:                        e.Origin,
+		ActorMethod:                   e.ActorMethod,
+		ActorIssuer:                   e.ActorIssuer,
+		DelegationChain:               e.DelegationChain,
+		TaskAlignment:                 e.TaskAlignment,
 	})
 }
 

@@ -18,10 +18,14 @@
 // entropy layers, and image/link exfiltration checks. Their hits are review
 // signals only, so the port never denies where the engine would allow.
 //
-// The hosted routes deny both bands: the hosted cloud has no review queue
-// (#427), so a review-band hit is denied with a reason saying a self-hosted
-// engine would hold it for review (hostedInjectionReason). decision still
-// reports the band, matching the engine.
+// The routes that use this port deny both bands. They are the sandbox paths
+// that never reach the engine (sandbox keys, and the public sandbox when the
+// engine is unreachable), so no review can be opened for the call: the hosted
+// review queue (#427) holds only calls the engine itself put there. A
+// review-band hit is denied with a reason saying the engine would hold it for
+// review (hostedInjectionReason). decision still reports the band, matching
+// the engine. Live hosted calls go to the engine, whose own screen sends the
+// review band to the review queue.
 //
 // engine/internal/injection/testdata/shared_cases.jsonl holds cases both
 // implementations must decide the same way (scripts/injection-shared.test.mjs
@@ -1012,14 +1016,14 @@ function scanFields(fields: Field[]): Hit | null {
 }
 
 /**
- * The deny reason the hosted routes give. The hosted cloud has no review
- * queue (#427), so it denies the review band as well as the deny band; the
- * reason says a self-hosted engine would have held the call for review.
+ * The deny reason the sandbox screens give. They run without the engine, so
+ * they can't open a review (#427) and deny the review band as well as the
+ * deny band; the reason says the engine would have held the call for review.
  */
 export function hostedInjectionReason(r: InjectionResult): string {
   const where = `${r.source} (${r.method}, score ${r.score.toFixed(2)}): "${r.pattern}"`;
   if (r.decision === "deny") return `prompt injection detected in ${where}`;
-  return `possible prompt injection in ${where}; a self-hosted engine would hold this call for human review, and the hosted cloud has no review queue, so it is denied`;
+  return `possible prompt injection in ${where}; the engine would hold this call for human review, but the sandbox can't open a review, so it is denied`;
 }
 
 /** Scores every field of a request — tool, context, args (keys too), resource, scope. */

@@ -546,6 +546,44 @@ describe("lelu-mcp proxy --url", () => {
   }, 60_000);
 });
 
+describe("lelu-mcp gateway", () => {
+  const noEngine = () => ({ LELU_HOME: dir, LELU_ENGINE_BINARY: path.join(dir, "missing-engine") });
+  const writeConfig = (cfg: unknown) => {
+    const file = path.join(dir, "gateway.json");
+    fs.writeFileSync(file, JSON.stringify(cfg));
+    return file;
+  };
+
+  it("needs a config", async () => {
+    const res = await runCli(["gateway"], noEngine());
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/--config gateway.json/);
+  }, 60_000);
+
+  it("refuses a bad config before starting an engine", async () => {
+    const file = writeConfig({ servers: { "a__b": { command: "x" } } });
+    const res = await runCli(["gateway", "--config", file], noEngine());
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/server name/);
+    expect(res.stderr).not.toMatch(/Could not start a local engine/);
+  }, 60_000);
+
+  it("refuses to listen beyond loopback without client tokens", async () => {
+    const file = writeConfig({ servers: { a: { command: "x" } } });
+    const res = await runCli(["gateway", "--config", file, "--transport", "http", "--host", "0.0.0.0"], noEngine());
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/refusing to listen on 0\.0\.0\.0 without client authentication/);
+    expect(res.stderr).not.toMatch(/Could not start a local engine/);
+  }, 60_000);
+
+  it("refuses --approve-in-chat over HTTP", async () => {
+    const file = writeConfig({ servers: { a: { command: "x" } } });
+    const res = await runCli(["gateway", "--config", file, "--transport", "http", "--approve-in-chat"], noEngine());
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/--approve-in-chat only works with the stdio transport/);
+  }, 60_000);
+});
+
 describe("lelu-mcp add", () => {
   it("--cursor prints the stdio config with the coding-agent preset and says where it goes", async () => {
     const res = await runCli(["add", "--cursor"], {}, dir);

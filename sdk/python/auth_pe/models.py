@@ -315,6 +315,16 @@ class AgentContext(BaseModel):
             "to human review. Use one stable id per conversation or run."
         ),
     )
+    original_request: str | None = Field(
+        default=None,
+        description=(
+            "The user's request that started this task, as your harness captured it "
+            "(for example Claude Code's UserPromptSubmit prompt). Only a policy rule "
+            "with auto_approve: task_aligned reads it, to approve a low-risk held call "
+            "the request clearly asks for. Not part of the payload an approval is "
+            "bound to. See docs/TASK_ALIGNED_AUTO_APPROVE.md."
+        ),
+    )
 
     @field_validator("confidence")
     @classmethod
@@ -389,6 +399,37 @@ class DelegateScopeRequest(BaseModel):
 # ─── Decisions ────────────────────────────────────────────────────────────────
 
 
+class AlignmentField(BaseModel):
+    """How one part of a call was, or was not, grounded in the user's request."""
+
+    #: "action", "resource.<key>" or "args.<path>"; never the value.
+    field: str
+    grounded: bool
+    how: str = ""
+
+
+class AlignmentJudgment(BaseModel):
+    """A task-alignment judge's verdict."""
+
+    judge: str
+    aligned: bool
+    reason: str = ""
+    fields: list[AlignmentField] = Field(default_factory=list)
+
+
+class TaskAlignment(BaseModel):
+    """The engine's record of a task-aligned auto-approve decision (#380)."""
+
+    mode: str = "task_aligned"
+    rule: str | None = None
+    auto_approved: bool = False
+    #: Causes that ruled auto-approval out, e.g. "session_taint", "injection".
+    excluded: list[str] = Field(default_factory=list)
+    original_request_sha256: str | None = None
+    original_request_bytes: int = 0
+    judgment: AlignmentJudgment | None = None
+
+
 class AuthDecision(BaseModel):
     """Result of an authorization check."""
 
@@ -451,6 +492,17 @@ class AuthDecision(BaseModel):
             "lower-assurance signal scored against its own thresholds), 'self_reported' "
             "or 'none'; None from engines that don't report it. Policy can read it "
             "(context.confidence_source)."
+        ),
+    )
+    auto_approved: bool = Field(
+        default=False,
+        description="True when a rule with auto_approve: task_aligned allowed the call without a reviewer.",
+    )
+    task_alignment: TaskAlignment | None = Field(
+        default=None,
+        description=(
+            "Set when the rule that held the call opted into auto-approve: whether it "
+            "applied, which causes ruled it out, and the judge's verdict."
         ),
     )
 
@@ -569,6 +621,9 @@ class ReviewWhy(BaseModel):
     risk_criticality: float | None = None
     #: The actor's denials in the engine's anomaly window.
     recent_denials: int | None = None
+    #: Set when the rule that held the call opted into auto_approve:
+    #: task_aligned and the engine still held it.
+    task_alignment: TaskAlignment | None = None
 
 
 class ReviewItem(BaseModel):

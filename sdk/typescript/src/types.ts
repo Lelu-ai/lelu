@@ -82,6 +82,14 @@ export const AgentContextSchema = z.object({
    * review. Use one stable id per conversation or run.
    */
   sessionId: z.string().max(256).optional(),
+  /**
+   * The user's request that started this task, as your harness captured it
+   * (for example Claude Code's `UserPromptSubmit` prompt). Only a policy rule
+   * with `auto_approve: task_aligned` reads it, to approve a low-risk held
+   * call that the request clearly asks for. It is not part of the payload an
+   * approval is bound to. See docs/TASK_ALIGNED_AUTO_APPROVE.md.
+   */
+  originalRequest: z.string().optional(),
 });
 
 /**
@@ -207,6 +215,34 @@ export interface AuthDecision {
    * engines that predate it.
    */
   confidenceSource?: "logprobs" | "consistency" | "self_reported" | "none";
+  /**
+   * True when a rule with `auto_approve: task_aligned` allowed the call
+   * without a reviewer. Absent otherwise.
+   */
+  autoApproved?: boolean;
+  /**
+   * Set when the rule that held the call opted into auto-approve: whether it
+   * applied, which causes ruled it out, and the judge's verdict.
+   */
+  taskAlignment?: TaskAlignment;
+}
+
+/** The engine's record of a task-aligned auto-approve decision (#380). */
+export interface TaskAlignment {
+  mode: "task_aligned";
+  rule?: string;
+  auto_approved: boolean;
+  /** Causes that ruled auto-approval out, e.g. "session_taint", "injection". */
+  excluded?: string[];
+  original_request_sha256?: string;
+  original_request_bytes: number;
+  judgment?: {
+    judge: string;
+    aligned: boolean;
+    reason: string;
+    /** Which parts of the call were grounded in the request; never their values. */
+    fields?: { field: string; grounded: boolean; how: string }[];
+  };
 }
 
 /** @deprecated Use AuthDecision. Kept for backward compatibility. */
@@ -791,6 +827,11 @@ export interface ReviewWhy {
   risk_criticality?: number;
   /** The actor's denials in the engine's anomaly window. */
   recent_denials?: number;
+  /**
+   * Set when the rule that held the call opted into `auto_approve:
+   * task_aligned` and the engine still held it: what ruled auto-approval out.
+   */
+  task_alignment?: TaskAlignment;
 }
 
 /**

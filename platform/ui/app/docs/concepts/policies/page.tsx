@@ -203,6 +203,13 @@ agent_scopes:
             <code className={CODE}>sla_breached: true</code> once it is late, and is escalated to your incident webhook.
             Rules without one use <code className={CODE}>LELU_REVIEW_ESCALATE_AFTER</code>.
           </p>
+          <p className={`${PARA} mt-3`}>
+            A rule can opt into <code className={CODE}>auto_approve: task_aligned</code>: the engine then approves a
+            held call without a reviewer when it is low risk, nothing else flagged it, and its action and arguments
+            appear in the user&apos;s original request (sent as <code className={CODE}>original_request</code>). It is
+            off by default and the original request is a claim by the caller; read the{" "}
+            <Ext href={`${GH}/docs/TASK_ALIGNED_AUTO_APPROVE.md`}>threat model</Ext> first.
+          </p>
         </section>
 
         <section id="session-taint">

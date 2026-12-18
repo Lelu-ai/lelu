@@ -1,0 +1,51 @@
+# lelu-mcp gateway: several MCP servers behind one Streamable HTTP endpoint.
+#
+#   docker build -f Dockerfile.gateway -t lelu/mcp-gateway:local .
+#   docker run -p 3002:3002 \
+#     -v "$PWD/gateway.json:/etc/lelu-gateway/gateway.json:ro" \
+#     -e LELU_ENGINE_URL=http://engine:8080 -e LELU_API_KEY=... \
+#     -e LELU_GATEWAY_TOKENS="$(openssl rand -hex 24)" \
+#     lelu/mcp-gateway:local
+#
+# It listens on 0.0.0.0 inside the container, so it refuses to start without
+# client tokens (LELU_GATEWAY_TOKENS or auth.tokens in the config).
+
+# ── Build stage ────────────────────────────────────────────────────────────────
+FROM node:26-alpine AS builder
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY tsconfig.json tsup.config.ts ./
+COPY src ./src
+
+RUN npm run build && npm prune --omit=dev
+
+# ── Runtime stage ──────────────────────────────────────────────────────────────
+FROM node:26-alpine
+
+WORKDIR /app
+
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/node_modules ./node_modules
+COPY package.json ./
+
+# Stdio upstreams ("command": "npx", ...) are started as child processes of
+# the gateway, so they run in this container as the same unprivileged user,
+# with a minimal environment (see "Environment of stdio servers" in README.md).
+ENV MCP_TRANSPORT=http
+ENV MCP_BIND_ADDR=0.0.0.0
+ENV MCP_PORT=3002
+ENV LELU_GATEWAY_CONFIG=/etc/lelu-gateway/gateway.json
+ENV LELU_ENGINE_URL=http://engine:8080
+
+USER node
+
+EXPOSE 3002
+
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3002/healthz || exit 1
+
+CMD ["node", "dist/cli.js", "gateway"]

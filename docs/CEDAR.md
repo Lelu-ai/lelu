@@ -48,6 +48,8 @@ files are not loaded.
 | `confidence` | decimal | agents: compare with `context.confidence.greaterThanOrEqual(decimal("0.9"))` |
 | `args` | Record | agents: the call's arguments, converted as below |
 | `code_tool`, `code_args`, `code_args_size` | Bool, Set of String, Long | agents: as for YAML `when:` conditions (SQL and shell found in the arguments) |
+| `agent` | Record | agents: the caller's verified identity, `verified`, `method`, `id`, `issuer`, `issuer_name`, `subject`, `tenant` and `claims` (see [AGENT_IDENTITY.md](AGENT_IDENTITY.md)): `context.agent.verified && context.agent.claims.repository == "acme/deploy"` |
+| `user`, `user_absent` | Record, Bool | agents: the verified user the agent acts for (`X-Lelu-User-Token`), the same fields as `agent` plus `present`; `user_absent` is true when no verified user came with the call (see [ON_BEHALF_OF.md](ON_BEHALF_OF.md)). YAML `user_permissions` do not apply to Cedar: write the intersection here |
 
 Read optional keys with `has` first: `context.args has amount && context.args.amount > 100`.
 
@@ -81,6 +83,7 @@ that matched:
 | `@decision("human_review")` | permit | the call needs a human |
 | `@approvals_required("2")` | human_review permit | distinct reviewers needed (1 to 10) |
 | `@review_sla("30m")` | human_review permit | how long the review may wait before it escalates |
+| `@auto_approve("task_aligned")` | human_review permit | the engine may approve a low-risk call the user's original request asks for, when every matching human_review permit has it ([TASK_ALIGNED_AUTO_APPROVE.md](TASK_ALIGNED_AUTO_APPROVE.md)) |
 | `@decision("compute")` | permit | redirect the call to `@safe_tool` |
 | `@safe_tool("...")`, `@safe_args("{...}")` | compute permit | the safe tool and its arguments (a JSON object) |
 

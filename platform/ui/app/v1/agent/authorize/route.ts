@@ -21,9 +21,10 @@ import { reserveQuota } from "@/lib/quota";
 // logging as /api/v1/authorize, forwards the request to the real engine and
 // returns the engine's response unchanged.
 //
-// Only authorize is proxied. The review-queue endpoints (/v1/queue/...) and
-// the rest of the engine API are not served by the cloud yet; they answer a
-// JSON 501 from app/v1/[...path]/route.ts.
+// A human_review answer carries the engine's review_id. The review queue for
+// it (/v1/queue/...) is served by app/v1/queue, scoped to the calling account
+// (lib/hosted-review-queue.ts). The rest of the engine API answers a JSON 501
+// from app/v1/[...path]/route.ts.
 
 const ENGINE_URL = (process.env.LELU_ENGINE_URL ?? "http://localhost:8080").replace(/\/$/, "");
 const ENGINE_API_KEY = process.env.LELU_API_KEY;

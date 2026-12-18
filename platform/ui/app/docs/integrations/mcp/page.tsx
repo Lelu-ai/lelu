@@ -141,6 +141,53 @@ claude mcp add --transport sse lelu http://localhost:3001/sse \\
         </section>
 
         <section>
+          <h2 id="gateway" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Several servers behind one endpoint: lelu-mcp gateway</h2>
+          <p className="text-zinc-600 dark:text-zinc-400 mb-4">
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp gateway</code> puts several MCP servers (commands it starts, or remote URLs) behind one endpoint,
+            each gated the way <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp proxy</code> gates one. Tools are renamed <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">server__tool</code>, and the
+            engine gets the server&apos;s name and labels as <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">resource.mcp_server</code> and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">resource.mcp_label_&lt;key&gt;</code>,
+            so a policy rule can apply to one server only. It runs over stdio for one desktop client, or as a shared
+            Streamable HTTP service with bearer-token client auth.
+          </p>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-4">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">gateway.json</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`{
+  "servers": {
+    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/srv/project"] },
+    "github": {
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer \${GITHUB_TOKEN}" },
+      "labels": { "env": "prod" }
+    }
+  }
+}`}</pre>
+          </div>
+          <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden mb-4">
+            <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">
+              <span className="text-xs text-zinc-500 font-mono">Terminal</span>
+            </div>
+            <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`# Desktop: one client over stdio
+claude mcp add lelu-gateway -- npx -y lelu-mcp gateway --config /path/to/gateway.json
+
+# Shared service: Streamable HTTP at /mcp, clients send a bearer token
+LELU_GATEWAY_TOKENS="$(openssl rand -hex 24)" npx -y lelu-mcp gateway \\
+  --config gateway.json --transport http --host 0.0.0.0 --engine-url http://lelu-engine:8082`}</pre>
+          </div>
+          <ul className="mb-4 space-y-1 text-zinc-600 dark:text-zinc-400">
+            <li>• A tool name offered by two servers (shadowing) is logged; with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">&quot;shadowing&quot;: &quot;block&quot;</code> only the first server keeps it. Names that collide after namespacing are left out and refused.</li>
+            <li>• A server the gateway starts gets a minimal environment (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">PATH</code>, <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">HOME</code>, locale, temp dir, proxy and CA settings) plus its own <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">env</code> and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">inheritEnv</code>, never the gateway&apos;s other variables, so one server can&apos;t read another&apos;s token.</li>
+            <li>• A server that fails is left out of <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">tools/list</code> and reconnected in the background; calls to it get an error result and the other servers keep working.</li>
+            <li>• Over HTTP it refuses to listen on anything but loopback without client tokens. <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">sdk/mcp/Dockerfile.gateway</code> builds the image, and the Helm chart deploys it with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">mcpGateway.enabled</code>.</li>
+          </ul>
+          <p className="text-zinc-600 dark:text-zinc-400">
+            Config format and options: the{" "}
+            <a href="https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#several-servers-behind-one-endpoint-lelu-mcp-gateway" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp README</a>.
+          </p>
+        </section>
+
+        <section>
           <h2 id="reviewer-key" className="text-2xl font-semibold text-zinc-900 dark:text-white mb-4">Approving reviews</h2>
           <p className="text-zinc-600 dark:text-zinc-400">
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp start</code> generates a reviewer key and keeps it in 

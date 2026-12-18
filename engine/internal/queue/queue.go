@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/lelu-ai/lelu/engine/internal/alignment"
 	"github.com/lelu-ai/lelu/engine/internal/exactjson"
 )
 
@@ -1125,4 +1126,8 @@ type ReviewWhy struct {
 	InjectionScore float64 `json:"injection_score,omitempty"`
 	// RecentDenials is the actor's denials in the anomaly window.
 	RecentDenials int `json:"recent_denials,omitempty"`
+	// TaskAlignment is set when the rule that held the call opted into
+	// auto_approve: task_aligned and the engine still held it: it says
+	// which causes ruled auto-approval out and what the judge found (#380).
+	TaskAlignment *alignment.Decision `json:"task_alignment,omitempty"`
 }

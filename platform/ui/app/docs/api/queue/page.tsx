@@ -24,10 +24,10 @@ export default function DocsApiQueue() {
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Endpoints for managing the human-in-the-loop approval queue. Use these to list pending
           reviews and submit human decisions. The queue is served by the Lelu engine (the one{" "}
-          <code>npx lelu-mcp start</code> runs, or your self-hosted engine); the hosted cloud does
-          not serve these routes yet. On lelu-ai.com every <code>/v1/queue/...</code> request answers
-          HTTP 501 with a JSON <code>error</code>, so a hosted <code>human_review</code> decision cannot be
-          looked up, approved or redeemed. See{" "}
+          <code>npx lelu-mcp start</code> runs, or your self-hosted engine) and by the hosted cloud,
+          where every route is limited to your own account&apos;s reviews and approve and deny need a
+          reviewer key (<code>X-Lelu-Reviewer-Key</code>) from the Reviews page rather than an API key.
+          The hosted cloud does not offer standing grants yet. See{" "}
           <a href="/docs/approvals#hosted-cloud" className="underline underline-offset-2">Approvals on the hosted cloud</a>.
         </p>
         <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed mt-4">

@@ -167,6 +167,34 @@ type AuthorizeRequest struct {
 	// TenantID is the engine tenant. Engines bound to an account replace it
 	// with the caller's own.
 	TenantID string `json:"tenant_id,omitempty"`
+	// OriginalRequest is the user's request that started this task, as your
+	// harness captured it (for example Claude Code's UserPromptSubmit
+	// prompt). Only a policy rule with auto_approve: task_aligned reads it,
+	// to approve a low-risk held call that the request clearly asks for.
+	// It is not part of the payload an approval is bound to. See
+	// docs/TASK_ALIGNED_AUTO_APPROVE.md.
+	OriginalRequest string `json:"original_request,omitempty"`
+}
+
+// TaskAlignment says whether a call held by a rule with auto_approve:
+// task_aligned was approved without a reviewer, and why.
+type TaskAlignment struct {
+	Mode                  string   `json:"mode"`
+	Rule                  string   `json:"rule,omitempty"`
+	AutoApproved          bool     `json:"auto_approved"`
+	Excluded              []string `json:"excluded,omitempty"`
+	OriginalRequestSHA256 string   `json:"original_request_sha256,omitempty"`
+	OriginalRequestBytes  int      `json:"original_request_bytes"`
+	Judgment              *struct {
+		Judge   string `json:"judge"`
+		Aligned bool   `json:"aligned"`
+		Reason  string `json:"reason"`
+		Fields  []struct {
+			Field    string `json:"field"`
+			Grounded bool   `json:"grounded"`
+			How      string `json:"how"`
+		} `json:"fields,omitempty"`
+	} `json:"judgment,omitempty"`
 }
 
 // AuthDecision is the result of Authorize.
@@ -223,6 +251,12 @@ type AuthDecision struct {
 	ShadowMode       bool   `json:"shadowMode,omitempty"`
 	WouldHaveAllowed *bool  `json:"wouldHaveAllowed,omitempty"`
 	WouldHaveReason  string `json:"wouldHaveReason,omitempty"`
+	// AutoApproved is true when a rule with auto_approve: task_aligned
+	// allowed the call without a reviewer.
+	AutoApproved bool `json:"autoApproved,omitempty"`
+	// TaskAlignment is set when the rule that held the call opted into
+	// auto-approve.
+	TaskAlignment *TaskAlignment `json:"taskAlignment,omitempty"`
 }
 
 // Allowed returns true when the decision is "allow".
@@ -282,6 +316,8 @@ type agentAuthorizeBody struct {
 	Scope      string                 `json:"scope,omitempty"`
 	SessionID  string                 `json:"session_id,omitempty"`
 	Args       map[string]interface{} `json:"args,omitempty"`
+	// OriginalRequest is outside the approval fingerprint on the engine.
+	OriginalRequest string `json:"original_request,omitempty"`
 }
 
 func authorizeBody(req AuthorizeRequest) (*agentAuthorizeBody, error) {
@@ -302,6 +338,8 @@ func authorizeBody(req AuthorizeRequest) (*agentAuthorizeBody, error) {
 		Scope:      req.Scope,
 		SessionID:  req.SessionID,
 		Args:       req.Args,
+
+		OriginalRequest: req.OriginalRequest,
 	}, nil
 }
 
@@ -330,6 +368,8 @@ type agentAuthorizeWire struct {
 	InputHash             string                 `json:"input_hash"`
 	OutputHash            string                 `json:"output_hash"`
 	PolicyDigest          string                 `json:"policy_digest"`
+	AutoApproved          bool                   `json:"auto_approved"`
+	TaskAlignment         *TaskAlignment         `json:"task_alignment"`
 }
 
 type computeRedirectWire struct {
@@ -392,6 +432,8 @@ func (w *agentAuthorizeWire) toDecision(tool string, latency time.Duration) *Aut
 		ShadowMode:            w.ShadowMode,
 		WouldHaveAllowed:      w.WouldHaveAllowed,
 		WouldHaveReason:       w.WouldHaveReason,
+		AutoApproved:          w.AutoApproved,
+		TaskAlignment:         w.TaskAlignment,
 	}
 	// Only a compute decision carries a safe tool to run; the engine can echo
 	// a rule's safe_tool on a deny or a review, which is not a redirect.

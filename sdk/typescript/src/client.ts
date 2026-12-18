@@ -5,6 +5,7 @@ import {
   MintTokenRequestSchema,
   DelegateScopeRequestSchema,
   type AuthDecision,
+  type TaskAlignment,
   type AgentAuthDecision,
   type RedeemResult,
   type ApprovalScope,
@@ -416,6 +417,7 @@ export class LeluClient {
     if (ctx?.actingFor)                body.acting_for = ctx.actingFor;
     if (ctx?.scope)                    body.scope       = ctx.scope;
     if (ctx?.sessionId)                body.session_id  = ctx.sessionId;
+    if (ctx?.originalRequest)          body.original_request = ctx.originalRequest;
     if (validated.args)                body.args        = validated.args;
     if (validated.resource)            body.resource    = resourceStrings(validated.resource);
     return body;
@@ -443,6 +445,8 @@ export class LeluClient {
       policy_digest?: string;
       provider_signal_present?: boolean;
       confidence_source?: "logprobs" | "consistency" | "self_reported" | "none";
+      auto_approved?: boolean;
+      task_alignment?: TaskAlignment;
     }>("/v1/agent/authorize", body);
 
     // A compute decision redirects to a safe alternative. Current engines
@@ -500,6 +504,8 @@ export class LeluClient {
       ...(typeof data.confidence_source === "string"
         ? { confidenceSource: data.confidence_source }
         : {}),
+      ...(data.auto_approved === true ? { autoApproved: true } : {}),
+      ...(data.task_alignment ? { taskAlignment: data.task_alignment } : {}),
     };
   }
 

@@ -497,7 +497,7 @@ switch (decision.decision) {
     // run decision.safeTool with decision.safeArgs instead
     break;
   case "human_review":
-    // no review queue on the hosted cloud yet: don't run it
+    // waits on the Reviews page: don't run it until approved and redeemed
     break;
   case "deny":
     console.log("Denied:", decision.reason);

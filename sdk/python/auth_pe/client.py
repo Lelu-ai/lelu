@@ -516,6 +516,8 @@ class LeluClient:
                 body["scope"] = ctx.scope
             if ctx.session_id:
                 body["session_id"] = ctx.session_id
+            if ctx.original_request:
+                body["original_request"] = ctx.original_request
         if req.args is not None:
             body["args"] = req.args
         if req.resource:
@@ -616,6 +618,8 @@ class LeluClient:
             would_have_requires_human_review=data.get("would_have_requires_human_review"),
             provider_signal_present=data.get("provider_signal_present"),
             confidence_source=data.get("confidence_source"),
+            auto_approved=data.get("auto_approved", False),
+            task_alignment=data.get("task_alignment"),
         )
 
     async def authorize_tool(self, req: AuthorizeRequest) -> AuthDecision:

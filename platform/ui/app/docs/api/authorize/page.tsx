@@ -114,8 +114,11 @@ export default function DocsApiAuthorize() {
                 Human review (200 OK)
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-3">
-                The hosted cloud has no review queue yet, so this decision cannot be approved or redeemed there: treat
-                it as not allowed. See <a href="/docs/approvals#hosted-cloud" className="underline">Approvals</a>.
+                The call waits on your Reviews page. <code>reviewId</code> is its queue key: wait on it with{" "}
+                <code>GET /v1/queue/{"{reviewId}"}/wait</code>, and once it is approved redeem it with{" "}
+                <code>POST /v1/queue/{"{reviewId}"}/redeem</code>, sending the same call in the engine&apos;s shape (
+                <code>action</code> for the tool, the same <code>args</code>, and <code>resource: {"{ context }"}</code> if you sent a
+                context). See <a href="/docs/approvals#hosted-cloud" className="underline">Approvals</a>.
               </p>
               <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
                 <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
@@ -128,6 +131,7 @@ export default function DocsApiAuthorize() {
   "rule": "engine",
   "providerSignalPresent": true,
   "confidenceSource": "logprobs",
+  "reviewId": "4f1c2a9e-…",
   "quota": { "plan": "free", "used": 43, "limit": 1000 },
   "latencyMs": 40,
   "mode": "live",

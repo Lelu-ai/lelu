@@ -93,6 +93,12 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		"provider_signal_present": req.ProviderSignalPresent,
 		// "logprobs", "consistency", "self_reported" or "none" (#378).
 		"confidence_source": req.confidenceSource(),
+		// The caller's verified identity and claims (#230); see identity.go.
+		"agent": req.agentPolicyMap(),
+		// The verified user the agent acts for, and whether there is none
+		// (#231); see user_permissions.go.
+		"user":        req.userPolicyMap(),
+		"user_absent": !req.User.Verified,
 	}
 	return r.evaluate(ctx, input)
 }
@@ -204,6 +210,13 @@ func decisionFromMap(v map[string]any) *Decision {
 	}
 	if conf, ok := v["confidence_used"].(float64); ok {
 		dec.ConfidenceUsed = conf
+	}
+	// A Rego decision opts a held call into task-aligned auto-approve with
+	// "auto_approve": "task_aligned" next to requires_human_review (#380).
+	// Any other value, or the key on a decision that is not a review, is off.
+	if mode, ok := v["auto_approve"].(string); ok && mode == AutoApproveTaskAligned && dec.RequiresHumanReview && !dec.Allowed {
+		dec.AutoApprove = AutoApproveTaskAligned
+		dec.RuleID = "rego"
 	}
 	if dec.Reason == "" {
 		if dec.Allowed {

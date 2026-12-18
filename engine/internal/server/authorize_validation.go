@@ -24,6 +24,7 @@ var knownAgentAuthorizeFields = map[string]bool{
 	"session_id":        true,
 	"args":              true,
 	"mcp_tool":          true,
+	"original_request":  true,
 }
 
 // reservedActionError explains why a request naming an engine-only action was

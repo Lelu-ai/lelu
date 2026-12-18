@@ -62,6 +62,15 @@ type AgentAuthRequest struct {
 	// ProviderSignalPresent is set and "self_reported" otherwise, so
 	// callers that predate it see the same values as before.
 	ConfidenceSource string `json:"confidence_source,omitempty"`
+	// Agent is the verified identity of the caller (#230), exposed to
+	// policy as agent (when:), input.agent (Rego) and context.agent
+	// (Cedar). See identity.go.
+	Agent Identity `json:"-"`
+	// User is the verified user the agent acts for (#231), exposed as user
+	// (when:), input.user (Rego) and context.user (Cedar), and checked
+	// against user_permissions. Verified is false when no user token came
+	// with the call. See user_permissions.go.
+	User Identity `json:"-"`
 }
 
 // confidenceSource returns ConfidenceSource, or the value implied by
@@ -109,7 +118,20 @@ type Decision struct {
 	// wait for a decision before it escalates (review_sla). 0 means the
 	// engine default, LELU_REVIEW_ESCALATE_AFTER (#382).
 	ReviewSLA time.Duration `json:"-"`
+	// AutoApprove is the matched rule's auto_approve mode, set only on a
+	// human_review decision from a top-level rule ("task_aligned" or empty).
+	// The engine may then approve a low-risk call that matches the user's
+	// original request without a reviewer (#380). Not part of the API.
+	AutoApprove string `json:"-"`
+	// RuleID is the ID of the top-level rule that made this decision, when
+	// one did. Set with AutoApprove, for the audit record.
+	RuleID string `json:"-"`
 }
+
+// AutoApproveTaskAligned is the auto_approve mode that lets the engine
+// approve a held, low-risk call that matches the user's original request
+// (#380). See docs/TASK_ALIGNED_AUTO_APPROVE.md.
+const AutoApproveTaskAligned = "task_aligned"
 
 // ─── Policy Schema ────────────────────────────────────────────────────────────
 
@@ -150,6 +172,11 @@ type PatternRule struct {
 	// ReviewSLA is how long a human_review from this rule may wait for a
 	// decision before it is escalated, as a duration such as "30m" (#382).
 	ReviewSLA string `yaml:"review_sla,omitempty"`
+	// AutoApprove opts a human_review rule into auto-approval. The only
+	// mode is "task_aligned": a call this rule holds is approved without a
+	// reviewer when it is low risk, no other check flagged it, and it is
+	// grounded in the user's original request (#380). Off when unset.
+	AutoApprove string `yaml:"auto_approve,omitempty"`
 
 	when *whenCondition // compiled When, set when the policy loads
 }
@@ -188,6 +215,10 @@ type Policy struct {
 	// Criticality sets the risk model's criticality for matching actions,
 	// before the keyword fallback; see criticality.go.
 	Criticality []CriticalityRule `yaml:"criticality,omitempty"`
+	// UserPermissions says what the users agents act for may do (#231); a
+	// call is allowed only when the agent's policy and the user's
+	// permissions both allow it. See user_permissions.go.
+	UserPermissions *UserPermissions `yaml:"user_permissions,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built
 	// once at load time (see normalize.go).
@@ -338,6 +369,9 @@ func validatePolicy(p *Policy) error {
 	if err := validateCriticality(p.Criticality); err != nil {
 		return err
 	}
+	if err := validateUserPermissions(p.UserPermissions); err != nil {
+		return err
+	}
 	for i, r := range p.Rules {
 		if !validDecisions[r.Decision] {
 			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute", i, r.ID, r.Decision)
@@ -366,6 +400,17 @@ func validatePolicy(p *Policy) error {
 		}
 		if r.ApprovalsRequired > 1 && r.Decision != "human_review" {
 			return fmt.Errorf("rules[%d] (%q): approvals_required only applies to decision human_review", i, r.ID)
+		}
+		if r.AutoApprove != "" {
+			if r.AutoApprove != AutoApproveTaskAligned {
+				return fmt.Errorf("rules[%d] (%q): auto_approve %q is not %q", i, r.ID, r.AutoApprove, AutoApproveTaskAligned)
+			}
+			if r.Decision != "human_review" {
+				return fmt.Errorf("rules[%d] (%q): auto_approve only applies to decision human_review", i, r.ID)
+			}
+			if r.ApprovalsRequired > 1 {
+				return fmt.Errorf("rules[%d] (%q): auto_approve cannot be combined with approvals_required above 1: a quorum rule asks for people, not a check", i, r.ID)
+			}
 		}
 		if r.ReviewSLA != "" {
 			if r.Decision != "human_review" {
@@ -616,7 +661,18 @@ func (e *Evaluator) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	if err != nil {
 		return nil, err
 	}
-	return guardCompute(d), nil
+	d = guardCompute(d)
+	// On-behalf-of (#231): a YAML policy's user_permissions narrow the
+	// agent's decision to what the user may do too. Rego and Cedar
+	// policies do this themselves with input.user / context.user.
+	e.mu.RLock()
+	p, yamlMode := e.policy, e.rego == nil && e.cedar == nil
+	e.mu.RUnlock()
+	if yamlMode && p != nil {
+		o, reason := p.userDecision(req)
+		d = intersectUser(d, o, reason)
+	}
+	return d, nil
 }
 
 func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*Decision, error) {
@@ -671,7 +727,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		case "deny":
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "human_review":
-			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired, ReviewSLA: ruleReviewSLA(rule)}, nil
+			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired, ReviewSLA: ruleReviewSLA(rule), AutoApprove: rule.AutoApprove, RuleID: rule.ID}, nil
 		case "compute":
 			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}

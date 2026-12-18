@@ -47,6 +47,25 @@ import (
 
 // ─── Event ────────────────────────────────────────────────────────────────────
 
+// TaskAlignment is the audit record of a task-aligned auto-approve decision
+// (#380). Its shape is fixed because it is signed. It names fields, never
+// their values. OriginalRequest is the user's request text as the agent sent
+// it; the redact and hash payload modes remove it and keep only its digest.
+type TaskAlignment struct {
+	Mode                  string   `json:"mode"`
+	Rule                  string   `json:"rule,omitempty"`
+	Judge                 string   `json:"judge,omitempty"`
+	Aligned               bool     `json:"aligned"`
+	AutoApproved          bool     `json:"auto_approved"`
+	Excluded              []string `json:"excluded,omitempty"`
+	Reason                string   `json:"reason,omitempty"`
+	Grounded              []string `json:"grounded,omitempty"`
+	Ungrounded            []string `json:"ungrounded,omitempty"`
+	OriginalRequestSHA256 string   `json:"original_request_sha256,omitempty"`
+	OriginalRequestBytes  int      `json:"original_request_bytes"`
+	OriginalRequest       string   `json:"original_request,omitempty"`
+}
+
 // Event represents a single immutable audit record.
 type Event struct {
 	// Seq is a per-log monotonic sequence number assigned in Log(), before
@@ -137,6 +156,12 @@ type Event struct {
 	// event that reads like a verdict. Log sets it on every event, and it is
 	// signed. Empty only in logs written before the field existed.
 	Origin string `json:"origin,omitempty"`
+
+	// TaskAlignment is set when the call was held by a policy rule that
+	// opted into auto_approve: task_aligned (#380). It records whether the
+	// engine approved the call without a reviewer, why or why not, and the
+	// inputs of that judgment. Signed; absent on every other event.
+	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
 
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
@@ -589,6 +614,8 @@ type receiptCore struct {
 	ActorIssuer string `json:"actor_issuer,omitempty"`
 	// Omitted when empty, like the fields above (#231).
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
+	// omitempty: events without a task alignment canonicalize as before.
+	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
 }
 
 // DelegationLink is one principal in an audit event's delegation chain.
@@ -640,6 +667,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		ActorMethod:                   e.ActorMethod,
 		ActorIssuer:                   e.ActorIssuer,
 		DelegationChain:               e.DelegationChain,
+		TaskAlignment:                 e.TaskAlignment,
 	})
 }
 

@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/lelu-ai/lelu/engine/internal/alignment"
 	"github.com/lelu-ai/lelu/engine/internal/audit"
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
@@ -143,6 +144,12 @@ type agentAuthorizeRequest struct {
 	// description, inputSchema, outputSchema, annotations) for pinning, drift
 	// detection, description injection scanning, and server typosquat checks.
 	MCPTool *mcptools.ToolDefinition `json:"mcp_tool,omitempty"`
+	// OriginalRequest is the user's request that started the agent's task,
+	// as the agent's harness captured it (for example Claude Code's
+	// UserPromptSubmit prompt). It is used only by a policy rule with
+	// auto_approve: task_aligned (#380), and it is a claim by the caller:
+	// see docs/TASK_ALIGNED_AUTO_APPROVE.md.
+	OriginalRequest string `json:"original_request,omitempty"`
 
 	// injectionReview is set by checkPromptInjection when the screen found a
 	// low-confidence injection signal. The request still goes through the
@@ -243,6 +250,14 @@ type agentAuthorizeResponse struct {
 	MCPChangedFields  []string `json:"mcp_changed_fields,omitempty"`
 	MCPDriftSeverity  string   `json:"mcp_drift_severity,omitempty"`
 	MCPTyposquatMatch string   `json:"mcp_typosquat_match,omitempty"`
+
+	// AutoApproved is true when the call was allowed without a reviewer by
+	// a rule with auto_approve: task_aligned (#380).
+	AutoApproved bool `json:"auto_approved,omitempty"`
+	// TaskAlignment is set when the rule that held the call opted into
+	// auto-approve: whether it applied, what ruled it out, and the judge's
+	// verdict.
+	TaskAlignment *alignment.Decision `json:"task_alignment,omitempty"`
 }
 
 // computeRedirect names the safe alternative a compute decision routes to.
@@ -973,11 +988,43 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
 	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
+	grantApplied := false
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
 			finalOutcome = outcomeAllow
 			finalReason = grantReason(g)
+			grantApplied = true
 		}
+	}
+
+	// Task-aligned auto-approve (#380, task_alignment.go): only for a call
+	// held by a rule that opted in, and only when nothing else flagged it.
+	var taskAlign *alignment.Decision
+	if evalDec.AutoApprove == evaluator.AutoApproveTaskAligned && evalDec.RequiresHumanReview && !grantApplied {
+		reqInjection, reqUnscreened := h.screenOriginalRequest(ctx, req.OriginalRequest)
+		taskAlign = h.decideTaskAlignment(ctx, req, evalDec.RuleID, autoApproveFacts{
+			outcome:           finalOutcome,
+			confidenceSource:  confSource,
+			confidenceOutcome: confidenceOutcome(confDec),
+			riskOutcome:       riskDec.Outcome,
+			criticality:       criticality,
+			destructive:       isDestructiveCall(req),
+			mcpOutcome:        mcpOut,
+			taintEscalated:    taintEscalated,
+			sessionTainted:    h.sessionTainted(ctx, req, actorVerified, time.Now()),
+			injection:         req.injectionReview != nil,
+			approvalsRequired: approvalsRequired,
+			recentDenials:     anomalyCount,
+			request:           req.OriginalRequest,
+			requestInjection:  reqInjection,
+			requestUnscreened: reqUnscreened,
+			actorUnverified:   req.unverifiedReview,
+		})
+		if taskAlign.AutoApproved && finalOutcome == outcomeReview {
+			finalOutcome = outcomeAllow
+			finalReason = autoApproveReason(taskAlign, finalReason)
+		}
+		autoApproveTotal.WithLabelValues(fmt.Sprintf("%t", taskAlign.AutoApproved)).Inc()
 	}
 
 	allowed := false
@@ -1075,6 +1122,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			RiskScore:             riskDec.Score,
 			RiskCriticality:       criticality,
 			RecentDenials:         anomalyCount,
+			TaskAlignment:         taskAlign,
 		}
 		if req.injectionReview != nil {
 			item.Why.InjectionScore = req.injectionReview.Score
@@ -1163,6 +1211,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		PolicyDigest:          evalDec.PolicyDigest,
 		InputHash:             inputHash,
 	}
+	if taskAlign != nil {
+		resp.TaskAlignment = taskAlign
+		resp.AutoApproved = taskAlign.AutoApproved && allowed
+	}
 	attachMCPFields(&resp, mcpRes)
 	resp.OutputHash = payloadHash(struct {
 		TraceID  string `json:"trace_id"`
@@ -1199,6 +1251,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		PolicyDigest:                  evalDec.PolicyDigest,
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
+		TaskAlignment:                 auditTaskAlignment(taskAlign, req.OriginalRequest),
 	})
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.

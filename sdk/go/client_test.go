@@ -443,3 +443,39 @@ func TestAuthorize_ConsistencySignal(t *testing.T) {
 		t.Fatalf("unexpected verifier signal: %+v", v.Consistency)
 	}
 }
+
+// #380: original_request goes to the engine, and the auto-approve fields
+// come back.
+func TestAuthorize_OriginalRequestAndTaskAlignment(t *testing.T) {
+	var body map[string]any
+	ts := engineServer(t, map[string]any{
+		"allowed": true, "reason": "auto-approved: task-aligned", "trace_id": "t-1",
+		"auto_approved": true,
+		"task_alignment": map[string]any{
+			"mode": "task_aligned", "rule": "issue-reads", "auto_approved": true,
+			"original_request_bytes": 20,
+			"judgment": map[string]any{"judge": "lexical-v1", "aligned": true, "reason": "ok",
+				"fields": []any{map[string]any{"field": "action", "grounded": true, "how": "word"}}},
+		},
+	}, &body)
+	c := NewClient(ClientConfig{BaseURL: ts.URL})
+	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "list_issues", OriginalRequest: "list the open issues"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["original_request"] != "list the open issues" {
+		t.Fatalf("original_request not sent: %v", body)
+	}
+	if !res.AutoApproved || res.TaskAlignment == nil || res.TaskAlignment.Rule != "issue-reads" ||
+		res.TaskAlignment.Judgment == nil || !res.TaskAlignment.Judgment.Aligned || len(res.TaskAlignment.Judgment.Fields) != 1 {
+		t.Fatalf("task alignment not mapped: %+v", res)
+	}
+
+	body = nil
+	if _, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["original_request"]; ok {
+		t.Fatalf("original_request sent when unset: %v", body)
+	}
+}

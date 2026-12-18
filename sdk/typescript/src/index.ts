@@ -60,6 +60,7 @@ export type {
   ReviewQueueItem,
   ReviewCheck,
   ReviewWhy,
+  TaskAlignment,
   ApprovalScope,
   ApproveResult,
   StandingGrant,

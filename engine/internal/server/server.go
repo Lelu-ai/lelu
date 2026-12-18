@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/lelu-ai/lelu/engine/internal/alignment"
 	"github.com/lelu-ai/lelu/engine/internal/audit"
 	"github.com/lelu-ai/lelu/engine/internal/confidence"
 	"github.com/lelu-ai/lelu/engine/internal/evaluator"
@@ -62,6 +63,11 @@ var (
 		Name: "lelu_auth_decisions_total",
 		Help: "Total number of authorization decisions",
 	}, []string{"type", "allowed"})
+
+	autoApproveTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "lelu_task_aligned_auto_approve_total",
+		Help: "Calls held by a rule with auto_approve: task_aligned, by whether the engine approved them (#380)",
+	}, []string{"approved"})
 
 	injectionAttemptsTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "lelu_injection_attempts_total",
@@ -200,8 +206,11 @@ type Handler struct {
 	// injectionScreen scores requests for prompt injection; nil means
 	// injection.DefaultScreen().
 	injectionScreen *injection.Screen
-	actorStat       *actorStats
-	audit           *audit.Writer
+	// alignmentJudge judges task alignment for auto_approve: task_aligned
+	// rules (#380); nil means alignment.Lexical. See SetAlignmentJudge.
+	alignmentJudge alignment.Judge
+	actorStat      *actorStats
+	audit          *audit.Writer
 
 	// securityAudit coalesces the audit events for 401 and 429 rejections,
 	// which an unauthenticated caller can trigger at will. See
@@ -664,6 +673,7 @@ func New(
 
 	h := &Handler{
 		injectionScreen:   injScreen,
+		alignmentJudge:    alignment.Lexical{},
 		verifiedActorMode: verifiedActorModeFromEnv(),
 		eval:              eval,
 		tokenSvc:          tokenSvc,

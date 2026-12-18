@@ -118,7 +118,20 @@ type Decision struct {
 	// wait for a decision before it escalates (review_sla). 0 means the
 	// engine default, LELU_REVIEW_ESCALATE_AFTER (#382).
 	ReviewSLA time.Duration `json:"-"`
+	// AutoApprove is the matched rule's auto_approve mode, set only on a
+	// human_review decision from a top-level rule ("task_aligned" or empty).
+	// The engine may then approve a low-risk call that matches the user's
+	// original request without a reviewer (#380). Not part of the API.
+	AutoApprove string `json:"-"`
+	// RuleID is the ID of the top-level rule that made this decision, when
+	// one did. Set with AutoApprove, for the audit record.
+	RuleID string `json:"-"`
 }
+
+// AutoApproveTaskAligned is the auto_approve mode that lets the engine
+// approve a held, low-risk call that matches the user's original request
+// (#380). See docs/TASK_ALIGNED_AUTO_APPROVE.md.
+const AutoApproveTaskAligned = "task_aligned"
 
 // ─── Policy Schema ────────────────────────────────────────────────────────────
 
@@ -159,6 +172,11 @@ type PatternRule struct {
 	// ReviewSLA is how long a human_review from this rule may wait for a
 	// decision before it is escalated, as a duration such as "30m" (#382).
 	ReviewSLA string `yaml:"review_sla,omitempty"`
+	// AutoApprove opts a human_review rule into auto-approval. The only
+	// mode is "task_aligned": a call this rule holds is approved without a
+	// reviewer when it is low risk, no other check flagged it, and it is
+	// grounded in the user's original request (#380). Off when unset.
+	AutoApprove string `yaml:"auto_approve,omitempty"`
 
 	when *whenCondition // compiled When, set when the policy loads
 }
@@ -382,6 +400,17 @@ func validatePolicy(p *Policy) error {
 		}
 		if r.ApprovalsRequired > 1 && r.Decision != "human_review" {
 			return fmt.Errorf("rules[%d] (%q): approvals_required only applies to decision human_review", i, r.ID)
+		}
+		if r.AutoApprove != "" {
+			if r.AutoApprove != AutoApproveTaskAligned {
+				return fmt.Errorf("rules[%d] (%q): auto_approve %q is not %q", i, r.ID, r.AutoApprove, AutoApproveTaskAligned)
+			}
+			if r.Decision != "human_review" {
+				return fmt.Errorf("rules[%d] (%q): auto_approve only applies to decision human_review", i, r.ID)
+			}
+			if r.ApprovalsRequired > 1 {
+				return fmt.Errorf("rules[%d] (%q): auto_approve cannot be combined with approvals_required above 1: a quorum rule asks for people, not a check", i, r.ID)
+			}
 		}
 		if r.ReviewSLA != "" {
 			if r.Decision != "human_review" {
@@ -698,7 +727,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		case "deny":
 			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		case "human_review":
-			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired, ReviewSLA: ruleReviewSLA(rule)}, nil
+			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired, ReviewSLA: ruleReviewSLA(rule), AutoApprove: rule.AutoApprove, RuleID: rule.ID}, nil
 		case "compute":
 			return &Decision{Allowed: true, Compute: true, SafeTool: rule.SafeTool, SafeArgs: rule.SafeArgs, Reason: reason, PolicyDigest: e.policyDigest}, nil
 		}

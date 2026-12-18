@@ -83,6 +83,7 @@ that matched:
 | `@decision("human_review")` | permit | the call needs a human |
 | `@approvals_required("2")` | human_review permit | distinct reviewers needed (1 to 10) |
 | `@review_sla("30m")` | human_review permit | how long the review may wait before it escalates |
+| `@auto_approve("task_aligned")` | human_review permit | the engine may approve a low-risk call the user's original request asks for, when every matching human_review permit has it ([TASK_ALIGNED_AUTO_APPROVE.md](TASK_ALIGNED_AUTO_APPROVE.md)) |
 | `@decision("compute")` | permit | redirect the call to `@safe_tool` |
 | `@safe_tool("...")`, `@safe_args("{...}")` | compute permit | the safe tool and its arguments (a JSON object) |
 

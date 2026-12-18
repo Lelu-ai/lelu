@@ -159,6 +159,9 @@ func intersectUser(d *Decision, o userOutcome, reason string) *Decision {
 	}
 	if o == userReview && d.RequiresHumanReview {
 		d.Reason += "; " + reason
+		// The user's permissions want a person too, so the agent rule's
+		// auto_approve (#380) can't settle the review on its own.
+		d.AutoApprove = ""
 		return d
 	}
 	out := &Decision{Allowed: false, Reason: reason, PolicyDigest: d.PolicyDigest}

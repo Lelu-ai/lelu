@@ -405,6 +405,28 @@ rules:
   `decision: human_review`; the policy is rejected otherwise.
 - The quorum holds even when the caller sends no confidence signal.
 
+## Auto-approving calls the user asked for: `auto_approve`
+
+A `human_review` rule can let the engine approve a held call without a
+reviewer when the call is low risk, nothing else flagged it, and its action and
+arguments appear in the user's original request (sent as `original_request`):
+
+```yaml
+rules:
+  - id: issue-reads
+    match: "github.list_issues"
+    decision: human_review
+    auto_approve: task_aligned
+```
+
+It is off unless a rule opts in, never applies to a quorum, a deny, a tainted
+session, an injection hit, MCP tool drift, a destructive or non-low-criticality
+action, or a confidence that is not from provider log-probs, and every decision
+is recorded in the audit log and on the review item. The original request is a
+claim by the caller; read the threat model in
+[TASK_ALIGNED_AUTO_APPROVE.md](TASK_ALIGNED_AUTO_APPROVE.md) before turning it
+on.
+
 ## Escalation and review deadlines
 
 A review can have a deadline. A `human_review` rule sets its own with

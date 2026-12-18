@@ -49,6 +49,10 @@ import (
 //	                             @safe_args (a JSON object) as its arguments
 //	@approvals_required("2")     reviewers a human_review needs
 //	@review_sla("30m")           how long a human_review may wait
+//	@auto_approve("task_aligned") on a human_review permit: the engine may
+//	                             approve a low-risk call that matches the
+//	                             user's original request (#380). Applies only
+//	                             when every matching human_review permit has it
 //
 // A forbid that matches always wins. Among matching permits human_review wins
 // over compute, which wins over a plain allow. No matching permit is a deny.
@@ -66,6 +70,7 @@ type cedarRule struct {
 	safeArgs          map[string]interface{}
 	approvalsRequired int
 	reviewSLA         time.Duration
+	autoApprove       string
 }
 
 type cedarPolicy struct {
@@ -167,6 +172,17 @@ func cedarRuleFrom(i int, p *cedar.Policy) (*cedarRule, error) {
 	}
 	if decision != "human_review" && (r.approvalsRequired != 0 || r.reviewSLA != 0) {
 		return nil, fmt.Errorf("evaluator: %s: @approvals_required and @review_sla only apply to @decision(\"human_review\")", where)
+	}
+	if raw, ok := ann["auto_approve"]; ok {
+		switch {
+		case strings.TrimSpace(string(raw)) != AutoApproveTaskAligned:
+			return nil, fmt.Errorf("evaluator: %s: @auto_approve must be %q, got %q", where, AutoApproveTaskAligned, string(raw))
+		case decision != "human_review":
+			return nil, fmt.Errorf("evaluator: %s: @auto_approve only applies to @decision(\"human_review\")", where)
+		case r.approvalsRequired > 1:
+			return nil, fmt.Errorf("evaluator: %s: @auto_approve cannot be combined with @approvals_required above 1: a quorum asks for people, not a check", where)
+		}
+		r.autoApprove = AutoApproveTaskAligned
 	}
 	return r, nil
 }
@@ -273,14 +289,24 @@ func (c *cedarPolicy) authorize(principal types.EntityUID, action string, resour
 		return nil
 	}
 	if r := pick("human_review"); r != nil {
-		return &Decision{
+		d := &Decision{
 			Allowed:             false,
 			RequiresHumanReview: true,
 			Reason:              cedarReason(r, "needs human review"),
 			ApprovalsRequired:   r.approvalsRequired,
 			ReviewSLA:           r.reviewSLA,
 			PolicyDigest:        c.digest,
+			RuleID:              r.id,
 		}
+		// Auto-approve only when every human_review permit that matched
+		// opted in: one that did not asks for a person.
+		d.AutoApprove = AutoApproveTaskAligned
+		for _, m := range matched {
+			if m.decision == "human_review" && m.autoApprove == "" {
+				d.AutoApprove = ""
+			}
+		}
+		return d
 	}
 	if r := pick("compute"); r != nil {
 		return &Decision{

@@ -211,6 +211,13 @@ func decisionFromMap(v map[string]any) *Decision {
 	if conf, ok := v["confidence_used"].(float64); ok {
 		dec.ConfidenceUsed = conf
 	}
+	// A Rego decision opts a held call into task-aligned auto-approve with
+	// "auto_approve": "task_aligned" next to requires_human_review (#380).
+	// Any other value, or the key on a decision that is not a review, is off.
+	if mode, ok := v["auto_approve"].(string); ok && mode == AutoApproveTaskAligned && dec.RequiresHumanReview && !dec.Allowed {
+		dec.AutoApprove = AutoApproveTaskAligned
+		dec.RuleID = "rego"
+	}
 	if dec.Reason == "" {
 		if dec.Allowed {
 			dec.Reason = "allowed by rego policy"

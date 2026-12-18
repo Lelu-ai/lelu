@@ -46,7 +46,7 @@ curl -i -H "x-lelu-actor: invoice_bot" -H "x-lelu-action: approve_refunds" \
         -H "x-lelu-confidence: 0.30" localhost:9000/
 ```
 
-Actual output:
+Actual output (with `RISK_HIGH_CRITICALITY_FLOOR=allow`; by default the engine floors high-criticality actions like `approve_refunds` at `human_review`, returning `403`):
 
 ```
 HTTP/1.1 200 OK

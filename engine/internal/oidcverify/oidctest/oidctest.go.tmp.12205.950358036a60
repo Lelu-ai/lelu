@@ -1,0 +1,195 @@
+// Package oidctest runs a fake OpenID Connect issuer for tests: a discovery
+// document, a JWKS that can be rotated, and a signer for tokens with keys
+// generated on the spot.
+package oidctest
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// Key is a signing key and the JWK that publishes it.
+type Key struct {
+	Kid    string
+	Alg    string
+	Signer crypto.Signer
+}
+
+// NewRSAKey generates a 2048-bit RSA key for alg (RS* or PS*).
+func NewRSAKey(t testing.TB, kid, alg string) Key {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Key{Kid: kid, Alg: alg, Signer: k}
+}
+
+// NewECKey generates a P-256 key for ES256.
+func NewECKey(t testing.TB, kid string) Key {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Key{Kid: kid, Alg: "ES256", Signer: k}
+}
+
+// NewEdKey generates an Ed25519 key for EdDSA.
+func NewEdKey(t testing.TB, kid string) Key {
+	t.Helper()
+	_, k, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Key{Kid: kid, Alg: "EdDSA", Signer: k}
+}
+
+// JWK renders the public half of k.
+func (k Key) JWK() map[string]any {
+	enc := base64.RawURLEncoding.EncodeToString
+	out := map[string]any{"use": "sig", "alg": k.Alg}
+	if k.Kid != "" {
+		out["kid"] = k.Kid
+	}
+	switch pub := k.Signer.Public().(type) {
+	case *rsa.PublicKey:
+		out["kty"] = "RSA"
+		out["n"] = enc(pub.N.Bytes())
+		out["e"] = enc(big.NewInt(int64(pub.E)).Bytes())
+	case *ecdsa.PublicKey:
+		b, _ := pub.Bytes()
+		size := (pub.Curve.Params().BitSize + 7) / 8
+		out["kty"] = "EC"
+		out["crv"] = pub.Curve.Params().Name
+		out["x"] = enc(b[1 : 1+size])
+		out["y"] = enc(b[1+size:])
+	case ed25519.PublicKey:
+		out["kty"] = "OKP"
+		out["crv"] = "Ed25519"
+		out["x"] = enc(pub)
+	}
+	return out
+}
+
+// Issuer is a fake OIDC issuer.
+type Issuer struct {
+	Server *httptest.Server
+	// URL is the issuer identifier (the server's URL).
+	URL string
+
+	mu   sync.Mutex
+	keys []Key
+	// DiscoveryIssuer, when set, is the issuer the discovery document
+	// claims, to test a mismatch.
+	discoveryIssuer string
+
+	// JWKSFetches counts requests for the JWKS.
+	JWKSFetches atomic.Int64
+	// Fail makes every request answer 500.
+	Fail atomic.Bool
+}
+
+// NewIssuer starts a fake issuer publishing keys.
+func NewIssuer(t testing.TB, keys ...Key) *Issuer {
+	t.Helper()
+	is := &Issuer{keys: keys}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		if is.Fail.Load() {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		is.mu.Lock()
+		iss := is.discoveryIssuer
+		is.mu.Unlock()
+		if iss == "" {
+			iss = is.URL
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": iss, "jwks_uri": is.URL + "/jwks"})
+	})
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		is.JWKSFetches.Add(1)
+		if is.Fail.Load() {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(is.JWKS())
+	})
+	is.Server = httptest.NewServer(mux)
+	is.URL = is.Server.URL
+	t.Cleanup(is.Server.Close)
+	return is
+}
+
+// JWKS returns the published key set.
+func (is *Issuer) JWKS() map[string]any {
+	is.mu.Lock()
+	defer is.mu.Unlock()
+	keys := make([]map[string]any, 0, len(is.keys))
+	for _, k := range is.keys {
+		keys = append(keys, k.JWK())
+	}
+	return map[string]any{"keys": keys}
+}
+
+// SetKeys replaces the published keys (a rotation).
+func (is *Issuer) SetKeys(keys ...Key) {
+	is.mu.Lock()
+	is.keys = keys
+	is.mu.Unlock()
+}
+
+// SetDiscoveryIssuer makes discovery claim another issuer.
+func (is *Issuer) SetDiscoveryIssuer(iss string) {
+	is.mu.Lock()
+	is.discoveryIssuer = iss
+	is.mu.Unlock()
+}
+
+// Claims returns standard claims for a token from this issuer, valid for
+// an hour from now.
+func (is *Issuer) Claims(sub, aud string) jwt.MapClaims {
+	now := time.Now()
+	return jwt.MapClaims{
+		"iss": is.URL,
+		"sub": sub,
+		"aud": aud,
+		"iat": now.Unix(),
+		"nbf": now.Unix(),
+		"exp": now.Add(time.Hour).Unix(),
+	}
+}
+
+// Sign signs claims with k.
+func Sign(t testing.TB, k Key, claims jwt.MapClaims) string {
+	t.Helper()
+	m := jwt.GetSigningMethod(k.Alg)
+	if m == nil {
+		t.Fatalf("unknown alg %s", k.Alg)
+	}
+	tok := jwt.NewWithClaims(m, claims)
+	if k.Kid != "" {
+		tok.Header["kid"] = k.Kid
+	}
+	s, err := tok.SignedString(k.Signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}

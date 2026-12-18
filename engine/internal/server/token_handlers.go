@@ -39,7 +39,7 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	principal, hasPrincipal := principalFromContext(r.Context())
-	if hasPrincipal && principal.Class == ClassAgent {
+	if hasPrincipal && principal.EffectiveClass() == ClassAgent {
 		if errMsg := validateAgentMintRequest(req); errMsg != "" {
 			writeError(w, http.StatusForbidden, errMsg)
 			return
@@ -53,7 +53,7 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if hasPrincipal && principal.Class == ClassAgent && principal.CredentialID != "" {
+	if hasPrincipal && principal.EffectiveClass() == ClassAgent && principal.CredentialID != "" {
 		h.recordTokenOwner(result.TokenID, principal.CredentialID)
 	}
 	h.auditSecurityEvent(r, audit.ActionTokenMint, "allowed", "capability token minted", map[string]string{
@@ -70,7 +70,8 @@ func (h *Handler) handleMintToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// validateAgentMintRequest ensures an agent credential can only mint
+// validateAgentMintRequest ensures an agent credential, or an account-bound
+// lelu_sk_ key (EffectiveClass maps it to ClassAgent), can only mint
 // short-lived, non-privileged scopes for itself.
 func validateAgentMintRequest(req mintTokenRequest) string {
 	scope := strings.TrimSpace(req.Scope)
@@ -123,7 +124,7 @@ func (h *Handler) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing token_id")
 		return
 	}
-	if principal, ok := principalFromContext(r.Context()); ok && principal.Class == ClassAgent {
+	if principal, ok := principalFromContext(r.Context()); ok && principal.EffectiveClass() == ClassAgent {
 		if principal.CredentialID == "" || !h.checkAndDeleteTokenOwner(tokenID, principal.CredentialID) {
 			writeError(w, http.StatusForbidden, "forbidden: agent credentials can only revoke tokens they minted")
 			return

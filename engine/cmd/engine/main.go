@@ -7,7 +7,9 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -32,6 +34,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
+	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
 	"github.com/lelu-ai/lelu/engine/internal/ratelimit"
 	"github.com/lelu-ai/lelu/engine/internal/server"
@@ -146,10 +149,38 @@ func main() {
 	if !credCfg.StrictAuth && credCfg.LegacyAPIKey != "" && !credCfg.HasRoleKeys() {
 		log.Printf("SECURITY WARNING: running in legacy single-key API_KEY mode. Migrate to LELU_AGENT_KEYS, LELU_REVIEWER_KEYS, LELU_ADMIN_KEY and set LELU_STRICT_AUTH=true.")
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_REQUIRE_VERIFIED_ACTOR")), "true") {
-		log.Printf("actor binding: required — agent requests need an agent token, or an agent key named after the actor (LELU_REQUIRE_VERIFIED_ACTOR=true)")
-	} else if len(credCfg.Agents) > 0 {
-		log.Printf("actor binding: optional — an actor that matches its agent key's name is verified; others are accepted unverified. Set LELU_REQUIRE_VERIFIED_ACTOR=true to reject them")
+	verifiedActorMode, err := server.ParseVerifiedActorMode(os.Getenv("LELU_REQUIRE_VERIFIED_ACTOR"))
+	if err != nil {
+		log.Fatalf("invalid configuration: %v", err)
+	}
+	switch {
+	case verifiedActorMode == "deny":
+		log.Printf("actor binding: required — agent requests need an agent token, or an agent key named after the actor; others get 403 (LELU_REQUIRE_VERIFIED_ACTOR=deny)")
+	case verifiedActorMode == "review":
+		log.Printf("actor binding: review — agent requests whose actor is not proven by an agent token or a matching agent key go to human review (LELU_REQUIRE_VERIFIED_ACTOR=review)")
+	case len(credCfg.Agents) > 0:
+		log.Printf("actor binding: optional — an actor that matches its agent key's name is verified; others are accepted unverified. Set LELU_REQUIRE_VERIFIED_ACTOR=review or deny to change that")
+	}
+
+	// Trusted OIDC issuers for agent (and user) tokens (#230).
+	oidcCfg, err := oidcverify.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("invalid trusted issuer configuration: %v", err)
+	}
+	var tokenVerifier *oidcverify.Verifier
+	if oidcCfg != nil {
+		tokenVerifier, err = oidcverify.New(*oidcCfg)
+		if err != nil {
+			log.Fatalf("invalid trusted issuer configuration: %v", err)
+		}
+		log.Printf("trusted token issuers: %s", strings.Join(tokenVerifier.Issuers(), ", "))
+		go func() {
+			warmCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			for name, werr := range tokenVerifier.Warm(warmCtx) {
+				log.Printf("warning: trusted issuer %s: could not fetch its keys yet (will retry on first token): %v", name, werr)
+			}
+		}()
 	}
 
 	if isProductionEnv() {
@@ -239,6 +270,27 @@ func main() {
 	// deletes one process lifetime's worth of events leaves a log that still
 	// verifies — indistinguishable from an honest restart.
 	auditStatePath := envOr("LELU_AUDIT_STATE_PATH", filepath.Join(filepath.Dir(dbPath), "audit-chain.json"))
+	// One engine per state file (GHSA-mw3g-mf9x-7m37). A path the operator
+	// set is used or refused; the default moves on to a numbered file, so
+	// several local engines can share a directory.
+	stateNamed := os.Getenv("LELU_AUDIT_STATE_PATH") != ""
+	stateWait := time.Second
+	if stateNamed {
+		stateWait = 10 * time.Second
+	}
+	switch claim, err := audit.ClaimState(auditStatePath, !stateNamed, stateWait); {
+	case errors.Is(err, audit.ErrStateInUse):
+		log.Fatalf("audit: LELU_AUDIT_STATE_PATH: %v", err)
+	case err != nil:
+		log.Printf("audit: WARNING could not lock the chain state file (%v) — make sure no other engine uses it", err)
+	default:
+		// Held until the process exits.
+		defer func() { _ = claim.Release() }()
+		if claim.Path() != auditStatePath {
+			log.Printf("audit: %s is in use by another engine; this engine's chain state is %s — pass that file to lelu-cli audit verify --state for this engine's log", auditStatePath, claim.Path())
+			auditStatePath = claim.Path()
+		}
+	}
 	// LELU_AUDIT_BLOCK_ON_FULL trades hot-path latency for the guarantee that a
 	// decision is never returned to a caller without its audit event being
 	// queued. It defaults to on: the log is evidence, and dropping events under
@@ -322,6 +374,9 @@ func main() {
 	// PagerDuty formats, come from the environment through ConfigFromEnv.
 	incidentCfg := incident.ConfigFromEnv()
 	incidentNotifier := incident.New(incidentCfg)
+	for _, w := range incident.EnvWarnings() {
+		log.Printf("warning: incident webhook: %s", w)
+	}
 	if incidentCfg.WebhookURL != "" {
 		format := "json"
 		switch {
@@ -462,6 +517,16 @@ func main() {
 	h, err := server.New(eval, tokenSvc, confGate, auditWriter, reviewQueue, apiKey, server.ConfidenceConfig{
 		AllowUnverifiedConfidence: allowUnverifiedConfidence,
 		MissingSignalMode:         missingConfidenceMode,
+		// Lower-assurance consistency signal (#378). Unset or unparseable
+		// values take the defaults (0.95 / 0.80 / 0.60, 3 samples), a value
+		// above 1 or out of order stops startup, and a
+		// threshold below its log-prob counterpart is raised to it.
+		Consistency: confidence.ConsistencyConfig{
+			FullPermissionAbove: parseFloatOr(envOr("CONFIDENCE_CONSISTENCY_FULL", ""), 0),
+			HumanReviewAbove:    parseFloatOr(envOr("CONFIDENCE_CONSISTENCY_REVIEW", ""), 0),
+			HardDenyBelow:       parseFloatOr(envOr("CONFIDENCE_CONSISTENCY_DENY", ""), 0),
+			MinSamples:          parseIntOr(envOr("CONFIDENCE_CONSISTENCY_MIN_SAMPLES", ""), 0),
+		},
 	}, enforcementMode, incidentNotifier, rl, fb, tp, db)
 	if err != nil {
 		log.Fatalf("server init: %v", err)
@@ -480,6 +545,9 @@ func main() {
 	}
 	if identityReg != nil {
 		h.SetIdentityRegistry(identityReg)
+	}
+	if tokenVerifier != nil {
+		h.SetTokenVerifier(tokenVerifier)
 	}
 	if mcpAuthSvc != nil {
 		h.SetMCPAuth(mcpAuthSvc)
@@ -527,7 +595,18 @@ func main() {
 	// cannot be caught, so the un-flushed window is bounded by FlushEvery and
 	// closed only by LELU_AUDIT_BLOCK_ON_FULL plus a durable sink.
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
-	<-quit
+	var parentGone <-chan struct{} // nil, so never ready, unless asked for
+	if envOr("LELU_EXIT_ON_STDIN_CLOSE", "false") == "true" {
+		parentGone = closedWhenEOF(os.Stdin)
+	}
+	select {
+	case <-quit:
+	case <-parentGone:
+		// stdout and stderr usually went to the same parent. Without this, the
+		// next log line would kill the engine with SIGPIPE before it drains.
+		signal.Ignore(syscall.SIGPIPE)
+		log.Println("stdin closed: the process that started this engine is gone")
+	}
 
 	log.Println("shutting down…")
 	cancel()
@@ -780,6 +859,19 @@ func defaultIssuer(addr string) string {
 		host = "localhost"
 	}
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// closedWhenEOF returns a channel that closes when r ends. A launcher that
+// starts the engine with a pipe on stdin (LELU_EXIT_ON_STDIN_CLOSE=true) has
+// that pipe closed by the OS however it dies, SIGKILL included, so the engine
+// can stop instead of running on with nobody to stop it.
+func closedWhenEOF(r io.Reader) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(io.Discard, r)
+	}()
+	return done
 }
 
 func envOr(key, fallback string) string {

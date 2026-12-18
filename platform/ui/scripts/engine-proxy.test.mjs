@@ -107,9 +107,12 @@ test("rejects args that are not an object", () => {
   fails({ action: "x", args: [1, 2] }, /'args'/);
   fails({ action: "x", args: "a=1" }, /'args'/);
 });
-test("accepts string resources and rejects others", () => {
+test("accepts string, number and boolean resources and rejects others", () => {
   assert.deepEqual(ok({ action: "x", resource: { invoice: "INV-1" } }).resource, { invoice: "INV-1" });
-  fails({ action: "x", resource: { invoice: 1 } }, /'resource'/);
+  assert.deepEqual(ok({ action: "x", resource: { amount: 100, rate: 0.5, test: true } }).resource, { amount: "100", rate: "0.5", test: "true" });
+  fails({ action: "x", resource: { invoice: [1] } }, /'resource\.invoice'/);
+  fails({ action: "x", resource: { invoice: { id: 1 } } }, /'resource\.invoice'/);
+  fails({ action: "x", resource: { invoice: null } }, /'resource\.invoice'/);
 });
 test("rejects a non-string or too-long scope", () => {
   fails({ action: "x", scope: 3 }, /'scope'/);
@@ -139,6 +142,20 @@ test("rejects malformed confidence_signal", () => {
   fails({ action: "x", confidence_signal: { provider: "openai", token_logprobs: [] } }, /token_logprobs/);
   fails({ action: "x", confidence_signal: { provider: "openai", token_logprobs: ["-0.1"] } }, /token_logprobs/);
   fails({ action: "x", confidence_signal: { provider: "local", entropy: "0.1" } }, /entropy/);
+});
+test("forwards a consistency signal, with or without a provider (#378)", () => {
+  assert.deepEqual(
+    ok({ action: "x", confidence_signal: { provider: "anthropic", consistency: { method: "self_consistency", samples: 5, agreeing: 4, extra: 1 } } }).confidence_signal,
+    { provider: "anthropic", consistency: { method: "self_consistency", samples: 5, agreeing: 4 } },
+  );
+  assert.deepEqual(
+    ok({ action: "x", confidence_signal: { consistency: { method: "verifier", score: 0.9 } } }).confidence_signal,
+    { consistency: { method: "verifier", score: 0.9 } },
+  );
+  fails({ action: "x", confidence_signal: { consistency: "5/5" } }, /consistency' must be an object/);
+  fails({ action: "x", confidence_signal: { consistency: { samples: 4.5, agreeing: 4 } } }, /samples/);
+  fails({ action: "x", confidence_signal: { consistency: { method: "verifier", score: "0.9" } } }, /score/);
+  fails({ action: "x", confidence_signal: { provider: 7, consistency: { samples: 5, agreeing: 5 } } }, /provider/);
 });
 
 // ── decision mapping (same precedence as the SDKs) ──
@@ -233,6 +250,17 @@ test("the review queue answers a JSON 501 that says human review is not on the c
   assert.match(r.body.error, /^human review queue is not available on the hosted cloud yet/);
   assert.equal(r.body.docs, m.HUMAN_REVIEW_DOCS_URL);
   assert.equal(r.body.path, "/v1/queue/rev_123/wait");
+});
+test("standing grants answer a JSON 501 saying to approve with scope once", () => {
+  const r = m.unsupportedEngineRoute(["grants"]);
+  assert.equal(r.status, 501);
+  assert.match(r.body.error, /^standing grants are not available on the hosted cloud yet/);
+  assert.equal(r.body.docs, m.HUMAN_REVIEW_DOCS_URL);
+});
+test("the hosted queue routes exist next to the catch-all", () => {
+  for (const f of ["pending/route.ts", "[id]/route.ts", "[id]/wait/route.ts", "[id]/approve/route.ts", "[id]/deny/route.ts", "[id]/redeem/route.ts", "[id]/executed/route.ts"]) {
+    assert.ok(fs.existsSync(new URL(`../app/v1/queue/${f}`, import.meta.url)), f);
+  }
 });
 test("other engine routes answer a JSON 501 naming the path", () => {
   for (const p of [["scan", "output"], ["mcp", "tools", "check"], ["sessions", "s1", "taint"], ["audit"], ["tokens", "mint"]]) {

@@ -8,12 +8,32 @@ import { z } from "zod";
  * Build one with LeluClient.signalFrom.openai(response) / .bedrock(response),
  * or construct it directly for local models.
  */
+/**
+ * Lower-assurance consistency signal for providers without log-probs, such
+ * as Anthropic (#378): either agreement across `samples` samples of the
+ * proposed tool call (`self_consistency`, the default), or a verifier
+ * model's `score` in [0,1] (`verifier`). The engine scores it against its
+ * own, stricter thresholds and reports it as `confidenceSource:
+ * "consistency"`, never as a provider signal.
+ */
+export const ConsistencySignalSchema = z.object({
+  method: z.enum(["self_consistency", "verifier"]).optional(),
+  /** Number of samples drawn (self_consistency). The engine requires at least 3 by default. */
+  samples: z.number().int().positive().optional(),
+  /** Samples that proposed the same tool call (self_consistency). */
+  agreeing: z.number().int().nonnegative().optional(),
+  /** Verifier model score in [0,1] (verifier). */
+  score: z.number().min(0).max(1).optional(),
+});
+
+export type ConsistencySignal = z.infer<typeof ConsistencySignalSchema>;
+
 export const ConfidenceSignalSchema = z.object({
-  // "anthropic" is deliberately not a valid provider here: Anthropic's API
-  // exposes no token-level log-probs or probabilities on any model, so a
-  // signal claiming that provenance is necessarily fabricated by the caller,
-  // never real data. The engine rejects it too (confidence/extract.go).
-  provider: z.enum(["openai", "bedrock", "local"]),
+  // "anthropic" is valid only with a consistency block: Anthropic's API
+  // exposes no token-level log-probs or probabilities on any model, so
+  // token data claiming that provenance is necessarily fabricated by the
+  // caller. The engine rejects it too (confidence/extract.go).
+  provider: z.enum(["openai", "anthropic", "bedrock", "local"]),
   /** Token log-probs (OpenAI/Bedrock log-prob families). */
   tokenLogProbs: z.array(z.number()).optional(),
   /** Token probabilities in [0,1] (Bedrock/local). */
@@ -22,6 +42,17 @@ export const ConfidenceSignalSchema = z.object({
   entropy: z.number().optional(),
   /** Max entropy used to normalise `entropy` (local models). */
   entropyMax: z.number().optional(),
+  /** Lower-assurance consistency signal. Not combinable with token data. */
+  consistency: ConsistencySignalSchema.optional(),
+}).superRefine((sig, ctx) => {
+  const hasTokens = !!sig.tokenLogProbs || !!sig.tokenProbabilities ||
+    sig.entropy !== undefined || sig.entropyMax !== undefined;
+  if (sig.consistency && hasTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "a confidence signal carries either token data or consistency, not both" });
+  }
+  if (sig.provider === "anthropic" && !sig.consistency) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Anthropic exposes no token-level data; send a consistency signal (LeluClient.signalFrom.consistency) or omit the signal" });
+  }
 });
 
 export type ConfidenceSignal = z.infer<typeof ConfidenceSignalSchema>;
@@ -51,7 +82,21 @@ export const AgentContextSchema = z.object({
    * review. Use one stable id per conversation or run.
    */
   sessionId: z.string().max(256).optional(),
+  /**
+   * The user's request that started this task, as your harness captured it
+   * (for example Claude Code's `UserPromptSubmit` prompt). Only a policy rule
+   * with `auto_approve: task_aligned` reads it, to approve a low-risk held
+   * call that the request clearly asks for. It is not part of the payload an
+   * approval is bound to. See docs/TASK_ALIGNED_AUTO_APPROVE.md.
+   */
+  originalRequest: z.string().optional(),
 });
+
+/**
+ * Resource attributes. Numbers and booleans are sent as strings, which every
+ * engine version accepts: 100 and "100" are the same resource to policy.
+ */
+export const ResourceSchema = z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()]));
 
 /** Primary authorization request — send this to lelu.authorize(). */
 export const AuthorizeRequestSchema = z.object({
@@ -61,24 +106,24 @@ export const AuthorizeRequestSchema = z.object({
   context: AgentContextSchema.optional(),
   args: z.record(z.string(), z.unknown()).optional(),
   /**
-   * The resource the action targets, as string key/value pairs (the engine's
-   * `resource` field, a map[string]string). Available to policy as
-   * input.resource, and part of the payload an approval is bound to.
+   * The resource the action targets, as key/value pairs. Values are strings,
+   * numbers or booleans; policy sees them all as strings. Available to policy
+   * as input.resource, and part of the payload an approval is bound to.
    */
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: ResourceSchema.optional(),
 });
 
 // Legacy schemas kept for backward compatibility
 export const AuthRequestSchema = z.object({
   userId: z.string().min(1, "userId is required"),
   action: z.string().min(1, "action is required"),
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: ResourceSchema.optional(),
 });
 
 export const AgentAuthRequestSchema = z.object({
   actor: z.string().min(1, "actor is required"),
   action: z.string().min(1, "action is required"),
-  resource: z.record(z.string(), z.string()).optional(),
+  resource: ResourceSchema.optional(),
   /** Structured call arguments, forwarded to policy as input.args. */
   args: z.record(z.string(), z.unknown()).optional(),
   /**
@@ -163,6 +208,41 @@ export interface AuthDecision {
    * checks the signal's shape, not that a provider produced it.
    */
   providerSignalPresent?: boolean;
+  /**
+   * Where the engine's confidence came from: "logprobs", "consistency" (a
+   * lower-assurance signal scored against its own thresholds), "self_reported"
+   * or "none". Policy can read it (`context.confidence_source`). Absent from
+   * engines that predate it.
+   */
+  confidenceSource?: "logprobs" | "consistency" | "self_reported" | "none";
+  /**
+   * True when a rule with `auto_approve: task_aligned` allowed the call
+   * without a reviewer. Absent otherwise.
+   */
+  autoApproved?: boolean;
+  /**
+   * Set when the rule that held the call opted into auto-approve: whether it
+   * applied, which causes ruled it out, and the judge's verdict.
+   */
+  taskAlignment?: TaskAlignment;
+}
+
+/** The engine's record of a task-aligned auto-approve decision (#380). */
+export interface TaskAlignment {
+  mode: "task_aligned";
+  rule?: string;
+  auto_approved: boolean;
+  /** Causes that ruled auto-approval out, e.g. "session_taint", "injection". */
+  excluded?: string[];
+  original_request_sha256?: string;
+  original_request_bytes: number;
+  judgment?: {
+    judge: string;
+    aligned: boolean;
+    reason: string;
+    /** Which parts of the call were grounded in the request; never their values. */
+    fields?: { field: string; grounded: boolean; how: string }[];
+  };
 }
 
 /** @deprecated Use AuthDecision. Kept for backward compatibility. */
@@ -739,12 +819,19 @@ export interface ReviewWhy {
   confidence: number;
   /** True when that confidence came from a provider signal. */
   provider_signal_present: boolean;
+  /** "logprobs", "consistency" (lower assurance), "self_reported" or "none". Absent from older engines. */
+  confidence_source?: "logprobs" | "consistency" | "self_reported" | "none";
   /** True when the call sent no confidence at all. */
   confidence_missing?: boolean;
   risk_score?: number;
   risk_criticality?: number;
   /** The actor's denials in the engine's anomaly window. */
   recent_denials?: number;
+  /**
+   * Set when the rule that held the call opted into `auto_approve:
+   * task_aligned` and the engine still held it: what ruled auto-approval out.
+   */
+  task_alignment?: TaskAlignment;
 }
 
 /**

@@ -2,12 +2,44 @@ package incident
 
 import "fmt"
 
+// Verbs of the Approve and Deny buttons (Action.Execute) on review cards sent
+// through the Teams bot, read back by the engine's bot endpoint
+// (server/teams_bot.go, #387). The review ID is in the action's data under
+// TeamsReviewIDKey.
+const (
+	TeamsApproveVerb = "lelu_approve"
+	TeamsDenyVerb    = "lelu_deny"
+	TeamsReviewIDKey = "review_id"
+)
+
 // FormatTeams converts an incident Event into a Microsoft Teams Adaptive Card
 // payload suitable for posting to a Teams Incoming Webhook connector.
 //
-// When the event requires human review and engineURL is set, Approve / Deny
-// action buttons are rendered that link directly to the HITL queue endpoints.
-func FormatTeams(event Event, engineURL string) map[string]any {
+// A review event gets an "Open review" button when links has a dashboard, and
+// no button otherwise.
+func FormatTeams(event Event, links Links) map[string]any {
+	return TeamsMessage(TeamsCard(event, links, false))
+}
+
+// TeamsMessage wraps an Adaptive Card in a message activity, the shape both a
+// Teams webhook and the Bot Connector API take.
+func TeamsMessage(card map[string]any) map[string]any {
+	return map[string]any{
+		"type": "message",
+		"attachments": []map[string]any{
+			{
+				"contentType": "application/vnd.microsoft.card.adaptive",
+				"content":     card,
+			},
+		},
+	}
+}
+
+// TeamsCard is the Adaptive Card for event. With interactive set, a review
+// event that has a review ID gets Approve and Deny buttons (Action.Execute)
+// that only work in a card the Teams bot sent: Teams posts them back to the
+// bot, which checks who clicked.
+func TeamsCard(event Event, links Links, interactive bool) map[string]any {
 	severityColor := "attention" // yellow default
 	switch event.Severity {
 	case "critical":
@@ -77,7 +109,7 @@ func FormatTeams(event Event, engineURL string) map[string]any {
 				teamsRun(rendered, false, true),
 			},
 		})
-		if note := argsTruncationNote(event, cut, engineURL); note != "" {
+		if note := argsTruncationNote(event, cut, links.EngineURL); note != "" {
 			body = append(body, map[string]any{
 				"type":    "RichTextBlock",
 				"inlines": []any{map[string]any{"type": "TextRun", "text": note, "weight": "Bolder", "color": "Attention"}},
@@ -98,34 +130,30 @@ func FormatTeams(event Event, engineURL string) map[string]any {
 		"body":    body,
 	}
 
-	// Add Approve / Deny action buttons for human-review events.
-	if event.RequiresHumanReview && engineURL != "" && event.queueRef() != "" {
-		approveURL := fmt.Sprintf("%s/v1/queue/%s/approve", engineURL, event.queueRef())
-		denyURL := fmt.Sprintf("%s/v1/queue/%s/deny", engineURL, event.queueRef())
-		card["actions"] = []map[string]any{
-			{
-				"type":  "Action.OpenUrl",
-				"title": "Approve",
-				"url":   approveURL,
-				"style": "positive",
-			},
-			{
-				"type":  "Action.OpenUrl",
-				"title": "Deny",
-				"url":   denyURL,
-				"style": "destructive",
-			},
-		}
+	var actions []map[string]any
+	if interactive && event.RequiresHumanReview && event.ReviewID != "" {
+		actions = append(actions, TeamsReviewActions(event.ReviewID)...)
 	}
+	if page := links.reviewPage(event); page != "" {
+		actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": "Open review", "url": page})
+	}
+	if len(actions) > 0 {
+		card["actions"] = actions
+	}
+	return card
+}
 
-	// Teams webhook envelope wrapping the Adaptive Card.
-	return map[string]any{
-		"type": "message",
-		"attachments": []map[string]any{
-			{
-				"contentType": "application/vnd.microsoft.card.adaptive",
-				"content":     card,
-			},
-		},
+// TeamsReviewActions are the Approve and Deny buttons for a review. The
+// review ID comes from the engine, not the agent.
+func TeamsReviewActions(reviewID string) []map[string]any {
+	data := map[string]any{TeamsReviewIDKey: reviewID}
+	return []map[string]any{
+		{"type": "Action.Execute", "title": "Approve", "verb": TeamsApproveVerb, "data": data, "style": "positive"},
+		{"type": "Action.Execute", "title": "Deny", "verb": TeamsDenyVerb, "data": data, "style": "destructive"},
 	}
+}
+
+// TeamsStatusBlock is a line added to a card to say what happened to it.
+func TeamsStatusBlock(text string) map[string]any {
+	return map[string]any{"type": "TextBlock", "text": text, "wrap": true, "weight": "Bolder", "separator": true}
 }

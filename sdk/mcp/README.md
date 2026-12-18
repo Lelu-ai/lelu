@@ -14,7 +14,16 @@ npx -y lelu-mcp start
 
 On first run this downloads the Lelu engine binary (cached in `~/.lelu/bin`), writes a starter policy to `~/.lelu/policy.yaml`, starts the engine locally, and serves MCP over stdio. Everything runs on your machine.
 
+The MCP server answers your client right away, while the engine downloads and starts in the background. A tool call made before the engine is ready waits up to `--timeout`, then returns an error saying how far it is ("No decision was made, so do not treat the action as allowed"). If your client stops `lelu-mcp` during the download, the next start continues where it left off. (`proxy` doesn't serve until the engine is ready, so start `lelu-mcp` once beforehand on a slow connection: `npx -y lelu-mcp start </dev/null`.)
+
+If the engine dies while `start` is running, it is started again on the same address. What it kept only in memory, such as session taint, is lost. `proxy` does not restart it: calls stay blocked until you restart the proxy, so that a crash can't clear a session that is being held for review.
+
 The download comes from the newest engine release that has a binary for your platform and a `SHA256SUMS.txt`; it is checksum-verified before it is written to disk, and resumes if the connection drops. If the local engine can't be started, `lelu-mcp` exits with the reason instead of serving tools with nothing behind them. It never quietly switches to some other engine (such as whatever answers on `localhost:8082`); it only uses an engine you name with `--engine-url` / `LELU_ENGINE_URL` (or `--no-local` for `localhost:8082`).
+
+**Cursor and VS Code**, one click, with the coding-agent preset:
+
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=lelu&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlbHUtbWNwIiwic3RhcnQiLCItLXRyYW5zcG9ydCIsInN0ZGlvIiwiLS1wcmVzZXQiLCJjb2RpbmctYWdlbnQiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Lelu-0098FF?style=flat-square)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522lelu%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522lelu-mcp%2522%252C%2522start%2522%252C%2522--transport%2522%252C%2522stdio%2522%252C%2522--preset%2522%252C%2522coding-agent%2522%255D%257D)
 
 **Claude Code:**
 
@@ -22,7 +31,7 @@ The download comes from the newest engine release that has a binary for your pla
 claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent
 ```
 
-`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. Omit it for the general starter policy.
+`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. The check covers path arguments such as `path`, `filePath` or `files`, lists, and objects one level down; a path nested deeper, in an argument with another kind of name, or inside free text is not checked. A call with a very long list of paths (about 25 or more) goes to review too. A policy file written by an earlier version keeps its old rules: to get new ones, move it aside and restart. Omit it for the general starter policy.
 
 **Claude Desktop / Cursor** (`claude_desktop_config.json` / `.cursor/mcp.json`):
 
@@ -42,6 +51,7 @@ Or let the CLI produce it:
 ```bash
 npx lelu-mcp add --cursor             # print the config above and where it goes
 npx lelu-mcp add --cursor --write     # add it to .cursor/mcp.json in this project
+npx lelu-mcp add --vscode --write     # add it to .vscode/mcp.json (VS Code's "servers" format)
 npx lelu-mcp add --open-code --write  # add it to ./opencode.json (Open Code's format)
 ```
 
@@ -81,8 +91,15 @@ npx -y lelu-mcp start --transport stdio --audit-file ~/.lelu/audit.jsonl
 - `LELU_AUDIT_LOG_PATH` in the environment does the same. If both are set, the flag wins.
 - It needs engine 0.4.4 or newer. With an older engine `lelu-mcp` stops the engine and exits with an error, because that engine would ignore the setting and keep writing events to stdout. An engine built from source (it reports version `dev`) is accepted.
 - One file per engine: a second `lelu-mcp` pointed at a file another engine has open exits at startup, and the engine's log line says the file is locked.
+- If you give two clients different files, also give each its own `LELU_AUDIT_STATE_PATH`, so each file always continues its own chain.
 - It only applies to the engine `lelu-mcp` starts. With `--engine-url`, `LELU_ENGINE_URL` or `--no-local` the flag is an error; set `LELU_AUDIT_LOG_PATH` on the engine you run instead.
 - `proxy` takes the same flag.
+
+At each start `lelu-mcp` saves the engine's public keys to `~/.lelu/jwks.json`, so you can verify the file after the engine has exited. `lelu-cli` is attached to the [engine releases](https://github.com/Lelu-ai/lelu/releases) after 0.4.9:
+
+```bash
+lelu-cli audit verify ~/.lelu/audit.jsonl --jwks ~/.lelu/jwks.json --state ~/.lelu/audit-chain.json
+```
 
 Verifying the file, and what a restart or a new file means for the chain, is covered in [AUDIT_RECEIPTS.md](https://github.com/Lelu-ai/lelu/blob/main/docs/AUDIT_RECEIPTS.md#writing-the-log-to-a-file).
 
@@ -110,7 +127,7 @@ curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
 
 `REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
 
-To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters. The engine ignores shorter ones. Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
+To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters (the engine refuses to start if any is shorter). Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
 
 ### Keep the reviewer secret out of the agent's reach
 
@@ -155,7 +172,7 @@ rules:
 | `lelu_authorize` | Authorize a human user action |
 | `lelu_mint_token` | Mint a short-lived scoped JWT |
 | `lelu_revoke_token` | Revoke a JIT token immediately, by the `token_id` `lelu_mint_token` returned |
-| `lelu_get_review` | Read a human-review item's status and note by `review_id` (read-only) |
+| `lelu_get_review` | Read a human-review item's status, resource and note by `review_id`, and what to do next (read-only). After an approval the agent runs the action; calling `lelu_agent_authorize` again would open a new review |
 | `lelu_health` | Check engine health |
 
 These tools only help when the model chooses to call them. To make every tool
@@ -212,10 +229,48 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 | `--actor <name>` | `mcp_proxy` | Actor the engine sees for every call |
 | `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model, so it reports the same number for every call. **With the default `1`, confidence thresholds in your policy never trigger: the confidence gate does nothing.** Only policy rules and the risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides (in local mode that routes every call to review) |
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
+| `--approve-in-chat` | off | Also ask about a held call in the MCP client; see [Approve in the chat](#approve-in-the-chat---approve-in-chat) |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
 | `--inject-credential <spec>` | | Inject a stored vault credential into upstream `Authorization`/custom headers (`provider:header=Name[:raw]`) or stdio env (`provider:env=VAR`) only after the call is allowed, using `LELU_PROXY_KEY` (`--proxy-api-key`). **Security boundary:** if `lelu-mcp proxy` runs as the same OS user as an agent with shell access, the agent can read `LELU_PROXY_KEYS` from the proxy's config or environment and fetch tokens for its own allowed calls. To keep raw tokens fully away from the agent, run the proxy as a separate OS user or on another host |
 | `--user-id <id>` | `default` | User identity for `--inject-credential` (also sent as `acting_for` on authorize requests) |
+
+### Approve in the chat (`--approve-in-chat`)
+
+With this flag, the proxy also asks about a held call in your MCP client, if
+the client can show prompts (MCP elicitation, form mode). You see the server,
+the call, why it was held and its arguments, and choose **Approve this call
+once** or **Deny**:
+
+```bash
+claude mcp add filesystem -- npx -y lelu-mcp proxy --server-name filesystem \
+  --preset coding-agent --approve-in-chat -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+```
+
+The answer resolves the same review that Slack or `curl` would, so whoever
+answers first decides. Declining the prompt denies the call. Closing it, or
+sending no choice, decides nothing: the call stays held for the other channels
+until `--review-timeout`.
+
+**A chat approval is only as trustworthy as the client.** The model can't
+answer the prompt, but the proxy relies on the client to ask you. Some clients
+can answer for you: a Claude Code
+[`Elicitation` hook](https://code.claude.com/docs/en/hooks#elicitation) can
+accept prompts with no dialog, and an agent that can edit the client's settings
+could add one.
+
+The proxy approves with `~/.lelu/engine.reviewer.key`, so the flag has no
+effect, and says so at startup, when:
+
+- you ran `lelu-mcp reviewer-key`, which takes the secret off this machine
+- you set your own `LELU_REVIEWER_KEYS` or `LELU_REVIEWER_KEY_HASHES`
+- the engine isn't the local one (`--engine-url`, `--no-local`)
+
+The proxy never asks in the chat about a tool whose definition changed or that
+looks like another tool: approving that accepts the new definition for good, not
+one call. It needs an engine that reports why a call was held; with an older one
+(0.4.3, for example) there is no prompt. The audit log records a chat approval
+in the reviewer's note.
 
 ### Remote servers (`--url`)
 
@@ -263,8 +318,8 @@ claude mcp add github -- npx -y lelu-mcp proxy --preset coding-agent \
   The query string is also left out of the log, as it can carry a key.
 - Everything else works as it does for a local server: list screening,
   call authorization, output scanning and the session id.
-- One proxy fronts one remote server. Several servers behind one proxy
-  endpoint is not supported yet; run one proxy per server.
+- One proxy fronts one server. To put several servers behind one endpoint,
+  use [`lelu-mcp gateway`](#several-servers-behind-one-endpoint-lelu-mcp-gateway).
 - OAuth sign-in flows are not handled by the proxy; pass a token with
   `--header`.
 
@@ -312,12 +367,23 @@ server sends before the model sees it:
   `[image removed: host]`. A client that renders such an image sends a request
   to that host, and the URL can carry whatever the model was told to put in it.
   Relative and `data:` images stay.
-- **Resources and prompts.** Resource text from `resources/read` is handled
-  like tool output, wrapped in `<untrusted_resource uri="…">`. Prompt
+- **Resources and prompts.** Resource text from `resources/read` (authorized
+  first, see below) is handled like tool output, wrapped in `<untrusted_resource uri="…">`. Prompt
   messages from `prompts/get` are scanned and image-stripped. They are
   wrapped (in `<untrusted_prompt>`, with a warning) only if flagged, because a
   prompt is something the user picked to use as instructions. Resource and
   prompt *listings* (names and descriptions) pass through unchanged.
+
+**Resource reads are authorized too.** Each `resources/read` goes to the
+engine before it is forwarded, as the action `read_resource`. The call's
+`args` hold the `uri`, a `decoded_uri` when the URI has percent-encoding, and
+for a `file:` URI its `path`, so a rule on `args.path` covers a file whether it
+is read through a tool or as a resource. A denied read, or one whose review is
+denied or times out, never reaches the server, and the client gets an error
+with the reason. Each read is in the audit log. The starter policies allow
+`read_resource` through `read_*`, except for files that hold secrets, which go
+to review. **A policy of your own that ends in a default deny blocks resource
+reads until it has a rule that allows `read_resource`.**
 
 The proxy sends a random `session_id`, generated once per proxy process, with
 every authorization, so the engine's `session_rules` (egress after a
@@ -340,10 +406,15 @@ output.
 What to know:
 
 - The action name the policy sees is the tool's name, such as `write_file`.
-  With the `coding-agent` preset, the filesystem server's `read_*`, `write_*`,
-  `edit_*`, `list_*`, `search_*`, `get_*` and `create_*` tools are allowed and
-  anything else (`move_file`, `directory_tree`) is denied until you add a rule
-  to `~/.lelu/policy.coding-agent.yaml`.
+  With the `coding-agent` preset, the filesystem server's `read_*`, `list_*`,
+  `search_*`, `get_*` and `create_*` tools are allowed, and anything no rule
+  names (`move_file`, `directory_tree`) is denied until you add a rule to
+  `~/.lelu/policy.coding-agent.yaml`.
+- A tool the server marks `destructiveHint: true` is held for review even when
+  a rule allows its name. That is why the filesystem server's `write_file` and
+  `edit_file` wait for approval. Annotations only make a decision stricter:
+  `readOnlyHint: true` never loosens one. Step by step:
+  [add approvals to the filesystem MCP server](https://github.com/Lelu-ai/lelu/blob/main/docs/recipes/filesystem.md).
   The engine also receives the tool's definition and pins it, so a server
   that changes a tool's description or schema later is caught.
 - Policy that looks at arguments (a path, a recipient) needs Rego or a
@@ -355,6 +426,199 @@ What to know:
   the engine's API key from its environment. A server that can read files
   (such as the filesystem server) can still read `~/.lelu`, so don't give it
   access to your home directory.
+
+## Several servers behind one endpoint: `lelu-mcp gateway`
+
+`lelu-mcp gateway` puts several MCP servers behind one endpoint. Each server
+gets what `lelu-mcp proxy` gives one: every `tools/call` and `resources/read`
+is authorized by the engine first, tool definitions are pinned and screened
+under the server's own pin name (drift is caught per server), always-denied
+tools are left out of the list, and output is scanned and wrapped before the
+model sees it. It runs over stdio for one desktop client, or as a shared
+service over Streamable HTTP.
+
+```bash
+# Desktop: the MCP client starts it, one client over stdio
+claude mcp add lelu-gateway -- npx -y lelu-mcp gateway --config ~/gateway.json
+
+# Shared service: Streamable HTTP at /mcp
+export LELU_GATEWAY_TOKENS="alice:$(openssl rand -hex 24),ci-bot:$(openssl rand -hex 24)"
+npx -y lelu-mcp gateway --config gateway.json --transport http --host 0.0.0.0 \
+  --engine-url http://lelu-engine:8082 --api-key "$LELU_ENGINE_KEY"
+claude mcp add --transport http lelu-gateway https://gateway.internal/mcp \
+  --header "Authorization: Bearer <alice's token>"
+```
+
+### The config file
+
+JSON, with the servers shaped like an `mcpServers` block. Unknown settings
+are errors, so a typo never drops a setting silently.
+
+```json
+{
+  "actor": "mcp_gateway",
+  "shadowing": "warn",
+  "listen": { "host": "127.0.0.1", "port": 3002, "path": "/mcp" },
+  "auth": {
+    "tokens": [
+      { "name": "alice", "token": "${ALICE_GATEWAY_TOKEN}", "actor": "alice-agent" }
+    ]
+  },
+  "servers": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/srv/project"],
+      "env": { "LOG_LEVEL": "warn" },
+      "labels": { "env": "dev" }
+    },
+    "github": {
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" },
+      "labels": { "env": "prod", "team": "platform" },
+      "pinName": "https://api.githubcopilot.com/mcp"
+    }
+  }
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `servers.<name>` | One upstream. The name is 1-32 letters and digits with single `-` or `_` between them (no `__`); names differing only in case are refused |
+| `command`, `args`, `env`, `inheritEnv` | A server the gateway starts. It gets a minimal environment plus its own `env`, not the gateway's: see [Environment of stdio servers](#environment-of-stdio-servers). `inheritEnv` lists more variables to pass through by name |
+| `url`, `headers`, `allowInsecureHttp` | A remote server (Streamable HTTP, falling back to HTTP+SSE), with the same rules as `proxy --url`: https only except loopback, no credentials in the URL |
+| `labels` | Lowercase `key: value` pairs passed to policy (below) |
+| `pinName` | Name the engine pins the server's tool definitions under. Default: the server name. Set it to the `--server-name` (or URL) a `proxy` used before to keep its pins |
+| `actor` | Actor the engine sees for clients whose token names none (also `--actor`). Default `mcp_gateway` |
+| `shadowing` | `warn` (default) or `block`, see below |
+| `listen` | HTTP `host` (default `127.0.0.1`), `port` (default `3002`) and `path` (default `/mcp`). `--host`/`MCP_BIND_ADDR` and `--port`/`MCP_PORT` override them |
+| `auth.tokens` | Client bearer tokens (16+ characters, each different), each with an optional `name` for logs and `actor` |
+
+`${VAR}` in `headers` and `env` values and in tokens is read from the
+environment, and an unset variable is an error. Upstream values can't
+reference Lelu's own variables (`LELU_*`, `MCP_AUTH_TOKEN`); tokens can.
+
+### Environment of stdio servers
+
+Unlike `proxy`, the gateway does not pass its own environment to the servers
+it starts: on a shared host or container that would let one server read the
+tokens meant for another. Each stdio server gets only:
+
+1. These variables from the gateway's environment, when set: `PATH`, `HOME`,
+   `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LANGUAGE`, every `LC_*`,
+   `TZ`, `TMPDIR`, `TEMP`, `TMP`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`,
+   `SSL_CERT_DIR`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and their
+   lowercase forms), and on Windows `SystemRoot`, `SystemDrive`, `windir`,
+   `ComSpec`, `PATHEXT`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`,
+   `HOMEDRIVE`, `HOMEPATH`, `ProgramFiles`, `ProgramData`.
+2. The variables its `inheritEnv` names, e.g. `"inheritEnv": ["NPM_CONFIG_REGISTRY"]`.
+3. Its own `env`, where `"GITHUB_TOKEN": "${GITHUB_TOKEN}"` copies one
+   variable from the gateway's environment for that server alone.
+
+Lelu's own variables (`LELU_*`, `MCP_AUTH_TOKEN`) are never passed, even when
+named. A proxy URL with credentials in `HTTPS_PROXY` does reach every stdio
+server. Remote (`url`) servers get only their `headers`.
+
+### Tool names, shadowing and collisions
+
+The client sees each tool as `server__tool` (`github__create_issue`,
+`files__read_file`), and a call is routed to that server by the prefix. A
+call without a known prefix is refused.
+
+- **Shadowing.** When two servers offer the same tool name (a server can
+  offer `send_email` hoping the model mistakes it for the real one), the
+  gateway logs it. Both stay reachable under their own prefix by default;
+  with `"shadowing": "block"` only the first server in the config keeps the
+  tool, and calls to the other copies are refused.
+- **Collisions.** When a server lists the same name twice, or names that
+  differ only in case (`Run` and `run`), which tool a call reaches would be
+  ambiguous, so all of them are left out of `tools/list` and calls to them are
+  refused.
+- Prompts are namespaced the same way. Resources keep their URIs; a
+  `resources/read` goes to the one server that listed the URI, and a URI two
+  servers list, or none does, is refused. Resource templates are not forwarded.
+
+### Policy per server
+
+The engine sees each call as the server's own tool name (`create_issue`,
+not `github__create_issue`), so existing rules keep matching, with
+`mcp_tool.server` set to the pin name. The server's name and labels are sent
+in the authorize request's existing `resource` map (no engine change), which
+`when:` conditions read as `context.resource`:
+
+| Field | Value |
+|---|---|
+| `resource.mcp_server` | The server's name in the config |
+| `resource.mcp_label_<key>` | Each label, e.g. `mcp_label_env` |
+
+```yaml
+rules:
+  - id: prod-github-writes-need-review
+    match: "create_*"
+    when: >-
+      "mcp_label_env" in context.resource && context.resource.mcp_server == "github"
+        && context.resource.mcp_label_env == "prod"
+    decision: human_review
+    reason: "Writes to prod GitHub need a person."
+```
+
+Check a key with `in` before reading it: calls that don't come through the
+gateway have no `mcp_server`, and a condition that fails to evaluate makes a
+deny or review rule apply (and an allow rule not apply).
+
+A `resources/read` also carries them, next to `uri` and `server` (the pin name).
+
+### When a server fails
+
+Servers are connected in parallel at start. One that can't be reached, exits
+or drops its connection is left out of `tools/list` (clients get a
+`tools/list_changed`), calls to its tools get an error result naming the
+server, and it is reconnected in the background (after 1, 2, 5, 10, 30, then
+every 60 seconds). The other servers keep working.
+
+### Shared service over HTTP
+
+`--transport http` serves Streamable HTTP at `listen.path`. Each client gets
+its own MCP session, its own session id for the engine's session rules, and
+the actor its token names.
+
+- Client tokens come from `auth.tokens` and `LELU_GATEWAY_TOKENS`
+  (comma-separated, each `token` or `actor:token`). Clients send
+  `Authorization: Bearer <token>`; tokens are compared in constant time, and a
+  session can only be used with the token that opened it.
+- **It refuses to start on anything but a loopback address without tokens**:
+  it holds the engine key and every upstream's credentials. Without tokens on
+  loopback, it answers only requests whose `Host` and `Origin` are loopback,
+  so a web page can't reach it through DNS rebinding.
+- `GET /healthz` is open and reports only how many upstreams are up.
+- Sessions idle for 30 minutes are closed; at most 256 are open at once.
+- `--approve-in-chat` works over stdio only: on a shared gateway a client
+  could approve its own held calls.
+- Run it behind TLS (an ingress or reverse proxy) when clients reach it over
+  a network.
+
+Container and Kubernetes: `sdk/mcp/Dockerfile.gateway` builds an image that
+runs `gateway` over HTTP on port 3002 as a non-root user, reading the config
+from `/etc/lelu-gateway/gateway.json` (`LELU_GATEWAY_CONFIG`). The Helm chart
+in `helm/lelu` deploys it with `mcpGateway.enabled: true`, the config under
+`mcpGateway.config`, client tokens in `secrets.mcpGateway.tokens` and
+upstream secrets in `secrets.mcpGateway.env`; it talks to the chart's engine
+with the engine API key.
+
+Gateway options (the engine options and `--confidence`, `--review-timeout`,
+`--no-scan-output`, `--allow-image-hosts`, `--user-id`, `--filter-tools` work
+as for `proxy`):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--config <file>` | `LELU_GATEWAY_CONFIG` | The config file |
+| `--transport stdio\|http` | `stdio` (`MCP_TRANSPORT`) | One client over stdio, or Streamable HTTP for many |
+| `--host <addr>` | `MCP_BIND_ADDR`, else `listen.host`, else `127.0.0.1` | HTTP listen address |
+| `--port <port>` | `MCP_PORT`, else `listen.port`, else `3002` | HTTP port |
+| `--actor <name>` | config `actor`, `mcp_gateway` | Actor for clients whose token names none |
+| `--approve-in-chat` | off | As for `proxy`; stdio only |
+
+Not handled by the gateway (yet): `--inject-credential` (vault credentials
+per server), OAuth sign-in to upstreams, and resource templates.
 
 ## Confidence in local dev mode
 
@@ -402,9 +666,11 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Proxy for the engine release lookup and download | none |
 | `LELU_ENGINE_VERSION` | Pin an engine release, e.g. `0.1.0`; a cached binary of another release is replaced | newest, checked at each start |
 | `MCP_AUTH_TOKEN` | Bearer token HTTP clients must send; required for `--transport http` (16+ chars) | *(none — HTTP won't start)* |
-| `MCP_BIND_ADDR` | Address the HTTP transport listens on | `127.0.0.1` |
+| `MCP_BIND_ADDR` | Address the HTTP transport (and `gateway --transport http`) listens on | `127.0.0.1` |
+| `LELU_GATEWAY_CONFIG` | Config file for `gateway`, same as `--config` | *(none)* |
+| `LELU_GATEWAY_TOKENS` | Client bearer tokens for `gateway --transport http`, comma-separated, each `token` or `actor:token` (16+ chars) | *(none: loopback only)* |
 
-Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
+Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
 
 ## License
 

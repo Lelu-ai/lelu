@@ -1,0 +1,7 @@
+# Left out of GitHub source archives (tarball/zipball), which keeps them
+# under the 100 MiB a plugin directory scanner downloads. Git clones still
+# get everything: Docker and CI builds use -mod=vendor from a checkout.
+# Building from a source archive: cd engine && go build ./cmd/engine
+# (downloads modules; go.sum pins them).
+engine/vendor/ export-ignore
+brand/ export-ignore

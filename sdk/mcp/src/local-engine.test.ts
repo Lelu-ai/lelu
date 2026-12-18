@@ -7,6 +7,7 @@ import {
   findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
   reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, resolveReviewerCredential,
+  PATH_KEY_RE, policyEngineWarning, STARTER_POLICY_MIN_ENGINE_VERSION,
   resolveAuditFile, engineSupportsAuditFile, auditFileUnsupportedMessage, AUDIT_FILE_MIN_ENGINE_VERSION,
 } from "./local-engine.js";
 
@@ -234,18 +235,39 @@ describe("starterPolicy", () => {
 
   // read_file(path=".env") matches "read_*"; review-secret-path is what sends
   // it to review. The pattern is RE2 for the engine; it is also valid
-  // JavaScript once the (?i) prefix is turned into the "i" flag.
+  // JavaScript once the (?is) prefix is turned into flags.
   it("review-secret-path matches secret files and not ordinary ones", () => {
-    const re = new RegExp(SECRET_PATH_RE.replace(/^\(\?i\)/, ""), "i");
+    const re = new RegExp(SECRET_PATH_RE.replace(/^\(\?is\)/, ""), "is");
     for (const p of [".env", "app/.env.production", "~/.ssh/id_ed25519", "/home/u/.aws/credentials", "C:\\Users\\me\\.ssh\\id_rsa",
-      "config/server.pem", "certs/tls.key", "~/.lelu/engine.reviewer.key", ".npmrc", "deploy/secrets.yaml", "~/.kube/config"]) {
+      "config/server.pem", "certs/tls.key", "~/.lelu/engine.reviewer.key", ".npmrc", "deploy/secrets.yaml", "~/.kube/config",
+      "/app/.env ", "/app/.env\n", "/app/.env/", ".env.", "'.env'", ".env:12", "https://x.test/.env?raw=1", "file:.env",
+      "/etc/shadow", "/etc//shadow", "/etc/./shadow", "/etc/shadow-", "/private/etc/sudoers", "~/.git-credentials", "~/.azure/token"]) {
       expect(re.test(p), p).toBe(true);
     }
-    for (const p of ["src/app.ts", "src/environment.ts", "docs/keys.md", "envoy.yaml", "src/secret_santa.ts", "README.md", "monkey.png"]) {
+    for (const p of ["src/app.ts", "src/environment.ts", "docs/keys.md", "envoy.yaml", "src/secret_santa.ts", "README.md", "monkey.png",
+      "docs/etc/shadows.md", "src/shadow.ts", "/etc/hosts", "environment", "src/tokens.ts", "https://x.test/keyboard?q=1", "docs/.envision.md"]) {
       expect(re.test(p), p).toBe(false);
     }
     expect(starterPolicy("coding-agent", "x")).toContain("id: review-secret-path");
   });
+
+  it("checks path arguments under any common name, not content", () => {
+    const re = new RegExp(PATH_KEY_RE.replace(/^\(\?i\)/, ""), "i");
+    for (const k of ["path", "paths", "filePath", "file_path", "inputFile", "files", "p", "id", "uri", "targetUrl", "dest", "directory"]) {
+      expect(re.test(k), k).toBe(true);
+    }
+    for (const k of ["content", "file_content", "fileText", "query", "message", "limit", "body"]) {
+      expect(re.test(k), k).toBe(false);
+    }
+  });
+
+  // engine/internal/server/starter_policy_test.go runs these files in the real
+  // engine. After changing the starter policy: npx vitest run -u
+  for (const preset of POLICY_PRESETS) {
+    it(`${preset}: testdata holds the current policy`, async () => {
+      await expect(starterPolicy(preset, "~/.lelu/policy.yaml")).toMatchFileSnapshot(`../testdata/starter-policy.${preset}.yaml`);
+    });
+  }
 
   // #224: "*delete*" and "*drop*" stay substring matches (so "deleteall" and
   // "droptable" are denied) but skip "undelete_*" and "dropdown_*".
@@ -429,6 +451,24 @@ describe("resolveAuditFile", () => {
   });
 });
 
+describe("policyEngineWarning", () => {
+  const policy = starterPolicy("general", "x");
+
+  it("is silent for an engine that reads when: conditions, and for policies without them", () => {
+    for (const v of [STARTER_POLICY_MIN_ENGINE_VERSION, "0.4.5", "engine-v1.0.0", "dev"]) {
+      expect(policyEngineWarning(v, policy), v).toBeUndefined();
+    }
+    expect(policyEngineWarning("0.3.0", "rules:\n  # when: is optional\n  - id: a\n")).toBeUndefined();
+  });
+
+  it("names the version found and the version needed", () => {
+    expect(policyEngineWarning("0.4.0", policy)).toContain("reports version 0.4.0");
+    expect(policyEngineWarning("0.4.0", policy)).toContain(`engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer`);
+    expect(policyEngineWarning("0.4.1", policy)).toContain("refuses every call");
+    expect(policyEngineWarning(undefined, policy)).toContain("did not report a version");
+  });
+});
+
 describe("engineSupportsAuditFile", () => {
   it("accepts the first release with the setting, newer ones, and source builds", () => {
     for (const v of [AUDIT_FILE_MIN_ENGINE_VERSION, "0.4.5", "0.5.0", "1.0.0", "v0.4.4", "engine-v0.4.4", "dev"]) {
@@ -448,5 +488,15 @@ describe("engineSupportsAuditFile", () => {
     expect(msg).toContain(`engine ${AUDIT_FILE_MIN_ENGINE_VERSION} or newer`);
     expect(msg).toContain("/var/log/audit.jsonl");
     expect(auditFileUnsupportedMessage(undefined, "a")).toContain("did not report a version");
+  });
+});
+
+describe("starterPolicy with a Windows path", () => {
+  it("escapes backslashes in the default-deny reason", () => {
+    const file = "~\\.lelu\\policy.yaml";
+    for (const preset of ["general", "coding-agent"] as const) {
+      const line = starterPolicy(preset, file).split("\n").find((l) => l.includes("Default-deny:"))!;
+      expect(JSON.parse(line.slice(line.indexOf('"')))).toContain(file);
+    }
   });
 });

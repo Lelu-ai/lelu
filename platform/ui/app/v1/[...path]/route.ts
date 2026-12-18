@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { unsupportedEngineRoute } from "@/lib/engine-proxy";
 
-// Every /v1/* path the hosted cloud does not serve: the review queue
-// (/v1/queue/...), output scanning, MCP tool checks, session taint, tokens and
+// Every /v1/* path the hosted cloud does not serve: standing grants
+// (/v1/grants), queue paths other than those in app/v1/queue, output scanning, MCP tool checks, session taint, tokens and
 // the rest of the engine API. They used to fall through to the site's HTML 404
 // page, which the SDKs and lelu-mcp then failed to parse as JSON ("Unexpected
 // token '<'"). They now answer a JSON 501 that says what is missing.

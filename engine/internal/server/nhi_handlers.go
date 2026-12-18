@@ -11,12 +11,31 @@ import (
 
 // ─── NHI Discovery + ISPM ────────────────────────────────────────────────────
 
+// nhiTenant returns the tenant an inventory request covers. Only the operator
+// may name one, or leave it empty for all; anyone else gets their own account.
+// The routes are admin-only (route_auth.go); this keeps the handlers safe on
+// their own. When ok is false the response has been written.
+func nhiTenant(w http.ResponseWriter, r *http.Request) (tenantID string, ok bool) {
+	p, ok := principalFromContext(r.Context())
+	if !ok || (!p.IsStaticAdminKey && p.UserID == "") {
+		writeError(w, http.StatusForbidden, "unauthorized")
+		return "", false
+	}
+	if p.IsStaticAdminKey {
+		return r.URL.Query().Get("tenant_id"), true
+	}
+	return p.UserID, true
+}
+
 func (h *Handler) handleNHIList(w http.ResponseWriter, r *http.Request) {
 	if h.nhiInventory == nil {
 		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
 		return
 	}
-	tenantID := r.URL.Query().Get("tenant_id")
+	tenantID, ok := nhiTenant(w, r)
+	if !ok {
+		return
+	}
 	entries, err := h.nhiInventory.List(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("list NHIs: %v", err))
@@ -36,6 +55,11 @@ func (h *Handler) handleNHIGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
 		return
 	}
+	principal, ok := principalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusForbidden, "unauthorized")
+		return
+	}
 	id := r.PathValue("id")
 	entry, err := h.nhiInventory.Get(r.Context(), id)
 	if err != nil {
@@ -46,6 +70,11 @@ func (h *Handler) handleNHIGet(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Same answer as for an unknown ID, so IDs can't be probed.
+	if !principalMayActAs(principal, entry.TenantID) {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("NHI %q not found", id))
+		return
+	}
 	writeJSON(w, http.StatusOK, entry)
 }
 
@@ -54,7 +83,10 @@ func (h *Handler) handleNHITopRisks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
 		return
 	}
-	tenantID := r.URL.Query().Get("tenant_id")
+	tenantID, ok := nhiTenant(w, r)
+	if !ok {
+		return
+	}
 	limit := 10
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		if v, err := strconv.Atoi(raw); err == nil && v > 0 && v <= 100 {
@@ -80,7 +112,10 @@ func (h *Handler) handleNHIScan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
 		return
 	}
-	tenantID := r.URL.Query().Get("tenant_id")
+	tenantID, ok := nhiTenant(w, r)
+	if !ok {
+		return
+	}
 	result, err := h.nhiInventory.Scan(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("scan: %v", err))
@@ -94,7 +129,10 @@ func (h *Handler) handleNHIStats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
 		return
 	}
-	tenantID := r.URL.Query().Get("tenant_id")
+	tenantID, ok := nhiTenant(w, r)
+	if !ok {
+		return
+	}
 	stats, err := h.nhiInventory.Stats(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("stats: %v", err))

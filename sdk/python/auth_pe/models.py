@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 import math
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     field_validator,
@@ -22,13 +24,92 @@ from pydantic import (
 # "anthropic" is deliberately excluded: Anthropic's API exposes no token-level
 # log-probs or probabilities on any model, and the engine rejects it too
 # (engine/internal/confidence/extract.go).
-ConfidenceProvider = Literal["openai", "bedrock", "local"]
+ConfidenceProvider = Literal["openai", "anthropic", "bedrock", "local"]
+ConfidenceSource = Literal["logprobs", "consistency", "self_reported", "none"]
+
+
+def resource_strings(value: Any) -> Any:
+    """Turns number and boolean resource values into the strings the engine uses.
+
+    100, 100.0 and "100" are the same resource to policy and to an approval.
+    Anything else is left for the dict[str, str] check to reject.
+    """
+    if not isinstance(value, dict):
+        return value
+    out: dict[Any, Any] = {}
+    for k, v in value.items():
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        elif isinstance(v, int):
+            v = str(v)
+        elif isinstance(v, float) and math.isfinite(v):
+            v = str(int(v)) if v.is_integer() else format(Decimal(repr(v)), "f")
+        out[k] = v
+    return out
+
+
+# Accepts str, int, float and bool values; holds strings once validated.
+ResourceFields = Annotated[dict[str, str], BeforeValidator(resource_strings)]
 
 
 def _ensure_finite_float(value: float, field_name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError(f"{field_name} must be a finite number")
     return float(value)
+
+
+class ConsistencySignal(BaseModel):
+    """Lower-assurance confidence for providers without log-probs, such as Claude.
+
+    ``self_consistency`` (default): ``agreeing`` of ``samples`` samples of the
+    next tool call proposed the same call. ``verifier``: a second model rated
+    the proposed call ``score`` in [0, 1]. The engine scores it against its own,
+    stricter thresholds and reports ``confidence_source == "consistency"``,
+    never as a provider signal. Mirrors ``confidence.Consistency`` in
+    ``engine/internal/confidence/consistency.go``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    method: Literal["self_consistency", "verifier"] = "self_consistency"
+    samples: int | None = Field(default=None, ge=1)
+    agreeing: int | None = Field(default=None, ge=0)
+    score: float | None = Field(default=None)
+
+    @model_validator(mode="after")
+    def _validate_method_fields(self) -> "ConsistencySignal":
+        if self.method == "self_consistency":
+            if self.samples is None or self.agreeing is None:
+                raise ValueError("self_consistency requires samples and agreeing")
+            if self.agreeing > self.samples:
+                raise ValueError("agreeing cannot exceed samples")
+            if self.score is not None:
+                raise ValueError("score is for method 'verifier'")
+        else:
+            if self.score is None:
+                raise ValueError("verifier requires score")
+            fv = _ensure_finite_float(self.score, "score")
+            if not 0.0 <= fv <= 1.0:
+                raise ValueError("score must be in [0, 1]")
+            if self.samples is not None or self.agreeing is not None:
+                raise ValueError("samples and agreeing are for method 'self_consistency'")
+        return self
+
+    def to_wire_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"method": self.method}
+        if self.method == "self_consistency":
+            out["samples"] = self.samples
+            out["agreeing"] = self.agreeing
+        else:
+            out["score"] = self.score
+        return out
+
+    def extract_score(self) -> float:
+        if self.method == "self_consistency":
+            assert self.samples is not None and self.agreeing is not None
+            return self.agreeing / self.samples
+        assert self.score is not None
+        return float(self.score)
 
 
 class ConfidenceSignal(BaseModel):
@@ -61,6 +142,13 @@ class ConfidenceSignal(BaseModel):
         default=None,
         validation_alias=AliasChoices("entropy_max", "entropyMax"),
         description="Max entropy > 0 used to normalise entropy (local models).",
+    )
+    consistency: ConsistencySignal | None = Field(
+        default=None,
+        description=(
+            "Lower-assurance consistency signal for providers without log-probs "
+            "(e.g. Anthropic). Not combinable with token data."
+        ),
     )
 
     @field_validator("token_logprobs")
@@ -109,6 +197,22 @@ class ConfidenceSignal(BaseModel):
 
     @model_validator(mode="after")
     def _validate_provider_fields(self) -> "ConfidenceSignal":
+        if self.consistency is not None:
+            if (
+                self.token_logprobs is not None
+                or self.token_probabilities is not None
+                or self.entropy is not None
+                or self.entropy_max is not None
+            ):
+                raise ValueError(
+                    "a confidence signal carries either token data or consistency, not both"
+                )
+            return self
+        if self.provider == "anthropic":
+            raise ValueError(
+                "provider 'anthropic' exposes no token-level data; send consistency "
+                "(LeluClient.signal_from.consistency) or omit the signal"
+            )
         if self.provider == "openai":
             if not self.token_logprobs:
                 raise ValueError("provider 'openai' requires token_logprobs")
@@ -135,6 +239,8 @@ class ConfidenceSignal(BaseModel):
             payload["entropy"] = self.entropy
         if self.entropy_max is not None:
             payload["entropy_max"] = self.entropy_max
+        if self.consistency is not None:
+            payload["consistency"] = self.consistency.to_wire_dict()
         return payload
 
     @model_serializer
@@ -143,6 +249,8 @@ class ConfidenceSignal(BaseModel):
 
     def extract_score(self) -> float:
         """Compute the confidence score in [0, 1] matching ``confidence/extract.go``."""
+        if self.consistency is not None:
+            return self.consistency.extract_score()
         if self.provider == "openai":
             assert self.token_logprobs is not None
             return _score_from_logprobs(self.token_logprobs)
@@ -207,6 +315,16 @@ class AgentContext(BaseModel):
             "to human review. Use one stable id per conversation or run."
         ),
     )
+    original_request: str | None = Field(
+        default=None,
+        description=(
+            "The user's request that started this task, as your harness captured it "
+            "(for example Claude Code's UserPromptSubmit prompt). Only a policy rule "
+            "with auto_approve: task_aligned reads it, to approve a low-risk held call "
+            "the request clearly asks for. Not part of the payload an approval is "
+            "bound to. See docs/TASK_ALIGNED_AUTO_APPROVE.md."
+        ),
+    )
 
     @field_validator("confidence")
     @classmethod
@@ -229,7 +347,7 @@ class AuthorizeRequest(BaseModel):
         description="Structured agent context (confidence, acting_for, scope)",
     )
     args: dict[str, Any] | None = Field(default=None, description="Optional tool arguments")
-    resource: dict[str, str] | None = Field(
+    resource: ResourceFields | None = Field(
         default=None, description="Target resource attributes forwarded to the policy"
     )
     tenant_id: str | None = Field(default=None, description="Tenant identifier for multi-tenant engines")
@@ -240,7 +358,7 @@ class AuthRequest(BaseModel):
 
     user_id: str = Field(..., min_length=1, description="Requesting user ID")
     action: str = Field(..., min_length=1, description="Action to authorize")
-    resource: dict[str, str] | None = Field(default=None, description="Target resource")
+    resource: ResourceFields | None = Field(default=None, description="Target resource")
 
 
 class AgentAuthRequest(BaseModel):
@@ -248,7 +366,7 @@ class AgentAuthRequest(BaseModel):
 
     actor: str = Field(..., min_length=1, description="Agent identifier")
     action: str = Field(..., min_length=1, description="Action to authorize")
-    resource: dict[str, str] | None = Field(
+    resource: ResourceFields | None = Field(
         default=None, description="Target resource attributes forwarded to the policy"
     )
     args: dict[str, Any] | None = Field(default=None, description="Optional tool arguments")
@@ -279,6 +397,37 @@ class DelegateScopeRequest(BaseModel):
 
 
 # ─── Decisions ────────────────────────────────────────────────────────────────
+
+
+class AlignmentField(BaseModel):
+    """How one part of a call was, or was not, grounded in the user's request."""
+
+    #: "action", "resource.<key>" or "args.<path>"; never the value.
+    field: str
+    grounded: bool
+    how: str = ""
+
+
+class AlignmentJudgment(BaseModel):
+    """A task-alignment judge's verdict."""
+
+    judge: str
+    aligned: bool
+    reason: str = ""
+    fields: list[AlignmentField] = Field(default_factory=list)
+
+
+class TaskAlignment(BaseModel):
+    """The engine's record of a task-aligned auto-approve decision (#380)."""
+
+    mode: str = "task_aligned"
+    rule: str | None = None
+    auto_approved: bool = False
+    #: Causes that ruled auto-approval out, e.g. "session_taint", "injection".
+    excluded: list[str] = Field(default_factory=list)
+    original_request_sha256: str | None = None
+    original_request_bytes: int = 0
+    judgment: AlignmentJudgment | None = None
 
 
 class AuthDecision(BaseModel):
@@ -322,6 +471,12 @@ class AuthDecision(BaseModel):
     risk_criticality: float | None = Field(default=None)
     risk_reliability: float | None = Field(default=None)
     risk_anomaly_factor: float | None = Field(default=None)
+    injection_score: float | None = Field(
+        default=None, description="Prompt-injection screen score (0-1), when it found something"
+    )
+    risk_injection_factor: float | None = Field(
+        default=None, description="Multiplier the injection score put on risk_score"
+    )
     shadow_mode: bool = Field(default=False, description="True when the engine evaluated in shadow mode")
     would_have_allowed: bool | None = Field(default=None, description="Shadow mode: the decision that would have applied")
     would_have_reason: str | None = Field(default=None)
@@ -334,6 +489,26 @@ class AuthDecision(BaseModel):
             "engines that don't report it. Policy can require it "
             "(context.provider_signal_present). It checks the signal's shape, not that a "
             "provider produced it."
+        ),
+    )
+    confidence_source: ConfidenceSource | None = Field(
+        default=None,
+        description=(
+            "Where the engine's confidence came from: 'logprobs', 'consistency' (a "
+            "lower-assurance signal scored against its own thresholds), 'self_reported' "
+            "or 'none'; None from engines that don't report it. Policy can read it "
+            "(context.confidence_source)."
+        ),
+    )
+    auto_approved: bool = Field(
+        default=False,
+        description="True when a rule with auto_approve: task_aligned allowed the call without a reviewer.",
+    )
+    task_alignment: TaskAlignment | None = Field(
+        default=None,
+        description=(
+            "Set when the rule that held the call opted into auto-approve: whether it "
+            "applied, which causes ruled it out, and the judge's verdict."
         ),
     )
 
@@ -444,12 +619,17 @@ class ReviewWhy(BaseModel):
     confidence: float = 0.0
     #: True when that confidence came from a provider signal.
     provider_signal_present: bool = False
+    #: "logprobs", "consistency", "self_reported" or "none"; None from older engines.
+    confidence_source: ConfidenceSource | None = None
     #: True when the call sent no confidence at all.
     confidence_missing: bool = False
     risk_score: float | None = None
     risk_criticality: float | None = None
     #: The actor's denials in the engine's anomaly window.
     recent_denials: int | None = None
+    #: Set when the rule that held the call opted into auto_approve:
+    #: task_aligned and the engine still held it.
+    task_alignment: TaskAlignment | None = None
 
 
 class ReviewItem(BaseModel):

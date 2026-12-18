@@ -26,7 +26,10 @@ jobs:
 
     services:
       redis:
-        image: redis:7-alpine
+        # The official image from Amazon's public mirror. Docker Hub rejected
+        # the runners' login and rate limited them, which failed this job
+        # before any test ran.
+        image: public.ecr.aws/docker/library/redis:7-alpine
         ports:
           - 6379:6379
         options: >-
@@ -125,8 +128,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Pull BuildKit and the base images through a Docker Hub mirror.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: Build image (no push)
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
@@ -373,11 +382,22 @@ jobs:
 
       - name: Injection benchmark (fallback detector)
         working-directory: platform/ui
-        run: npm run test:injection-benchmark
+        run: |
+          npm run test:injection-benchmark
+          npm run test:injection-shared
 
       - name: Review queue tests
         working-directory: platform/ui
-        run: npm run test:review-queue
+        run: |
+          npm run test:review-queue
+          npm run test:hosted-review-queue
+          npm run test:review-claims
+
+      - name: Hosted request and sandbox policy tests
+        working-directory: platform/ui
+        run: |
+          npm run test:engine-proxy
+          npm run test:sandbox-policy
 
       - name: Build UI
         working-directory: platform/ui
@@ -404,6 +424,23 @@ jobs:
 
       - name: Helm template (production values)
         run: helm template lelu ./helm/lelu -f ./helm/lelu/values-production.yaml > /tmp/lelu-prod.yaml
+
+  # ── Release Please config & changelog validation ─────────────────────────────
+  release-please-config:
+    name: "Release Please — config, changelog & version table check"
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run release script unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Validate release-please config, manifest, and changelogs
+        run: python3 scripts/validate-release-please.py
+
+      - name: Version table in docs/COMPATIBILITY.md is current
+        run: python3 scripts/compat-table.py --check
 
   # ── Security scan ────────────────────────────────────────────────────────────
   security:

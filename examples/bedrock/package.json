@@ -8,6 +8,6 @@
     "start": "node authorize-with-bedrock.mjs"
   },
   "dependencies": {
-    "lelu-agent-auth": "^0.0.29"
+    "lelu-agent-auth": "^0.3.5"
   }
 }

@@ -12,6 +12,13 @@ import (
 type RoutePolicy struct {
 	Public         bool
 	AllowedClasses []CredentialClass
+	// AccountScoped opens the route to account-bound lelu_sk_ keys outside
+	// strict mode, in addition to the routes ClassAgent may call. Set it only
+	// when the handler confines such a caller to its own account
+	// (Principal.UserID), whatever the request claims: these keys belong to
+	// different customers of one engine. TestAccountKeys_RouteAccess lists
+	// every route an account key may reach.
+	AccountScoped bool
 }
 
 // routePolicies is the single authoritative route-to-class permission table.
@@ -32,6 +39,10 @@ var routePolicies = map[string]RoutePolicy{
 	// Slack's request signature in the handler, and 404 unless
 	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go).
 	"POST /integrations/slack/interactions": {Public: true},
+	// Teams bot (approve/deny cards): no Lelu credential, authenticated by
+	// the Bot Framework JWT in the handler, and 404 unless LELU_TEAMS_APP_ID
+	// is set (teams_bot.go).
+	"POST /integrations/teams/messages": {Public: true},
 
 	// ── Metrics (admin by default; public only when LELU_METRICS_PUBLIC=true) ─
 	"GET /metrics": {AllowedClasses: []CredentialClass{ClassAdmin}},
@@ -46,21 +57,21 @@ var routePolicies = map[string]RoutePolicy{
 	"POST /v1/mcp/tools/visible":           {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
 
 	// ── Human approval queue & standing grants ───────────────────────────────
-	"GET /v1/queue/pending":        {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}},
+	"GET /v1/queue/pending":        {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}, AccountScoped: true},
 	"GET /v1/queue/{id}":           {AllowedClasses: []CredentialClass{ClassAgent, ClassReviewer, ClassAdmin}},
 	"GET /v1/queue/{id}/wait":      {AllowedClasses: []CredentialClass{ClassAgent, ClassReviewer, ClassAdmin}},
 	"POST /v1/queue/{id}/redeem":   {AllowedClasses: []CredentialClass{ClassAgent}},
 	"POST /v1/queue/{id}/executed": {AllowedClasses: []CredentialClass{ClassAgent}},
-	"POST /v1/queue/{id}/approve":  {AllowedClasses: []CredentialClass{ClassReviewer}},
-	"POST /v1/queue/{id}/deny":     {AllowedClasses: []CredentialClass{ClassReviewer}},
-	"GET /v1/grants":               {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}},
-	"DELETE /v1/grants/{id}":       {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}},
+	"POST /v1/queue/{id}/approve":  {AllowedClasses: []CredentialClass{ClassReviewer}, AccountScoped: true},
+	"POST /v1/queue/{id}/deny":     {AllowedClasses: []CredentialClass{ClassReviewer}, AccountScoped: true},
+	"GET /v1/grants":               {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}, AccountScoped: true},
+	"DELETE /v1/grants/{id}":       {AllowedClasses: []CredentialClass{ClassReviewer, ClassAdmin}, AccountScoped: true},
 
 	// ── MCP tool pinning & server trust management (admin only) ──────────────
-	"GET /v1/mcp/tools":          {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"POST /v1/mcp/tools/accept":  {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"POST /v1/mcp/servers/trust": {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /v1/mcp/servers":        {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"GET /v1/mcp/tools":          {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"POST /v1/mcp/tools/accept":  {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"POST /v1/mcp/servers/trust": {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /v1/mcp/servers":        {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
 
 	// ── Policy management (admin only) ───────────────────────────────────────
 	"GET /v1/policy":           {AllowedClasses: []CredentialClass{ClassAdmin}},
@@ -72,20 +83,20 @@ var routePolicies = map[string]RoutePolicy{
 	"DELETE /v1/tokens/{tokenID}": {AllowedClasses: []CredentialClass{ClassAgent, ClassAdmin}},
 
 	// ── OAuth Token Vault (admin only) ───────────────────────────────────────
-	"POST /v1/vault/store":        {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /v1/vault/token":         {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"POST /v1/vault/inject":       {AllowedClasses: []CredentialClass{ClassProxy, ClassAdmin}},
-	"DELETE /v1/vault/credential": {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /v1/vault/list":          {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /v1/vault/providers":     {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"POST /v1/vault/store":        {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /v1/vault/token":         {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"POST /v1/vault/inject":       {AllowedClasses: []CredentialClass{ClassProxy, ClassAdmin}, AccountScoped: true},
+	"DELETE /v1/vault/credential": {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /v1/vault/list":          {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /v1/vault/providers":     {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
 
 	// ── Durable Agent Identity Registry (admin only) ─────────────────────────
-	"POST /v1/agents":                   {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /v1/agents":                    {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /v1/agents/{agentID}":          {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"DELETE /v1/agents/{agentID}":       {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"POST /v1/agents/{agentID}/suspend": {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"POST /v1/agents/{agentID}/token":   {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"POST /v1/agents":                   {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /v1/agents":                    {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /v1/agents/{agentID}":          {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"DELETE /v1/agents/{agentID}":       {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"POST /v1/agents/{agentID}/suspend": {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"POST /v1/agents/{agentID}/token":   {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
 
 	// ── Simulator, Shadow & Fallback (admin only) ────────────────────────────
 	"POST /v1/simulator/replay": {AllowedClasses: []CredentialClass{ClassAdmin}},
@@ -110,9 +121,9 @@ var routePolicies = map[string]RoutePolicy{
 	"GET /v1/nhi/stats":          {AllowedClasses: []CredentialClass{ClassAdmin}},
 
 	// ── MCP OAuth 2.1 client registration & authorization (admin only) ───────
-	"POST /oauth/clients":        {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"DELETE /oauth/clients/{id}": {AllowedClasses: []CredentialClass{ClassAdmin}},
-	"GET /oauth/authorize":       {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"POST /oauth/clients":        {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"DELETE /oauth/clients/{id}": {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
+	"GET /oauth/authorize":       {AllowedClasses: []CredentialClass{ClassAdmin}, AccountScoped: true},
 }
 
 // AuthorizeRoute checks whether principal is permitted to invoke the given
@@ -147,8 +158,8 @@ type routeRegistrar interface {
 }
 
 // policyMux wraps an *http.ServeMux and enforces AuthorizeRoute on every
-// registered handler when strict role enforcement is active or when the
-// request carries an explicit CredentialClass.
+// registered handler. Outside strict mode only the operator's static API_KEY is
+// exempt (see requireRouteAccess).
 type policyMux struct {
 	handler *Handler
 	inner   *http.ServeMux
@@ -174,13 +185,25 @@ func (h *Handler) requireRouteAccess(pattern string, next http.Handler) http.Han
 			return
 		}
 		p, hasPrincipal := principalFromContext(r.Context())
-		if !h.strictAuth && (!hasPrincipal || p.Class == "") {
-			next.ServeHTTP(w, r)
-			return
-		}
 		if !hasPrincipal {
+			// authMiddleware attaches a principal or rejects the request, so
+			// this is a router mounted without it.
+			if !h.strictAuth {
+				next.ServeHTTP(w, r)
+				return
+			}
 			writeError(w, http.StatusForbidden, "forbidden: missing authenticated principal")
 			return
+		}
+		// Outside strict mode the single operator key may call every route:
+		// it is the agent, reviewer and admin credential at once. An
+		// account-bound key is not the operator. It also has no explicit
+		// Class, so test for the operator key, never for an empty Class.
+		if !h.strictAuth && p.Class == "" {
+			if p.IsStaticAdminKey || (p.UserID != "" && policy.AccountScoped) {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		if allowed, reason := AuthorizeRoute(pattern, p, h.metricsPublic); !allowed {
 			writeError(w, http.StatusForbidden, reason)

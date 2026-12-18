@@ -2,6 +2,7 @@ package simulate
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/lelu-ai/lelu/engine/internal/audit"
@@ -20,6 +21,9 @@ func TestClassify(t *testing.T) {
 		{"redemption", audit.Event{Decision: "allowed", Action: "send", Reason: "redeem review r1: ok"}, kindNotADecision},
 		{"policy update", audit.Event{Decision: "allowed", Action: "policy:update"}, kindNotADecision},
 		{"delegation", audit.Event{Decision: "denied", Action: "agent:delegate"}, kindNotADecision},
+		{"engine record", audit.Event{Decision: "allowed", Action: "vault:inject", Origin: audit.OriginEngine}, kindNotADecision},
+		{"caller using an engine name", audit.Event{Decision: "allowed", Actor: "reviewer:alice", Action: "review:approve", InputHash: "h", Origin: audit.OriginCaller}, kindReplayable},
+		{"caller redemption", audit.Event{Decision: "allowed", Action: "send", Reason: "redeem review r1: ok", Origin: audit.OriginCaller}, kindNotADecision},
 		{"shadow agent", audit.Event{Decision: "shadow_detected", Action: "read_x"}, kindNotADecision},
 	}
 	for _, tt := range tests {
@@ -81,6 +85,27 @@ agent_scopes:
 	}
 	if AnalyzePolicy([]byte(`allow if input.action == "read"`), true).All {
 		t.Error("a Rego policy that ignores args was flagged")
+	}
+}
+
+func TestAnalyzeCedarPolicy(t *testing.T) {
+	dep := AnalyzeCedarPolicy([]byte(`permit (principal, action, resource) when { context.args.amount < 5 };`))
+	if !dep.All || dep.ResourceAll {
+		t.Fatalf("dep = %+v", dep)
+	}
+	if !AnalyzeCedarPolicy([]byte(`forbid (principal, action, resource) when { context.code_args.contains("rm -rf /") };`)).All {
+		t.Error("context.code_args not detected")
+	}
+	dep = AnalyzeCedarPolicy([]byte(`permit (principal, action, resource) when { resource has type && resource.type == "x" };`))
+	if dep.All || !dep.ResourceAll {
+		t.Fatalf("dep = %+v", dep)
+	}
+	if got := dep.ExplainResource("read", "hash"); !strings.Contains(got, "Cedar") {
+		t.Errorf("ExplainResource = %q", got)
+	}
+	dep = AnalyzeCedarPolicy([]byte(`permit (principal == Agent::"bot", action == Action::"read", resource);`))
+	if dep.All || dep.ResourceAll {
+		t.Fatalf("a Cedar policy on principal and action only was flagged: %+v", dep)
 	}
 }
 

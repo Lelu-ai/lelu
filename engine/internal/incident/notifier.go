@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,9 +33,49 @@ type Config struct {
 	PagerDutyMode bool
 	// PagerDutyRoutingKey is the integration/routing key for the PagerDuty service.
 	PagerDutyRoutingKey string
-	// EnginePublicURL is required for Slack/Teams/PagerDuty modes — it is used
-	// to build the Approve / Deny button URLs. e.g. "https://lelu.yourcompany.com"
+	// EnginePublicURL is the engine's public base URL, named in messages that
+	// point at the full review item. e.g. "https://lelu.yourcompany.com"
 	EnginePublicURL string
+	// DashboardURL is the base URL of a self-hosted dashboard whose /reviews
+	// page is on. Review messages then carry an "Open review" link to it.
+	DashboardURL string
+	// Events limits which event types are sent. Empty sends all of them.
+	Events []string
+}
+
+// EventReviewResolved closes the PagerDuty incident a review opened. The other
+// formats don't send it.
+const EventReviewResolved = "review.resolved"
+
+// KnownEventTypes are the values INCIDENT_WEBHOOK_EVENTS accepts.
+var KnownEventTypes = []string{
+	"authorization.denied",
+	"authorization.review_required",
+	"review.escalated",
+	"security.anomaly_spike",
+	"security.injection_attempt",
+	"mcp.tool.drift_detected",
+	"mcp.tool.poisoning_detected",
+	"mcp.server.typosquat",
+	"shadow.agent.detected",
+	"shadow.detector.error",
+}
+
+// Links are the base URLs review messages point at.
+type Links struct {
+	EngineURL    string
+	DashboardURL string
+}
+
+// reviewPage is the dashboard page where a person can decide the review, or
+// "" when there is none. The engine's own approve and deny routes are never
+// linked: they are POST-only and need a credential, so a browser following
+// such a link only got a 401.
+func (l Links) reviewPage(e Event) string {
+	if l.DashboardURL == "" || !e.RequiresHumanReview {
+		return ""
+	}
+	return strings.TrimRight(l.DashboardURL, "/") + "/reviews"
 }
 
 type Event struct {
@@ -83,9 +125,43 @@ type Notifier struct {
 	teamsMode           bool
 	pagerDutyMode       bool
 	pagerDutyRoutingKey string
-	enginePublicURL     string
+	links               Links
 	slackInteractive    bool
+	events              []string
+	retryDelay          time.Duration
+	// teamsBot, when set, sends Teams cards through the engine's Teams bot
+	// instead of a webhook (#387). See SetTeamsBot.
+	teamsBot TeamsBot
 }
+
+// TeamsBot posts a message activity (an Adaptive Card from TeamsMessage) to
+// the review channel through the Teams bot.
+type TeamsBot interface {
+	SendTeamsMessage(ctx context.Context, activity map[string]any) error
+}
+
+// SetTeamsBot sends events to Teams through bot, as cards with Approve and
+// Deny buttons, from now on. With INCIDENT_WEBHOOK_TEAMS_MODE on, the bot
+// replaces the webhook, which would post the same card a second time without
+// buttons; a webhook in another format keeps getting events. Call it before
+// the first Notify.
+func (n *Notifier) SetTeamsBot(bot TeamsBot) {
+	if n != nil {
+		n.teamsBot = bot
+	}
+}
+
+// Links are the base URLs this notifier's messages point at.
+func (n *Notifier) Links() Links {
+	if n == nil {
+		return Links{}
+	}
+	return n.links
+}
+
+// maxAttempts bounds how often one event is posted. Retries also stop when
+// the caller's context ends.
+const maxAttempts = 3
 
 func New(cfg Config) *Notifier {
 	if cfg.Timeout <= 0 {
@@ -99,8 +175,17 @@ func New(cfg Config) *Notifier {
 		teamsMode:           cfg.TeamsMode,
 		pagerDutyMode:       cfg.PagerDutyMode,
 		pagerDutyRoutingKey: strings.TrimSpace(cfg.PagerDutyRoutingKey),
-		enginePublicURL:     strings.TrimSpace(cfg.EnginePublicURL),
+		links: Links{
+			EngineURL:    baseURL(cfg.EnginePublicURL),
+			DashboardURL: baseURL(cfg.DashboardURL),
+		},
+		events:     cfg.Events,
+		retryDelay: 250 * time.Millisecond,
 	}
+}
+
+func baseURL(s string) string {
+	return strings.TrimRight(strings.TrimSpace(s), "/")
 }
 
 // ConfigFromEnv reads the notifier configuration from environment variables:
@@ -111,7 +196,9 @@ func New(cfg Config) *Notifier {
 //   - INCIDENT_WEBHOOK_TEAMS_MODE   ("true" / "1" to enable)
 //   - INCIDENT_WEBHOOK_PAGERDUTY_MODE   ("true" / "1" to enable)
 //   - PAGERDUTY_ROUTING_KEY         (required for PagerDuty mode)
-//   - LELU_ENGINE_PUBLIC_URL        (required for action button URLs)
+//   - LELU_ENGINE_PUBLIC_URL        (named where a message points at the full item)
+//   - LELU_DASHBOARD_URL            (adds an "Open review" link to <url>/reviews)
+//   - INCIDENT_WEBHOOK_EVENTS       (comma-separated event types; default all)
 //
 // The engine builds its notifier from this, so every setting documented here
 // takes effect; it previously passed only the URL and timeout.
@@ -129,7 +216,51 @@ func ConfigFromEnv() Config {
 		PagerDutyMode:       envBool("INCIDENT_WEBHOOK_PAGERDUTY_MODE"),
 		PagerDutyRoutingKey: os.Getenv("PAGERDUTY_ROUTING_KEY"),
 		EnginePublicURL:     os.Getenv("LELU_ENGINE_PUBLIC_URL"),
+		DashboardURL:        os.Getenv("LELU_DASHBOARD_URL"),
+		Events:              splitList(os.Getenv("INCIDENT_WEBHOOK_EVENTS")),
 	}
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// EnvWarnings describes INCIDENT_WEBHOOK_* settings that would otherwise be
+// ignored without a word, for the engine to log at startup. It never includes
+// the webhook URL or the routing key, which are secrets.
+func EnvWarnings() []string {
+	var warnings, on []string
+	for _, key := range []string{"INCIDENT_WEBHOOK_SLACK_MODE", "INCIDENT_WEBHOOK_TEAMS_MODE", "INCIDENT_WEBHOOK_PAGERDUTY_MODE"} {
+		switch v := strings.ToLower(strings.TrimSpace(os.Getenv(key))); v {
+		case "", "false", "0":
+		case "true", "1":
+			on = append(on, key)
+		default:
+			warnings = append(warnings, fmt.Sprintf("%s=%q is not recognised, so that format is off; use true or false", key, v))
+		}
+	}
+	cfg := ConfigFromEnv()
+	if len(on) > 1 {
+		warnings = append(warnings, fmt.Sprintf("%s are all on, but one webhook gets one format; only %s applies", strings.Join(on, ", "), on[0]))
+	}
+	if len(on) > 0 && strings.TrimSpace(cfg.WebhookURL) == "" {
+		warnings = append(warnings, on[0]+" is on but INCIDENT_WEBHOOK_URL is not set, so nothing is sent")
+	}
+	if cfg.PagerDutyMode && !cfg.SlackMode && !cfg.TeamsMode && strings.TrimSpace(cfg.PagerDutyRoutingKey) == "" {
+		warnings = append(warnings, "INCIDENT_WEBHOOK_PAGERDUTY_MODE is on but PAGERDUTY_ROUTING_KEY is not set; PagerDuty will reject every event")
+	}
+	for _, e := range cfg.Events {
+		if !slices.Contains(KnownEventTypes, e) {
+			warnings = append(warnings, fmt.Sprintf("INCIDENT_WEBHOOK_EVENTS names %q, which is not an event type; the types are %s", e, strings.Join(KnownEventTypes, ", ")))
+		}
+	}
+	return warnings
 }
 
 // NewFromEnv constructs a Notifier from ConfigFromEnv.
@@ -143,7 +274,13 @@ func envBool(key string) bool {
 }
 
 func (n *Notifier) Enabled() bool {
-	return n != nil && n.webhookURL != ""
+	return n != nil && (n.webhookURL != "" || n.teamsBot != nil)
+}
+
+// webhookOn reports whether events go to the webhook: one is set, and it
+// isn't a Teams webhook the bot replaces.
+func (n *Notifier) webhookOn() bool {
+	return n.webhookURL != "" && !(n.teamsBot != nil && n.teamsMode && !n.slackMode)
 }
 
 func (n *Notifier) Notify(ctx context.Context, event Event) error {
@@ -153,33 +290,83 @@ func (n *Notifier) Notify(ctx context.Context, event Event) error {
 	if event.Timestamp == "" {
 		event.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
+	var botErr error
+	if n.teamsBot != nil && event.Type != EventReviewResolved && n.wantsType(event.Type) {
+		if err := n.teamsBot.SendTeamsMessage(ctx, TeamsMessage(TeamsCard(event, n.links, true))); err != nil {
+			botErr = fmt.Errorf("incident notifier: teams bot: %w", err)
+		}
+	}
+	if !n.webhookOn() || !n.wants(event.Type) {
+		return botErr
+	}
+	return errors.Join(botErr, n.notifyWebhook(ctx, event))
+}
 
+// notifyWebhook posts event to the webhook in its configured format.
+func (n *Notifier) notifyWebhook(ctx context.Context, event Event) error {
 	var payload any = event
 	switch {
 	case n.slackMode:
-		payload = formatSlack(event, n.enginePublicURL, n.slackInteractive)
+		payload = formatSlack(event, n.links, n.slackInteractive)
 	case n.teamsMode:
-		payload = FormatTeams(event, n.enginePublicURL)
+		payload = FormatTeams(event, n.links)
 	case n.pagerDutyMode:
-		payload = FormatPagerDuty(event, n.pagerDutyRoutingKey, n.enginePublicURL)
+		payload = FormatPagerDuty(event, n.pagerDutyRoutingKey, n.links)
 	}
 
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("incident notifier: marshal event: %w", err)
 	}
+	for attempt := 1; ; attempt++ {
+		retry, err := n.post(ctx, body)
+		if err == nil {
+			return nil
+		}
+		if !retry || attempt == maxAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(n.retryDelay << (attempt - 1)):
+		}
+	}
+}
+
+// wants reports whether events of this type are sent. Only PagerDuty has an
+// incident to resolve. A resolve ignores the event filter: several event types
+// can open a review's incident, and PagerDuty drops a resolve for one that was
+// never opened.
+func (n *Notifier) wants(eventType string) bool {
+	if eventType == EventReviewResolved {
+		return n.pagerDutyMode && !n.slackMode && !n.teamsMode
+	}
+	return n.wantsType(eventType)
+}
+
+// wantsType applies INCIDENT_WEBHOOK_EVENTS.
+func (n *Notifier) wantsType(eventType string) bool {
+	return len(n.events) == 0 || slices.Contains(n.events, eventType)
+}
+
+// post sends body once. retry is true for a failure that may pass: no
+// answer, 429 or a 5xx. A receiver that took the event but answered too late
+// gets it twice; PagerDuty folds the two together by dedup_key.
+func (n *Notifier) post(ctx context.Context, body []byte) (retry bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.webhookURL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("incident notifier: build request: %w", err)
+		return false, fmt.Errorf("incident notifier: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("incident notifier: post webhook: %w", err)
+		return true, fmt.Errorf("incident notifier: post webhook: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("incident notifier: webhook returned status %d", resp.StatusCode)
+		retry = resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return retry, fmt.Errorf("incident notifier: webhook returned status %d", resp.StatusCode)
 	}
-	return nil
+	return false, nil
 }

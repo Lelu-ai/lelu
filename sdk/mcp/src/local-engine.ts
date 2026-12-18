@@ -120,6 +120,30 @@ export interface LocalEngine {
    * After `timeoutMs` the engine is killed and the promise resolves anyway.
    */
   stopAndWait: (timeoutMs?: number) => Promise<void>;
+  /** Resolves once the engine answers: at once, unless it is being restarted. */
+  whenReady: () => Promise<void>;
+}
+
+export interface StartLocalEngineOptions {
+  preset?: string;
+  auditFile?: string;
+  /** Told what startup is doing, for "not ready yet" messages. */
+  onStatus?: (status: string) => void;
+  /**
+   * Start the engine again, on the same URL, if it dies on its own. Off by
+   * default because session taint lives in the engine's memory: after a
+   * restart, a session that read a secret is no longer held for review. The
+   * enforcing proxy leaves it off and keeps blocking calls instead.
+   */
+  restart?: boolean;
+}
+
+/** An engine that ran this long before dying is restarted without extra delay. */
+const RESTART_RESET_MS = 60_000;
+
+/** Delay before restart number `n` (from 0) in a row: 0.5s, doubling up to 30s. */
+export function restartDelayMs(n: number): number {
+  return Math.min(500 * 2 ** n, 30_000);
 }
 
 /**
@@ -392,7 +416,7 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 # keep deny/review rules above allow rules. Matching is on the action name the
 # agent supplies — list the synonyms you care about. A rule's "when:" can also
 # look at the call's arguments (see review-secret-path).
-# Globs: "read_*" (prefix), "*_prod" (suffix), "*delete*" (contains), "*" (all)
+# Globs: "read_*" (prefix), "*_prod" or "*:read" (suffix), "*delete*" (contains), "*" (all)
 # "except:" lists names a rule skips even though "match" fits: "*delete*" with
 # except ["undelete_*"] still denies "deleteall" but not "undelete_backup",
 # which goes on to the rules below. An exception covers the whole name.
@@ -412,7 +436,7 @@ function rule(id: string, match: string, decision: string, reason?: string, exce
     match: "${match}"
 ` + (except?.length ? `    except: [${except.map((e) => `"${e}"`).join(", ")}]
 ` : "") + `    decision: ${decision}
-` + (reason ? `    reason: "${reason}"
+` + (reason ? `    reason: ${JSON.stringify(reason)}
 ` : "");
 }
 
@@ -443,10 +467,22 @@ const EXEC_RULES =
 
 const SECRETS = "Actions that touch secrets, credentials or env files need human sign-off.";
 // Files that hold secrets: .env files, shell and package-manager credential
-// files, private keys, the SSH/cloud/GPG/kube config directories, and Lelu's
-// own key directory.
+// files, private keys, the SSH/cloud/GPG/kube config directories, system
+// account files, and Lelu's own key directory. The end allows what still opens
+// the same file or is easy to add by accident: spaces, quotes, trailing dots
+// and slashes, ".env:12", "?query" and "#fragment".
 export const SECRET_PATH_RE =
-  String.raw`(?i)((^|[/\\~])(\.env(\.[\w.-]+)?|\.envrc|\.netrc|\.npmrc|\.pypirc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(ya?ml|json|toml))$|(^|[/\\~])\.(ssh|aws|gnupg|kube|docker|lelu)([/\\]|$)|\.(pem|key|p12|pfx|jks|keystore)$)`;
+  String.raw`(?is)(^|[/\\~\s"'=:])(\.env(\.[\w.-]+)?|\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|secrets?\.(ya?ml|json|toml)|etc[/\\.]+(g?shadow-?|sudoers)|[^/\\]+\.(pem|key|p12|pfx|jks|keystore)|\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\].*)?)[\s"'/\\.]*([?#:].*)?$`;
+// Argument names that hold a path: path, filePath, input_file, paths, p, uri.
+// Anchored at the end, so "file_content" and "fileText" are not path names.
+export const PATH_KEY_RE =
+  String.raw`(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$`;
+/** CEL: map `m` holds a secret file's path, or a list with one, under key `k`. */
+function secretPathTest(m: string, k: string): string {
+  return `${k}.matches(${JSON.stringify(PATH_KEY_RE)})
+        && (type(${m}[${k}]) == list ? ${m}[${k}] : [${m}[${k}]]).exists(v, type(v) == string
+        && (size(string(v)) > 512 || string(v).matches(${JSON.stringify(SECRET_PATH_RE)})))`;
+}
 const SECRET_RULES =
   `\n  # ── Secrets: checked before the allow prefixes, so "read_secrets" and ───\n` +
   `  #    "get_aws_credentials" are not allowed by "read_*" / "get_*" ──────────\n` +
@@ -457,18 +493,25 @@ const SECRET_RULES =
     ["review-api-key", "*api_key*"], ["review-ssh-key", "*ssh_key*"],
   ].map(([id, m]) => rule(id!, m!, "human_review", SECRETS)).join("") +
   // The rules above look at the action name, so read_file(path=".env") would
-  // reach "read_*" and be allowed. This one looks at the file the call names:
-  // path-like arguments, and the resource the lelu_* tools send. A value over
-  // 1 KiB goes to review without the pattern check: no real path is that
-  // long, padding ("./././…/.env") would otherwise hide one, and checking it
-  // could go over the condition's cost limit.
+  // reach "read_*" and be allowed. These look at the file the call names: path
+  // arguments, the resource the lelu_* tools send, lists of either, and
+  // (the second rule) objects one level down, as in files: [{path: ".env"}].
+  // A value over 512 bytes goes to review without the pattern check: few real
+  // paths are that long, padding ("./././…/.env") would otherwise hide one,
+  // and checking it could go over the condition's cost limit. A condition that
+  // goes over that limit also counts as a match, so a very long list of paths
+  // goes to review.
   `  - id: review-secret-path
     match: "*"
     when: >-
-      [args, context.resource].exists(m, m.exists(k,
-        (k in ["id", "path", "file", "file_path", "filepath", "filename", "target", "source", "src", "dest", "destination", "uri", "url"])
-        && type(m[k]) == string
-        && (size(string(m[k])) > 1024 || string(m[k]).matches(${JSON.stringify(SECRET_PATH_RE)}))))
+      [args, context.resource].exists(m, m.exists(k, ${secretPathTest("m", "k")}))
+    decision: human_review
+    reason: "${SECRETS}"
+  - id: review-secret-path-nested
+    match: "*"
+    when: >-
+      args.exists(a, (type(args[a]) == list ? args[a] : [args[a]]).exists(o,
+        type(o) == map && o.exists(k, ${secretPathTest("o", "k")})))
     decision: human_review
     reason: "${SECRETS}"
 `;
@@ -477,7 +520,9 @@ const OUTBOUND_RULES = `
   # ── Money and outbound communication need a human ─────────────────────────
 ` + rule("review-payments", "*payment*", "human_review", "Financial operations require human approval.")
   + rule("review-transfers", "*transfer*", "human_review", "Financial operations require human approval.")
-  + rule("review-email", "send_*", "human_review", "Outbound communication requires human sign-off.");
+  + rule("review-refunds", "*refund*", "human_review", "Financial operations require human approval.")
+  + rule("review-email", "send_*", "human_review", "Outbound communication requires human sign-off.")
+  + rule("review-send-verb", "*:send", "human_review", "Outbound communication requires human sign-off.");
 
 const COMPUTE_RULES = `
   # ── Risky writes are redirected to a sandbox instead of blocked ───────────
@@ -496,6 +541,9 @@ const READ_ALLOW_RULES = `
 ` + [
   ["allow-read", "read_*"], ["allow-get", "get_*"], ["allow-list", "list_*"],
   ["allow-search", "search_*"], ["allow-view", "view_*"], ["allow-create", "create_*"],
+  // The same verbs in "resource:verb" names, as in "invoice:read".
+  ["allow-read-verb", "*:read"], ["allow-get-verb", "*:get"], ["allow-list-verb", "*:list"],
+  ["allow-search-verb", "*:search"], ["allow-view-verb", "*:view"], ["allow-create-verb", "*:create"],
 ].map(([id, m]) => rule(id!, m!, "allow")).join("");
 
 const DEFAULT_DENY = (file: string) => `
@@ -547,7 +595,9 @@ export function resolvePreset(explicit?: string): PolicyPreset {
 }
 
 export function leluHome(): string {
-  return process.env["LELU_HOME"] ?? path.join(os.homedir(), ".lelu");
+  // "||": an empty LELU_HOME counts as unset. Taken literally it would mean the
+  // current directory, and the engine's secrets would be written there.
+  return process.env["LELU_HOME"] || path.join(os.homedir(), ".lelu");
 }
 
 function assetName(): string {
@@ -810,6 +860,34 @@ export function resolveAuditFile(
 }
 
 /**
+ * The oldest engine release the starter policy works on as lelu-mcp runs it.
+ * 0.4.1 reads the policy's `when:` conditions but not LELU_AGENT_KEYS, so it
+ * refuses every call; 0.4.0 and older ignore the conditions. Raise it when
+ * starterPolicy() starts using something newer. Every release is checked
+ * against this version (scripts/check-starter-policy.mjs).
+ */
+export const STARTER_POLICY_MIN_ENGINE_VERSION = "0.4.2";
+
+/**
+ * A warning for an engine too old for a `policy` with `when:` conditions, or
+ * undefined. Such an engine refuses lelu-mcp's calls, or ignores the condition,
+ * so the rule matches every call its name pattern fits.
+ */
+export function policyEngineWarning(version: string | undefined, policy: string): string | undefined {
+  if (!/^\s+when:/m.test(policy)) return undefined;
+  const v = version?.trim();
+  if (v === "dev") return undefined;
+  const cmp = v ? compareEngineTags(v, STARTER_POLICY_MIN_ENGINE_VERSION) : null;
+  if (cmp !== null && cmp >= 0) return undefined;
+  return (
+    `The policy uses "when:" conditions, and lelu-mcp needs engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer to apply them; ` +
+    `this engine ${v ? `reports version ${v}` : "did not report a version"}. ` +
+    `An older engine refuses every call, or applies those rules whatever the arguments are. ` +
+    `Unset LELU_ENGINE_VERSION to use the newest release.`
+  );
+}
+
+/**
  * Whether an engine reporting `version` reads LELU_AUDIT_LOG_PATH. Builds
  * from source report "dev" and are taken to be current. A version that is
  * missing or cannot be parsed counts as too old: an engine that ignores the
@@ -860,6 +938,46 @@ export interface DownloadOptions {
   onProgress?: (received: number, total: number | null) => void;
   /** Called before each retry. */
   onRetry?: (attempt: number, error: unknown) => void;
+  /**
+   * Also keep the bytes in this file as they arrive, and start from what it
+   * already holds, so a download continues after this process is killed. The
+   * caller must verify the result: the file may hold anything. If the file
+   * can't be read or written, the download goes on in memory.
+   */
+  partialFile?: string;
+}
+
+/** The on-disk copy of a download in progress. Disk errors turn it off. */
+class PartialFile {
+  private fd: number | undefined;
+  constructor(private readonly file: string | undefined) {}
+
+  /** Opens the file and returns what it holds. */
+  load(): Buffer {
+    if (!this.file) return Buffer.alloc(0);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      this.fd = fs.openSync(this.file, "a+", 0o600);
+      return fs.readFileSync(this.file);
+    } catch {
+      this.close();
+      return Buffer.alloc(0);
+    }
+  }
+  append(buf: Buffer): void {
+    this.attempt((fd) => { fs.writeFileSync(fd, buf); });
+  }
+  clear(): void {
+    this.attempt((fd) => { fs.ftruncateSync(fd, 0); });
+  }
+  close(): void {
+    if (this.fd !== undefined) try { fs.closeSync(this.fd); } catch { /* nothing to do */ }
+    this.fd = undefined;
+  }
+  private attempt(write: (fd: number) => void): void {
+    if (this.fd === undefined) return;
+    try { write(this.fd); } catch { this.close(); }
+  }
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -877,71 +995,81 @@ export async function downloadWithResume(url: string, opts: DownloadOptions = {}
   const stallMs = opts.stallMs ?? 30_000;
   const backoffMs = opts.backoffMs ?? 1_000;
 
-  let chunks: Buffer[] = [];
-  let received = 0;
+  const partial = new PartialFile(opts.partialFile);
+  const saved = partial.load();
+  let chunks: Buffer[] = saved.length ? [saved] : [];
+  let received = saved.length;
   let lastError: unknown;
+  const startOver = () => {
+    chunks = [];
+    received = 0;
+    partial.clear();
+  };
 
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    const controller = new AbortController();
-    let stallTimer: ReturnType<typeof setTimeout> | undefined;
-    const armStallTimer = () => {
-      clearTimeout(stallTimer);
-      stallTimer = setTimeout(
-        () => controller.abort(new Error(`no data received for ${stallMs / 1000}s`)),
-        stallMs,
-      );
-    };
+  try {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const controller = new AbortController();
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      const armStallTimer = () => {
+        clearTimeout(stallTimer);
+        stallTimer = setTimeout(
+          () => controller.abort(new Error(`no data received for ${stallMs / 1000}s`)),
+          stallMs,
+        );
+      };
 
-    try {
-      armStallTimer();
-      const headers: Record<string, string> = { "User-Agent": "lelu-mcp" };
-      if (received > 0) headers["Range"] = `bytes=${received}-`;
-      const res = await githubFetch(url, { headers, signal: controller.signal });
-
-      let total: number | null;
-      if (res.status === 206) {
-        // Resumed: "Content-Range: bytes 1000-2999/3000" carries the full size.
-        const m = res.headers.get("content-range")?.match(/\/(\d+)$/);
-        total = m ? Number(m[1]) : null;
-      } else if (res.ok) {
-        // A full response. If we asked for a range, the server ignored it.
-        chunks = [];
-        received = 0;
-        const len = res.headers.get("content-length");
-        total = len ? Number(len) : null;
-      } else if (res.status === 416) {
-        // Our range no longer fits the file (it changed upstream): start over.
-        chunks = [];
-        received = 0;
-        throw new Error("server rejected the resume range");
-      } else if (isRetryableStatus(res.status)) {
-        throw new Error(`HTTP ${res.status}`);
-      } else {
-        throw new DownloadHttpError(res.status, url);
-      }
-
-      if (!res.body) throw new Error("response has no body");
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      try {
         armStallTimer();
-        const buf = Buffer.from(chunk);
-        chunks.push(buf);
-        received += buf.length;
-        opts.onProgress?.(received, total);
+        const headers: Record<string, string> = { "User-Agent": "lelu-mcp" };
+        if (received > 0) headers["Range"] = `bytes=${received}-`;
+        const res = await githubFetch(url, { headers, signal: controller.signal });
+
+        let total: number | null;
+        if (res.status === 206) {
+          // Resumed: "Content-Range: bytes 1000-2999/3000" carries the full size.
+          const m = res.headers.get("content-range")?.match(/\/(\d+)$/);
+          total = m ? Number(m[1]) : null;
+        } else if (res.ok) {
+          // A full response. If we asked for a range, the server ignored it.
+          startOver();
+          const len = res.headers.get("content-length");
+          total = len ? Number(len) : null;
+        } else if (res.status === 416) {
+          // Our range no longer fits the file (it changed upstream): start over.
+          startOver();
+          throw new Error("server rejected the resume range");
+        } else if (isRetryableStatus(res.status)) {
+          throw new Error(`HTTP ${res.status}`);
+        } else {
+          throw new DownloadHttpError(res.status, url);
+        }
+
+        if (!res.body) throw new Error("response has no body");
+        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+          armStallTimer();
+          const buf = Buffer.from(chunk);
+          chunks.push(buf);
+          received += buf.length;
+          partial.append(buf);
+          opts.onProgress?.(received, total);
+        }
+        if (total !== null && received !== total) {
+          throw new Error(`connection closed after ${received} of ${total} bytes`);
+        }
+        return Buffer.concat(chunks, received);
+      } catch (err) {
+        if (err instanceof DownloadHttpError) throw err;
+        lastError = controller.signal.aborted ? controller.signal.reason : err;
+        if (attempt < attempts) {
+          opts.onRetry?.(attempt, lastError);
+          await new Promise((r) => setTimeout(r, Math.min(backoffMs * 2 ** (attempt - 1), 30_000)));
+        }
+      } finally {
+        clearTimeout(stallTimer);
       }
-      if (total !== null && received !== total) {
-        throw new Error(`connection closed after ${received} of ${total} bytes`);
-      }
-      return Buffer.concat(chunks, received);
-    } catch (err) {
-      if (err instanceof DownloadHttpError) throw err;
-      lastError = controller.signal.aborted ? controller.signal.reason : err;
-      if (attempt < attempts) {
-        opts.onRetry?.(attempt, lastError);
-        await new Promise((r) => setTimeout(r, Math.min(backoffMs * 2 ** (attempt - 1), 30_000)));
-      }
-    } finally {
-      clearTimeout(stallTimer);
     }
+  } finally {
+    partial.close();
   }
 
   const reason = describeFetchError(lastError);
@@ -975,6 +1103,95 @@ export function findChecksum(checksumsText: string, filename: string): string | 
 
 const gunzipAsync = promisify(gunzip);
 
+// ─── Partial downloads kept between runs ──────────────────────────────────────
+//
+// An MCP host that gives up on a slow first start kills lelu-mcp, and before
+// partial downloads were kept, the next start began again from zero: on a slow
+// enough connection it never finished. A partial file is named
+// "<binary>.partial-<sha256 it should have>.<pid writing it>", so two
+// processes never write to the same one, and a process only takes over a file
+// whose writer is gone.
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"; // exists, owned by someone else
+  }
+}
+
+/** Partial files of `dest` whose writer is no longer running. */
+function abandonedPartials(dest: string): string[] {
+  const prefix = `${path.basename(dest)}.partial-`;
+  let names: string[];
+  try { names = fs.readdirSync(path.dirname(dest)); } catch { return []; }
+  return names
+    .filter((n) => {
+      const m = n.startsWith(prefix) && n.match(/\.(\d+)$/);
+      return m && !processAlive(Number(m[1]));
+    })
+    .map((n) => path.join(path.dirname(dest), n));
+}
+
+/** The partial file this process should write, holding the furthest abandoned one's bytes if any. */
+function claimPartial(dest: string, sha256: string): string {
+  const base = `${dest}.partial-${sha256}`;
+  const mine = `${base}.${process.pid}`;
+  if (fs.existsSync(mine)) return mine;
+  const candidates = abandonedPartials(dest)
+    .filter((f) => f.startsWith(`${base}.`))
+    .map((file) => ({ file, size: fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0 }))
+    .sort((a, b) => b.size - a.size);
+  for (const { file } of candidates) {
+    // A rename succeeds for one process only, so nobody else can take it too.
+    try { fs.renameSync(file, mine); break; } catch { /* taken or gone: try the next */ }
+  }
+  return mine;
+}
+
+/**
+ * Downloads `url` and checks it against `sha256`, continuing a download an
+ * earlier run left unfinished. If bytes from an earlier run don't verify, the
+ * file is downloaded once more from the start.
+ */
+async function downloadVerified(url: string, dest: string, sha256: string, opts: DownloadOptions): Promise<Buffer> {
+  const partialFile = claimPartial(dest, sha256);
+  const saved = fs.existsSync(partialFile) ? fs.readFileSync(partialFile) : Buffer.alloc(0);
+  if (saved.length > 0) {
+    if (sha256Hex(saved) === sha256) return saved; // finished, but never installed
+    console.error(`[lelu-mcp] Resuming an earlier engine download at ${(saved.length / 1_048_576).toFixed(1)} MB`);
+  }
+  let buf = await downloadWithResume(url, { ...opts, partialFile });
+  if (sha256Hex(buf) !== sha256 && saved.length > 0) {
+    console.error(`[lelu-mcp] The resumed download failed its checksum; downloading it again from the start.`);
+    fs.rmSync(partialFile, { force: true });
+    buf = await downloadWithResume(url, { ...opts, partialFile });
+  }
+  const actual = sha256Hex(buf);
+  if (actual !== sha256) {
+    fs.rmSync(partialFile, { force: true });
+    throw new ChecksumMismatchError(sha256, actual);
+  }
+  return buf;
+}
+
+class ChecksumMismatchError extends Error {
+  constructor(expected: string, actual: string) {
+    super(`checksum mismatch: expected ${expected}, got ${actual}`);
+    this.name = "ChecksumMismatchError";
+  }
+}
+
+function removePartials(dest: string): void {
+  const mine = fs.existsSync(path.dirname(dest))
+    ? fs.readdirSync(path.dirname(dest))
+        .filter((n) => n.startsWith(`${path.basename(dest)}.partial-`) && n.endsWith(`.${process.pid}`))
+        .map((n) => path.join(path.dirname(dest), n))
+    : [];
+  for (const f of [...mine, ...abandonedPartials(dest)]) fs.rmSync(f, { force: true });
+}
+
 export function sha256Hex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
@@ -985,6 +1202,8 @@ export interface EngineDownloadOptions {
   /** Passed through to downloadWithResume. */
   attempts?: number;
   backoffMs?: number;
+  /** Told how far the download is, for "not ready yet" messages. */
+  onStatus?: (status: string) => void;
 }
 
 /**
@@ -1038,6 +1257,7 @@ export async function downloadEngineRelease(
     let lastStep = 0;
     return (received: number, total: number | null) => {
       if (!total) return;
+      opts.onStatus?.(`downloading the engine: ${Math.floor((received / total) * 100)}% of ${(total / 1_048_576).toFixed(1)} MB`);
       const step = Math.floor((received / total) * 10);
       if (step > lastStep) {
         lastStep = step;
@@ -1052,9 +1272,7 @@ export async function downloadEngineRelease(
   const expectedGz = findChecksum(checksumsText, gzAsset);
   if (expectedGz) {
     try {
-      const gz = await downloadWithResume(`${baseUrl}/${gzAsset}`, { ...retry, onProgress: progress(), onRetry });
-      const gzSha = sha256Hex(gz);
-      if (gzSha !== expectedGz) throw new Error(`checksum mismatch: expected ${expectedGz}, got ${gzSha}`);
+      const gz = await downloadVerified(`${baseUrl}/${gzAsset}`, dest, expectedGz, { ...retry, onProgress: progress(), onRetry });
       buf = await gunzipAsync(gz);
     } catch (err) {
       console.error(
@@ -1065,8 +1283,14 @@ export async function downloadEngineRelease(
 
   if (!buf) {
     try {
-      buf = await downloadWithResume(`${baseUrl}/${asset}`, { ...retry, onProgress: progress(), onRetry });
+      buf = await downloadVerified(`${baseUrl}/${asset}`, dest, expected, { ...retry, onProgress: progress(), onRetry });
     } catch (err) {
+      if (err instanceof ChecksumMismatchError) {
+        throw new Error(
+          `Checksum mismatch for ${asset} (${err.message}). ` +
+          `The download may be corrupted or tampered with — refusing to install it.`
+        );
+      }
       throw new Error(
         `Engine download failed: ${describeFetchError(err)}. ` +
         `Set LELU_ENGINE_BINARY to a locally built engine, or LELU_ENGINE_URL to a running one.`
@@ -1092,6 +1316,7 @@ export async function downloadEngineRelease(
     await fsp.rm(tmp, { force: true });
     throw err;
   }
+  removePartials(dest);
   console.error(`[lelu-mcp] Engine ${tag} cached at ${dest} (checksum verified)`);
   return actual;
 }
@@ -1233,7 +1458,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-async function resolveBinary(): Promise<{ path: string; tag: string | null }> {
+async function resolveBinary(onStatus?: (status: string) => void): Promise<{ path: string; tag: string | null }> {
   const explicit = process.env["LELU_ENGINE_BINARY"];
   if (explicit) {
     if (!fs.existsSync(explicit)) {
@@ -1243,7 +1468,13 @@ async function resolveBinary(): Promise<{ path: string; tag: string | null }> {
   }
   const asset = assetName();
   const dest = path.join(leluHome(), "bin", asset);
-  const tag = await ensureEngineBinary({ dest, asset, pinnedVersion: process.env["LELU_ENGINE_VERSION"] });
+  onStatus?.("checking for the newest engine release");
+  const tag = await ensureEngineBinary({
+    dest,
+    asset,
+    pinnedVersion: process.env["LELU_ENGINE_VERSION"],
+    source: { ...githubReleaseSource, download: (t, a, d) => downloadEngineRelease(t, a, d, { onStatus }) },
+  });
   return { path: dest, tag };
 }
 
@@ -1254,7 +1485,7 @@ export function defaultPolicyPath(preset: PolicyPreset): string {
 }
 
 async function ensurePolicy(preset: PolicyPreset): Promise<string> {
-  const policyPath = process.env["LELU_POLICY_PATH"] ?? defaultPolicyPath(preset);
+  const policyPath = process.env["LELU_POLICY_PATH"] || defaultPolicyPath(preset);
   if (!fs.existsSync(policyPath)) {
     await fsp.mkdir(path.dirname(policyPath), { recursive: true });
     await fsp.writeFile(policyPath, starterPolicy(preset, displayPath(policyPath)), "utf8");
@@ -1293,8 +1524,16 @@ function freePort(): Promise<number> {
 async function waitHealthy(url: string, apiKey: string, child: ChildProcess, timeoutMs = 15_000): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   let exited = false;
+  let spawnError: NodeJS.ErrnoException | undefined;
   child.once("exit", () => { exited = true; });
+  child.once("error", (err) => { spawnError = err; });
   while (Date.now() < deadline) {
+    if (spawnError) {
+      throw new Error(
+        `Could not run the Lelu engine at ${child.spawnfile}: ${spawnError.message}.` +
+        (spawnError.code === "EACCES" ? ` Make it executable: chmod +x ${child.spawnfile}` : ""),
+      );
+    }
     if (exited) throw new Error("Lelu engine exited during startup — see log lines above.");
     try {
       const res = await fetch(`${url}/healthz`, {
@@ -1311,6 +1550,33 @@ async function waitHealthy(url: string, apiKey: string, child: ChildProcess, tim
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error(`Lelu engine did not become healthy within ${timeoutMs / 1000}s`);
+}
+
+/** Copy of the local engine's public signing keys, kept after the engine exits. */
+export function jwksPath(home = leluHome()): string {
+  return path.join(home, "jwks.json");
+}
+
+/**
+ * Saves the running engine's JWKS, so `lelu-cli audit verify --jwks` can check
+ * an audit log after the engine, and its random port, are gone. These are
+ * public keys. A failure is only reported: the engine works without the copy.
+ */
+async function saveJwks(url: string, file: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/.well-known/jwks.json`, { signal: AbortSignal.timeout(2_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const jwks = (await res.json()) as { keys?: unknown };
+    if (!Array.isArray(jwks.keys) || jwks.keys.length === 0) throw new Error("the engine published no keys");
+    // Write aside and rename, so a reader never sees half a file.
+    const tmp = `${file}.${process.pid}.tmp`;
+    await fsp.writeFile(tmp, `${JSON.stringify(jwks, null, 2)}\n`);
+    await fsp.rename(tmp, file);
+    return true;
+  } catch (err) {
+    console.error(`[lelu-mcp] Could not save the engine's public keys to ${file}: ${errorText(err)}`);
+    return false;
+  }
 }
 
 /** Receives a stream's bytes and emits them one whole line at a time. */
@@ -1381,12 +1647,12 @@ export function relayLines(stream: NodeJS.ReadableStream, emit: (line: string) =
  * Downloads (if needed) and starts a local Lelu engine, returning its URL.
  * The child is killed when the MCP process exits.
  */
-export async function startLocalEngine(opts: { preset?: string; auditFile?: string } = {}): Promise<LocalEngine> {
+export async function startLocalEngine(opts: StartLocalEngineOptions = {}): Promise<LocalEngine> {
   const preset = resolvePreset(opts.preset);
   // Resolved before anything is downloaded or started, so a bad value fails fast.
   const auditFile = resolveAuditFile(opts.auditFile);
   const [bin, policyPath, secrets] = await Promise.all([
-    resolveBinary(),
+    resolveBinary(opts.onStatus),
     ensurePolicy(preset),
     ensureLocalSecrets(),
   ]);
@@ -1395,7 +1661,9 @@ export async function startLocalEngine(opts: { preset?: string; auditFile?: stri
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
 
-  const child = spawn(bin.path, [], {
+  opts.onStatus?.("starting the engine");
+
+  const spawnEngine = () => spawn(bin.path, [], {
     env: {
       // Dev-mode confidence defaults: MCP hosts cannot produce verified
       // provider signals (logprobs/entropy), so accept self-reported
@@ -1420,16 +1688,35 @@ export async function startLocalEngine(opts: { preset?: string; auditFile?: stri
       LELU_RSA_KEY_PATH: path.join(home, "signing.key.pem"),
       // After the spread: --audit-file wins over the environment's value.
       ...(auditFile ? { [AUDIT_LOG_PATH_ENV]: auditFile } : {}),
+      // Its stdin is a pipe from this process that nothing is written to. The
+      // OS closes it however this process ends, SIGKILL included, and the
+      // engine then shuts down instead of running on alone. Engines that
+      // don't know the setting ignore it.
+      LELU_EXIT_ON_STDIN_CLOSE: "true",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
 
   // Engine logs go to stderr so they never pollute the MCP stdio stream.
   // One relay per stream: each keeps its own partial line, so the first half
   // of an audit line on stdout is never joined to a log line from stderr.
   const forward = (line: string) => console.error(`[engine] ${line}`);
-  if (child.stdout) relayLines(child.stdout, forward);
-  if (child.stderr) relayLines(child.stderr, forward);
+  let child!: ChildProcess;
+  let closed!: Promise<void>;
+  const launch = () => {
+    const proc = spawnEngine();
+    child = proc;
+    proc.stdin?.on("error", () => { /* the engine is gone; "exit" says so */ });
+    if (proc.stdout) relayLines(proc.stdout, forward);
+    if (proc.stderr) relayLines(proc.stderr, forward);
+    // "close" fires after the process exits and its stdout and stderr have
+    // ended, so by then the relays above have emitted every line.
+    closed = new Promise<void>((resolve) => {
+      proc.once("close", () => resolve());
+      proc.once("error", () => resolve());
+    });
+  };
+  launch();
 
   // Advertise the running engine so other local tools (the lelu-agent-auth
   // SDK) can discover its URL — the port is random per start. Removed on stop;
@@ -1447,17 +1734,12 @@ export async function startLocalEngine(opts: { preset?: string; auditFile?: stri
     } catch { /* already gone or unreadable */ }
   };
 
-  // "close" fires after the process exits and its stdout and stderr have
-  // ended, so by then the relays above have emitted every line.
-  const closed = new Promise<void>((resolve) => {
-    child.once("close", () => resolve());
-    child.once("error", () => resolve());
-  });
-
   let stopped = false;
+  let restartTimer: NodeJS.Timeout | undefined;
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    clearTimeout(restartTimer);
     removeRuntimeFile();
     try { child.kill("SIGTERM"); } catch { /* already gone */ }
   };
@@ -1532,7 +1814,13 @@ export async function startLocalEngine(opts: { preset?: string; auditFile?: stri
   console.error(`[lelu-mcp] Local Lelu engine ${version ?? "(version not reported)"} ready on ${url}`);
   console.error(`[lelu-mcp]   Engine binary : ${bin.path} (${origin})`);
   console.error(`[lelu-mcp]   Policy        : ${policyPath}`);
+  const policyWarning = policyEngineWarning(version, await fsp.readFile(policyPath, "utf8").catch(() => ""));
+  if (policyWarning) console.error(`[lelu-mcp] Warning: ${policyWarning}`);
   if (auditFile) console.error(`[lelu-mcp]   Audit log     : ${auditFile} (written by the engine, not relayed here)`);
+  const jwksFile = jwksPath(home);
+  if (await saveJwks(url, jwksFile)) {
+    console.error(`[lelu-mcp]   Public keys   : ${jwksFile} (for lelu-cli audit verify --jwks)`);
+  }
   // The path only, on stderr: never the secret, and never stdout, which is the
   // MCP channel in stdio mode.
   const { reviewer } = secrets;
@@ -1543,5 +1831,60 @@ export async function startLocalEngine(opts: { preset?: string; auditFile?: stri
   for (const line of reviewerKeyNotice(reviewer, { home, fileMode, plaintextLeftover })) {
     console.error(line.startsWith("WARNING") ? `[lelu-mcp] ${line}` : `[lelu-mcp]   ${line}`);
   }
-  return { url, apiKey, version, stop, stopAndWait };
+
+  // ── After startup: notice if the engine dies on its own ──
+  // Pending from a crash until the engine answers again, however many restarts
+  // that takes.
+  let ready: Promise<void> = Promise.resolve();
+  let markReady: (() => void) | undefined;
+  let failures = 0;
+  const supervise = () => {
+    const startedAt = Date.now();
+    let handled = false;
+    const onGone = (how: string) => {
+      if (handled || stopped) return;
+      handled = true;
+      removeRuntimeFile();
+      if (!opts.restart) {
+        console.error(
+          `[lelu-mcp] The local engine stopped unexpectedly (${how}). Calls are blocked until you restart lelu-mcp.`,
+        );
+        return;
+      }
+      if (Date.now() - startedAt > RESTART_RESET_MS) failures = 0;
+      const delay = restartDelayMs(failures++);
+      console.error(
+        `[lelu-mcp] The local engine stopped unexpectedly (${how}); restarting it in ${delay / 1000}s. ` +
+        `What it kept only in memory, such as session taint, is lost.`,
+      );
+      if (!markReady) ready = new Promise<void>((resolve) => { markReady = resolve; });
+      restartTimer = setTimeout(() => {
+        launch();
+        const proc = child;
+        supervise();
+        waitHealthy(url, apiKey, proc).then(writeRuntimeFile).then(
+          () => {
+            if (stopped) return removeRuntimeFile();
+            console.error(`[lelu-mcp] The local engine is running again on ${url}`);
+            markReady?.();
+            markReady = undefined;
+          },
+          (err: unknown) => {
+            console.error(`[lelu-mcp] Restarting the engine failed: ${errorText(err)}`);
+            // Still running but not answering: end it, so "exit" retries.
+            try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+          },
+        );
+      }, delay);
+    };
+    child.once("exit", (code, signal) => onGone(signal ? `signal ${signal}` : `exit code ${code}`));
+    child.once("error", (err) => onGone(err.message));
+    // It may have died between answering /healthz and now.
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onGone(child.signalCode ? `signal ${child.signalCode}` : `exit code ${child.exitCode}`);
+    }
+  };
+  supervise();
+
+  return { url, apiKey, version, stop, stopAndWait, whenReady: () => ready };
 }

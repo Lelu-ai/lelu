@@ -73,6 +73,46 @@ spec:
               value: {{ .Values.engine.env.INCIDENT_WEBHOOK_URL | quote }}
             - name: INCIDENT_WEBHOOK_TIMEOUT_MS
               value: {{ .Values.engine.env.INCIDENT_WEBHOOK_TIMEOUT_MS | quote }}
+            - name: PAGERDUTY_ROUTING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: enginePagerDutyRoutingKey
+                  optional: true
+            - name: INCIDENT_WEBHOOK_SLACK_MODE
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_SLACK_MODE | quote }}
+            - name: INCIDENT_WEBHOOK_TEAMS_MODE
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_TEAMS_MODE | quote }}
+            - name: INCIDENT_WEBHOOK_PAGERDUTY_MODE
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_PAGERDUTY_MODE | quote }}
+            - name: INCIDENT_WEBHOOK_EVENTS
+              value: {{ .Values.engine.env.INCIDENT_WEBHOOK_EVENTS | quote }}
+            - name: LELU_ENGINE_PUBLIC_URL
+              value: {{ .Values.engine.env.LELU_ENGINE_PUBLIC_URL | quote }}
+            - name: LELU_DASHBOARD_URL
+              value: {{ .Values.engine.env.LELU_DASHBOARD_URL | quote }}
+            - name: LELU_REQUIRE_VERIFIED_ACTOR
+              value: {{ .Values.engine.env.LELU_REQUIRE_VERIFIED_ACTOR | quote }}
+            {{- if .Values.engine.env.LELU_OIDC_ISSUERS }}
+            - name: LELU_OIDC_ISSUERS
+              value: {{ .Values.engine.env.LELU_OIDC_ISSUERS | quote }}
+            {{- end }}
+            - name: LELU_TEAMS_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: engineTeamsAppPassword
+                  optional: true
+            - name: LELU_TEAMS_APP_ID
+              value: {{ .Values.engine.env.LELU_TEAMS_APP_ID | default "" | quote }}
+            - name: LELU_TEAMS_TENANT_ID
+              value: {{ .Values.engine.env.LELU_TEAMS_TENANT_ID | default "" | quote }}
+            - name: LELU_TEAMS_REVIEWERS
+              value: {{ .Values.engine.env.LELU_TEAMS_REVIEWERS | default "" | quote }}
+            - name: LELU_TEAMS_CONVERSATION_ID
+              value: {{ .Values.engine.env.LELU_TEAMS_CONVERSATION_ID | default "" | quote }}
+            - name: LELU_TEAMS_SERVICE_URL
+              value: {{ .Values.engine.env.LELU_TEAMS_SERVICE_URL | default "" | quote }}
           readinessProbe:
             httpGet:
               path: /healthz

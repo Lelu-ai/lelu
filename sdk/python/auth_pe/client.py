@@ -18,7 +18,9 @@ from .models import (
     AuthDecision,
     AuthEngineError,
     AuthorizeRequest,
+    ConfidenceProvider,
     ConfidenceSignal,
+    ConsistencySignal,
     DelegateScopeRequest,
     DelegateScopeResult,
     MintTokenRequest,
@@ -65,6 +67,7 @@ from .models import (
     PolicyUpdateResult,
     SimulatorReplayRequest,
     SimulatorReplayResponse,
+    resource_strings,
 )
 from .local import discover_local_engine
 from .observability import (
@@ -81,6 +84,9 @@ _MISSING_ENDPOINT_HINT = (
     "This endpoint may not exist on this server; the hosted cloud "
     "(lelu-ai.com) does not serve the review queue yet."
 )
+
+#: Longest single long-poll in wait_and_redeem. The engine caps a wait at 60s.
+_REVIEW_POLL_CAP_MS = 30_000
 
 #: Longest piece of a non-JSON body kept on an error.
 _BODY_PREVIEW_CHARS = 100
@@ -236,9 +242,35 @@ class SignalFrom:
     def anthropic(_response: Any) -> None:
         """Anthropic does not expose token-level log-probs — always returns ``None``.
 
-        Omit ``confidence_signal`` and let the engine's ``MissingSignalMode`` decide.
+        Send a lower-assurance :meth:`consistency` or :meth:`verifier` signal
+        instead, or omit ``confidence_signal`` and let the engine's
+        ``MissingSignalMode`` decide.
         """
         return None
+
+    @staticmethod
+    def consistency(
+        samples: int, agreeing: int, provider: ConfidenceProvider = "anthropic"
+    ) -> ConfidenceSignal:
+        """Lower-assurance signal for providers without log-probs (e.g. Claude).
+
+        Sample the model ``samples`` times for the next tool call and count how
+        many (``agreeing``) proposed the same call. The engine scores it against
+        its own, stricter thresholds and reports ``confidence_source ==
+        "consistency"``.
+        """
+        return ConfidenceSignal(
+            provider=provider,
+            consistency=ConsistencySignal(samples=samples, agreeing=agreeing),
+        )
+
+    @staticmethod
+    def verifier(score: float, provider: ConfidenceProvider = "anthropic") -> ConfidenceSignal:
+        """Lower-assurance signal from a verifier model's score in [0, 1]."""
+        return ConfidenceSignal(
+            provider=provider,
+            consistency=ConsistencySignal(method="verifier", score=score),
+        )
 
     @staticmethod
     def bedrock(response: Any) -> ConfidenceSignal | None:
@@ -484,6 +516,8 @@ class LeluClient:
                 body["scope"] = ctx.scope
             if ctx.session_id:
                 body["session_id"] = ctx.session_id
+            if ctx.original_request:
+                body["original_request"] = ctx.original_request
         if req.args is not None:
             body["args"] = req.args
         if req.resource:
@@ -583,6 +617,9 @@ class LeluClient:
             would_have_reason=data.get("would_have_reason"),
             would_have_requires_human_review=data.get("would_have_requires_human_review"),
             provider_signal_present=data.get("provider_signal_present"),
+            confidence_source=data.get("confidence_source"),
+            auto_approved=data.get("auto_approved", False),
+            task_alignment=data.get("task_alignment"),
         )
 
     async def authorize_tool(self, req: AuthorizeRequest) -> AuthDecision:
@@ -843,11 +880,22 @@ class LeluClient:
         payload no longer matches — the caller has one thing to check
         rather than three.
 
+        ``timeout_ms`` may be longer than the 60s the engine allows for one
+        wait: this keeps polling until the deadline.
+
         Requires engine ≥ 0.2.0 — earlier engines have no redeem endpoint
         and will return 404.
         """
         review_id = self._review_id_of(review)
-        item = await self.wait_review(review_id, timeout_ms=timeout_ms)
+        deadline = time.monotonic() + timeout_ms / 1000
+        remaining_ms = timeout_ms
+        while True:
+            # At least 1 ms: the engine reads 0 as "use the default".
+            poll_ms = max(1, min(remaining_ms, _REVIEW_POLL_CAP_MS))
+            item = await self.wait_review(review_id, timeout_ms=poll_ms)
+            remaining_ms = int((deadline - time.monotonic()) * 1000)
+            if not item.pending or remaining_ms <= 0:
+                break
         if item.pending:
             return RedeemResult(
                 allowed=False,
@@ -869,7 +917,7 @@ class LeluClient:
         output: str,
         actor: str | None = None,
         action: str | None = None,
-        resource: dict[str, str] | None = None,
+        resource: dict[str, Any] | None = None,
     ) -> ScanOutputResult:
         """Scan a tool output for injected instructions before the agent reads it."""
         body: dict[str, Any] = {"output": output}
@@ -878,7 +926,7 @@ class LeluClient:
         if action:
             body["action"] = action
         if resource:
-            body["resource"] = resource
+            body["resource"] = resource_strings(resource)
         data = await self._post("/v1/scan/output", body)
         return ScanOutputResult(**data)
 

@@ -87,9 +87,10 @@ func NewClient(cfg ClientConfig) *Client {
 // production engines that ignore a self-reported Confidence. It is sent as the
 // engine's confidence_signal field.
 //
-// Provider is "openai", "bedrock" or "local". The engine rejects "anthropic":
-// Anthropic's API exposes no token-level log-probs or probabilities, so such a
-// signal could only be made up.
+// Provider is "openai", "anthropic", "bedrock" or "local". The engine rejects
+// token data for "anthropic": Anthropic's API exposes no token-level log-probs
+// or probabilities, so such a signal could only be made up. A Claude-based
+// agent sends Consistency instead (see ConsistencySignalFor).
 type ConfidenceSignal struct {
 	Provider string `json:"provider"`
 	// TokenLogProbs are token log-probabilities (OpenAI, Bedrock log-prob families).
@@ -100,6 +101,34 @@ type ConfidenceSignal struct {
 	Entropy *float64 `json:"entropy,omitempty"`
 	// EntropyMax normalises Entropy (local models).
 	EntropyMax *float64 `json:"entropy_max,omitempty"`
+	// Consistency is a lower-assurance signal for providers without
+	// log-probs. It may not be combined with the token fields above.
+	Consistency *Consistency `json:"consistency,omitempty"`
+}
+
+// Consistency is a lower-assurance confidence signal for providers without
+// log-probs, such as Claude. Method "self_consistency" (the default): Agreeing
+// of Samples samples of the next tool call proposed the same call. Method
+// "verifier": a second model rated the proposed call Score in [0,1]. The
+// engine scores it against its own, stricter thresholds and reports
+// ConfidenceSource "consistency", never ProviderSignalPresent.
+type Consistency struct {
+	Method   string   `json:"method,omitempty"`
+	Samples  int      `json:"samples,omitempty"`
+	Agreeing int      `json:"agreeing,omitempty"`
+	Score    *float64 `json:"score,omitempty"`
+}
+
+// ConsistencySignalFor builds an "anthropic" self-consistency signal:
+// agreeing of samples samples proposed the same tool call.
+func ConsistencySignalFor(samples, agreeing int) *ConfidenceSignal {
+	return &ConfidenceSignal{Provider: "anthropic", Consistency: &Consistency{Method: "self_consistency", Samples: samples, Agreeing: agreeing}}
+}
+
+// VerifierSignalFor builds an "anthropic" verifier signal from a verifier
+// model's score in [0,1].
+func VerifierSignalFor(score float64) *ConfidenceSignal {
+	return &ConfidenceSignal{Provider: "anthropic", Consistency: &Consistency{Method: "verifier", Score: &score}}
 }
 
 // AuthorizeRequest asks whether an AI agent may call a tool. Authorize sends it
@@ -138,6 +167,34 @@ type AuthorizeRequest struct {
 	// TenantID is the engine tenant. Engines bound to an account replace it
 	// with the caller's own.
 	TenantID string `json:"tenant_id,omitempty"`
+	// OriginalRequest is the user's request that started this task, as your
+	// harness captured it (for example Claude Code's UserPromptSubmit
+	// prompt). Only a policy rule with auto_approve: task_aligned reads it,
+	// to approve a low-risk held call that the request clearly asks for.
+	// It is not part of the payload an approval is bound to. See
+	// docs/TASK_ALIGNED_AUTO_APPROVE.md.
+	OriginalRequest string `json:"original_request,omitempty"`
+}
+
+// TaskAlignment says whether a call held by a rule with auto_approve:
+// task_aligned was approved without a reviewer, and why.
+type TaskAlignment struct {
+	Mode                  string   `json:"mode"`
+	Rule                  string   `json:"rule,omitempty"`
+	AutoApproved          bool     `json:"auto_approved"`
+	Excluded              []string `json:"excluded,omitempty"`
+	OriginalRequestSHA256 string   `json:"original_request_sha256,omitempty"`
+	OriginalRequestBytes  int      `json:"original_request_bytes"`
+	Judgment              *struct {
+		Judge   string `json:"judge"`
+		Aligned bool   `json:"aligned"`
+		Reason  string `json:"reason"`
+		Fields  []struct {
+			Field    string `json:"field"`
+			Grounded bool   `json:"grounded"`
+			How      string `json:"how"`
+		} `json:"fields,omitempty"`
+	} `json:"judgment,omitempty"`
 }
 
 // AuthDecision is the result of Authorize.
@@ -182,6 +239,9 @@ type AuthDecision struct {
 	// ProviderSignalPresent is true when ConfidenceUsed came from a
 	// well-formed provider Signal rather than a self-reported score.
 	ProviderSignalPresent bool `json:"providerSignalPresent"`
+	// ConfidenceSource is "logprobs", "consistency" (lower assurance),
+	// "self_reported" or "none"; empty from engines that don't report it.
+	ConfidenceSource string `json:"confidenceSource,omitempty"`
 	// ActorVerified is true when a signed agent token or a named agent key
 	// proves the actor.
 	ActorVerified bool    `json:"actorVerified"`
@@ -191,6 +251,12 @@ type AuthDecision struct {
 	ShadowMode       bool   `json:"shadowMode,omitempty"`
 	WouldHaveAllowed *bool  `json:"wouldHaveAllowed,omitempty"`
 	WouldHaveReason  string `json:"wouldHaveReason,omitempty"`
+	// AutoApproved is true when a rule with auto_approve: task_aligned
+	// allowed the call without a reviewer.
+	AutoApproved bool `json:"autoApproved,omitempty"`
+	// TaskAlignment is set when the rule that held the call opted into
+	// auto-approve.
+	TaskAlignment *TaskAlignment `json:"taskAlignment,omitempty"`
 }
 
 // Allowed returns true when the decision is "allow".
@@ -250,6 +316,8 @@ type agentAuthorizeBody struct {
 	Scope      string                 `json:"scope,omitempty"`
 	SessionID  string                 `json:"session_id,omitempty"`
 	Args       map[string]interface{} `json:"args,omitempty"`
+	// OriginalRequest is outside the approval fingerprint on the engine.
+	OriginalRequest string `json:"original_request,omitempty"`
 }
 
 func authorizeBody(req AuthorizeRequest) (*agentAuthorizeBody, error) {
@@ -270,6 +338,8 @@ func authorizeBody(req AuthorizeRequest) (*agentAuthorizeBody, error) {
 		Scope:      req.Scope,
 		SessionID:  req.SessionID,
 		Args:       req.Args,
+
+		OriginalRequest: req.OriginalRequest,
 	}, nil
 }
 
@@ -286,6 +356,7 @@ type agentAuthorizeWire struct {
 	ReviewID              string                 `json:"review_id"`
 	ConfidenceUsed        float64                `json:"confidence_used"`
 	ProviderSignalPresent bool                   `json:"provider_signal_present"`
+	ConfidenceSource      string                 `json:"confidence_source"`
 	RiskScore             float64                `json:"risk_score"`
 	ShadowMode            bool                   `json:"shadow_mode"`
 	WouldHaveAllowed      *bool                  `json:"would_have_allowed"`
@@ -297,6 +368,8 @@ type agentAuthorizeWire struct {
 	InputHash             string                 `json:"input_hash"`
 	OutputHash            string                 `json:"output_hash"`
 	PolicyDigest          string                 `json:"policy_digest"`
+	AutoApproved          bool                   `json:"auto_approved"`
+	TaskAlignment         *TaskAlignment         `json:"task_alignment"`
 }
 
 type computeRedirectWire struct {
@@ -353,11 +426,14 @@ func (w *agentAuthorizeWire) toDecision(tool string, latency time.Duration) *Aut
 		EffectiveScope:        w.EffectiveScope,
 		ConfidenceUsed:        w.ConfidenceUsed,
 		ProviderSignalPresent: w.ProviderSignalPresent,
+		ConfidenceSource:      w.ConfidenceSource,
 		ActorVerified:         w.ActorVerified,
 		RiskScore:             w.RiskScore,
 		ShadowMode:            w.ShadowMode,
 		WouldHaveAllowed:      w.WouldHaveAllowed,
 		WouldHaveReason:       w.WouldHaveReason,
+		AutoApproved:          w.AutoApproved,
+		TaskAlignment:         w.TaskAlignment,
 	}
 	// Only a compute decision carries a safe tool to run; the engine can echo
 	// a rule's safe_tool on a deny or a review, which is not a redirect.
@@ -869,21 +945,32 @@ func (c *Client) DelegateScope(ctx context.Context, req DelegateScopeRequest) (*
 
 // ─── Health Check ─────────────────────────────────────────────────────────────
 
-// IsHealthy returns true when the platform is reachable.
+// IsHealthy returns true when the engine or platform at BaseURL is reachable.
+// It asks the engine's /healthz first, then the hosted platform's
+// /api/config-check, which deployments without /healthz serve.
 func (c *Client) IsHealthy(ctx context.Context) bool {
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/config-check", nil)
+	status := c.probe(ctx, "/healthz")
+	if status == http.StatusNotFound {
+		status = c.probe(ctx, "/api/config-check")
+	}
+	return status >= 200 && status < 300
+}
+
+// probe GETs path and returns the HTTP status, or 0 when the request failed.
+func (c *Client) probe(ctx context.Context, path string) int {
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
-		return false
+		return 0
 	}
 	if c.apiKey != "" {
 		hreq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 	resp, err := c.httpClient.Do(hreq)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
+	return resp.StatusCode
 }
 
 // ─── Audit Log ────────────────────────────────────────────────────────────────

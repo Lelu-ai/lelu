@@ -25,7 +25,7 @@ lelu-cli policy replay --audit audit.jsonl --policy policy.proposed.yaml
 | Flag | Meaning |
 |---|---|
 | `--audit <file\|->` | The audit log, one JSON event per line. `-` reads standard input. |
-| `--policy <path>` | The proposed policy: YAML, or Rego (a `.rego` file or a directory). |
+| `--policy <path>` | The proposed policy: YAML, Rego (a `.rego` file or a directory) or Cedar (a `.cedar` file, see [CEDAR.md](CEDAR.md)). |
 | `--current <path>` | The current policy. "Before" is then evaluated with it instead of taken from the log. See [Recorded or current](#recorded-or-current). |
 | `--rego-query <q>` | Query for Rego policies. Default `data.lelu.authz`. |
 | `--since <t>` | Only events at or after `t`: an RFC 3339 time, or a duration such as `720h` meaning that long ago. |
@@ -104,7 +104,8 @@ when the audit record doesn't hold what the decision depended on:
 
 - **Call arguments.** The audit log keeps a hash of the request, not its
   arguments. Replay therefore skips actions that a policy decides on
-  arguments: every action under a Rego policy that reads `input.args`, actions
+  arguments: every action under a Rego policy that reads `input.args` or a Cedar policy
+  that reads `context.args`, actions
   matched by a YAML rule with a `when:` condition on `args` or `context`, and
   refund actions when an agent scope sets `max_refund_amount`.
 - **Decisions made before policy ran.** A prompt-injection denial, a decision

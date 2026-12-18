@@ -8,6 +8,7 @@ secrets:
     vaultKey: "REPLACE_ME"
     reviewerKeys: "REPLACE_ME"   # name:secret pairs, secret >= 16 chars
     cpHmacSecret: "REPLACE_ME"
+    teamsAppPassword: ""         # the Teams bot's client secret, if engine.env.LELU_TEAMS_APP_ID is set
   platform:
     apiKey: "REPLACE_ME"           # 16+ random chars; the platform refuses REPLACE_ME
     databaseUrl: "postgres://lelu:REPLACE_ME@managed-postgres:5432/lelu?sslmode=require"
@@ -42,6 +43,23 @@ engine:
     REGO_POLICY_QUERY: data.lelu.authz
     INCIDENT_WEBHOOK_URL: ""
     INCIDENT_WEBHOOK_TIMEOUT_MS: "2000"
+    # Turn on at most one; with none, events are posted as plain JSON.
+    INCIDENT_WEBHOOK_SLACK_MODE: ""
+    INCIDENT_WEBHOOK_TEAMS_MODE: ""
+    # Also needs INCIDENT_WEBHOOK_URL: https://events.pagerduty.com/v2/enqueue and
+    # secrets.engine.pagerDutyRoutingKey.
+    INCIDENT_WEBHOOK_PAGERDUTY_MODE: ""
+    INCIDENT_WEBHOOK_EVENTS: ""    # comma-separated event types; empty sends all
+    LELU_ENGINE_PUBLIC_URL: ""
+    LELU_DASHBOARD_URL: ""         # for the "Open review" link in messages
+    # Teams approve/deny buttons through a Bot Framework bot (docs/APPROVALS.md,
+    # "Approving from Microsoft Teams"). The app password goes in
+    # secrets.engine.teamsAppPassword. Empty LELU_TEAMS_APP_ID: off.
+    LELU_TEAMS_APP_ID: ""
+    LELU_TEAMS_TENANT_ID: ""
+    LELU_TEAMS_REVIEWERS: ""       # ENTRA_OBJECT_ID=reviewer_name,...
+    LELU_TEAMS_CONVERSATION_ID: "" # the review channel, e.g. 19:...@thread.tacv2
+    LELU_TEAMS_SERVICE_URL: ""
 
 platform:
   enabled: true

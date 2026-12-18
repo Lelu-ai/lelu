@@ -177,6 +177,10 @@ create_secret_if_missing() {
 create_secret_if_missing "lelu-jwt-signing-key"    "min 32 chars random string"
 create_secret_if_missing "lelu-api-key"            "Bearer token for engine API"
 create_secret_if_missing "lelu-platform-api-key"   "Bearer token for platform API"
+# Hosted review queue (#427): the engine's reviewer entry, "lelu-cloud:<secret>",
+# and the same <secret> alone for the UI. See docs/APPROVALS.md#hosted-cloud.
+create_secret_if_missing "lelu-engine-reviewer-keys" "lelu-cloud:<secret of at least 16 chars>"
+create_secret_if_missing "lelu-hosted-reviewer-key" "the same <secret> as in lelu-engine-reviewer-keys"
 create_secret_if_missing "lelu-mcp-auth-token"     "Bearer token MCP clients send, min 16 chars"
 create_secret_if_missing "lelu-evidence-signing-key" "optional, leave blank to skip"
 

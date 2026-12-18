@@ -225,8 +225,9 @@ type treeLeaves struct {
 
 // leavesFrom computes the leaves of the tree whose first leaf is the event
 // with sequence number firstSeq, in log order. An event that cannot be
-// canonicalized ends the tree there.
-func leavesFrom(events []Event, firstSeq uint64) treeLeaves {
+// canonicalized ends the tree there. match gives, for the event at an index of
+// events, the check receiptDigest uses to pick the digest that was signed.
+func leavesFrom(events []Event, firstSeq uint64, match func(i int) func([32]byte) bool) treeLeaves {
 	t := treeLeaves{start: -1}
 	for i, e := range events {
 		if e.Seq == firstSeq && firstSeq != 0 {
@@ -237,8 +238,9 @@ func leavesFrom(events []Event, firstSeq uint64) treeLeaves {
 	if t.start < 0 {
 		return t
 	}
-	for _, e := range events[t.start:] {
-		d, err := EventDigest(e)
+	for i := t.start; i < len(events); i++ {
+		e := events[i]
+		d, _, err := receiptDigest(e, match(i))
 		if err != nil {
 			t.err = fmt.Errorf("seq %d: %w", e.Seq, err)
 			break
@@ -274,7 +276,9 @@ func VerifyCheckpoints(events []Event, cps []Checkpoint, keys KeySet) Checkpoint
 		}
 		t, ok := trees[c.FirstSeq]
 		if !ok {
-			lt := leavesFrom(events, c.FirstSeq)
+			lt := leavesFrom(events, c.FirstSeq, func(i int) func([32]byte) bool {
+				return signedBy(keys.lookup(events[i].KeyID), events[i].Signature)
+			})
 			t = &lt
 			trees[c.FirstSeq] = t
 		}
@@ -388,7 +392,15 @@ type InclusionProof struct {
 // seq against checkpoint c, from the log. The log must still match c: a proof
 // against a root the log no longer produces would prove nothing.
 func ProveInclusion(events []Event, c Checkpoint, seq uint64) (InclusionProof, error) {
-	t := leavesFrom(events, c.FirstSeq)
+	// There is no key here, so the chain itself says which digest an event was
+	// signed with: the next event's prev_hash, or the checkpoint's head_hash
+	// for the last event it covers.
+	t := leavesFrom(events, c.FirstSeq, func(i int) func([32]byte) bool {
+		return func(d [32]byte) bool {
+			h := encodeHash(d)
+			return i+1 < len(events) && events[i+1].PrevHash == h || events[i].Seq == c.Seq && c.HeadHash == h
+		}
+	})
 	if t.start < 0 {
 		return InclusionProof{}, fmt.Errorf("the log does not contain seq %d, where the checkpoint's tree starts", c.FirstSeq)
 	}
@@ -441,16 +453,15 @@ func VerifyInclusionProof(p InclusionProof, keys KeySet) error {
 		return fmt.Errorf("proof is for tree size %d, the checkpoint is for %d", p.TreeSize, p.Checkpoint.TreeSize)
 	}
 	e := p.Event
-	d, err := EventDigest(e)
-	if err != nil {
-		return fmt.Errorf("event: %w", err)
-	}
 	pub := keys.lookup(e.KeyID)
 	if pub == nil {
 		return fmt.Errorf("event: no key matches kid %q", e.KeyID)
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(e.Signature)
-	if err != nil || rsa.VerifyPKCS1v15(pub, crypto.SHA256, d[:], sig) != nil {
+	d, signed, err := receiptDigest(e, signedBy(pub, e.Signature))
+	if err != nil {
+		return fmt.Errorf("event: %w", err)
+	}
+	if !signed {
 		return errors.New("event: receipt signature does not match its content")
 	}
 	root, err := decodeHash(p.Checkpoint.MerkleRoot)

@@ -2,7 +2,9 @@ package evaluator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"cel.dev/cel-go/cel"
@@ -31,7 +33,18 @@ import (
 //	                               provider_signal_present (bool: confidence
 //	                               came from a confidence_signal, not a
 //	                               self-reported number; always false on the
-//	                               human path)
+//	                               human path) and confidence_source
+//	                               (string: "logprobs", "consistency",
+//	                               "self_reported" or "none"; "none" on
+//	                               the human path) and injection_score
+//	                               (double: the prompt-injection screen's
+//	                               0–1 score; 0 on the human path)
+//
+// agent (map(string, dyn)), the caller's verified identity: verified,
+// method, id, issuer, issuer_name, subject, tenant and claims (see
+// identity.go), user (map(string, dyn)), the verified user the agent acts
+// for, with the same fields plus present (see user_permissions.go), and
+// context.user_absent (bool: no verified user came with the call),
 //
 // and three the engine derives from action and args to find SQL and shell
 // wherever it was sent (see codeargs.go): code_tool (bool), code_args
@@ -73,6 +86,8 @@ func whenEnv() (*cel.Env, error) {
 		cel.Variable("code_tool", cel.BoolType),
 		cel.Variable("code_args", cel.ListType(cel.StringType)),
 		cel.Variable("code_args_size", cel.IntType),
+		cel.Variable("agent", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("user", cel.MapType(cel.StringType, cel.DynType)),
 	)
 }
 
@@ -115,6 +130,8 @@ type whenInput struct {
 	codeTool     bool
 	codeArgs     []string
 	codeArgsSize int64
+	agent        map[string]interface{}
+	user         map[string]interface{}
 }
 
 // agentWhenInput builds the condition input once per request; the rule loop
@@ -129,6 +146,8 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 		codeTool:     codeTool,
 		codeArgs:     code,
 		codeArgsSize: size,
+		agent:        req.agentPolicyMap(),
+		user:         req.userPolicyMap(),
 		context: map[string]interface{}{
 			"tenant_id":  req.TenantID,
 			"acting_for": req.ActingFor,
@@ -138,6 +157,17 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 			// Lets a rule require a provider signal for risky actions, e.g.
 			// when: '!context.provider_signal_present' → human_review (#253).
 			"provider_signal_present": req.ProviderSignalPresent,
+			// Tells a lower-assurance consistency signal apart from
+			// log-probs, e.g. when: 'context.confidence_source ==
+			// "consistency"' → human_review (#378).
+			"confidence_source": req.confidenceSource(),
+			// The prompt-injection screen's 0–1 score, e.g. when:
+			// 'context.injection_score > 0.2' → human_review (#217).
+			"injection_score": req.InjectionScore,
+			// No verified user came with the call: the agent runs in the
+			// background (#231), e.g. when: 'context.user_absent' →
+			// human_review.
+			"user_absent": !req.User.Verified,
 		},
 	}
 }
@@ -147,10 +177,13 @@ func humanWhenInput(req AuthRequest) whenInput {
 		action:   req.Action,
 		actor:    req.UserID,
 		codeArgs: []string{},
+		agent:    Identity{}.policyMap(),
 		context: map[string]interface{}{
 			"tenant_id":               req.TenantID,
 			"resource":                stringMap(req.Resource),
 			"provider_signal_present": false,
+			"confidence_source":       "none",
+			"injection_score":         0.0,
 		},
 	}
 }
@@ -162,14 +195,44 @@ func stringMap(m map[string]string) map[string]string {
 	return m
 }
 
+// celArgs prepares call arguments for CEL. CEL reads a json.Number as an int
+// when it fits int64 and otherwise as a double, which would round an integer
+// between 2^63 and 2^64; those become uint64 here, which CEL compares exactly
+// with other numbers. Beyond 2^64 CEL has no exact type and a double is used.
+func celArgs(args map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(args))
+	for k, v := range args {
+		out[k] = celNumber(v)
+	}
+	return out
+}
+
+func celNumber(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		if _, err := t.Int64(); err == nil {
+			return t
+		}
+		if u, err := strconv.ParseUint(t.String(), 10, 64); err == nil {
+			return u
+		}
+	case map[string]interface{}:
+		return celArgs(t)
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, e := range t {
+			out[i] = celNumber(e)
+		}
+		return out
+	}
+	return v
+}
+
 // eval reports whether the condition holds. err is non-nil when it could not
 // be evaluated: a missing key, a type error, the cost limit, or a non-bool
 // result.
 func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
-	args := in.args
-	if args == nil {
-		args = map[string]interface{}{}
-	}
+	args := celArgs(in.args)
 	out, _, err := w.program.ContextEval(ctx, map[string]interface{}{
 		"action":         in.action,
 		"actor":          in.actor,
@@ -178,6 +241,8 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		"code_tool":      in.codeTool,
 		"code_args":      codeArgsOrEmpty(in.codeArgs),
 		"code_args_size": in.codeArgsSize,
+		"agent":          celArgs(agentOrEmpty(in.agent)),
+		"user":           celArgs(userOrEmpty(in.user)),
 	})
 	if err != nil {
 		return false, err
@@ -187,6 +252,20 @@ func (w *whenCondition) eval(ctx context.Context, in whenInput) (bool, error) {
 		return false, fmt.Errorf("when returned %s, not a bool", out.Type())
 	}
 	return b, nil
+}
+
+func userOrEmpty(m map[string]interface{}) map[string]interface{} {
+	if m == nil {
+		return AgentAuthRequest{}.userPolicyMap()
+	}
+	return m
+}
+
+func agentOrEmpty(m map[string]interface{}) map[string]interface{} {
+	if m == nil {
+		return Identity{}.policyMap()
+	}
+	return m
 }
 
 func codeArgsOrEmpty(v []string) []string {

@@ -110,7 +110,7 @@ func (h *Handler) handleSimulatorReplay(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) evaluateTraceForSimulator(ctx context.Context, eval *evaluator.Evaluator, tr simulatorTraceItem) (simulatorDecision, error) {
-	sim := simulate.Evaluator{Gate: h.confGate, Calibrator: h.confCalibrator}
+	sim := simulate.Evaluator{Gate: h.confGate, Calibrator: h.confCalibrator, Consistency: h.confCfg.Consistency}
 	return sim.Evaluate(ctx, eval, tr)
 }
 

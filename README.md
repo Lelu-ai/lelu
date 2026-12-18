@@ -17,6 +17,7 @@
   <a href="https://www.npmjs.com/package/lelu-agent-auth"><img src="https://img.shields.io/npm/v/lelu-agent-auth?style=flat-square&label=npm" alt="npm" /></a>
   <a href="https://lelu-ai.com/sandbox"><img src="https://img.shields.io/badge/try%20it-sandbox-10b981?style=flat-square" alt="Sandbox" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/Lelu-ai/lelu"><img src="https://api.scorecard.dev/projects/github.com/Lelu-ai/lelu/badge?style=flat-square" alt="OpenSSF Scorecard" /></a>
+  <a href="https://glama.ai/mcp/servers/Lelu-ai/lelu"><img src="https://glama.ai/mcp/servers/Lelu-ai/lelu/badges/score.svg" alt="lelu-mcp on Glama" /></a>
 </p>
 
 <p align="center">
@@ -57,10 +58,10 @@ Lelu sits next to your policy engine, not in place of it. OPA, Cedar and your id
 Read this before you depend on Lelu. Each limit has a tracking issue.
 
 - **It advises; it does not enforce on its own.** Something on the agent's side must obey the decision. [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy), the coding-agent hooks and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
-- **Separate your credentials in production.** Configure `LELU_AGENT_KEYS`, `LELU_REVIEWER_KEYS` (16+ character secrets), `LELU_ADMIN_KEY`, and `LELU_STRICT_AUTH=true`. Name each agent key after the actor it acts as, and set `LELU_REQUIRE_VERIFIED_ACTOR=true` so one agent's key can't claim another agent's policy. Human-review approvals always require an authenticated reviewer credential (engines configured with only `API_KEY` refuse approvals with `403`, and admin keys do not implicitly inherit reviewer permissions).
-- **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`).
-- **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml); on `main`, not yet in a tagged engine release). Note that setting `REGO_POLICY_PATH` **replaces** YAML policy evaluation rather than layering on top of it; the engine logs a startup warning naming the ignored YAML file when both are present.
-- **The injection screen is a speed bump**: English phrase and heuristic checks, easy to evade with paraphrase, encodings or other languages. Only clear-cut hits are denied; weaker ones go to human review. Don't treat it as a security boundary.
+- **Separate your credentials in production.** Configure `LELU_AGENT_KEYS`, `LELU_REVIEWER_KEYS` (16+ character secrets), `LELU_ADMIN_KEY`, and `LELU_STRICT_AUTH=true`. Name each agent key after the actor it acts as, and set `LELU_REQUIRE_VERIFIED_ACTOR=deny` (`true` also works; `review` sends unverified calls to a human instead) so one agent's key can't claim another agent's policy. Human-review approvals always require an authenticated reviewer credential (engines configured with only `API_KEY` refuse approvals with `403`, and admin keys do not implicitly inherit reviewer permissions).
+- **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`: an engine agent token, or a GitHub Actions, Kubernetes, SPIFFE or other OIDC token from an issuer you trust, see [docs/AGENT_IDENTITY.md](docs/AGENT_IDENTITY.md)) or an agent key named after the actor.
+- **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml)). Note that setting `REGO_POLICY_PATH` **replaces** YAML policy evaluation rather than layering on top of it; the engine logs a startup warning naming the ignored YAML file when both are present. A Cedar policy (`POLICY_PATH` ending in `.cedar`) replaces YAML the same way; see [docs/CEDAR.md](docs/CEDAR.md).
+- **The injection screen is a speed bump**: phrase and heuristic checks behind a normalization pipeline (hidden Unicode, base64/hex/rot13/URL encodings, leetspeak, payloads split across fields), still easy to evade with paraphrase or languages it has no phrases for. Only clear-cut hits are denied; weaker ones go to human review. Don't treat it as a security boundary.
 - **Audit writes apply backpressure under load.** Decisions wait for their audit event to be queued rather than go unrecorded. `LELU_AUDIT_BLOCK_ON_FULL=false` trades that for throughput and drops events when the queue is full.
 - **Single process.** The engine keeps state in SQLite and memory; don't run more than one replica.
 - **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
@@ -83,7 +84,12 @@ Give **Claude Code** guardrails with the coding-agent preset (edits, tests and l
 claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent
 ```
 
-To enforce on another MCP server rather than offer a tool, put the proxy in front of it: `npx -y lelu-mcp proxy -- <server command>`. Cursor, Claude Desktop and proxy setup → [sdk/mcp](sdk/mcp)
+**Cursor** and **VS Code**, same preset, one click:
+
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=lelu&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlbHUtbWNwIiwic3RhcnQiLCItLXRyYW5zcG9ydCIsInN0ZGlvIiwiLS1wcmVzZXQiLCJjb2RpbmctYWdlbnQiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Lelu-0098FF?style=flat-square)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522lelu%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522lelu-mcp%2522%252C%2522start%2522%252C%2522--transport%2522%252C%2522stdio%2522%252C%2522--preset%2522%252C%2522coding-agent%2522%255D%257D)
+
+To enforce on another MCP server rather than offer a tool, put the proxy in front of it: `npx -y lelu-mcp proxy -- <server command>`. Recipe: [add approvals to the filesystem MCP server](docs/recipes/filesystem.md). Cursor, Claude Desktop and proxy setup → [sdk/mcp](sdk/mcp)
 
 ## Quickstart (SDK)
 
@@ -120,16 +126,16 @@ Works with OpenAI, Anthropic, LangChain, LangGraph, CrewAI, Strands Agents, Verc
 
 ## How it works
 
-Every action goes through a layered pipeline, and the strictest outcome wins. Items marked *(main)* are merged but not yet in a tagged engine release, so `npx lelu-mcp start` does not have them until the next one:
+Every action goes through a layered pipeline, and the strictest outcome wins:
 
-- **Prompt-injection screen**: exact, homoglyph, fuzzy, structural and entropy checks
+- **Prompt-injection screen**: a 0–1 risk score from a pluggable detector (built in: Unicode/encoding normalization, then exact, homoglyph, leetspeak, multilingual, decoded, split-payload, fuzzy, structural and entropy checks; optionally an HTTP classifier). Only scores of 0.9 and up are denied; 0.5 to 0.9 goes to human review (the sandbox's fallback screen, which runs without the engine and can't open a review, denies both bands)
 - **Confidence gate**: a caller-supplied signal that can only tighten a decision
-- **Policy**: YAML roles and rules, OPA/Rego, CEL `when:` conditions on arguments *(main)*
+- **Policy**: YAML roles and rules, OPA/Rego, Cedar ([docs/CEDAR.md](docs/CEDAR.md)), CEL `when:` conditions on arguments
 - **Risk model**: `criticality × (1 − confidence) × reliability × anomaly_factor`
-- **Session taint** *(main)*: after a sensitive read, or a tool output the MCP proxy flags, egress from the same session or agent goes to review ([docs/SESSION_TAINT.md](docs/SESSION_TAINT.md))
-- **Human review**: approvals bound to the exact call; standing grants, multi-reviewer quorum and escalation *(main)* ([docs/APPROVALS.md](docs/APPROVALS.md))
+- **Session taint**: after a sensitive read, or a tool output the MCP proxy flags, egress from the same session or agent goes to review ([docs/SESSION_TAINT.md](docs/SESSION_TAINT.md))
+- **Human review**: approvals bound to the exact call; standing grants, multi-reviewer quorum and escalation ([docs/APPROVALS.md](docs/APPROVALS.md))
 
-The audit log can be verified, replayed against a new policy, exported as evidence, or streamed to a SIEM (the `lelu-cli` verify, replay and evidence commands and SIEM export are *(main)*): [audit receipts](docs/AUDIT_RECEIPTS.md) · [policy replay](docs/POLICY_REPLAY.md) · [evidence](docs/EVIDENCE.md) · [SIEM export](docs/SIEM_EXPORT.md). Set `LELU_AUDIT_PAYLOAD_MODE=redact` or `hash` *(main)* to keep tool-call payloads out of the log.
+The audit log can be verified, replayed against a new policy, exported as evidence, or streamed to a SIEM (the `lelu-cli` verify, replay and evidence commands are attached to [engine releases](https://github.com/Lelu-ai/lelu/releases) after 0.4.9): [audit receipts](docs/AUDIT_RECEIPTS.md) · [policy replay](docs/POLICY_REPLAY.md) · [evidence](docs/EVIDENCE.md) · [SIEM export](docs/SIEM_EXPORT.md). Set `LELU_AUDIT_PAYLOAD_MODE=redact` or `hash` to keep tool-call payloads out of the log.
 
 **Stack:** Go engine · Next.js dashboard · SQLite for the engine · Postgres for the dashboard
 

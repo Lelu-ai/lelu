@@ -28,6 +28,15 @@ const (
 	// may have awaiting a human at once.
 	DefaultMaxPendingPerActor = 100
 
+	// MaxPendingPerCredentialEnv overrides the per-credential cap.
+	MaxPendingPerCredentialEnv = "LELU_QUEUE_MAX_PENDING_PER_CREDENTIAL"
+	// DefaultMaxPendingPerCredential is how many reviews all the unverified
+	// actors behind one credential may have awaiting a human together. An
+	// unverified actor is a name the caller chose, so the per-actor cap alone
+	// was sidestepped by changing it (GHSA-vwwr-g87q-xhcv). It is higher than
+	// the per-actor default because several agents may share a key.
+	DefaultMaxPendingPerCredential = 500
+
 	// DedupKeyPrefix maps a dedup key to the ID of the pending item it was
 	// last enqueued as: lelu:review:dedup:<key>.
 	DedupKeyPrefix = "lelu:review:dedup:"
@@ -43,6 +52,10 @@ const (
 // MaxPendingPerActor reviews pending. Nothing is enqueued: the caller should
 // deny the request rather than report a review nobody can find.
 var ErrPendingLimit = errors.New("queue: actor has too many pending reviews")
+
+// ErrCredentialPendingLimit is the ErrPendingLimit returned when it is the
+// credential's pending reviews, over all its actors, that are at the cap.
+var ErrCredentialPendingLimit = fmt.Errorf("%w under its credential", ErrPendingLimit)
 
 // maxPendingPerActorFromEnv reads MaxPendingPerActorEnv. 0 turns the cap off.
 func maxPendingPerActorFromEnv() int {
@@ -70,6 +83,49 @@ func (q *Queue) SetMaxPendingPerActor(n int) {
 // MaxPendingPerActor is the per-actor pending cap, 0 when off.
 func (q *Queue) MaxPendingPerActor() int {
 	return int(q.maxPending.Load())
+}
+
+// maxPendingPerCredentialFromEnv reads MaxPendingPerCredentialEnv. 0 turns
+// the cap off. Unset, it follows the per-actor cap: off when that is off, and
+// never below it.
+func maxPendingPerCredentialFromEnv(perActor int) int {
+	def := DefaultMaxPendingPerCredential
+	if perActor == 0 {
+		def = 0
+	} else if perActor > def {
+		def = perActor
+	}
+	v := strings.TrimSpace(os.Getenv(MaxPendingPerCredentialEnv))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		log.Printf("warning: ignoring %s=%q (want a non-negative integer; 0 turns the cap off)", MaxPendingPerCredentialEnv, v)
+		return def
+	}
+	return n
+}
+
+// setLimitsFromEnv sets both caps from the environment.
+func (q *Queue) setLimitsFromEnv() {
+	perActor := maxPendingPerActorFromEnv()
+	q.SetMaxPendingPerActor(perActor)
+	q.SetMaxPendingPerCredential(maxPendingPerCredentialFromEnv(perActor))
+}
+
+// SetMaxPendingPerCredential sets the per-credential pending cap; 0 or less
+// turns it off.
+func (q *Queue) SetMaxPendingPerCredential(n int) {
+	if n < 0 {
+		n = 0
+	}
+	q.maxPendingCred.Store(int64(n))
+}
+
+// MaxPendingPerCredential is the per-credential pending cap, 0 when off.
+func (q *Queue) MaxPendingPerCredential() int {
+	return int(q.maxPendingCred.Load())
 }
 
 // dedupKeyOf identifies the review a request would create. Two requests with
@@ -122,6 +178,20 @@ func actorKeyOf(tenantID, actor string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// poolKeyOf identifies the credential pool the per-credential cap counts
+// against, or "" for an item that is in none.
+func poolKeyOf(r *ReviewRequest) string {
+	if r.PendingPool == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("pool\x00" + r.PendingPool))
+	return hex.EncodeToString(sum[:])
+}
+
+func credentialLimitError(limit int) error {
+	return fmt.Errorf("%w (limit %d)", ErrCredentialPendingLimit, limit)
+}
+
 func pendingLimitError(limit int) error {
 	return fmt.Errorf("%w (limit %d)", ErrPendingLimit, limit)
 }
@@ -130,7 +200,7 @@ func pendingLimitError(limit int) error {
 
 // enqueue stores req, or returns the ID of the pending item with the same
 // dedup key. The lookup, the cap count and the insert happen under one lock.
-func (s *inMemoryStore) enqueue(req *ReviewRequest, key string, limit int) (string, error) {
+func (s *inMemoryStore) enqueue(req *ReviewRequest, key string, limit, poolLimit int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if key != "" {
@@ -145,6 +215,9 @@ func (s *inMemoryStore) enqueue(req *ReviewRequest, key string, limit int) (stri
 	if n := s.pendingFor(ak); limit > 0 && n >= limit {
 		return "", pendingLimitError(limit)
 	}
+	if pk := poolKeyOf(req); pk != "" && poolLimit > 0 && s.pendingFor(pk) >= poolLimit {
+		return "", credentialLimitError(poolLimit)
+	}
 	if err := s.persist(req); err != nil {
 		return "", err
 	}
@@ -153,17 +226,27 @@ func (s *inMemoryStore) enqueue(req *ReviewRequest, key string, limit int) (stri
 	return req.ID, nil
 }
 
+// countKeysOf lists the caps' keys an item counts against.
+func countKeysOf(r *ReviewRequest) []string {
+	keys := []string{actorKeyOf(r.TenantID, r.Actor)}
+	if pk := poolKeyOf(r); pk != "" {
+		keys = append(keys, pk)
+	}
+	return keys
+}
+
 // index records a pending item in the dedup and per-actor indexes. Called
 // with s.mu held.
 func (s *inMemoryStore) index(r *ReviewRequest) {
 	if key := dedupKeyOf(r); key != "" {
 		s.dedup[key] = r.ID
 	}
-	ak := actorKeyOf(r.TenantID, r.Actor)
-	if s.byActor[ak] == nil {
-		s.byActor[ak] = make(map[string]struct{})
+	for _, k := range countKeysOf(r) {
+		if s.byActor[k] == nil {
+			s.byActor[k] = make(map[string]struct{})
+		}
+		s.byActor[k][r.ID] = struct{}{}
 	}
-	s.byActor[ak][r.ID] = struct{}{}
 }
 
 // unindex drops a no-longer-pending item from both indexes. Called with s.mu
@@ -172,10 +255,11 @@ func (s *inMemoryStore) unindex(r *ReviewRequest) {
 	if key := dedupKeyOf(r); key != "" && s.dedup[key] == r.ID {
 		delete(s.dedup, key)
 	}
-	ak := actorKeyOf(r.TenantID, r.Actor)
-	delete(s.byActor[ak], r.ID)
-	if len(s.byActor[ak]) == 0 {
-		delete(s.byActor, ak)
+	for _, k := range countKeysOf(r) {
+		delete(s.byActor[k], r.ID)
+		if len(s.byActor[k]) == 0 {
+			delete(s.byActor, k)
+		}
 	}
 }
 

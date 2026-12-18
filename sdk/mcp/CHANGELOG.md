@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.1.9](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.8...lelu-mcp-v0.1.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* **mcp:** authorize resources/read before forwarding it ([a643610](https://github.com/Lelu-ai/lelu/commit/a643610e748714d52716b0c9650f1b0c93cf97af))
+* **mcp:** escape default-deny reason so Windows paths load ([#455](https://github.com/Lelu-ai/lelu/issues/455)) ([1299dac](https://github.com/Lelu-ai/lelu/commit/1299dac43348b1d5f069aa114b20f494961c0f03)), closes [#454](https://github.com/Lelu-ai/lelu/issues/454)
+
+
+### Documentation
+
+* align docs and examples with current engine/SDK behavior ([#419](https://github.com/Lelu-ai/lelu/issues/419)) ([#420](https://github.com/Lelu-ai/lelu/issues/420)) ([f7c9295](https://github.com/Lelu-ai/lelu/commit/f7c92959691fd58b67644d161ca5a83c17ef0dc2))
+* **mcp:** describe the registry listing by what people search for ([#457](https://github.com/Lelu-ai/lelu/issues/457)) ([e257a72](https://github.com/Lelu-ai/lelu/commit/e257a7259ef9041668f9793b8b6523b3911b5bb0))
+
+## [0.1.8](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.7...lelu-mcp-v0.1.8) (2026-12-17)
+
+
+### Documentation
+
+* **mcp:** add install buttons and a filesystem approval recipe ([#448](https://github.com/Lelu-ai/lelu/issues/448)) ([6643276](https://github.com/Lelu-ai/lelu/commit/66432760c57f67ecd2302f6ce887d62e214a3d34))
+
+## [0.1.7](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.6...lelu-mcp-v0.1.7) (2026-12-16)
+
+
+### Bug Fixes
+
+* **mcp:** answer the client while the engine downloads, and recover when it dies ([#424](https://github.com/Lelu-ai/lelu/issues/424)) ([bfb2552](https://github.com/Lelu-ai/lelu/commit/bfb25527c10dd7438a8a7011e73a91c9c2307242))
+* resource values, starter policy gaps and hosted feature claims from the test report ([#432](https://github.com/Lelu-ai/lelu/issues/432)) ([f5b3322](https://github.com/Lelu-ai/lelu/commit/f5b3322b9714b00d016b73b7a05471d5eee7e76b))
+
+
+### Miscellaneous
+
+* **deps-dev:** keep TypeScript 5.9 for lelu-mcp and lelu-openclaw ([#390](https://github.com/Lelu-ai/lelu/issues/390)) ([2360e18](https://github.com/Lelu-ai/lelu/commit/2360e18a829646e99930bebbfea0b9acb458d69e))
+
 ## [0.1.6](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.5...lelu-mcp-v0.1.6) (2026-12-13)
 
 

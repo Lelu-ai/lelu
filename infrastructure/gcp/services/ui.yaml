@@ -50,6 +50,14 @@ spec:
                 secretKeyRef:
                   name: lelu-api-key
                   key: latest
+            # Hosted review queue (#427): a reviewer secret from the engine's
+            # LELU_REVIEWER_KEYS. Uncomment with the engine's entry; unset, the
+            # queue routes answer 501 and the dashboard has no review page.
+            # - name: LELU_HOSTED_REVIEWER_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: lelu-hosted-reviewer-key
+            #       key: latest
             # Postgres for accounts / api-keys / policies (lib/db.ts).
             - name: DATABASE_URL
               valueFrom:

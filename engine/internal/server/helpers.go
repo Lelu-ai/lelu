@@ -116,6 +116,19 @@ func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt i
 	if allowed && !requiresReview {
 		return
 	}
+	h.scrubIncident(p, &evt)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := h.incident.Notify(ctx, evt); err != nil {
+			log.Printf("incident webhook notify failed: %v", err)
+		}
+	}()
+}
+
+// scrubIncident applies the audit payload mode to an event about to leave the
+// engine: its resource and reason, and the args of a review event.
+func (h *Handler) scrubIncident(p incidentPayload, evt *incident.Event) {
 	if h.audit != nil {
 		scrubbed := h.audit.PayloadPolicy().Apply(audit.Event{
 			Actor:          evt.Actor,
@@ -128,14 +141,7 @@ func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt i
 		})
 		evt.Resource, evt.Reason = scrubbed.Resource, scrubbed.Reason
 	}
-	h.reviewArgsForIncident(&evt)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := h.incident.Notify(ctx, evt); err != nil {
-			log.Printf("incident webhook notify failed: %v", err)
-		}
-	}()
+	h.reviewArgsForIncident(evt)
 }
 
 // reviewArgsForIncident prepares the args of a review event for a chat or

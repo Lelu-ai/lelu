@@ -21,12 +21,15 @@ intermediate structure that outlives its reason for existing.
 
 Requires:
   - A running Lelu engine (`npx -y lelu-mcp start`, or set LELU_BASE_URL).
+  - LELU_REVIEWER_KEY: a reviewer secret the engine accepts. Without it the
+    engine refuses the approval with 403.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 
 from auth_pe import AuthorizeRequest, LeluClient
 from auth_pe.models import AgentContext, ReviewItem
@@ -70,6 +73,7 @@ async def main() -> None:
         # webhook/UI, not an immediate auto-approve.
         await lelu.approve_review(
             decision.review_id,
+            reviewer_key=os.environ.get("LELU_REVIEWER_KEY"),
             resolved_by="finance-oncall@example.com",
             note="Confirmed duplicate charge against Stripe records — approved.",
         )

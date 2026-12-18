@@ -107,7 +107,8 @@ func (v *keyVerifier) verifyRemote(ctx context.Context, key string) (string, boo
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return "", false
 	}
-	return out.UserID, out.Valid
+	// A key with no owner can't be confined to an account, so it is not usable.
+	return out.UserID, out.Valid && out.UserID != ""
 }
 
 // hashKeyForCache digests the key so plaintext keys never sit in memory.

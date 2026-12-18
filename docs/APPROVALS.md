@@ -45,7 +45,20 @@ Each step is written to the signed audit log.
   audited like any other. A repeat of a review already pending still gets
   its `review_id`.
 
+- **And per credential.** An unverified actor is only a name the caller sent,
+  so the reviews of all the unverified actors using one agent key are also
+  capped together, at `LELU_QUEUE_MAX_PENDING_PER_CREDENTIAL` (default `500`,
+  or the per-actor limit if that is higher; `0` for no limit, which is also
+  the default when the per-actor limit is `0`). Callers without a named agent
+  key are counted per account. Actors verified by a token or key
+  (`LELU_REQUIRE_VERIFIED_ACTOR=true`) are not counted here. Raise it if many
+  agents share one key.
+
 ## What a reviewer sees
+
+A reviewer key lists every pending review, whatever its `tenant_id`, because
+it can approve any of them. Add `?tenant_id=acme` to `GET /v1/queue/pending`
+to list one tenant's; `default` also matches reviews with no tenant.
 
 `GET /v1/queue/pending` and `GET /v1/queue/{id}` return the call the
 approval is for: `actor`, `action`, `resource`, `acting_for`, `reason`, and
@@ -56,6 +69,11 @@ only redeem the approval with that call. Two calls that differ only in
 arguments, such as an email to one customer and an email to the whole
 customer list, are two items with different `args` and different
 fingerprints.
+
+Numbers in `args` keep every digit they were sent with. If `args` holds a
+number a double can't carry, such as an integer above 2^53, the item also has
+`args_exact`: the same arguments as JSON text. Show that text to a reviewer,
+because JavaScript's `JSON.parse` rounds the number in `args`.
 
 ```json
 {
@@ -85,6 +103,7 @@ score, a risky action or a tainted session:
   ],
   "confidence": 0.94,
   "provider_signal_present": false,
+  "confidence_source": "self_reported",
   "risk_score": 0.31,
   "risk_criticality": 0.6
 }
@@ -96,7 +115,9 @@ score, a risky action or a tainted session:
 is `true`). Each `outcome` is what that check alone asked for; the item exists
 because the strictest of them, after standing grants, was a review.
 `provider_signal_present` is `false` when the agent reported its confidence
-itself. A reason is engine text but can quote the call, so render it as
+itself or sent a consistency signal; `confidence_source` says which:
+`logprobs`, `consistency` (lower assurance, see
+[CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)), `self_reported` or `none`. A reason is engine text but can quote the call, so render it as
 untrusted. Items enqueued before this field existed, and tool-definition
 reviews, have no `why`.
 
@@ -128,12 +149,33 @@ the definition being approved.
 
 ### In Slack, Teams and PagerDuty
 
+| Variable | Meaning |
+|---|---|
+| `INCIDENT_WEBHOOK_URL` | Where events are posted. For PagerDuty use `https://events.pagerduty.com/v2/enqueue` |
+| `INCIDENT_WEBHOOK_SLACK_MODE=true` | Post Slack messages |
+| `INCIDENT_WEBHOOK_TEAMS_MODE=true` | Post Teams Adaptive Cards |
+| `INCIDENT_WEBHOOK_PAGERDUTY_MODE=true` | Post PagerDuty Events v2; needs `PAGERDUTY_ROUTING_KEY` |
+| `INCIDENT_WEBHOOK_EVENTS` | Comma-separated event types to send, for example `authorization.review_required,review.escalated`. Unset sends all of them, including one per denied call |
+| `LELU_DASHBOARD_URL` | Base URL of a self-hosted dashboard with the [review queue page](#in-the-dashboard-self-hosted) on. Review messages then get an "Open review" link to it |
+
+Turn on one format at most; with none, events are posted as plain JSON. The
+engine logs a warning at startup for a setting it would otherwise ignore, such
+as two formats at once or PagerDuty without a routing key.
+
+A post that gets no answer, a 429 or a 5xx is tried up to three times within
+the few seconds the engine gives each event, so a receiver that answers too
+late can get an event twice. After that the event is logged as failed and
+dropped.
+
+In PagerDuty, all events about one review share an incident: an escalation
+re-triggers it, and approving or denying the review resolves it. A review that
+expires with no decision leaves its incident open.
+
 The `authorization.review_required` and `review.escalated` incident events
 carry `review_id`, `scope` and `args` (`args_truncated` when the stored copy
 is a preview). Slack, Teams and PagerDuty messages show the args as compact
 JSON, cut to 1,500 characters with a note pointing at the full item
-(`GET /v1/queue/{id}`) when cut, and the Approve and Deny links go to the
-review. In `hash` mode the args are left out of the message and `args_note`
+(`GET /v1/queue/{id}`) when cut. In `hash` mode the args are left out of the message and `args_note`
 says to open the item; in `redact` mode they are redacted as above.
 
 Everything in these messages that the agent controls (actor, action, scope,
@@ -146,9 +188,9 @@ other format or control characters. An address shown as
 
 #### Approving from Slack
 
-By default the Slack buttons are links to the API. With a Slack app they
-become real Approve and Deny buttons that decide the review where it was
-posted:
+By default a Slack review message has no Approve and Deny buttons, only an
+"Open review" link when `LELU_DASHBOARD_URL` is set. With a Slack app it gets
+buttons that decide the review where it was posted:
 
 1. Create a Slack app. Under **Interactivity & Shortcuts**, turn
    interactivity on and set the Request URL to
@@ -183,7 +225,77 @@ What happens on a click:
 - Slack approves with scope `once`; use the API to create a standing grant.
 - The engine only posts message updates to `hooks.slack.com`.
 
-Teams messages keep link buttons for now.
+#### Approving from Microsoft Teams
+
+A card posted through a Teams incoming webhook or Workflow can't call back
+into the engine, so by default a Teams review card has only the "Open review"
+link. With a Bot Framework bot, review cards are posted by the bot and carry
+Approve and Deny buttons (`Action.Execute`) that decide the review in Teams.
+
+Set up the bot in Azure:
+
+1. In the Azure portal, create an **Azure Bot** resource. Choose
+   **Single Tenant** and let it create a new Microsoft App ID. Note the
+   **Microsoft App ID** and your **tenant ID** (Microsoft Entra ID,
+   **Overview**).
+2. In the bot's **Configuration**, set the **Messaging endpoint** to
+   `https://<your engine>/integrations/teams/messages`. The engine must be
+   reachable from the Bot Framework over HTTPS.
+3. Under **Manage Password** (the app registration's **Certificates &
+   secrets**), create a client secret. This is `LELU_TEAMS_APP_PASSWORD`.
+4. Under **Channels**, add the **Microsoft Teams** channel.
+5. Make a Teams app for the bot: in the Teams Developer Portal, create an app,
+   add a **Bot** feature with the App ID above and the **Team** scope, then
+   install it into the team whose channel should get review cards (or upload
+   the app package through Teams admin).
+6. In that channel, mention the bot once (`@Lelu hi`). The engine logs
+   `teams approvals: activity from conversation "19:...@thread.tacv2"`: that
+   is the channel's conversation ID. The same line gives the tenant ID.
+
+Then configure the engine:
+
+| Variable | Value |
+|----------|-------|
+| `LELU_TEAMS_APP_ID` | The Microsoft App ID. Turns on `/integrations/teams/messages`. |
+| `LELU_TEAMS_APP_PASSWORD` | The client secret, used to get a Bot Connector token from `login.microsoftonline.com` (client credentials). A secret. |
+| `LELU_TEAMS_TENANT_ID` | Your tenant ID. Clicks from any other tenant are refused, and the bot's token comes from this tenant. Unset only for a (legacy) multi-tenant bot, which gets its token from `botframework.com` and accepts any tenant. |
+| `LELU_TEAMS_REVIEWERS` | `ENTRA_OBJECT_ID=reviewer_name,...`. Each name is a reviewer in `LELU_REVIEWER_KEYS` or `LELU_REVIEWER_KEY_HASHES`. Find a user's object ID in the Entra admin center under **Users** → the user → **Object ID**. |
+| `LELU_TEAMS_CONVERSATION_ID` | The channel's conversation ID from step 6. With this and the password set, review cards go through the bot. |
+| `LELU_TEAMS_SERVICE_URL` | Optional. The Bot Connector URL to send to until the channel has been heard from; default `https://smba.trafficmanager.net/teams/`. The engine then uses the `serviceUrl` of verified activities from that channel. |
+
+When the bot sends cards, it replaces a Teams webhook
+(`INCIDENT_WEBHOOK_TEAMS_MODE`), which would post every card a second time
+without buttons. A webhook in another format (Slack, PagerDuty, JSON) keeps
+working alongside the bot. `INCIDENT_WEBHOOK_EVENTS` applies to the bot too.
+Without `LELU_TEAMS_APP_ID` nothing changes: the webhook works as before.
+
+What happens on a click:
+
+- Every call to `/integrations/teams/messages` must carry a Bot Framework JWT,
+  and the engine checks it the way the Bot Framework SDKs do: signed (RS256)
+  by a key from Microsoft's OpenID metadata
+  (`https://login.botframework.com/v1/.well-known/openidconfiguration`, keys
+  cached for a day and refetched, at most every five minutes, when a token
+  names an unknown key), issuer `https://api.botframework.com`, audience the
+  App ID, not expired (five minutes of clock skew), its `serviceurl` claim
+  equal to the activity's `serviceUrl`, and the key endorsed for `msteams`.
+  Anything else gets 401 and is not looked at. The route needs no Lelu key,
+  and answers 404 when `LELU_TEAMS_APP_ID` is unset.
+- The click counts as the mapped reviewer's decision, exactly as if that
+  reviewer had called `POST /v1/queue/{id}/approve` or `deny` with their key:
+  the audit log, quorum (`approvals_required`) and reputation all apply. The
+  note records the user's Entra object ID.
+- A Teams user who isn't mapped, or is in another tenant, gets a message only
+  they see, and nothing is decided.
+- The card is refreshed to say who decided and when, and the buttons are
+  removed. A quorum vote keeps them for the next reviewer. The refreshed card
+  follows `LELU_AUDIT_PAYLOAD_MODE` like the original.
+- Teams buttons have no confirmation step, unlike Slack's.
+- Teams approves with scope `once`; use the API to create a standing grant.
+- The bot's access token is only ever sent to an `https` service URL: the
+  configured one, or one from an activity whose token validated.
+- A review decided elsewhere (API, dashboard, Slack) doesn't update the Teams
+  card; a click on it then says the review was already resolved.
 
 ### In the dashboard (self-hosted)
 
@@ -199,14 +311,53 @@ off by default:
 | `LELU_DASHBOARD_REVIEWER_KEY` | A reviewer key from the engine's `LELU_REVIEWER_KEYS`. Approvals and denials are sent with it, so the engine records that reviewer as the resolver; the note says which admin clicked. Without it the page is read-only |
 
 Keep it off on a multi-tenant deployment: the page shows every tenant's
-queue to the dashboard's admins. The hosted cloud doesn't serve the review
-queue.
+queue to the dashboard's admins. A multi-tenant dashboard uses the hosted
+mode below instead.
 
 Everything the agent controls is shown as text, never markup, and characters
 a reader wouldn't see (zero-width, bidi controls, Unicode tags) are written
 out as `[U+XXXX]`, with a warning on the item, as in the chat messages above.
 Long arguments are collapsed. The dashboard approves with scope `once` only;
 use the API to create a standing grant.
+
+### On the hosted cloud
+
+The hosted cloud (lelu-ai.com) serves `/v1/queue/pending`, `/v1/queue/{id}`,
+`/wait`, `/approve`, `/deny`, `/redeem` and `/executed` with the same request
+and response bodies as the engine, so the SDKs' `waitAndRedeem`,
+`wait_and_redeem`, `WaitAndRedeem`, `approveQueueItem` and the rest work
+against it unchanged. The queue is still the engine's: the cloud forwards to
+the engine its authorize calls go to (`platform/ui/lib/hosted-review-queue.ts`).
+What the cloud adds:
+
+- **One account's reviews only.** Every item carries the `tenant_id` the
+  cloud set from the API key at authorize time. Each route loads the item
+  first and answers 404, as for a missing one, when it belongs to another
+  account; the pending list is filtered by tenant and checked again.
+- **A person decides.** `/approve` and `/deny` take a *reviewer key*
+  (`lelu_rk_…`, created on the dashboard's Reviews page, sent as
+  `X-Lelu-Reviewer-Key` or alone as Bearer) or a signed-in dashboard session.
+  The account's API keys can list, read, wait on, redeem and report, never
+  resolve, so an agent can't approve its own call.
+- **Who decided is recorded** in the response's `resolved_by`, in
+  `resolution_note` (the cloud appends `[hosted reviewer: <name> (<how>,
+  account <id>)]`), in `lelu_review_decisions`, and as `review:approve`,
+  `review:deny` and `review:redeem` events in the account's signed audit log
+  (mode `review`; not counted as authorize calls). The engine itself names
+  the cloud's reviewer credential as the resolver.
+- **Redeem is bound to the call.** The redeem body is shaped exactly like an
+  authorize call (actor, `tenant_id` and `acting_for` come from the key, never
+  the body), so the engine's fingerprint check and single redemption apply.
+
+Not on the hosted cloud yet: standing grants (`scope` other than `once`,
+`/v1/grants` answers 501), rules needing several reviewers, and Slack or
+Teams buttons (they are configured per engine, not per account).
+
+Operator setup: add a reviewer to the engine, `LELU_REVIEWER_KEYS=lelu-cloud:<secret>`,
+and give the cloud the same secret as `LELU_HOSTED_REVIEWER_KEY`. Without it
+every `/v1/queue/...` route answers 501 as before. The engine keeps the queue
+in memory unless `REDIS_ADDR` (or SQLite) is set, so reviews pending during
+an engine restart are lost; their redeem then fails closed.
 
 ## Standing grants: approve once, for a while
 
@@ -292,6 +443,28 @@ rules:
 - `approvals_required` must be between 1 and 10 and only applies to
   `decision: human_review`; the policy is rejected otherwise.
 - The quorum holds even when the caller sends no confidence signal.
+
+## Auto-approving calls the user asked for: `auto_approve`
+
+A `human_review` rule can let the engine approve a held call without a
+reviewer when the call is low risk, nothing else flagged it, and its action and
+arguments appear in the user's original request (sent as `original_request`):
+
+```yaml
+rules:
+  - id: issue-reads
+    match: "github.list_issues"
+    decision: human_review
+    auto_approve: task_aligned
+```
+
+It is off unless a rule opts in, never applies to a quorum, a deny, a tainted
+session, an injection hit, MCP tool drift, a destructive or non-low-criticality
+action, or a confidence that is not from provider log-probs, and every decision
+is recorded in the audit log and on the review item. The original request is a
+claim by the caller; read the threat model in
+[TASK_ALIGNED_AUTO_APPROVE.md](TASK_ALIGNED_AUTO_APPROVE.md) before turning it
+on.
 
 ## Escalation and review deadlines
 

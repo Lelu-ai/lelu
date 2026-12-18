@@ -23,7 +23,7 @@ Usage:
 
 Options:
   -policy string
-        Path to auth.yaml policy file (required)
+        Path to auth.yaml policy file, or a .cedar policy (required)
   -input string
         Path to JSON input file with authorization request (required)
   -type string
@@ -105,7 +105,11 @@ func main() {
 
 	// Load policy
 	eval := evaluator.New()
-	if err := eval.LoadPolicy(*policyPath); err != nil {
+	loadPolicy := eval.LoadPolicy
+	if evaluator.IsCedarPath(*policyPath) {
+		loadPolicy = eval.LoadCedarPolicy
+	}
+	if err := loadPolicy(*policyPath); err != nil {
 		log.Fatalf("Failed to load policy from %s: %v", *policyPath, err)
 	}
 	fmt.Printf("✓ Policy loaded from %s\n", *policyPath)

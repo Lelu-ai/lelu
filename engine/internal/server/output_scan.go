@@ -10,10 +10,10 @@ import (
 // ─── Output Scanning (indirect injection defense) ─────────────────────────────
 
 type scanOutputRequest struct {
-	Output   string            `json:"output"`
-	Actor    string            `json:"actor,omitempty"`
-	Action   string            `json:"action,omitempty"`
-	Resource map[string]string `json:"resource,omitempty"`
+	Output   string         `json:"output"`
+	Actor    string         `json:"actor,omitempty"`
+	Action   string         `json:"action,omitempty"`
+	Resource resourceFields `json:"resource,omitempty"`
 }
 
 type scanOutputResponse struct {

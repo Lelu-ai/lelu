@@ -8,6 +8,8 @@ secrets:
     vaultKey: change-me-in-production
     reviewerKeys: ""        # e.g. "alice:<random 16+ chars>" — set this, or any API-key holder can approve reviews
     cpHmacSecret: ""
+    pagerDutyRoutingKey: ""  # for engine.env.INCIDENT_WEBHOOK_PAGERDUTY_MODE
+    teamsAppPassword: ""     # the Teams bot's client secret, for engine.env.LELU_TEAMS_APP_ID
   platform:
     # Empty: a random key is generated on install and kept on upgrade. Set it
     # to share the key with an engine or tool outside the chart.
@@ -21,6 +23,14 @@ secrets:
     platformApiKey: ""      # empty: same as secrets.platform.apiKey
   postgres:
     password: lelu-dev-secret
+  mcpGateway:
+    # Client bearer tokens for the MCP gateway (mcpGateway below): comma-separated,
+    # each "token" or "actor:token", 16+ chars. Required when the gateway is
+    # enabled: it listens beyond loopback and refuses to start without them.
+    tokens: ""
+    # Extra environment for the gateway, e.g. tokens its upstream servers need
+    # (referenced as ${GITHUB_TOKEN} in mcpGateway.config). Values are secrets.
+    env: {}
 
 engine:
   enabled: true
@@ -37,6 +47,38 @@ engine:
     REGO_POLICY_QUERY: data.lelu.authz
     INCIDENT_WEBHOOK_URL: ""
     INCIDENT_WEBHOOK_TIMEOUT_MS: "2000"
+    # Turn on at most one; with none, events are posted as plain JSON.
+    INCIDENT_WEBHOOK_SLACK_MODE: ""
+    INCIDENT_WEBHOOK_TEAMS_MODE: ""
+    # Also needs INCIDENT_WEBHOOK_URL: https://events.pagerduty.com/v2/enqueue and
+    # secrets.engine.pagerDutyRoutingKey.
+    INCIDENT_WEBHOOK_PAGERDUTY_MODE: ""
+    INCIDENT_WEBHOOK_EVENTS: ""    # comma-separated event types; empty sends all
+    LELU_ENGINE_PUBLIC_URL: ""
+    LELU_DASHBOARD_URL: ""         # for the "Open review" link in messages
+    # What happens to an agent call whose actor nothing proves: "" (accept it
+    # unverified), "review" (human review) or "deny" (403). docs/AGENT_IDENTITY.md
+    LELU_REQUIRE_VERIFIED_ACTOR: ""
+    # Trusted OIDC issuers for X-Lelu-Agent-Token (GitHub Actions, Kubernetes,
+    # SPIFFE, cloud workload identity). Empty: none. For example:
+    # LELU_OIDC_ISSUERS: |
+    #   issuers:
+    #     - name: k8s
+    #       issuer: https://kubernetes.default.svc.cluster.local
+    #       audiences: ["https://lelu.example.com"]
+    #       jwks_uri: https://kubernetes.default.svc/openid/v1/jwks
+    #       ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+    #       bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    #       require: {sub: "system:serviceaccount:agents:*"}
+    LELU_OIDC_ISSUERS: ""
+    # Teams approve/deny buttons through a Bot Framework bot (docs/APPROVALS.md,
+    # "Approving from Microsoft Teams"). The app password goes in
+    # secrets.engine.teamsAppPassword. Empty LELU_TEAMS_APP_ID: off.
+    LELU_TEAMS_APP_ID: ""
+    LELU_TEAMS_TENANT_ID: ""
+    LELU_TEAMS_REVIEWERS: ""       # ENTRA_OBJECT_ID=reviewer_name,...
+    LELU_TEAMS_CONVERSATION_ID: "" # the review channel, e.g. 19:...@thread.tacv2
+    LELU_TEAMS_SERVICE_URL: ""
 
 platform:
   enabled: true
@@ -79,6 +121,31 @@ postgres:
   port: 5432
   db: lelu
   user: lelu
+
+# lelu-mcp gateway: several MCP servers behind one Streamable HTTP endpoint,
+# each tool call authorized by the engine. Clients connect to
+# http://lelu-mcp-gateway:<servicePort>/mcp with "Authorization: Bearer <token>".
+mcpGateway:
+  enabled: false
+  replicaCount: 1
+  # Built from sdk/mcp/Dockerfile.gateway.
+  image: lelu/mcp-gateway:local
+  port: 3002
+  servicePort: 3002
+  resources: {}
+  # Actor the engine sees for clients whose token names none.
+  actor: mcp_gateway
+  # The gateway config (see sdk/mcp/README.md), mounted as gateway.json.
+  # listen.host/port come from the container; don't set them here.
+  config:
+    shadowing: warn
+    servers: {}
+    #  github:
+    #    url: https://api.githubcopilot.com/mcp/
+    #    headers:
+    #      Authorization: "Bearer ${GITHUB_TOKEN}"
+    #    labels:
+    #      env: prod
 
 ingress:
   enabled: false

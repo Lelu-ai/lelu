@@ -32,16 +32,16 @@ described in [SECURITY.md](SECURITY.md).
 
 | Directory | What it is | Language |
 |---|---|---|
-| `engine/` | The authorization engine. Stores state in SQLite. | Go 1.24+ |
-| `plugin-claude-code/` | Claude Code plugin: a `PreToolUse` hook and a local daemon (`daemon/`). | Go 1.24+ |
+| `engine/` | The authorization engine. Stores state in SQLite. | Go 1.26+ |
+| `plugin-claude-code/` | Claude Code plugin: a `PreToolUse` hook and a local daemon (`daemon/`). | Go 1.25+ |
 | `sdk/typescript/` | `lelu-agent-auth` on npm, with LangChain, LangGraph, Vercel AI, Express and Strands adapters. | Node 18+ |
 | `sdk/python/` | `lelu-agent-auth-sdk` on PyPI, with LangChain, LangGraph, CrewAI, FastAPI and Strands adapters. | Python 3.11+ |
 | `sdk/go/` | Go client. | Go |
-| `sdk/mcp/` | `lelu-mcp`: the MCP server, and `npx lelu-mcp start` for a zero-config local engine. | Node 18+ |
+| `sdk/mcp/` | `lelu-mcp`: the MCP server, and `npx lelu-mcp start` for a zero-config local engine. | Node 20+ |
 | `sdk/openclaw/` | OpenClaw guard plugin. | Node 20+ |
 | `platform/` | Control-plane API for the hosted dashboard. Uses Postgres. | Go |
 | `platform/ui/` | Next.js dashboard and the lelu-ai.com site. | Node 20+ |
-| `config/` | Sample YAML policy (`auth.yaml`) and Rego policies (`auth.rego`, `skills/*.rego`). | YAML, Rego |
+| `config/` | Sample YAML policy (`auth.yaml`), Rego policies (`auth.rego`, `skills/*.rego`) and a Cedar policy (`auth.cedar`). | YAML, Rego, Cedar |
 | `examples/` | Runnable examples, one directory each. | |
 | `docs/` | Design notes, security roadmap, deployment guidance. | |
 
@@ -53,7 +53,7 @@ To try the engine with nothing to build:
 npx -y lelu-mcp start
 ```
 
-To build and run the real engine from source (needs Go 1.24+, `curl` and
+To build and run the real engine from source (needs Go 1.26+, `curl` and
 `python3`):
 
 ```bash
@@ -106,7 +106,10 @@ tests only run at release time today, so run them locally if you touch those.
 5. Title the pull request as a conventional commit, with the part you changed
    as the scope, e.g. `fix(engine): …`, `feat(sdk-python): …`,
    `docs(plugin): …`. Releases and their changelogs are built from these
-   titles, so make the title say what changed for a user.
+   titles, so make the title say what changed for a user. Maintainers squash-merge
+   pull requests into `main` so release-please sees one commit per PR (merge
+   commits repeat the PR title alongside the branch commit and duplicate entries
+   in `CHANGELOG.md`).
 6. Fill in the template: what changed, why, which issue it closes, and the
    commands you ran.
 

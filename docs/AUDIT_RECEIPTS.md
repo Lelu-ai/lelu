@@ -11,7 +11,9 @@ This page describes the receipt format and how to check a log.
 
 ## Checking a log
 
-Build the CLI from `engine/`:
+Download `lelu-cli-<os>-<arch>` from the
+[engine releases](https://github.com/Lelu-ai/lelu/releases) (attached to
+releases after 0.4.9, listed in `SHA256SUMS.txt`), or build it from `engine/`:
 
 ```bash
 go build -o lelu-cli ./cmd/cli
@@ -41,10 +43,14 @@ lelu-cli audit verify audit.jsonl \
   --state /path/to/audit-chain.json
 ```
 
+For the engine `npx lelu-mcp start` runs, the keys stay in
+`~/.lelu/jwks.json` after it exits, and the state file is
+`~/.lelu/audit-chain.json`.
+
 | Flag | Meaning |
 |---|---|
 | `--jwks <file\|url>` | The engine's public keys, from `/.well-known/jwks.json` or a saved copy. URLs must use `https`, except on `localhost`. Required unless `--no-signatures` is set. |
-| `--state <path>` | The chain state file (`LELU_AUDIT_STATE_PATH`, default `audit-chain.json` next to the database). The command reads the high-water mark from it. |
+| `--state <path>` | The chain state file (`LELU_AUDIT_STATE_PATH`, default `audit-chain.json` next to the database). The command reads the high-water mark from it, and fails if the file belongs to another log. See [Several engines](#several-engines-on-one-directory). |
 | `--high-water N` | The high-water mark given directly, instead of `--state`. |
 | `--genesis-prev-hash <hash>` | Verify a later segment of a log on its own. Pass the chain hash the segment continues from. |
 | `--checkpoints <file\|url>` | Signed checkpoints held outside the engine. Reports truncation and rewrites against them, and the last proven event. Needs `--jwks`. See [Checkpoints](#checkpoints). |
@@ -53,6 +59,22 @@ lelu-cli audit verify audit.jsonl \
 
 Exit status is `0` when nothing wrong was found, `1` when verification failed
 and `2` for a usage or input error.
+
+### Several engines on one directory
+
+A chain state file describes one engine's log. An engine locks its file while
+it runs. If the default `audit-chain.json` is in use, the next engine takes
+`audit-chain-2.json`, then `audit-chain-3.json`, and logs which one; pass that
+file to `--state` for that engine's log. If you set `LELU_AUDIT_STATE_PATH`
+and another engine holds that file, the engine waits 10 seconds for it and
+then exits.
+
+`audit verify` and `audit evidence` check that the last event the state file
+names is in the log. If it isn't, the result is `FAILED`: the file's
+high-water mark is another log's and can't show whether events were deleted
+from the end of this one. Logs written by two engines up to 0.4.8 sharing one
+directory can fail this way, because only the engine that wrote last left its
+state behind. The other engine's log can't be certified complete.
 
 ### What it reports
 
@@ -298,14 +320,43 @@ prev_hash, seq, tenant_id, trace_id, timestamp, actor, action, resource,
 confidence_score, provider_signal_present, actor_verified, decision, reason,
 downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
-payload_mode, payload_hash, payload_keys
+payload_mode, payload_hash, payload_keys, origin,
+actor_method, actor_issuer, delegation_chain
 ```
 
-All fields are always present except the last five, which are left out when
+All fields are always present except the last nine, which are left out when
 empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
 signs exactly the same bytes as before.
+
+`origin` is `engine` for a record the engine wrote about something it did (a
+review verdict, a grant, a policy update) and `caller` for a decision about a
+call whose `action` and `resource` came from a request. Read it before
+trusting an event's `action`: only an `engine` event named `review:approve` is
+an approval. Logs written before the field existed do not have it and verify
+as before. A log that has it needs a `lelu-cli` at least as new as the engine
+that wrote it; an older one reports bad signatures.
+
+`actor_method` says how a verified actor was proven: `oidc` (a token from a
+trusted issuer, whose `iss` is `actor_issuer`), `registry` (an engine agent
+token) or `agent_key`. Both are empty for an unverified actor, so events
+without a verified identity sign the same bytes as before
+([AGENT_IDENTITY.md](AGENT_IDENTITY.md)).
+
+`delegation_chain` lists who a call was made for and through whom: the user
+(from a verified `X-Lelu-User-Token` or the claimed `acting_for`), the agents
+named in the user token's `act` claim, and the calling agent, each with
+`role`, `id`, `issuer`, `verified` and `source`. It is left out when the call
+names no user ([ON_BEHALF_OF.md](ON_BEHALF_OF.md)).
+
+The engine signs each event as it reads back from its log line, so a field the
+line leaves out is signed with its empty value: an empty `resource` as `null`,
+a zero `confidence_score` as `0`. Engines up to 0.4.7 could sign an empty
+`resource` object as `{}`, or a negative zero `confidence_score` as `-0`,
+without storing either, and `audit verify` then reported an untouched event as
+edited. When such an event doesn't match as stored, the verifier also tries
+those two forms, so logs from those engines verify without being changed.
 
 For each event:
 
@@ -332,6 +383,77 @@ the chain continues across restarts instead of starting again.
 Each event names its key with `kid`. A log that spans a key rotation verifies
 when the JWKS holds every key used. An event whose `kid` is not in the JWKS is
 reported as `no key in the JWKS matches this event's kid`.
+
+## Hosted cloud logs
+
+The hosted cloud (`platform/ui`) keeps its audit events in Postgres, not in a
+log file, but writes each one as a receipt in the format above, so an export
+is checked with the same `lelu-cli audit verify`.
+
+```bash
+curl -sS -D headers.txt -H "Authorization: Bearer $LELU_API_KEY" \
+  https://lelu-ai.com/api/v1/audit/export > hosted-audit.jsonl
+lelu-cli audit verify hosted-audit.jsonl \
+  --jwks https://lelu-ai.com/api/v1/audit/jwks \
+  --high-water "$(grep -i '^x-lelu-audit-head-seq' headers.txt | tr -dc 0-9)"
+```
+
+How a hosted event maps onto a receipt:
+
+- **One chain per account.** `tenant_id` is the account's user id (`sandbox`
+  for the shared sandbox), and `seq` counts that account's events only, from
+  1, with no gaps. The table-wide `id` the Audit Query API pages by is not
+  part of the receipt.
+- **Hosted-only columns are in `resource`**, which is signed: `mode`, `rule`,
+  and, when set, `key_id` and `policy_name`. `origin` is `caller`;
+  `actor_verified` and `downgraded_scope` are always empty.
+- **Values are signed as stored**: `confidence_score` rounded to three
+  decimals (the column is `NUMERIC(4,3)`), `timestamp` to the millisecond,
+  and a missing `provider_signal_present` as `false`.
+
+`GET /api/v1/audit/export` (an API key, or the dashboard session) returns the
+caller's chained events oldest first, one receipt per line, up to the chain
+head when the request started. Response headers: `X-Lelu-Audit-Head-Seq` and
+`X-Lelu-Audit-Head-Hash` (the head; pass the seq as `--high-water`),
+`X-Lelu-Audit-Chain-Id`, and `X-Lelu-Audit-Signing` (`enabled; kid=...` or
+`disabled; reason=...`). `after_seq=N` exports only later events; verify such
+a segment with `--genesis-prev-hash` set to the `hash` of event N from your
+previous export. An account on a plan with limited audit history gets that
+history only, so pass the first line's `prev_hash` as `--genesis-prev-hash`.
+`GET /api/v1/audit` also returns `chain_id`, `seq`, `prev_hash`, `hash`,
+`signature` and `kid` on each event, and `integrity` on the page.
+
+What it does and does not prove: an edited event fails its signature, a
+removed one leaves a gap and a broken link, reordered ones break links, and
+events cut from the end show against `--high-water`. The head seq comes from
+the same server, though: someone able to rewrite the database could cut the
+newest events and the head together. Keeping your own exports closes that:
+the chain you already hold must continue unchanged into the next export.
+
+### Hosted operator setup
+
+- `LELU_AUDIT_SIGNING_KEY`: an RSA private key (2048 bits or more), PEM. A
+  PEM with `\n` escapes, or base64 of the whole PEM, also works. The `kid` is
+  derived from the public key as in the engine. Unset or unusable, events are
+  still numbered and chained but not signed; the API (`integrity`), the export
+  header and the dashboard say so, and an unusable key is logged once.
+  Authorize calls never fail because of it.
+- `LELU_AUDIT_RETIRED_PUBLIC_KEYS`: the public keys (PEM, one after another)
+  of keys used before. `/api/v1/audit/jwks` serves the current key and these.
+  To rotate, move the old key's public half here, then set the new private
+  key; events signed with the old key stay verifiable.
+
+Events written before the chain existed (rows from before this change) keep
+`seq`, `prev_hash`, `hash`, `signature` and `kid` empty. They are listed by the
+API with `seq: null` and left out of the export; each account's chain starts
+at `seq` 1 with its first event after the upgrade.
+
+Appends are safe under parallel writes: each append runs in one transaction
+that locks the account's row in `lelu_audit_chain_heads` (`SELECT ... FOR
+UPDATE`), numbers and links the event from the head, inserts it and moves the
+head. A second append for the same account waits; other accounts do not. A
+failed append rolls back and uses no number, and a unique index on
+`(chain_id, seq)` refuses a fork.
 
 ## Payload privacy
 

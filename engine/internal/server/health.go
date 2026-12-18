@@ -82,7 +82,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"reviewer_credentials":   h.hasReviewerCredentials(),
 		"authenticated_reviewer": h.hasReviewerCredentials(),
 	}
-	hasRoleKeys := h.credStore != nil && h.credStore.HasRoleKeys()
+	hasRoleKeys := h.credStore != nil && (len(h.credStore.AgentNames()) > 0 || len(h.credStore.ReviewerNames()) > 0 || h.credStore.HasAdmin())
 	deps["auth_mode"] = map[string]any{
 		"platform_keys": h.keyVerify != nil,
 		"static_admin":  h.keyVerify == nil && !h.strictAuth && h.apiKey != "",

@@ -63,7 +63,7 @@ npm install
 node authorize-with-bedrock.mjs
 ```
 
-Actual output:
+Actual output (with `RISK_HIGH_CRITICALITY_FLOOR=allow`; by default the engine floors high-criticality actions like `approve_refunds` at `human_review`):
 
 ```
 confident refund : confidence=0.974 → allow — action authorized

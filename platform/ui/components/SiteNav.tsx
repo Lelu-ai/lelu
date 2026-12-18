@@ -27,6 +27,7 @@ const APP_LINKS = [
   { name: "Overview", href: "/dashboard" },
   { name: "Agents", href: "/agents" },
   { name: "Policies", href: "/policies" },
+  { name: "Reviews", href: "/reviews" },
   { name: "Audit Log", href: "/audit" },
   { name: "API Keys", href: "/api-key" },
   { name: "Security", href: "/nhi" },

@@ -150,12 +150,12 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 	case highWaterSet:
 		opts.HighWater, opts.HighWaterKnown = *highWater, true
 	case *statePath != "":
-		_, hw, err := audit.ReadChainState(*statePath)
+		hash, hw, err := audit.ReadChainState(*statePath)
 		if err != nil {
 			fmt.Fprintf(stderr, "audit verify: read chain state %s: %v\n", *statePath, err)
 			return exitUsage
 		}
-		opts.HighWater, opts.HighWaterKnown = hw, true
+		opts.HighWater, opts.HighWaterKnown, opts.StateChainHash = hw, true, hash
 	}
 
 	var keys audit.KeySet
@@ -190,7 +190,7 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 
 	rep := audit.VerifyLog(parsed.events, keys, opts)
 	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 ||
-		len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || (cpRep != nil && cpRep.Failed > 0)
+		len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || rep.StateMismatch || (cpRep != nil && cpRep.Failed > 0)
 
 	if *asJSON {
 		out := struct {
@@ -391,6 +391,8 @@ func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, n
 	switch {
 	case !rep.HighWaterKnown:
 		fmt.Fprintln(w, "Tail: NOT CHECKED: pass --high-water or --state to detect events deleted from the end")
+	case rep.StateMismatch:
+		fmt.Fprintln(w, "Tail: FAILED, the chain state file belongs to another log: the last event it names is not in this one, so events deleted from the end would not show")
 	case rep.Truncated > 0:
 		fmt.Fprintf(w, "Tail: FAILED, %d event(s) missing after the last one (truncated)\n", rep.Truncated)
 	default:
@@ -418,7 +420,7 @@ func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, n
 		printCheckpointReport(w, *cpRep)
 	}
 
-	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 || len(rep.OutOfOrder) > 0 || rep.Truncated > 0 ||
+	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 || len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || rep.StateMismatch ||
 		(cpRep != nil && cpRep.Failed > 0)
 	switch {
 	case failed:

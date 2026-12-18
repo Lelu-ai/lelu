@@ -66,6 +66,7 @@ type reviewWhy struct {
 	Confidence            float64 `json:"confidence"`
 	ProviderSignalPresent bool    `json:"provider_signal_present"`
 	ConfidenceMissing     bool    `json:"confidence_missing"`
+	ConfidenceSource      string  `json:"confidence_source"`
 }
 
 func authorizeAndFetchWhy(t *testing.T, srv *httptest.Server, body map[string]any) reviewWhy {
@@ -128,4 +129,22 @@ func TestReviewWhy_MissingSignal(t *testing.T) {
 	// A policy review on the missing-signal path names both causes.
 	why = authorizeAndFetchWhy(t, srv, map[string]any{"actor": "reports_bot", "action": "send_report"})
 	assert.ElementsMatch(t, []string{"missing_signal", "policy"}, checkNames(why))
+}
+
+// #378: a consistency signal the confidence gate held is named in the why.
+func TestReviewWhy_ConsistencySignal(t *testing.T) {
+	srv, _ := newReviewWhyServer(t)
+	why := authorizeAndFetchWhy(t, srv, map[string]any{
+		"actor": "reports_bot", "action": "view_reports",
+		"confidence_signal": map[string]any{"provider": "anthropic", "consistency": map[string]any{"samples": 5, "agreeing": 4}},
+	})
+	assert.Equal(t, []string{"confidence"}, checkNames(why))
+	assert.Contains(t, why.Checks[0].Reason, "lower-assurance consistency signal")
+	assert.Equal(t, "consistency", why.ConfidenceSource)
+	assert.False(t, why.ProviderSignalPresent)
+	assert.InDelta(t, 0.8, why.Confidence, 1e-9)
+
+	// A different action: an identical pending request reuses its review.
+	why = authorizeAndFetchWhy(t, srv, map[string]any{"actor": "reports_bot", "action": "send_report"})
+	assert.Equal(t, "none", why.ConfidenceSource)
 }

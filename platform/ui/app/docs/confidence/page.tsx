@@ -46,7 +46,7 @@ export default function DocsConfidence() {
           items={[
             <>A bare <C>confidence</C> number is ignored unless the engine runs with <C>CONFIDENCE_ALLOW_UNVERIFIED=true</C>. <C>npx lelu-mcp start</C> sets that for local development; the hosted cloud does not.</>,
             <>With no usable signal, <C>CONFIDENCE_MISSING_MODE</C> decides: <C>deny</C> (the default), <C>review</C> or <C>read_only</C>. A request that the policy denies stays denied either way. The hosted cloud runs with <C>deny</C>: a hosted call without a signal is denied, and there is no engine setting a cloud customer can change.</>,
-            <>Anthropic&apos;s API does not return log-probs, so a signal labelled <C>anthropic</C> is rejected and the missing-signal mode decides.</>,
+            <>Anthropic&apos;s API does not return log-probs, so token data labelled <C>anthropic</C> is rejected. A Claude-based agent can send a lower-assurance consistency signal instead (below), or none and let the missing-signal mode decide.</>,
           ]}
         />
         <Note kind="warning" title="The engine cannot verify the signal">
@@ -77,6 +77,32 @@ if (response.decision === 'human_review') {
   // The queue handle is reviewId; requestId is only the trace ID.
   console.log('Queued for human review:', response.reviewId);
 }`}</CodeBlock>
+      </Section>
+
+      <Section title="Consistency signal (lower assurance)" id="consistency">
+        <P>
+          For a provider without log-probs, such as Claude, an agent can sample the next tool call several times
+          and report how many samples agreed, or send a verifier model&apos;s score. It goes in the same{" "}
+          <C>confidence_signal</C> field as a <C>consistency</C> block.
+        </P>
+        <CodeBlock file="request.json">{`{
+  "action": "send_email",
+  "confidence_signal": {
+    "provider": "anthropic",
+    "consistency": { "method": "self_consistency", "samples": 5, "agreeing": 4 }
+  }
+}`}</CodeBlock>
+        <List
+          items={[
+            <>The score is <C>agreeing / samples</C> (at least 3 samples), or the verifier&apos;s <C>score</C> with <C>{`{"method": "verifier", "score": 0.9}`}</C>.</>,
+            <>It is gated against its own, stricter thresholds: full permission at 0.95, review at 0.80, hard deny below 0.60 (log-probs: 0.90, 0.70, 0.50). With five samples, 5/5 runs, 4/5 goes to a person, 3/5 is read_only and 2/5 is denied. Engine operators can raise them with <C>CONFIDENCE_CONSISTENCY_FULL</C>, <C>CONFIDENCE_CONSISTENCY_REVIEW</C>, <C>CONFIDENCE_CONSISTENCY_DENY</C> and <C>CONFIDENCE_CONSISTENCY_MIN_SAMPLES</C>; a value below the log-prob threshold is raised to it.</>,
+            <>The response, the audit log and the review queue report <C>confidence_source: &quot;consistency&quot;</C>, and <C>provider_signal_present</C> stays false. Policy can tell it apart from log-probs with <C>context.confidence_source</C> (YAML <C>when:</C>) or <C>input.confidence_source</C> (Rego).</>,
+          ]}
+        />
+        <CodeBlock file="agent.ts">{`// Sampled the next tool call 5 times; 4 proposed this one.
+const signal = LeluClient.signalFrom.consistency({ samples: 5, agreeing: 4 });
+const response = await lelu.authorize({ tool: 'send_email', context: { signal } });
+// response.confidenceSource === 'consistency'`}</CodeBlock>
       </Section>
 
       <Section title="Using confidence in Rego" id="defining-thresholds">

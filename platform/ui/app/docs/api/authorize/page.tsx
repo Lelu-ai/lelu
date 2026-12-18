@@ -46,7 +46,9 @@ export default function DocsApiAuthorize() {
   "confidence_signal": {           // Required in practice: the hosted engine denies a call
     "provider": "openai",          // without one. Token log-probs of the model response
     "token_logprobs": [-0.02, -0.11, -0.05]   // that proposed the call.
-  },
+  },                               // Claude has no log-probs: send instead
+                                   // "consistency": {"samples": 5, "agreeing": 4}
+                                   // (lower assurance, see /docs/confidence#consistency)
   "context": "optional context",   // Optional: free-form context string
   "args": {                        // Optional: structured tool arguments
     "to": "user@example.com"
@@ -92,6 +94,7 @@ export default function DocsApiAuthorize() {
   "reason": "action authorized",
   "rule": "engine",
   "providerSignalPresent": true,
+  "confidenceSource": "logprobs",
   "quota": { "plan": "free", "used": 42, "limit": 1000 },
   "latencyMs": 38,
   "mode": "live",
@@ -111,8 +114,11 @@ export default function DocsApiAuthorize() {
                 Human review (200 OK)
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-3">
-                The hosted cloud has no review queue yet, so this decision cannot be approved or redeemed there: treat
-                it as not allowed. See <a href="/docs/approvals#hosted-cloud" className="underline">Approvals</a>.
+                The call waits on your Reviews page. <code>reviewId</code> is its queue key: wait on it with{" "}
+                <code>GET /v1/queue/{"{reviewId}"}/wait</code>, and once it is approved redeem it with{" "}
+                <code>POST /v1/queue/{"{reviewId}"}/redeem</code>, sending the same call in the engine&apos;s shape (
+                <code>action</code> for the tool, the same <code>args</code>, and <code>resource: {"{ context }"}</code> if you sent a
+                context). See <a href="/docs/approvals#hosted-cloud" className="underline">Approvals</a>.
               </p>
               <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
                 <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
@@ -124,6 +130,8 @@ export default function DocsApiAuthorize() {
   "reason": "confidence 82% requires human approval (threshold 90%)",
   "rule": "engine",
   "providerSignalPresent": true,
+  "confidenceSource": "logprobs",
+  "reviewId": "4f1c2a9e-…",
   "quota": { "plan": "free", "used": 43, "limit": 1000 },
   "latencyMs": 40,
   "mode": "live",
@@ -152,6 +160,7 @@ export default function DocsApiAuthorize() {
   "reason": "no confidence signal detected; request denied. The hosted engine requires a confidence signal derived from your LLM provider's response: … See https://lelu-ai.com/docs/confidence#providing-confidence",
   "rule": "engine",
   "providerSignalPresent": false,
+  "confidenceSource": "none",
   "quota": { "plan": "free", "used": 44, "limit": 1000 },
   "latencyMs": 35,
   "mode": "live",

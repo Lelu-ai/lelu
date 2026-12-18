@@ -7,6 +7,7 @@
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+ *   npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
  *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
@@ -41,38 +42,22 @@
  */
 
 import { runAdd } from "./add.js";
-import { runStdio, runHttp } from "./server.js";
-import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
+import { LELU_MCP_VERSION, NO_DECISION, runStdio, runHttp } from "./server.js";
+import { COMMANDS, engineUrlError, optionError, parseArgs, type Command } from "./options.js";
+import { chatReviewerKey } from "./chat-approval.js";
+import { describeUpstream, httpEngine, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
+import { httpReviewApi } from "./chat-approval.js";
+import { checkTokens, loadGatewayConfig, parseEnvTokens, type GatewayConfig } from "./gateway-config.js";
+import { Gateway, gatewayListenError, runGatewayHttp, runGatewayStdio } from "./gateway.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
-import { engineIsHealthy, leluHome, startLocalEngine, type LocalEngine } from "./local-engine.js";
+import {
+  engineIsHealthy, leluHome, startLocalEngine, type LocalEngine, type StartLocalEngineOptions,
+} from "./local-engine.js";
 import { runReviewerKey } from "./reviewer-key.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
-// ─── Minimal arg parser ───────────────────────────────────────────────────────
-
-function parseArgs(argv: string[]): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg?.startsWith("--")) {
-      const eq = arg.indexOf("=");
-      if (eq !== -1) {
-        result[arg.slice(2, eq)] = arg.slice(eq + 1);
-        continue;
-      }
-      const key = arg.slice(2);
-      const next = argv[i + 1];
-      if (next && !next.startsWith("--")) {
-        result[key] = next;
-        i++;
-      } else {
-        result[key] = "true";
-      }
-    }
-  }
-  return result;
-}
+// ─── Repeatable options ───────────────────────────────────────────────────────
 
 /** Every value of a repeatable option (--header a --header b). */
 function flagValues(argv: string[], name: string): string[] {
@@ -99,11 +84,15 @@ Usage:
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
+  npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
+  npx lelu-mcp --version
 
 Zero-config: with no --engine-url, lelu-mcp downloads the Lelu engine on first
 run (cached in ~/.lelu/bin), starts it locally with a starter policy at
 ~/.lelu/policy.yaml, and connects to it. No account or registration needed.
+"start" over stdio answers the MCP client while that download is running; tool
+calls return an error until the engine is ready.
 
 Options:
   --engine-url <url>    Lelu Engine base URL (default: run a local engine)
@@ -133,6 +122,7 @@ Add command options (prints the config; notes on where it goes go to stderr):
   --cursor             Cursor config (.cursor/mcp.json)
   --claude             Claude Code command
   --open-code          Open Code config (opencode.json)
+  --vscode             VS Code config (.vscode/mcp.json)
   --manual             Generic mcpServers config (default)
   --mode <mode>        stdio | sse  (default: stdio — runs
                        "npx -y lelu-mcp start --transport stdio --preset coding-agent")
@@ -140,8 +130,9 @@ Add command options (prints the config; notes on where it goes go to stderr):
   --url <url>          SSE endpoint for --mode sse (default: http://localhost:3003/sse,
                        the port Docker Compose publishes; the config includes an
                        "Authorization: Bearer <MCP_AUTH_TOKEN>" header to fill in)
-  --write              Add the server to .cursor/mcp.json or ./opencode.json in the
-                       current directory, keeping the servers already there
+  --write              Add the server to .cursor/mcp.json, .vscode/mcp.json or
+                       ./opencode.json in the current directory, keeping the
+                       servers already there
 
 Reviewer key command: by default the local engine's reviewer secret is kept in
 ~/.lelu/engine.reviewer.key, which an agent running as your OS user can read
@@ -176,6 +167,11 @@ the redirect's tool instead. The engine options above apply. Give either
                           confidence threshold in your policy never fires; none
                           lets the engine's missing-signal mode decide
   --review-timeout <ms>   How long to hold a call for human review (default: 300000)
+  --approve-in-chat       Also ask about a held call in the MCP client, if it can show
+                          prompts. Local engine only, and only while the reviewer
+                          key file exists (not after "lelu-mcp reviewer-key"). An
+                          approval is only as trustworthy as the client: some can
+                          be set to answer prompts without asking you
   --no-scan-output        Don't send tool output, resource and prompt text to the
                           engine's injection scan (or LELU_SCAN_OUTPUT=off). Output
                           is still wrapped in <untrusted_tool_output> and image-stripped
@@ -192,6 +188,23 @@ the redirect's tool instead. The engine options above apply. Give either
                           user or on another host.
   --user-id <id>          User identity for vault credential injection (default: "default";
                           also sent as acting_for on authorize requests)
+
+Gateway command: several MCP servers behind one endpoint, each gated like
+"proxy" gates one. Servers, labels, client tokens and the listen address come
+from a JSON config (see the README). Tools are named server__tool; the server
+name and labels reach policy as resource.mcp_server and resource.mcp_label_<key>.
+A server that fails is left out and reconnected; the others keep working.
+  --config <file>         Gateway config (or LELU_GATEWAY_CONFIG)
+  --transport stdio|http  stdio (default) for one desktop client; http serves
+                          Streamable HTTP at listen.path (default /mcp) for many
+  --host <addr>           HTTP listen address (or MCP_BIND_ADDR; default 127.0.0.1).
+                          Anything but loopback needs client tokens
+  --port <port>           HTTP port (or MCP_PORT; default listen.port or 3002)
+  --actor <name>          Actor for clients whose token names none (default mcp_gateway)
+  --confidence, --review-timeout, --no-scan-output, --allow-image-hosts,
+  --user-id, --filter-tools: as for proxy. --approve-in-chat: stdio only
+  LELU_GATEWAY_TOKENS     Client bearer tokens, comma-separated, each "token" or
+                          "actor:token" (16+ chars), added to auth.tokens
 
 Tools exposed to the AI agent:
   lelu_agent_authorize   Authorize an agent action (confidence-aware)
@@ -230,6 +243,7 @@ Examples:
   npx lelu-mcp add --cursor
   npx lelu-mcp add --claude
   npx lelu-mcp add --open-code
+  npx lelu-mcp add --vscode
 
   # Add lelu to the Cursor config of the project in the current directory
   npx lelu-mcp add --cursor --write
@@ -237,6 +251,128 @@ Examples:
   # Point Cursor at the Docker Compose HTTP/SSE server instead
   npx lelu-mcp add --cursor --mode sse
 `);
+}
+
+// ─── Serving ──────────────────────────────────────────────────────────────────
+
+// On stderr, so it doesn't pollute the MCP stdio stream.
+function printServerBanner(i: { engineUrl: string; apiKey?: string; timeoutMs: number; transport: string }) {
+  console.error(`[lelu-mcp] Starting MCP server`);
+  console.error(`[lelu-mcp]   Engine URL : ${i.engineUrl}`);
+  console.error(`[lelu-mcp]   API key    : ${i.apiKey ? "***" + i.apiKey.slice(-4) : "(none)"}`);
+  console.error(`[lelu-mcp]   Timeout    : ${i.timeoutMs}ms`);
+  console.error(`[lelu-mcp]   Transport  : ${i.transport}`);
+}
+
+// No fallback to whatever happens to answer on localhost:8082: that would send
+// authorization decisions to an engine the user never chose (with a policy and
+// key they never set), noted only on stderr. Using another engine takes an
+// explicit --engine-url / LELU_ENGINE_URL or --no-local. The caller exits, so
+// the MCP host shows the failure.
+function reportLocalEngineFailure(err: unknown) {
+  console.error(`[lelu-mcp] Could not start a local engine: ${err instanceof Error ? err.message : err}`);
+  console.error(
+    `[lelu-mcp] Exiting. Fix the error above, or to use an engine you run yourself pass ` +
+    `--engine-url <url> --api-key <key> (or set LELU_ENGINE_URL / LELU_API_KEY).`
+  );
+}
+
+/**
+ * Serves MCP over stdio at once, while the local engine is still being
+ * downloaded and started.
+ *
+ * MCP clients give a server 30 to 60 seconds to answer `initialize`. The first
+ * run downloads the engine, which on a slow connection takes minutes, so
+ * waiting for it first made the client give up. Tool calls wait for the engine
+ * up to the request timeout, then fail saying how far it is: an error, never
+ * a decision.
+ */
+async function serveWhileEngineStarts(
+  startEngine: (opts: StartLocalEngineOptions) => Promise<{ engine: LocalEngine; apiKey?: string }>,
+  timeoutMs: number,
+): Promise<never> {
+  let status = "starting";
+  let running: LocalEngine | undefined;
+  const started = startEngine({ restart: true, onStatus: (s) => { status = s; } }).then((s) => {
+    running = s.engine;
+    status = "restarting the engine after it stopped";
+    printServerBanner({ engineUrl: s.engine.url, apiKey: s.apiKey, timeoutMs, transport: "stdio" });
+    console.error(`[lelu-mcp] Listening on stdio…`);
+    return s;
+  });
+  started.catch((err) => {
+    reportLocalEngineFailure(err);
+    // Let calls that were waiting for the engine get their error first.
+    setTimeout(() => process.exit(1), 100);
+  });
+
+  const resolveEngine = async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`The Lelu engine is not ready yet (${status}). ${NO_DECISION} Try again shortly.`)),
+        timeoutMs,
+      );
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const { engine, apiKey } = await started;
+          await engine.whenReady();
+          return { engineUrl: engine.url, apiKey };
+        })(),
+        tooLong,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const { requests } = await runStdio({ timeoutMs, resolveEngine });
+  // Nobody asked for anything (`lelu-mcp start </dev/null`): finish starting,
+  // which downloads the engine for next time and reports what is wrong with
+  // the setup. If it fails, the handler above exits.
+  if (requests === 0) await started.catch(() => new Promise<never>(() => {}));
+  if (!running) {
+    console.error(`[lelu-mcp] The client left before the engine was ready (${status}). A partial download is kept and continues next time.`);
+    process.exit(0);
+  }
+  // The client closed stdin: nobody is left to serve. Stop the engine and exit
+  // rather than lingering until SIGTERM, but let it write out its remaining
+  // audit events first.
+  console.error(`[lelu-mcp] stdin closed by the client; shutting down.`);
+  await running.stopAndWait();
+  process.exit(0);
+}
+
+// ─── Gate settings shared by proxy and gateway ────────────────────────────────
+
+const OFF = ["off", "false", "0", "no"];
+
+/** The gate settings proxy and gateway take from flags and env; exits on a bad value. */
+function gateFlags(flags: Record<string, string>) {
+  const confFlag = flags["confidence"] ?? "1";
+  const confidence = confFlag === "none" ? undefined : Number(confFlag);
+  if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) {
+    console.error(`--confidence must be a number from 0 to 1, or none; got: ${confFlag}`);
+    process.exit(1);
+  }
+  const reviewTimeoutMs = flags["review-timeout"] ? parseInt(flags["review-timeout"], 10) : 300_000;
+  if (isNaN(reviewTimeoutMs) || reviewTimeoutMs < 1) {
+    console.error("--review-timeout must be a positive integer (milliseconds)");
+    process.exit(1);
+  }
+  const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
+  const scanOutputs = flags["no-scan-output"] !== "true" && !OFF.includes(scanEnv);
+  if (flags["allow-image-hosts"] === "true") {
+    console.error("--allow-image-hosts needs a comma-separated list of hosts");
+    process.exit(1);
+  }
+  const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
+  const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
+  const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
+  const filterTools = !OFF.includes(filterToolsFlag) && !OFF.includes(filterToolsEnv);
+  return { confidence, reviewTimeoutMs, scanOutputs, imageAllowlist, filterTools };
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
@@ -258,16 +394,16 @@ async function main() {
     );
   }
 
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || command === "--help" || command === "-h" || command === "help") {
     printHelp();
     process.exit(command ? 0 : 1);
   }
-  if (command === "--version" || command === "-v") {
-    console.log("lelu-mcp 0.1.6");
+  if (command === "--version" || command === "-v" || command === "version") {
+    console.log(LELU_MCP_VERSION);
     process.exit(0);
   }
 
-  if (command !== "start" && command !== "add" && command !== "proxy" && command !== "reviewer-key") {
+  if (!(COMMANDS as readonly string[]).includes(command)) {
     console.error(`Unknown command: ${command}\nRun "npx lelu-mcp --help" for usage.`);
     process.exit(1);
   }
@@ -276,7 +412,16 @@ async function main() {
   const dashDash = args.indexOf("--");
   const upstreamArgv = command === "proxy" && dashDash >= 0 ? args.slice(dashDash + 1) : [];
   const optionArgv = command === "proxy" && dashDash >= 0 ? args.slice(1, dashDash) : args.slice(1);
+  if (optionArgv.includes("--help") || optionArgv.includes("-h")) {
+    printHelp();
+    process.exit(0);
+  }
   const flags = parseArgs(optionArgv);
+  const badOption = optionError(command as Command, flags);
+  if (badOption) {
+    console.error(badOption);
+    process.exit(1);
+  }
 
   // The proxy's upstream: a command to start, or a remote server's URL.
   // Checked before an engine is started, so a bad URL fails fast.
@@ -321,6 +466,38 @@ async function main() {
     }
   }
 
+  // The gateway's config, read before an engine is started so a bad file fails fast.
+  let gatewayConfig: GatewayConfig | undefined;
+  if (command === "gateway") {
+    const file = flags["config"] ?? process.env["LELU_GATEWAY_CONFIG"];
+    if (!file || file === "true") {
+      console.error("Usage: npx lelu-mcp gateway --config gateway.json [options]  (or set LELU_GATEWAY_CONFIG)");
+      process.exit(1);
+    }
+    try {
+      gatewayConfig = loadGatewayConfig(file);
+      const envTokens = parseEnvTokens(process.env["LELU_GATEWAY_TOKENS"]);
+      gatewayConfig.tokens = [...gatewayConfig.tokens, ...envTokens];
+      checkTokens(gatewayConfig.tokens);
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    const gwTransport = flags["transport"] ?? process.env["MCP_TRANSPORT"] ?? "stdio";
+    if (gwTransport === "http") {
+      const host = flags["host"] ?? process.env["MCP_BIND_ADDR"] ?? gatewayConfig.listen.host ?? "127.0.0.1";
+      const bad = gatewayListenError(host, gatewayConfig.tokens);
+      if (bad) {
+        console.error(`[lelu-mcp] ${bad}`);
+        process.exit(1);
+      }
+      if (flags["approve-in-chat"] === "true") {
+        console.error("--approve-in-chat only works with the stdio transport: on a shared gateway a client could approve its own calls");
+        process.exit(1);
+      }
+    }
+  }
+
   if (command === "reviewer-key") {
     try {
       await runReviewerKey(flags, leluHome());
@@ -346,6 +523,13 @@ async function main() {
   let engineUrl     = explicitUrl ?? "http://localhost:8082";
   // The key for an engine the user chose. The local engine replaces it below.
   let apiKey       = chooseEngineApiKey({ flagKey: flags["api-key"], envKey: process.env["LELU_API_KEY"] }).apiKey;
+  if (explicitUrl) {
+    const badUrl = engineUrlError(explicitUrl, flags["engine-url"] ? "--engine-url" : "LELU_ENGINE_URL");
+    if (badUrl) {
+      console.error(badUrl);
+      process.exit(1);
+    }
+  }
   const timeoutMs  = flags["timeout"]    ? parseInt(flags["timeout"], 10) : 10_000;
   const transport  = flags["transport"]  ?? process.env["MCP_TRANSPORT"] ?? "stdio";
   const port       = flags["port"]       ? parseInt(flags["port"], 10)
@@ -359,6 +543,11 @@ async function main() {
 
   if (transport !== "stdio" && transport !== "http") {
     console.error(`--transport must be 'stdio' or 'http', got: ${transport}`);
+    process.exit(1);
+  }
+
+  if (transport === "http" && !(port >= 0 && port <= 65_535)) {
+    console.error("--port must be a number from 0 to 65535");
     process.exit(1);
   }
 
@@ -384,33 +573,36 @@ async function main() {
 
   // Zero-config mode: no engine URL given → download (once) and run a local
   // engine with the starter policy. Everything stays on this machine.
+  const runsLocalEngine = !explicitUrl && flags["no-local"] !== "true";
+  const startEngine = async (extra: StartLocalEngineOptions) => {
+    const engine = await startLocalEngine({ preset: flags["preset"], auditFile: flags["audit-file"], ...extra });
+    // The launcher starts the engine with its generated per-install key,
+    // the only key it accepts. A LELU_API_KEY or --api-key meant for the
+    // cloud or another engine would get 401 on every call, so it is
+    // ignored here, and said so once.
+    const choice = chooseEngineApiKey({
+      localKey: engine.apiKey,
+      flagKey: flags["api-key"],
+      envKey: process.env["LELU_API_KEY"],
+    });
+    if (choice.notice) console.error(choice.notice);
+    return { engine, apiKey: choice.apiKey };
+  };
+
+  if (runsLocalEngine && command === "start" && transport === "stdio") {
+    await serveWhileEngineStarts(startEngine, timeoutMs);
+    return;
+  }
+
   let localEngine: LocalEngine | undefined;
-  if (!explicitUrl && flags["no-local"] !== "true") {
+  if (runsLocalEngine) {
     try {
-      localEngine = await startLocalEngine({ preset: flags["preset"], auditFile: flags["audit-file"] });
+      const started = await startEngine({ restart: command === "start" });
+      localEngine = started.engine;
       engineUrl = localEngine.url;
-      // The launcher starts the engine with its generated per-install key,
-      // the only key it accepts. A LELU_API_KEY or --api-key meant for the
-      // cloud or another engine would get 401 on every call, so it is
-      // ignored here, and said so once.
-      const choice = chooseEngineApiKey({
-        localKey: localEngine.apiKey,
-        flagKey: flags["api-key"],
-        envKey: process.env["LELU_API_KEY"],
-      });
-      apiKey = choice.apiKey;
-      if (choice.notice) console.error(choice.notice);
+      apiKey = started.apiKey;
     } catch (err) {
-      // No fallback to whatever happens to answer on localhost:8082: that
-      // would send authorization decisions to an engine the user never chose
-      // (with a policy and key they never set), noted only on stderr. Using
-      // another engine takes an explicit --engine-url / LELU_ENGINE_URL or
-      // --no-local. Exit so the MCP host shows the failure.
-      console.error(`[lelu-mcp] Could not start a local engine: ${err instanceof Error ? err.message : err}`);
-      console.error(
-        `[lelu-mcp] Exiting. Fix the error above, or to use an engine you run yourself pass ` +
-        `--engine-url <url> --api-key <key> (or set LELU_ENGINE_URL / LELU_API_KEY).`
-      );
+      reportLocalEngineFailure(err);
       process.exit(1);
     }
   } else if (!explicitUrl && !(await engineIsHealthy(engineUrl))) {
@@ -418,25 +610,80 @@ async function main() {
     console.error(`[lelu-mcp] --no-local was given but no engine answers at ${engineUrl}/healthz; tool calls will fail until one does.`);
   }
 
+  if (command === "gateway") {
+    const cfg = gatewayConfig!;
+    const { confidence, reviewTimeoutMs, scanOutputs, imageAllowlist, filterTools } = gateFlags(flags);
+    const actor = flags["actor"] ?? cfg.actor ?? "mcp_gateway";
+    const host = flags["host"] ?? process.env["MCP_BIND_ADDR"] ?? cfg.listen.host ?? "127.0.0.1";
+    const gwPort = flags["port"] ? parseInt(flags["port"], 10)
+      : process.env["MCP_PORT"] ? parseInt(process.env["MCP_PORT"], 10)
+      : cfg.listen.port ?? 3002;
+    let reviewApi;
+    if (flags["approve-in-chat"] === "true") {
+      const chat = await chatReviewerKey(localEngine !== undefined);
+      console.error(`[lelu-mcp]   Chat approval: ${chat.reviewerKey ? "on; an approval is only as trustworthy as the MCP client" : `off: ${chat.unavailable}`}`);
+      if (chat.reviewerKey) reviewApi = httpReviewApi(engineUrl, apiKey, chat.reviewerKey, timeoutMs);
+    }
+    const log = (m: string) => console.error(`[lelu-mcp gateway] ${m}`);
+    console.error(`[lelu-mcp] Starting gateway`);
+    console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
+    for (const s of cfg.servers) {
+      const labels = Object.entries(s.labels).map(([k, v]) => `${k}=${v}`).join(", ");
+      console.error(`[lelu-mcp]   Server     : ${s.name} -> ${describeUpstream(s.spec)}${s.pinName !== s.name ? ` (pins: ${s.pinName})` : ""}${labels ? ` [${labels}]` : ""}`);
+    }
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; shadowing: ${cfg.shadowing}`);
+    const gateway = new Gateway({
+      config: cfg,
+      engine: httpEngine(engineUrl, apiKey, timeoutMs),
+      gate: {
+        actor,
+        ...(confidence !== undefined ? { confidence } : {}),
+        reviewTimeoutMs,
+        scanOutputs,
+        imageAllowlist,
+        ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),
+      },
+      filterTools,
+      log,
+      ...(reviewApi ? { reviewApi } : {}),
+    });
+    const shutdown = async (code: number) => {
+      await gateway.close().catch(() => {});
+      await localEngine?.stopAndWait();
+      process.exit(code);
+    };
+    try {
+      await gateway.start();
+      if (transport === "http") {
+        if (!(gwPort >= 0 && gwPort <= 65_535)) {
+          console.error("--port must be a number from 0 to 65535");
+          await shutdown(1);
+        }
+        const srv = await runGatewayHttp(gateway, {
+          host,
+          port: gwPort,
+          ...(cfg.listen.path ? { path: cfg.listen.path } : {}),
+          tokens: cfg.tokens,
+          defaultActor: actor,
+          version: LELU_MCP_VERSION,
+          log,
+        });
+        const stop = () => { void srv.close().finally(() => shutdown(0)); };
+        process.once("SIGTERM", stop);
+        process.once("SIGINT", stop);
+        await new Promise<never>(() => {});
+      }
+      await runGatewayStdio(gateway, actor, LELU_MCP_VERSION);
+      log("client closed stdin; shutting down");
+      await shutdown(0);
+    } catch (err) {
+      console.error("[lelu-mcp] Gateway failed:", err instanceof Error ? err.message : err);
+      await shutdown(1);
+    }
+  }
+
   if (command === "proxy") {
-    const confFlag = flags["confidence"] ?? "1";
-    const confidence = confFlag === "none" ? undefined : Number(confFlag);
-    if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) {
-      console.error(`--confidence must be a number from 0 to 1, or none; got: ${confFlag}`);
-      process.exit(1);
-    }
-    const reviewTimeoutMs = flags["review-timeout"] ? parseInt(flags["review-timeout"], 10) : 300_000;
-    if (isNaN(reviewTimeoutMs) || reviewTimeoutMs < 1) {
-      console.error("--review-timeout must be a positive integer (milliseconds)");
-      process.exit(1);
-    }
-    const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
-    const scanOutputs = flags["no-scan-output"] !== "true" && !["off", "false", "0", "no"].includes(scanEnv);
-    if (flags["allow-image-hosts"] === "true") {
-      console.error("--allow-image-hosts needs a comma-separated list of hosts");
-      process.exit(1);
-    }
-    const imageAllowlist = parseHostList(flags["allow-image-hosts"] ?? process.env["LELU_IMAGE_ALLOWLIST"]);
+    const { confidence, reviewTimeoutMs, scanOutputs, imageAllowlist, filterTools } = gateFlags(flags);
     // Pins are kept per server name: the command for stdio (unchanged), the
     // normalized URL (origin + path) for a remote server.
     const injectSpecsRaw = flagValues(optionArgv, "inject-credential");
@@ -448,9 +695,6 @@ async function main() {
       process.exit(1);
     }
     const proxyApiKey = flags["proxy-api-key"] ?? process.env["LELU_PROXY_API_KEY"];
-    const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
-    const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
-    const filterTools = !["off", "false", "0", "no"].includes(filterToolsFlag) && !["off", "false", "0", "no"].includes(filterToolsEnv);
     const serverName = flags["server-name"] ?? upstreamIdentity;
     const spec = upstream!;
     for (const ic of injectCredentials) {
@@ -463,6 +707,7 @@ async function main() {
         process.exit(1);
       }
     }
+    const chat = flags["approve-in-chat"] === "true" ? await chatReviewerKey(localEngine !== undefined) : undefined;
     console.error(`[lelu-mcp] Starting enforcing proxy`);
     console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
     console.error(`[lelu-mcp]   Upstream   : ${describeUpstream(spec)}`);
@@ -472,8 +717,12 @@ async function main() {
       console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
     }
     console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
+    if (chat) {
+      console.error(`[lelu-mcp]   Chat approval: ${chat.reviewerKey ? "on; an approval is only as trustworthy as the MCP client" : `off: ${chat.unavailable}`}`);
+    }
     try {
       await runProxy({
+        ...(chat?.reviewerKey ? { chatApproval: { reviewerKey: chat.reviewerKey } } : {}),
         engineUrl,
         apiKey,
         ...(proxyApiKey ? { proxyApiKey } : {}),
@@ -500,12 +749,7 @@ async function main() {
     }
   }
 
-  // Log to stderr so it doesn't pollute the MCP stdio stream
-  console.error(`[lelu-mcp] Starting MCP server`);
-  console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
-  console.error(`[lelu-mcp]   API key    : ${apiKey ? "***" + apiKey.slice(-4) : "(none)"}`);
-  console.error(`[lelu-mcp]   Timeout    : ${timeoutMs}ms`);
-  console.error(`[lelu-mcp]   Transport  : ${transport}${transport === "http" ? ` (port ${port})` : ""}`);
+  printServerBanner({ engineUrl, apiKey, timeoutMs, transport: transport === "http" ? `http (port ${port})` : transport });
 
   try {
     if (transport === "http") {

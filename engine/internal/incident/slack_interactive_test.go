@@ -21,7 +21,7 @@ func actionsBlock(t *testing.T, payload map[string]any) map[string]any {
 
 func TestFormatSlack_InteractiveButtons(t *testing.T) {
 	ev := Event{Type: "authorization.review_required", RequiresHumanReview: true, ReviewID: "rev-1", TraceID: "tr-1", Action: "send_email"}
-	block := actionsBlock(t, formatSlack(ev, "https://lelu.example", true))
+	block := actionsBlock(t, formatSlack(ev, Links{EngineURL: "https://lelu.example"}, true))
 	if block == nil {
 		t.Fatal("no actions block")
 	}
@@ -52,21 +52,28 @@ func TestFormatSlack_InteractiveButtons(t *testing.T) {
 func TestFormatSlack_InteractiveNeedsAReviewID(t *testing.T) {
 	// An event without a review ID (only a trace ID) has nothing to decide.
 	ev := Event{Type: "authorization.review_required", RequiresHumanReview: true, TraceID: "tr-1"}
-	block := actionsBlock(t, formatSlack(ev, "https://lelu.example", true))
+	block := actionsBlock(t, formatSlack(ev, Links{EngineURL: "https://lelu.example"}, true))
 	if block != nil && block["block_id"] == SlackActionsBlockID {
 		t.Fatal("interactive buttons without a review ID")
 	}
 }
 
-func TestFormatSlack_LinksWhenNotInteractive(t *testing.T) {
+// Approve and deny are POST routes that need a credential, so a link to them
+// can only return 401 (#416). Without a dashboard there is no button.
+func TestFormatters_NoButtonThatCannotWork(t *testing.T) {
 	ev := Event{Type: "authorization.review_required", RequiresHumanReview: true, ReviewID: "rev-1"}
-	block := actionsBlock(t, FormatSlack(ev, "https://lelu.example"))
-	if block == nil {
-		t.Fatal("no actions block")
-	}
-	els := block["elements"].([]map[string]any)
-	if els[0]["url"] != "https://lelu.example/v1/queue/rev-1/approve" {
-		t.Fatalf("link buttons changed: %v", els[0])
+	engineOnly := Links{EngineURL: "https://lelu.example"}
+	for name, payload := range map[string]any{
+		"slack":     FormatSlack(ev, engineOnly),
+		"teams":     FormatTeams(ev, engineOnly),
+		"pagerduty": FormatPagerDuty(ev, "rk", engineOnly),
+	} {
+		b, _ := json.Marshal(payload)
+		for _, bad := range []string{"/approve", "/deny", `"url"`, `"href"`, `"actions"`} {
+			if strings.Contains(string(b), bad) {
+				t.Errorf("%s message contains %s: %s", name, bad, b)
+			}
+		}
 	}
 }
 

@@ -47,7 +47,12 @@ export default function DocsAnthropic() {
             engine runs with <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">CONFIDENCE_MISSING_MODE=review</code>, which is what 
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">npx lelu-mcp start</code> sets: calls the policy doesn&apos;t deny go to a
             human reviewer. Don&apos;t send a self-reported <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">confidence</code> number
-            instead; the hosted cloud and a default engine ignore it.
+            instead; the hosted cloud and a default engine ignore it. To give the engine something to
+            score, send a lower-assurance consistency signal:{" "}
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">context: {"{ signal: LeluClient.signalFrom.consistency({ samples: 5, agreeing: 4 }) }"}</code>{" "}
+            after sampling the tool call five times. It is gated against stricter thresholds than log-probs and
+            reported as <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">confidence_source: &quot;consistency&quot;</code>; see{" "}
+            <a href="/docs/confidence#consistency" className="underline">Confidence</a>.
           </p>
           <div className="bg-zinc-900 dark:bg-black rounded-xl border border-zinc-800 dark:border-white/10 overflow-hidden">
             <div className="px-4 py-2 border-b border-zinc-800 dark:border-white/10 bg-zinc-950 dark:bg-white/5">

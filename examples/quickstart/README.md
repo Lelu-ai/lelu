@@ -12,7 +12,7 @@ cd lelu/examples/quickstart
 ./demo.sh
 ```
 
-Requires Go 1.24+, `curl`, and `python3` — nothing else. The script builds the
+Requires Go 1.26+, `curl`, and `python3` — nothing else. The script builds the
 engine, starts it, runs the requests, and cleans up after itself.
 
 > Already have the engine built? Skip the build:
@@ -86,20 +86,23 @@ Edit `policy.yaml`, re-run `./demo.sh`, and watch the decisions change.
 
 ## Before you trust human review
 
-The demo starts the engine with one API key. With only an API key, any caller
-that holds it can approve a human review, including the agent that triggered
-it. Human review is then a record of a decision, not a control.
+The demo starts the engine with one API key. With no reviewer credentials
+configured (`LELU_REVIEWER_KEYS` and `LELU_REVIEWER_KEY_HASHES` unset), the
+engine refuses human review approvals with `403` so an agent holding the API key
+cannot approve its own held calls.
 
-Set `LELU_REVIEWER_KEYS` to fix this. Its format is `name:secret`, comma
-separated, and each secret must be at least 16 characters. The engine ignores
-shorter ones. Once it is set, approving or denying a review needs a reviewer
-secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine
-records the reviewer's name from that secret and ignores any `resolved_by` in
-the body. Give reviewer secrets to people, never to the agent.
+Set `LELU_REVIEWER_KEYS` to enable human review approvals. Its format is
+`name:secret`, comma separated, and each secret must be at least 16 characters
+(the engine refuses to start if any is shorter). Once set, approving or denying
+a review needs a reviewer secret in the `X-Lelu-Reviewer-Key` header, as well
+as the API key. The engine records the reviewer's name from that secret and
+ignores any `resolved_by` in the body. Give reviewer secrets to people, never to
+the agent.
 
 ```bash
+(cd ../../engine && go build -o /tmp/lelu-engine ./cmd/engine/)
 REVIEWER_SECRET="$(openssl rand -hex 24)"
-LELU_REVIEWER_KEYS="alice:$REVIEWER_SECRET" API_KEY=lelu-dev-key ./lelu-engine
+LISTEN_ADDR=:8089 LELU_REVIEWER_KEYS="alice:$REVIEWER_SECRET" API_KEY=lelu-dev-key /tmp/lelu-engine
 ```
 
 Approve a review with the `review_id` that `POST /v1/agent/authorize` returned:

@@ -24,10 +24,10 @@ export default function DocsApiQueue() {
         <p className="text-lg text-zinc-600 dark:text-zinc-400 leading-relaxed">
           Endpoints for managing the human-in-the-loop approval queue. Use these to list pending
           reviews and submit human decisions. The queue is served by the Lelu engine (the one{" "}
-          <code>npx lelu-mcp start</code> runs, or your self-hosted engine); the hosted cloud does
-          not serve these routes yet. On lelu-ai.com every <code>/v1/queue/...</code> request answers
-          HTTP 501 with a JSON <code>error</code>, so a hosted <code>human_review</code> decision cannot be
-          looked up, approved or redeemed. See{" "}
+          <code>npx lelu-mcp start</code> runs, or your self-hosted engine) and by the hosted cloud,
+          where every route is limited to your own account&apos;s reviews and approve and deny need a
+          reviewer key (<code>X-Lelu-Reviewer-Key</code>) from the Reviews page rather than an API key.
+          The hosted cloud does not offer standing grants yet. See{" "}
           <a href="/docs/approvals#hosted-cloud" className="underline underline-offset-2">Approvals on the hosted cloud</a>.
         </p>
         <p className="text-zinc-600 dark:text-zinc-400 leading-relaxed mt-4">
@@ -87,19 +87,22 @@ export default function DocsApiQueue() {
             </div>
             <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
               <pre>
-                <code>{`// Request Body
+                <code>{`// Headers (required when LELU_REVIEWER_KEYS / LELU_REVIEWER_KEY_HASHES is set;
+// without reviewer credentials configured, the engine returns 403):
+//   Authorization: Bearer <API_KEY>
+//   X-Lelu-Reviewer-Key: <reviewer-secret>
+
+// Request Body
 {
-  "resolved_by": "user_789",
   "note": "Approved per support ticket #9921" // Optional
 }
-// With LELU_REVIEWER_KEYS set on the engine, also send the reviewer's key in
-// X-Lelu-Reviewer-Key; the engine then records that reviewer as resolved_by.
+// resolved_by is taken from the verified reviewer key, not the request body.
 
 // Response (200 OK)
 {
   "success": true,
-  "resolved_by": "user_789",
-  "reviewer_authenticated": false
+  "resolved_by": "alice",
+  "reviewer_authenticated": true
 }`}</code>
               </pre>
             </div>
@@ -118,17 +121,20 @@ export default function DocsApiQueue() {
             </div>
             <div className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">
               <pre>
-                <code>{`// Request Body
+                <code>{`// Headers:
+//   Authorization: Bearer <API_KEY>
+//   X-Lelu-Reviewer-Key: <reviewer-secret>
+
+// Request Body
 {
-  "resolved_by": "user_789",
   "note": "Agent misunderstood the user's intent." // Optional
 }
 
 // Response (200 OK)
 {
   "success": true,
-  "resolved_by": "user_789",
-  "reviewer_authenticated": false
+  "resolved_by": "alice",
+  "reviewer_authenticated": true
 }`}</code>
               </pre>
             </div>

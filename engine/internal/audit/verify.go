@@ -1,9 +1,7 @@
 package audit
 
 import (
-	"crypto"
 	"crypto/rsa"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -127,6 +125,10 @@ type VerifyOptions struct {
 	// chain state file). Only used when HighWaterKnown is true.
 	HighWater      uint64
 	HighWaterKnown bool
+	// StateChainHash is the chain_hash from the same state file as HighWater:
+	// the hash of the last event written. When set, some event in the log
+	// must have it, which ties the high-water mark to this log.
+	StateChainHash string
 	// SkipSignatures verifies sequence completeness only, for a deployment
 	// that never signed its log. Links and signatures are not checked, so
 	// the result says nothing about edits.
@@ -185,6 +187,7 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 	}
 
 	expectedPrev := opts.GenesisPrevHash
+	stateSeen := opts.StateChainHash == "" || opts.StateChainHash == expectedPrev
 	for i, e := range events {
 		var reasons []string
 		if e.PrevHash != expectedPrev {
@@ -194,7 +197,8 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 				reasons = append(reasons, ReasonBrokenLink)
 			}
 		}
-		core, err := canonicalizeReceipt(e, e.PrevHash)
+		pub := keys.lookup(e.KeyID)
+		digest, signed, err := receiptDigest(e, signedBy(pub, e.Signature))
 		if err != nil {
 			reasons = append(reasons, ReasonUnencodable)
 			rep.addFailure(i, e, reasons)
@@ -203,17 +207,13 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 			expectedPrev = ""
 			continue
 		}
-		digest := sha256.Sum256(core)
-		switch pub := keys.lookup(e.KeyID); {
+		switch {
 		case e.Signature == "":
 			reasons = append(reasons, ReasonUnsigned)
 		case pub == nil:
 			reasons = append(reasons, ReasonUnknownKey)
-		default:
-			sig, err := base64.RawURLEncoding.DecodeString(e.Signature)
-			if err != nil || rsa.VerifyPKCS1v15(pub, crypto.SHA256, digest[:], sig) != nil {
-				reasons = append(reasons, ReasonBadSignature)
-			}
+		case !signed:
+			reasons = append(reasons, ReasonBadSignature)
 		}
 		if len(reasons) > 0 {
 			rep.addFailure(i, e, reasons)
@@ -221,7 +221,11 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 		// Resynchronize on the event that is actually here, so the next
 		// event is judged on its own link rather than on this one's damage.
 		expectedPrev = base64.RawURLEncoding.EncodeToString(digest[:])
+		stateSeen = stateSeen || expectedPrev == opts.StateChainHash
 	}
+	// A cut or edited log can also lose the event the state names; those are
+	// already reported as what they are.
+	rep.StateMismatch = !stateSeen && rep.Truncated == 0 && rep.FailureCount == 0
 	return rep
 }
 

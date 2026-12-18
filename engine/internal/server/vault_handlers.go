@@ -33,6 +33,16 @@ func (h *Handler) handleVaultStore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// user_id is caller-supplied, and Store replaces an existing credential:
+	// without this check one account could overwrite another's provider token.
+	if principal, ok := principalFromContext(r.Context()); !ok || !principalMayActAs(principal, req.UserID) {
+		h.auditSecurityEvent(r, audit.ActionVaultStore, "denied", "vault store for a different user_id", map[string]string{
+			"agent_id": req.AgentID, "user_id": req.UserID, "provider": req.Provider,
+		})
+		writeError(w, http.StatusForbidden, "cannot store vault credentials for a different user_id")
+		return
+	}
+
 	storeReq := vault.StoreRequest{
 		AgentID:      req.AgentID,
 		UserID:       req.UserID,
@@ -271,6 +281,7 @@ func (h *Handler) handleVaultInject(w http.ResponseWriter, r *http.Request) {
 			TraceID:  req.TraceID,
 			Actor:    req.AgentID,
 			Action:   "vault:inject",
+			Origin:   audit.OriginEngine,
 			Resource: res,
 			Decision: "allowed",
 			Reason:   fmt.Sprintf("injected %s credential for upstream execution", req.Provider),
@@ -320,10 +331,23 @@ func (h *Handler) handleVaultList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "agent_id is required")
 		return
 	}
-	summaries, err := h.vaultSvc.ListByAgent(r.Context(), agentID)
+	principal, ok := principalFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusForbidden, "unauthorized")
+		return
+	}
+	all, err := h.vaultSvc.ListByAgent(r.Context(), agentID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// Agent IDs are not unique to an account, so an account-bound key sees
+	// only the credentials stored for its own user_id.
+	summaries := make([]*vault.CredentialSummary, 0, len(all))
+	for _, s := range all {
+		if principalMayActAs(principal, s.UserID) {
+			summaries = append(summaries, s)
+		}
 	}
 	h.auditSecurityEvent(r, audit.ActionVaultList, "allowed", "vault credentials listed", map[string]string{
 		"agent_id": agentID,

@@ -79,6 +79,28 @@ async function call<T>(
   }
 }
 
+// ─── Consistency signal ───────────────────────────────────────────────────────
+
+/** The lelu_agent_authorize `consistency` parameter. */
+export interface ConsistencyParam {
+  samples?: number;
+  agreeing?: number;
+  verifier_score?: number;
+}
+
+/**
+ * Builds the engine's confidence_signal from the `consistency` parameter: a
+ * lower-assurance signal for models without log-probs, such as Claude
+ * (#378). The provider is left out because the MCP server does not know
+ * which model the client runs; the engine accepts that for consistency.
+ */
+export function consistencySignal(c: ConsistencyParam): Record<string, unknown> {
+  if (c.verifier_score !== undefined) {
+    return { consistency: { method: "verifier", score: c.verifier_score } };
+  }
+  return { consistency: { method: "self_consistency", samples: c.samples, agreeing: c.agreeing } };
+}
+
 // ─── Agent decision formatting ────────────────────────────────────────────────
 
 /** Subset of the engine's /v1/agent/authorize response that the tool surfaces. */
@@ -89,6 +111,8 @@ export interface EngineAgentDecision {
   requires_human_review: boolean;
   confidence_used: number;
   provider_signal_present?: boolean;
+  /** "logprobs", "consistency", "self_reported" or "none" (#378). Absent from older engines. */
+  confidence_source?: string;
   downgraded_scope?: string;
   review_id?: string;
   /** Current engines: the safe alternative, sent with allowed=false. */
@@ -134,6 +158,9 @@ export function formatAgentDecision(d: EngineAgentDecision): Record<string, unkn
     // confirmed against the provider itself, only that one was submitted and
     // well-formed.
     provider_signal_present: d.provider_signal_present ?? false,
+    // "consistency" marks a lower-assurance signal the engine gated against
+    // its own, stricter thresholds (#378).
+    ...(d.confidence_source ? { confidence_source: d.confidence_source } : {}),
     ...(d.downgraded_scope ? { downgraded_scope: d.downgraded_scope } : {}),
   };
 }
@@ -217,8 +244,21 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         "CONFIDENCE_MISSING_MODE decides (local default: an action a policy allow rule names is allowed " +
         "unless it is high-risk; anything else goes to human review)."
       ),
+      consistency: z.union([
+        z.object({
+          samples:  z.number().int().min(1),
+          agreeing: z.number().int().min(0),
+        }).strict().refine((c) => c.agreeing <= c.samples, "agreeing cannot exceed samples"),
+        z.object({ verifier_score: z.number().min(0).max(1) }).strict(),
+      ]).optional().describe(
+        "Lower-assurance confidence for models without log-probs (such as Claude). Either " +
+        "{samples, agreeing}: you sampled the next tool call `samples` times (at least 3) and " +
+        "`agreeing` of them proposed this same call; or {verifier_score}: a separate verifier " +
+        "model's 0–1 score for this call. The engine gates it against stricter thresholds than " +
+        "log-probs and reports confidence_source: \"consistency\". Report real counts only."
+      ),
     },
-    async ({ actor, action, resource, actingFor, scope, confidence }) => {
+    async ({ actor, action, resource, actingFor, scope, confidence, consistency }) => {
       const data = await post<EngineAgentDecision>("/v1/agent/authorize", {
         actor,
         action,
@@ -227,6 +267,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         acting_for: actingFor,
         scope,
         ...(confidence !== undefined ? { confidence } : {}),
+        ...(consistency ? { confidence_signal: consistencySignal(consistency) } : {}),
       });
 
       return {

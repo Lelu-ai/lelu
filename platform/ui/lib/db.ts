@@ -273,6 +273,42 @@ async function applySchema(): Promise<void> {
   // True when the engine's confidence came from a provider signal (log-probs),
   // false when it was self-reported; NULL for rows written before (#253).
   await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS provider_signal_present BOOLEAN`;
+  // "logprobs", "consistency" (lower assurance), "self_reported" or "none";
+  // NULL for rows written before (#378).
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS confidence_source TEXT`;
+
+  // Each account's hash chain (#428; lib/audit-chain.ts). chain_id is the
+  // account's user id ('sandbox' for the shared sandbox), seq its own gapless
+  // sequence number, hash this event's chain hash, prev_hash the previous
+  // event's, signature/kid the RS256 receipt signature (NULL when the
+  // deployment has no signing key). Rows written before these columns existed
+  // keep them NULL: they are legacy events outside the chain, and each
+  // account's chain starts at seq 1 with its first event written after this
+  // migration.
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS chain_id TEXT`;
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS seq BIGINT`;
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS prev_hash TEXT`;
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS hash TEXT`;
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS signature TEXT`;
+  await sql`ALTER TABLE lelu_audit_events ADD COLUMN IF NOT EXISTS kid TEXT`;
+  // One event per position in a chain; also the export's index.
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_lelu_audit_chain_seq
+      ON lelu_audit_events (chain_id, seq) WHERE seq IS NOT NULL
+  `;
+  // The head of each chain. Appending an event locks its chain's row
+  // (SELECT ... FOR UPDATE), so parallel inserts for one account take
+  // numbers one after another and never fork the chain; other accounts'
+  // chains are not blocked.
+  await sql`
+    CREATE TABLE IF NOT EXISTS lelu_audit_chain_heads (
+      chain_id   TEXT PRIMARY KEY,
+      seq        BIGINT NOT NULL DEFAULT 0,
+      hash       TEXT NOT NULL DEFAULT '',
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_lelu_audit_user ON lelu_audit_events (user_id, created_at DESC)

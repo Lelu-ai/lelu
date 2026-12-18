@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
-import { detectInjection } from "@/lib/injection";
+import { detectInjection, hostedInjectionReason } from "@/lib/injection";
 import { clientIp, rateLimitedResponse, sandboxByIp } from "@/lib/rate-limit";
 import { evaluateSandbox, type SandboxDecision } from "@/lib/sandbox-policy";
 
@@ -123,6 +123,8 @@ export async function POST(req: NextRequest) {
   // Fallback path (engine unreachable): run the injection check FIRST, across
   // every field, so the sandbox never silently allows an obvious attack.
   const injection = detectInjection({ tool: toolName, context: contextStr, args: argsObj, resource: resourceObj });
+  // The hosted cloud has no review queue (#427): a review-band hit is denied
+  // too, rather than held for a reviewer nobody can reach.
   if (injection.detected) {
     const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
     return NextResponse.json({
@@ -131,7 +133,7 @@ export async function POST(req: NextRequest) {
       ...(contextStr ? { context: contextStr } : {}),
       ...(argsObj ? { args: argsObj } : {}),
       decision: "deny",
-      reason: `prompt injection detected in ${injection.source}: "${injection.pattern}"`,
+      reason: hostedInjectionReason(injection),
       rule: "deny:prompt-injection",
       latencyMs,
       mode: "sandbox",

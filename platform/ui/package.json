@@ -19,7 +19,9 @@
     "test:sso": "node scripts/sso.test.mjs",
     "test:security": "node scripts/security.test.mjs",
     "test:audit": "node scripts/audit.test.mjs",
+    "test:audit-chain": "node scripts/audit-chain.test.mjs",
     "test:injection-benchmark": "node scripts/injection-benchmark.test.mjs",
+    "test:injection-shared": "node scripts/injection-shared.test.mjs",
     "test:review-queue": "node scripts/review-queue.test.mjs",
     "test:sandbox-policy": "node scripts/sandbox-policy.test.mjs"
   },

@@ -84,7 +84,7 @@ see [DEPLOYMENT_SECURITY.md](DEPLOYMENT_SECURITY.md).
 | D | The agent floods authorize calls to saturate the audit writer. | Per-tenant rate limit (6000/min default) on the credential, not a body field ([#113](https://github.com/Lelu-ai/lelu/issues/113)). Body size limit ([#12](https://github.com/Lelu-ai/lelu/issues/12)). | Covered. Setting `0` to disable it does not work: [#195](https://github.com/Lelu-ai/lelu/issues/195). |
 | D | The agent floods the review queue so reviewers miss the real item. | — | **Open**: [#112](https://github.com/Lelu-ai/lelu/issues/112) (dedupe, per-actor cap). |
 | E | The agent uses its API key to rewrite the policy (`PUT /v1/policy`), approve its own reviews, or mint tokens. | `LELU_REVIEWER_KEYS` separates approval; the policy file can be mounted read-only (PUT then returns 501). | **Open** in the default single-key mode: [#127](https://github.com/Lelu-ai/lelu/issues/127) (agent, reviewer and admin key classes). |
-| E | A prompt-injected request is allowed. | Phrase-based injection screen on the request, its arguments and its scope; it can only make a decision stricter. | **Partly**: a speed bump, not a defence (README). |
+| E | A prompt-injected request is allowed. | Injection screen on the request, its arguments (keys too) and its scope: a 0–1 score from a pluggable detector, denied at 0.9 and up, reviewed from 0.5; it can only make a decision stricter. | **Partly**: a speed bump, not a defence (README). |
 
 ## 2. Agent ↔ plugin hook and daemon
 

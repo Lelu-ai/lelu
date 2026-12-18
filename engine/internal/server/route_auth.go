@@ -39,6 +39,10 @@ var routePolicies = map[string]RoutePolicy{
 	// Slack's request signature in the handler, and 404 unless
 	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go).
 	"POST /integrations/slack/interactions": {Public: true},
+	// Teams bot (approve/deny cards): no Lelu credential, authenticated by
+	// the Bot Framework JWT in the handler, and 404 unless LELU_TEAMS_APP_ID
+	// is set (teams_bot.go).
+	"POST /integrations/teams/messages": {Public: true},
 
 	// ── Metrics (admin by default; public only when LELU_METRICS_PUBLIC=true) ─
 	"GET /metrics": {AllowedClasses: []CredentialClass{ClassAdmin}},

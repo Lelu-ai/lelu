@@ -58,6 +58,13 @@ func (h *Handler) handlePolicyPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// PUT takes a YAML policy. With a Cedar policy active it would be stored
+	// over the .cedar file, or loaded and then ignored (#376).
+	if h.eval.PolicyFormat() == "cedar" {
+		writeError(w, http.StatusConflict, "the engine is running a Cedar policy (POLICY_PATH ends in .cedar); PUT /v1/policy takes YAML only. Change the .cedar file through your deployment pipeline and restart the engine.")
+		return
+	}
+
 	// Optimistic concurrency — If-Match must equal active digest when provided.
 	if im := r.Header.Get("If-Match"); im != "" && im != h.eval.PolicyDigest() {
 		writeError(w, http.StatusPreconditionFailed, "policy changed since last read; GET /v1/policy for the current digest and retry")

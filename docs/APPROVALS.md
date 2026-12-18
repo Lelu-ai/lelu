@@ -103,6 +103,7 @@ score, a risky action or a tainted session:
   ],
   "confidence": 0.94,
   "provider_signal_present": false,
+  "confidence_source": "self_reported",
   "risk_score": 0.31,
   "risk_criticality": 0.6
 }
@@ -114,7 +115,9 @@ score, a risky action or a tainted session:
 is `true`). Each `outcome` is what that check alone asked for; the item exists
 because the strictest of them, after standing grants, was a review.
 `provider_signal_present` is `false` when the agent reported its confidence
-itself. A reason is engine text but can quote the call, so render it as
+itself or sent a consistency signal; `confidence_source` says which:
+`logprobs`, `consistency` (lower assurance, see
+[CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)), `self_reported` or `none`. A reason is engine text but can quote the call, so render it as
 untrusted. Items enqueued before this field existed, and tool-definition
 reviews, have no `why`.
 
@@ -222,8 +225,77 @@ What happens on a click:
 - Slack approves with scope `once`; use the API to create a standing grant.
 - The engine only posts message updates to `hooks.slack.com`.
 
-Teams messages have no Approve and Deny buttons yet, only the "Open review"
-link.
+#### Approving from Microsoft Teams
+
+A card posted through a Teams incoming webhook or Workflow can't call back
+into the engine, so by default a Teams review card has only the "Open review"
+link. With a Bot Framework bot, review cards are posted by the bot and carry
+Approve and Deny buttons (`Action.Execute`) that decide the review in Teams.
+
+Set up the bot in Azure:
+
+1. In the Azure portal, create an **Azure Bot** resource. Choose
+   **Single Tenant** and let it create a new Microsoft App ID. Note the
+   **Microsoft App ID** and your **tenant ID** (Microsoft Entra ID,
+   **Overview**).
+2. In the bot's **Configuration**, set the **Messaging endpoint** to
+   `https://<your engine>/integrations/teams/messages`. The engine must be
+   reachable from the Bot Framework over HTTPS.
+3. Under **Manage Password** (the app registration's **Certificates &
+   secrets**), create a client secret. This is `LELU_TEAMS_APP_PASSWORD`.
+4. Under **Channels**, add the **Microsoft Teams** channel.
+5. Make a Teams app for the bot: in the Teams Developer Portal, create an app,
+   add a **Bot** feature with the App ID above and the **Team** scope, then
+   install it into the team whose channel should get review cards (or upload
+   the app package through Teams admin).
+6. In that channel, mention the bot once (`@Lelu hi`). The engine logs
+   `teams approvals: activity from conversation "19:...@thread.tacv2"`: that
+   is the channel's conversation ID. The same line gives the tenant ID.
+
+Then configure the engine:
+
+| Variable | Value |
+|----------|-------|
+| `LELU_TEAMS_APP_ID` | The Microsoft App ID. Turns on `/integrations/teams/messages`. |
+| `LELU_TEAMS_APP_PASSWORD` | The client secret, used to get a Bot Connector token from `login.microsoftonline.com` (client credentials). A secret. |
+| `LELU_TEAMS_TENANT_ID` | Your tenant ID. Clicks from any other tenant are refused, and the bot's token comes from this tenant. Unset only for a (legacy) multi-tenant bot, which gets its token from `botframework.com` and accepts any tenant. |
+| `LELU_TEAMS_REVIEWERS` | `ENTRA_OBJECT_ID=reviewer_name,...`. Each name is a reviewer in `LELU_REVIEWER_KEYS` or `LELU_REVIEWER_KEY_HASHES`. Find a user's object ID in the Entra admin center under **Users** → the user → **Object ID**. |
+| `LELU_TEAMS_CONVERSATION_ID` | The channel's conversation ID from step 6. With this and the password set, review cards go through the bot. |
+| `LELU_TEAMS_SERVICE_URL` | Optional. The Bot Connector URL to send to until the channel has been heard from; default `https://smba.trafficmanager.net/teams/`. The engine then uses the `serviceUrl` of verified activities from that channel. |
+
+When the bot sends cards, it replaces a Teams webhook
+(`INCIDENT_WEBHOOK_TEAMS_MODE`), which would post every card a second time
+without buttons. A webhook in another format (Slack, PagerDuty, JSON) keeps
+working alongside the bot. `INCIDENT_WEBHOOK_EVENTS` applies to the bot too.
+Without `LELU_TEAMS_APP_ID` nothing changes: the webhook works as before.
+
+What happens on a click:
+
+- Every call to `/integrations/teams/messages` must carry a Bot Framework JWT,
+  and the engine checks it the way the Bot Framework SDKs do: signed (RS256)
+  by a key from Microsoft's OpenID metadata
+  (`https://login.botframework.com/v1/.well-known/openidconfiguration`, keys
+  cached for a day and refetched, at most every five minutes, when a token
+  names an unknown key), issuer `https://api.botframework.com`, audience the
+  App ID, not expired (five minutes of clock skew), its `serviceurl` claim
+  equal to the activity's `serviceUrl`, and the key endorsed for `msteams`.
+  Anything else gets 401 and is not looked at. The route needs no Lelu key,
+  and answers 404 when `LELU_TEAMS_APP_ID` is unset.
+- The click counts as the mapped reviewer's decision, exactly as if that
+  reviewer had called `POST /v1/queue/{id}/approve` or `deny` with their key:
+  the audit log, quorum (`approvals_required`) and reputation all apply. The
+  note records the user's Entra object ID.
+- A Teams user who isn't mapped, or is in another tenant, gets a message only
+  they see, and nothing is decided.
+- The card is refreshed to say who decided and when, and the buttons are
+  removed. A quorum vote keeps them for the next reviewer. The refreshed card
+  follows `LELU_AUDIT_PAYLOAD_MODE` like the original.
+- Teams buttons have no confirmation step, unlike Slack's.
+- Teams approves with scope `once`; use the API to create a standing grant.
+- The bot's access token is only ever sent to an `https` service URL: the
+  configured one, or one from an activity whose token validated.
+- A review decided elsewhere (API, dashboard, Slack) doesn't update the Teams
+  card; a click on it then says the review was already resolved.
 
 ### In the dashboard (self-hosted)
 

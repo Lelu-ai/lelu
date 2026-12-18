@@ -226,6 +226,100 @@ cases:
 	}
 }
 
+func TestPolicyTest_Cedar(t *testing.T) {
+	cases := writeCases(t, `
+cases:
+  - name: reads are allowed
+    actor: support_bot
+    action: get_ticket
+    expect: allow
+  - name: small refund
+    actor: billing_bot
+    action: refund_payment
+    args: {amount: 20}
+    confidence: 0.9
+    expect: allow
+  - name: big refund needs a human
+    actor: billing_bot
+    action: refund_payment
+    args: {amount: 5000}
+    expect: review
+    reason_contains: approval
+  - name: exports are masked
+    actor: support_bot
+    action: export_customers
+    expect: compute
+  - name: deletes are denied
+    actor: billing_bot
+    action: deleteCustomer
+    expect: deny
+  - name: wire transfers need a provider signal
+    actor: billing_bot
+    action: wire_transfer
+    args: {amount: 10}
+    expect: deny
+  - name: low confidence on a small refund
+    actor: billing_bot
+    action: refund_payment
+    args: {amount: 20}
+    confidence: 0.5
+    expect: deny
+`)
+	policy := filepath.Join("..", "..", "..", "config", "auth.cedar")
+	if code, out, errs := runPT(t, "--policy", policy, "--cases", cases); code != policyTestOK {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errs)
+	}
+
+	// A failing expectation fails the run.
+	bad := writeCases(t, `
+cases:
+  - name: deletes are not allowed
+    actor: billing_bot
+    action: delete_customer
+    expect: allow
+`)
+	code, out, _ := runPT(t, "--policy", policy, "--cases", bad)
+	if code != policyTestFailed || !strings.Contains(out, "FAIL") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+
+	// A bad Cedar file is a usage error, before any case runs.
+	broken := filepath.Join(t.TempDir(), "broken.cedar")
+	if err := os.WriteFile(broken, []byte(`@decision("maybe") permit (principal, action, resource);`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := runPT(t, "--policy", broken, "--cases", bad); code != policyTestUsage || !strings.Contains(errs, "@decision") {
+		t.Fatalf("exit %d\n%s", code, errs)
+	}
+}
+
+func TestLoadPolicyFile_SelectsByExtension(t *testing.T) {
+	dir := t.TempDir()
+	cedarPath := filepath.Join(dir, "p.cedar")
+	if err := os.WriteFile(cedarPath, []byte(`permit (principal, action, resource) when { context.args.ok };`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ev, dep, err := loadPolicyFile(cedarPath, "data.lelu.authz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.PolicyFormat() != "cedar" || !dep.All {
+		t.Fatalf("format %q, dep %+v", ev.PolicyFormat(), dep)
+	}
+	// The same text under .yaml is not Cedar, and fails as YAML.
+	yamlPath := filepath.Join(dir, "p.yaml")
+	if err := os.WriteFile(yamlPath, []byte(`permit (principal, action, resource);`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadPolicyFile(yamlPath, "data.lelu.authz"); err == nil {
+		t.Fatal("Cedar text in a .yaml file loaded")
+	}
+	ev, _, err = loadPolicyFile(policyTestPolicy, "data.lelu.authz")
+	if err != nil || ev.PolicyFormat() != "yaml" {
+		t.Fatalf("yaml: %v %v", err, ev)
+	}
+}
+
 func TestPolicyTest_JSON(t *testing.T) {
 	code, out, _ := runPT(t, "--policy", policyTestPolicy, "--cases", policyTestCases, "--json")
 	if code != policyTestOK {
@@ -243,5 +337,35 @@ func TestPolicyTest_JSON(t *testing.T) {
 	}
 	if r.Results[1].Expected != "review" || r.Results[1].Got != "review" {
 		t.Fatalf("unexpected result: %+v", r.Results[1])
+	}
+}
+
+// #378: a case can say its confidence came from a consistency signal, which
+// is gated against stricter thresholds and is not a provider signal.
+func TestPolicyTest_ConfidenceSource(t *testing.T) {
+	cases := writeCases(t, `
+cases:
+  - name: consistency at 0.92 needs a human
+    actor: billing_bot
+    action: view_reports
+    confidence: 0.92
+    confidence_source: consistency
+    expect: review
+  - name: log-probs at 0.92 go through
+    actor: billing_bot
+    action: view_reports
+    confidence: 0.92
+    confidence_source: logprobs
+    expect: allow
+  - name: consistency is not a provider signal
+    actor: billing_bot
+    action: wire_transfer
+    confidence_source: consistency
+    expect: review
+    reason_contains: self-reported confidence on a wire transfer
+`)
+	code, out, errs := runPT(t, "--policy", policyTestPolicy, "--cases", cases)
+	if code != policyTestOK {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out, errs)
 	}
 }

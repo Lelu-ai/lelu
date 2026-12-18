@@ -91,6 +91,8 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		// True when confidence came from a confidence_signal rather than a
 		// self-reported number (#253).
 		"provider_signal_present": req.ProviderSignalPresent,
+		// "logprobs", "consistency", "self_reported" or "none" (#378).
+		"confidence_source": req.confidenceSource(),
 	}
 	return r.evaluate(ctx, input)
 }

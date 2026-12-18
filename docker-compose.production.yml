@@ -64,6 +64,14 @@ services:
       LELU_SLACK_SIGNING_SECRET: "${LELU_SLACK_SIGNING_SECRET:-}"
       LELU_SLACK_REVIEWERS: "${LELU_SLACK_REVIEWERS:-}"
       LELU_SLACK_TEAM_ID: "${LELU_SLACK_TEAM_ID:-}"
+      # Approve and Deny buttons in Microsoft Teams, through a Bot Framework bot.
+      # See docs/APPROVALS.md.
+      LELU_TEAMS_APP_ID: "${LELU_TEAMS_APP_ID:-}"
+      LELU_TEAMS_APP_PASSWORD: "${LELU_TEAMS_APP_PASSWORD:-}"
+      LELU_TEAMS_TENANT_ID: "${LELU_TEAMS_TENANT_ID:-}"
+      LELU_TEAMS_REVIEWERS: "${LELU_TEAMS_REVIEWERS:-}"
+      LELU_TEAMS_CONVERSATION_ID: "${LELU_TEAMS_CONVERSATION_ID:-}"
+      LELU_TEAMS_SERVICE_URL: "${LELU_TEAMS_SERVICE_URL:-}"
       # true accepts a bare "confidence" number; by default the engine wants a
       # confidence_signal from the model provider.
       CONFIDENCE_ALLOW_UNVERIFIED: "${CONFIDENCE_ALLOW_UNVERIFIED:-false}"

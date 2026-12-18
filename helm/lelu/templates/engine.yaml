@@ -91,6 +91,22 @@ spec:
               value: {{ .Values.engine.env.LELU_ENGINE_PUBLIC_URL | quote }}
             - name: LELU_DASHBOARD_URL
               value: {{ .Values.engine.env.LELU_DASHBOARD_URL | quote }}
+            - name: LELU_TEAMS_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: lelu-secrets
+                  key: engineTeamsAppPassword
+                  optional: true
+            - name: LELU_TEAMS_APP_ID
+              value: {{ .Values.engine.env.LELU_TEAMS_APP_ID | default "" | quote }}
+            - name: LELU_TEAMS_TENANT_ID
+              value: {{ .Values.engine.env.LELU_TEAMS_TENANT_ID | default "" | quote }}
+            - name: LELU_TEAMS_REVIEWERS
+              value: {{ .Values.engine.env.LELU_TEAMS_REVIEWERS | default "" | quote }}
+            - name: LELU_TEAMS_CONVERSATION_ID
+              value: {{ .Values.engine.env.LELU_TEAMS_CONVERSATION_ID | default "" | quote }}
+            - name: LELU_TEAMS_SERVICE_URL
+              value: {{ .Values.engine.env.LELU_TEAMS_SERVICE_URL | default "" | quote }}
           readinessProbe:
             httpGet:
               path: /healthz

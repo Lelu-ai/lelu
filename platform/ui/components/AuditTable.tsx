@@ -60,7 +60,15 @@ export function AuditTable({ events }: { events: AuditEvent[] }) {
                       provider signal
                     </span>
                   )}
-                  {e.provider_signal_present === false && (
+                  {e.provider_signal_present === false && e.confidence_source === "consistency" && (
+                    <span
+                      title="Lower assurance: agreement across samples or a verifier model's score, for a provider without log-probs. Gated against stricter thresholds. Policy can tell it apart: context.confidence_source == &quot;consistency&quot;."
+                      className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] text-sky-700 dark:bg-sky-500/10 dark:text-sky-300"
+                    >
+                      consistency (lower assurance)
+                    </span>
+                  )}
+                  {e.provider_signal_present === false && e.confidence_source !== "consistency" && (
                     <span
                       title="The agent reported this confidence itself. Policy can require a provider signal: context.provider_signal_present."
                       className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"

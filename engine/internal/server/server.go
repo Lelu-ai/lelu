@@ -30,6 +30,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/fallback"
 	"github.com/lelu-ai/lelu/engine/internal/identity"
 	"github.com/lelu-ai/lelu/engine/internal/incident"
+	"github.com/lelu-ai/lelu/engine/internal/injection"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
@@ -195,8 +196,11 @@ type Handler struct {
 	tokenSvc  *tokens.Service
 	confGate  *confidence.Gate
 	riskModel *riskModel
-	actorStat *actorStats
-	audit     *audit.Writer
+	// injectionScreen scores requests for prompt injection; nil means
+	// injection.DefaultScreen().
+	injectionScreen *injection.Screen
+	actorStat       *actorStats
+	audit           *audit.Writer
 
 	// securityAudit coalesces the audit events for 401 and 429 rejections,
 	// which an unauthenticated caller can trigger at will. See
@@ -206,6 +210,10 @@ type Handler struct {
 	// slack handles the Slack approve and deny buttons; nil unless
 	// LELU_SLACK_SIGNING_SECRET is set (slack_interactions.go, #383).
 	slack *slackInteractions
+	// teams is the Teams bot that sends review cards with Approve and Deny
+	// buttons and takes the clicks; nil unless LELU_TEAMS_APP_ID is set
+	// (teams_bot.go, #387).
+	teams *teamsBot
 
 	// escalateAfter is LELU_REVIEW_ESCALATE_AFTER, the default review SLA
 	// for items whose rule sets none; 0 when unset (#382).
@@ -506,11 +514,20 @@ const (
 type ConfidenceConfig struct {
 	AllowUnverifiedConfidence bool
 	MissingSignalMode         MissingConfidenceMode
+	// Consistency holds the thresholds and minimum sample count for a
+	// lower-assurance consistency signal (#378). Zero values take the
+	// defaults in the confidence package; a threshold below its log-prob
+	// counterpart is raised to it.
+	Consistency confidence.ConsistencyConfig
 }
 
 func (c ConfidenceConfig) withDefaults() ConfidenceConfig {
 	if c.MissingSignalMode == "" {
 		c.MissingSignalMode = MissingConfidenceDeny
+	}
+	// New has already rejected a config this fails on.
+	if cc, err := c.Consistency.WithDefaults(); err == nil {
+		c.Consistency = cc
 	}
 	return c
 }
@@ -544,6 +561,9 @@ func New(
 	tp *telemetry.Provider,
 	db *sql.DB,
 ) (*Handler, error) {
+	if _, err := confCfg.Consistency.WithDefaults(); err != nil {
+		return nil, fmt.Errorf("confidence: %w", err)
+	}
 	if mode == "" {
 		mode = EnforcementModeEnforce
 	}
@@ -629,7 +649,16 @@ func New(
 		log.Printf("risk config: %s", w)
 	}
 
+	injScreen, err := injection.NewScreenFromEnv(nil)
+	if err != nil {
+		return nil, fmt.Errorf("injection screen: %w", err)
+	}
+	if name := injScreen.Detector.Name(); name != injection.HeuristicBackend {
+		log.Printf("injection screen: detectors=%s deny>=%.2f review>=%.2f", name, injScreen.Bands.Deny, injScreen.Bands.Review)
+	}
+
 	h := &Handler{
+		injectionScreen:      injScreen,
 		requireVerifiedActor: requireVerifiedActorFromEnv(),
 		eval:                 eval,
 		tokenSvc:             tokenSvc,
@@ -695,6 +724,13 @@ func New(
 	// Escalates reviews past their deadline: the rule's review_sla, or
 	// LELU_REVIEW_ESCALATE_AFTER (approvals.go, #382).
 	h.slack = slackInteractionsFromEnv(h.slackReviewerNames())
+	h.teams = teamsBotFromEnv(h.slackReviewerNames())
+	if h.teams != nil && h.teams.canSend() {
+		if h.incident == nil {
+			h.incident = incident.New(incident.Config{})
+		}
+		h.incident.SetTeamsBot(h.teams)
+	}
 	h.escalateAfter = reviewEscalateAfter()
 	h.startReviewEscalation()
 
@@ -840,6 +876,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	mux.HandleFunc("POST /v1/queue/{id}/redeem", h.handleQueueRedeem)
 	mux.HandleFunc("POST /v1/queue/{id}/executed", h.handleQueueExecuted)
 	mux.HandleFunc("POST "+slackInteractionsPath, h.handleSlackInteraction)
+	mux.HandleFunc("POST "+teamsMessagesPath, h.handleTeamsMessages)
 	mux.HandleFunc("GET /v1/grants", h.handleGrantList)
 	mux.HandleFunc("DELETE /v1/grants/{id}", h.handleGrantRevoke)
 
@@ -1054,7 +1091,9 @@ func (h *Handler) authMiddleware(next http.Handler) http.Handler {
 		// Slack's button callbacks carry no Lelu credential; the handler
 		// authenticates them by Slack's request signature instead, and
 		// answers 404 when LELU_SLACK_SIGNING_SECRET is unset.
-		if r.URL.Path == slackInteractionsPath {
+		// The same for the Teams bot, authenticated by the Bot Framework's
+		// JWT, and 404 when LELU_TEAMS_APP_ID is unset.
+		if r.URL.Path == slackInteractionsPath || r.URL.Path == teamsMessagesPath {
 			next.ServeHTTP(w, r)
 			return
 		}

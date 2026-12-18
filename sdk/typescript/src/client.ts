@@ -271,10 +271,36 @@ export class LeluClient {
 
     /**
      * Anthropic does not expose token-level log-probs — always returns null.
-     * Omit the signal and let the engine's MissingSignalMode decide.
+     * Send a lower-assurance `signalFrom.consistency(...)` instead, or omit
+     * the signal and let the engine's MissingSignalMode decide.
      */
     anthropic(_response: unknown): null {
       return null;
+    },
+
+    /**
+     * Lower-assurance signal for providers without log-probs (e.g. Claude):
+     * sample the model `samples` times for the next tool call and count how
+     * many `agreeing` samples proposed the same call. The engine scores it
+     * against its own, stricter thresholds and reports
+     * `confidenceSource: "consistency"`.
+     */
+    consistency(
+      data: { samples: number; agreeing: number },
+      provider: ConfidenceSignal["provider"] = "anthropic"
+    ): ConfidenceSignal {
+      return { provider, consistency: { method: "self_consistency", samples: data.samples, agreeing: data.agreeing } };
+    },
+
+    /**
+     * Lower-assurance signal from a verifier model's score in [0,1] for the
+     * proposed tool call. Scored like `consistency`.
+     */
+    verifier(
+      score: number,
+      provider: ConfidenceSignal["provider"] = "anthropic"
+    ): ConfidenceSignal {
+      return { provider, consistency: { method: "verifier", score } };
     },
 
     /**
@@ -383,6 +409,7 @@ export class LeluClient {
         ...(sig.tokenProbabilities ? { token_probabilities: sig.tokenProbabilities } : {}),
         ...(sig.entropy    !== undefined ? { entropy:     sig.entropy    } : {}),
         ...(sig.entropyMax !== undefined ? { entropy_max: sig.entropyMax } : {}),
+        ...(sig.consistency ? { consistency: sig.consistency } : {}),
       };
     }
     if (ctx?.confidence !== undefined) body.confidence = ctx.confidence;
@@ -415,6 +442,7 @@ export class LeluClient {
       output_hash?: string;
       policy_digest?: string;
       provider_signal_present?: boolean;
+      confidence_source?: "logprobs" | "consistency" | "self_reported" | "none";
     }>("/v1/agent/authorize", body);
 
     // A compute decision redirects to a safe alternative. Current engines
@@ -468,6 +496,9 @@ export class LeluClient {
       ...(data.policy_digest !== undefined ? { policyDigest: data.policy_digest } : {}),
       ...(typeof data.provider_signal_present === "boolean"
         ? { providerSignalPresent: data.provider_signal_present }
+        : {}),
+      ...(typeof data.confidence_source === "string"
+        ? { confidenceSource: data.confidence_source }
         : {}),
     };
   }

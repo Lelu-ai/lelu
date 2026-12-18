@@ -1113,10 +1113,16 @@ type ReviewWhy struct {
 	// ProviderSignalPresent is true when Confidence came from a provider
 	// signal rather than a self-reported number (#253).
 	ProviderSignalPresent bool `json:"provider_signal_present"`
+	// ConfidenceSource is "logprobs", "consistency" (lower assurance,
+	// #378), "self_reported" or "none".
+	ConfidenceSource string `json:"confidence_source,omitempty"`
 	// ConfidenceMissing is true when the call sent no confidence at all.
 	ConfidenceMissing bool    `json:"confidence_missing,omitempty"`
 	RiskScore         float64 `json:"risk_score,omitempty"`
 	RiskCriticality   float64 `json:"risk_criticality,omitempty"`
+	// InjectionScore is the prompt-injection screen's 0–1 score when it
+	// sent the call to review, 0 otherwise.
+	InjectionScore float64 `json:"injection_score,omitempty"`
 	// RecentDenials is the actor's denials in the anomaly window.
 	RecentDenials int `json:"recent_denials,omitempty"`
 }

@@ -182,7 +182,7 @@ type agentAuthorizeResponse struct {
 	CalibratedConfidence *float64 `json:"calibrated_confidence,omitempty"`
 	TrustTier            string   `json:"trust_tier,omitempty"`
 	// ProviderSignalPresent is true only when ConfidenceUsed came from a
-	// caller-submitted confidence_signal (confidence.ExtractScore) rather
+	// caller-submitted token-level confidence_signal (confidence.Extract) rather
 	// than the AllowUnverifiedConfidence self-reported fallback or a missing
 	// signal. Deliberately not called "verified": Lelu never calls the
 	// provider itself to confirm token_logprobs/token_probabilities actually
@@ -192,9 +192,15 @@ type agentAuthorizeResponse struct {
 	// fabricated numbers shaped like a real signal for OpenAI/Bedrock and
 	// this will be true. Was named ConfidenceVerified until Nate Howard's
 	// review pointed out that name claimed more than the check establishes.
-	ProviderSignalPresent bool    `json:"provider_signal_present"`
-	RiskScore             float64 `json:"risk_score,omitempty"`
-	RiskCriticality       float64 `json:"risk_criticality,omitempty"`
+	ProviderSignalPresent bool `json:"provider_signal_present"`
+	// ConfidenceSource says where ConfidenceUsed came from: "logprobs" (a
+	// token-level confidence_signal), "consistency" (a lower-assurance
+	// consistency block for providers without log-probs, scored against
+	// its own thresholds, #378), "self_reported" or "none". A consistency
+	// signal never sets ProviderSignalPresent.
+	ConfidenceSource string  `json:"confidence_source,omitempty"`
+	RiskScore        float64 `json:"risk_score,omitempty"`
+	RiskCriticality  float64 `json:"risk_criticality,omitempty"`
 	// RiskCriticalitySource says where risk_criticality came from: policy,
 	// annotation, keyword or default (#251).
 	RiskCriticalitySource        string  `json:"risk_criticality_source,omitempty"`
@@ -466,29 +472,45 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 
 // checkPromptInjection runs the prompt-injection pre-filter.
 //
-// A high-confidence hit (an exact override phrase, decoded smuggled text, a
-// fake tool-result boundary; see injection.Result.HighConfidence) is denied
-// here: the denial response is written and handled is true, so the caller
-// must stop.
+// The screen (h.injectionScreen, see injection.NewScreenFromEnv) scores the
+// request from 0 to 1 and its bands decide. A score in the deny band (default
+// 0.9 and up: an exact override phrase, decoded smuggled text, a fake
+// tool-result boundary; see injection.CalibratedScore) is denied here: the
+// denial response is written and handled is true, so the caller must stop.
 //
-// A low-confidence hit (fuzzy, structural or entropy heuristics, softer
-// phrases, quoted mentions, anything scoring below 0.9) is not reliable enough
-// to deny: those layers flag benign text such as "set CSS override; bypass
-// cache". It is audited and reported, and returned as review so the caller
-// runs the normal pipeline with the outcome raised to at least human review.
-// The policy can still deny, and a standing grant cannot stand in for the
-// reviewer.
+// A score in the review band (default 0.5 to 0.9: fuzzy, structural or
+// entropy heuristics, softer phrases, quoted mentions, a phrase split across
+// fields) is not reliable enough to deny: those layers flag benign text such
+// as "set CSS override; bypass cache". It is audited and reported, and
+// returned as review so the caller runs the normal pipeline with the outcome
+// raised to at least human review. The policy can still deny, and a standing
+// grant cannot stand in for the reviewer.
 func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, req agentAuthorizeRequest, span trace.Span, start time.Time) (handled bool, review *injection.Result) {
-	hit := injection.DetectRequest(req.Action, req.Scope, req.Resource, req.Args)
-	if !hit.Detected {
+	screen := h.injectionScreen
+	if screen == nil {
+		screen = injection.DefaultScreen()
+	}
+	verdict, decision, err := screen.Check(r.Context(), injection.Input{
+		Action: req.Action, Scope: req.Scope, Resource: req.Resource, Args: req.Args,
+	})
+	if err != nil || len(verdict.Errors) > 0 {
+		// A failed backend loses only its own score; the others still count.
+		log.Printf("injection screen (%s): %v %s", screen.Detector.Name(), err, strings.Join(verdict.Errors, "; "))
+	}
+	if span != nil && verdict.Score > 0 {
+		span.SetAttributes(attribute.Float64("injection_score", verdict.Score))
+	}
+	if decision == injection.DecisionAllow {
 		return false, nil
 	}
+	top, _ := verdict.Top()
+	hit := injection.Result{Detected: true, Pattern: top.Pattern, Source: top.Source, Method: top.Method, Score: verdict.Score}
 	injectionAttemptsTotal.Inc()
 	if req.actorVerified && h.reputationMgr != nil {
 		_ = h.reputationMgr.DemoteTrustTier(r.Context(), req.Actor, "prompt_injection")
 	}
 
-	if !hit.HighConfidence() {
+	if decision != injection.DecisionDeny {
 		reason := injectionReviewReason(hit)
 		// Monitoring event, not an authorization decision: the pipeline
 		// still runs and records its own decision for this request.
@@ -693,11 +715,14 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		return agentDecisionResult{}, true
 	}
 
-	confidenceScore, missingSignal, providerSignalPresent, err := h.resolveConfidence(req)
+	confidenceScore, missingSignal, confSource, err := h.resolveConfidence(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
 		return agentDecisionResult{}, true
 	}
+	// A consistency signal is lower assurance than log-probs and is never
+	// reported or treated as a provider signal (#378).
+	providerSignalPresent := confSource == confidence.SourceLogProbs
 
 	// Record confidence score metrics
 	observability.RecordConfidenceScore(req.Actor, req.Action, confidenceScore)
@@ -759,7 +784,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			calibratedScore = adj
 		}
 	}
-	confDec, err := h.confGate.Evaluate(r.Context(), calibratedScore, nil)
+	// A consistency signal is gated against its own, stricter thresholds.
+	confDec, err := h.confGate.EvaluateSource(r.Context(), calibratedScore, confSource, h.confCfg.Consistency)
 	confLatency := ms(confStart)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
@@ -779,8 +805,10 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
 		TrustTier:   trustTier,
-		// Exposed to policy so a rule can require a provider signal (#253).
+		// Exposed to policy so a rule can require a provider signal (#253)
+		// or tell a consistency signal apart from log-probs (#378).
 		ProviderSignalPresent: providerSignalPresent,
+		ConfidenceSource:      string(confSource),
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -1015,9 +1043,13 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			Checks:                whyChecks,
 			Confidence:            confidenceScore,
 			ProviderSignalPresent: providerSignalPresent,
+			ConfidenceSource:      string(confSource),
 			RiskScore:             riskDec.Score,
 			RiskCriticality:       criticality,
 			RecentDenials:         anomalyCount,
+		}
+		if req.injectionReview != nil {
+			item.Why.InjectionScore = req.injectionReview.Score
 		}
 		id, err := h.queue.EnqueueRequest(r.Context(), item)
 		if errors.Is(err, queue.ErrPendingLimit) {
@@ -1089,6 +1121,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		CalibratedConfidence:  &calConfCopy,
 		TrustTier:             trustTier,
 		ProviderSignalPresent: providerSignalPresent,
+		ConfidenceSource:      string(confSource),
 		ActorVerified:         actorVerified,
 		RiskScore:             riskDec.Score,
 		RiskCriticality:       riskDec.Criticality,
@@ -1123,6 +1156,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		CalibratedConfidence:          calibratedScore,
 		TrustTier:                     trustTier,
 		ProviderSignalPresent:         providerSignalPresent,
+		ConfidenceSource:              string(confSource),
 		ActorVerified:                 actorVerified,
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
 		Reason:                        finalReason,
@@ -1286,15 +1320,20 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 // confidence.ExtractScore accepted the signal's shape for that provider —
 // not that Lelu confirmed it against the provider itself. See
 // ProviderSignalPresent's doc comment on agentAuthorizeResponse.
-func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, missingSignal bool, providerSignalPresent bool, err error) {
+//
+// source says where the score came from (#378): SourceLogProbs for a
+// token-level signal, SourceConsistency for a lower-assurance consistency
+// block, SourceSelfReported for the fallback, SourceNone when missing. Only
+// SourceLogProbs counts as a provider signal.
+func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, missingSignal bool, source confidence.Source, err error) {
 	if req.Signal != nil {
-		score, err = confidence.ExtractScore(req.Signal)
-		return score, false, true, err
+		score, source, err = confidence.Extract(req.Signal, h.confCfg.Consistency.MinSamples)
+		return score, false, source, err
 	}
 	if h.confCfg.AllowUnverifiedConfidence && req.Confidence != nil {
-		return *req.Confidence, false, false, nil
+		return *req.Confidence, false, confidence.SourceSelfReported, nil
 	}
-	return 0, true, false, nil
+	return 0, true, confidence.SourceNone, nil
 }
 
 func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthorizeRequest, traceID string, start time.Time, mcpRes *mcptools.CheckResult) agentAuthorizeResponse {
@@ -1319,6 +1358,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			TraceID:               traceID,
 			ConfidenceUsed:        0,
 			ProviderSignalPresent: false,
+			ConfidenceSource:      string(confidence.SourceNone),
 		}
 		attachMCPFields(&resp, mcpRes)
 		return resp
@@ -1455,6 +1495,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		item.Why = &queue.ReviewWhy{
 			Checks:            whyChecks,
 			ConfidenceMissing: true,
+			ConfidenceSource:  string(confidence.SourceNone),
 			RecentDenials:     h.anomaly.currentCount(req.Actor),
 		}
 		id, err := h.queue.EnqueueRequest(ctx, item)
@@ -1486,6 +1527,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		ReviewID:              reviewID,
 		ConfidenceUsed:        0,
 		ProviderSignalPresent: false,
+		ConfidenceSource:      string(confidence.SourceNone),
 		ActorVerified:         req.actorVerified,
 	}
 	attachMCPFields(&resp, mcpRes)
@@ -1511,6 +1553,8 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		Scope:       req.Scope,
 		Args:        req.Args,
 		PolicyScope: req.policyScope,
+		// No confidence was supplied (#378).
+		ConfidenceSource: string(confidence.SourceNone),
 	})
 	if err != nil || dec == nil {
 		return false, false, "", 0, false, 0

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -251,6 +253,26 @@ func TestHandlePolicyPut_AllowsStaticAdminPastTheGate(t *testing.T) {
 	if rec.Code == http.StatusForbidden {
 		t.Fatalf("static admin principal should clear the auth gate, got 403: %s", rec.Body.String())
 	}
+}
+
+func TestHandlePolicyPut_RefusedWhileCedarIsActive(t *testing.T) {
+	h := newDecisionHandler(t, ConfidenceConfig{})
+	cedarPath := filepath.Join(t.TempDir(), "auth.cedar")
+	require.NoError(t, os.WriteFile(cedarPath, []byte(`permit (principal, action, resource);`), 0o600))
+	require.NoError(t, h.eval.LoadCedarPolicy(cedarPath))
+	h.SetPolicyPath(cedarPath)
+	digest := h.eval.PolicyDigest()
+
+	req := httptest.NewRequest(http.MethodPut, "/v1/policy", bytes.NewBufferString("version: \"1.0\"\n"))
+	req = req.WithContext(withPrincipal(context.Background(), Principal{IsStaticAdminKey: true}))
+	rec := httptest.NewRecorder()
+	h.handlePolicyPut(rec, req)
+
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	got, err := os.ReadFile(cedarPath)
+	require.NoError(t, err)
+	require.Equal(t, `permit (principal, action, resource);`, string(got), "the .cedar file must not be overwritten")
+	require.Equal(t, digest, h.eval.PolicyDigest())
 }
 
 // ── Audit attribution uses the verified tenant, not the claimed one ─────────

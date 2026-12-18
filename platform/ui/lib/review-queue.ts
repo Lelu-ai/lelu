@@ -22,6 +22,8 @@ export interface ReviewWhy {
   checks: ReviewCheck[];
   confidence: number;
   provider_signal_present: boolean;
+  /** "logprobs", "consistency" (lower assurance), "self_reported" or "none". Absent from older engines. */
+  confidence_source?: string;
   confidence_missing?: boolean;
   risk_score?: number;
   risk_criticality?: number;

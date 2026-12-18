@@ -9,6 +9,7 @@ secrets:
     reviewerKeys: ""        # e.g. "alice:<random 16+ chars>" — set this, or any API-key holder can approve reviews
     cpHmacSecret: ""
     pagerDutyRoutingKey: ""  # for engine.env.INCIDENT_WEBHOOK_PAGERDUTY_MODE
+    teamsAppPassword: ""     # the Teams bot's client secret, for engine.env.LELU_TEAMS_APP_ID
   platform:
     # Empty: a random key is generated on install and kept on upgrade. Set it
     # to share the key with an engine or tool outside the chart.
@@ -47,6 +48,14 @@ engine:
     INCIDENT_WEBHOOK_EVENTS: ""    # comma-separated event types; empty sends all
     LELU_ENGINE_PUBLIC_URL: ""
     LELU_DASHBOARD_URL: ""         # for the "Open review" link in messages
+    # Teams approve/deny buttons through a Bot Framework bot (docs/APPROVALS.md,
+    # "Approving from Microsoft Teams"). The app password goes in
+    # secrets.engine.teamsAppPassword. Empty LELU_TEAMS_APP_ID: off.
+    LELU_TEAMS_APP_ID: ""
+    LELU_TEAMS_TENANT_ID: ""
+    LELU_TEAMS_REVIEWERS: ""       # ENTRA_OBJECT_ID=reviewer_name,...
+    LELU_TEAMS_CONVERSATION_ID: "" # the review channel, e.g. 19:...@thread.tacv2
+    LELU_TEAMS_SERVICE_URL: ""
 
 platform:
   enabled: true

@@ -18,7 +18,9 @@ from .models import (
     AuthDecision,
     AuthEngineError,
     AuthorizeRequest,
+    ConfidenceProvider,
     ConfidenceSignal,
+    ConsistencySignal,
     DelegateScopeRequest,
     DelegateScopeResult,
     MintTokenRequest,
@@ -240,9 +242,35 @@ class SignalFrom:
     def anthropic(_response: Any) -> None:
         """Anthropic does not expose token-level log-probs — always returns ``None``.
 
-        Omit ``confidence_signal`` and let the engine's ``MissingSignalMode`` decide.
+        Send a lower-assurance :meth:`consistency` or :meth:`verifier` signal
+        instead, or omit ``confidence_signal`` and let the engine's
+        ``MissingSignalMode`` decide.
         """
         return None
+
+    @staticmethod
+    def consistency(
+        samples: int, agreeing: int, provider: ConfidenceProvider = "anthropic"
+    ) -> ConfidenceSignal:
+        """Lower-assurance signal for providers without log-probs (e.g. Claude).
+
+        Sample the model ``samples`` times for the next tool call and count how
+        many (``agreeing``) proposed the same call. The engine scores it against
+        its own, stricter thresholds and reports ``confidence_source ==
+        "consistency"``.
+        """
+        return ConfidenceSignal(
+            provider=provider,
+            consistency=ConsistencySignal(samples=samples, agreeing=agreeing),
+        )
+
+    @staticmethod
+    def verifier(score: float, provider: ConfidenceProvider = "anthropic") -> ConfidenceSignal:
+        """Lower-assurance signal from a verifier model's score in [0, 1]."""
+        return ConfidenceSignal(
+            provider=provider,
+            consistency=ConsistencySignal(method="verifier", score=score),
+        )
 
     @staticmethod
     def bedrock(response: Any) -> ConfidenceSignal | None:
@@ -587,6 +615,7 @@ class LeluClient:
             would_have_reason=data.get("would_have_reason"),
             would_have_requires_human_review=data.get("would_have_requires_human_review"),
             provider_signal_present=data.get("provider_signal_present"),
+            confidence_source=data.get("confidence_source"),
         )
 
     async def authorize_tool(self, req: AuthorizeRequest) -> AuthDecision:

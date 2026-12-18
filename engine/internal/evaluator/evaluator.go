@@ -55,6 +55,25 @@ type AgentAuthRequest struct {
 	// high-risk actions (#253). It is a shape check, not proof the log-probs
 	// came from a real provider response.
 	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
+	// ConfidenceSource says where Confidence came from: "logprobs",
+	// "consistency" (a lower-assurance signal, #378), "self_reported" or
+	// "none". Policies read it as context.confidence_source (when:) or
+	// input.confidence_source (Rego). Empty means "logprobs" when
+	// ProviderSignalPresent is set and "self_reported" otherwise, so
+	// callers that predate it see the same values as before.
+	ConfidenceSource string `json:"confidence_source,omitempty"`
+}
+
+// confidenceSource returns ConfidenceSource, or the value implied by
+// ProviderSignalPresent when it is empty.
+func (r AgentAuthRequest) confidenceSource() string {
+	if r.ConfidenceSource != "" {
+		return r.ConfidenceSource
+	}
+	if r.ProviderSignalPresent {
+		return "logprobs"
+	}
+	return "self_reported"
 }
 
 // policyActor is the name rules and agent_scopes are matched against.
@@ -233,7 +252,8 @@ type Evaluator struct {
 	mu           sync.RWMutex
 	policy       *Policy
 	rego         *regoPolicy
-	policyDigest string // SHA-256 hex of last loaded policy bytes
+	cedar        *cedarPolicy // set by LoadCedarPolicy; replaces YAML like rego
+	policyDigest string       // SHA-256 hex of last loaded policy bytes
 	warnings     []string
 }
 
@@ -246,11 +266,29 @@ func (e *Evaluator) PolicyWarnings() []string {
 	return append([]string(nil), e.warnings...)
 }
 
-// PolicyDigest returns the SHA-256 hex digest of the currently loaded policy.
+// PolicyDigest returns the SHA-256 hex digest of the currently loaded policy:
+// the Cedar file's when a Cedar policy is loaded, otherwise the YAML's.
 func (e *Evaluator) PolicyDigest() string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.cedar != nil {
+		return e.cedar.digest
+	}
 	return e.policyDigest
+}
+
+// PolicyFormat names the policy language that decides requests: "cedar",
+// "rego" or "yaml".
+func (e *Evaluator) PolicyFormat() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	switch {
+	case e.cedar != nil:
+		return "cedar"
+	case e.rego != nil:
+		return "rego"
+	}
+	return "yaml"
 }
 
 // New returns a default Evaluator with an empty policy.
@@ -455,9 +493,13 @@ func (e *Evaluator) IsAlwaysDenied(actor, action string) (denied bool, reason st
 	e.mu.RLock()
 	p := e.policy
 	rp := e.rego
+	cp := e.cedar
 	digest := e.policyDigest
 	e.mu.RUnlock()
 
+	if cp != nil {
+		return false, "", cp.digest
+	}
 	if rp != nil || p == nil {
 		return false, "", digest
 	}
@@ -513,8 +555,12 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 	e.mu.RLock()
 	p := e.policy
 	rp := e.rego
+	cp := e.cedar
 	e.mu.RUnlock()
 
+	if cp != nil {
+		return cp.EvaluateHuman(ctx, req)
+	}
 	if rp != nil {
 		return rp.EvaluateHuman(ctx, req)
 	}
@@ -577,8 +623,12 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 	e.mu.RLock()
 	p := e.policy
 	rp := e.rego
+	cp := e.cedar
 	e.mu.RUnlock()
 
+	if cp != nil {
+		return cp.EvaluateAgent(ctx, req)
+	}
 	if rp != nil {
 		return rp.EvaluateAgent(ctx, req)
 	}
@@ -827,6 +877,24 @@ func (e *Evaluator) LoadRegoPolicy(path, query string) error {
 	}
 	e.mu.Lock()
 	e.rego = rp
+	e.cedar = nil
+	e.mu.Unlock()
+	return nil
+}
+
+// LoadCedarPolicy enables Cedar evaluation mode (#376): the .cedar file at
+// path decides every human and agent request, replacing YAML and any Rego
+// policy loaded before. See cedar.go for how a request maps to Cedar and how
+// permit and forbid map to Lelu decisions. Delegation is not expressed in
+// Cedar; CheckDelegation keeps using the YAML policy's can_delegate rules.
+func (e *Evaluator) LoadCedarPolicy(path string) error {
+	cp, err := loadCedarPolicy(path)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.cedar = cp
+	e.rego = nil
 	e.mu.Unlock()
 	return nil
 }

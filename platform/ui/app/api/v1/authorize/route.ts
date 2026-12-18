@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 // Dashboard-editable custom policies (lib/policies.ts) aren't bridged to the
@@ -13,7 +13,7 @@ import {
   engineRejection,
   namespacedSessionId,
 } from "@/lib/engine-proxy";
-import { detectInjection } from "@/lib/injection";
+import { detectInjection, hostedInjectionReason } from "@/lib/injection";
 import { reserveQuota } from "@/lib/quota";
 import { evaluateSandbox, type SandboxDecision, type SandboxResult } from "@/lib/sandbox-policy";
 
@@ -111,6 +111,7 @@ export async function POST(req: NextRequest) {
   let result: SandboxResult;
   let confidenceUsed = 0;
   let providerSignalPresent: boolean | undefined;
+  let confidenceSource: string | undefined;
   let riskScore: number | undefined;
   let quotaInfo: { plan: string; used: number; limit: number } | undefined;
 
@@ -118,10 +119,12 @@ export async function POST(req: NextRequest) {
     // Sandbox keys never reach the real engine or count against any quota —
     // same local demo evaluation as always.
     const injection = detectInjection({ tool: tool.trim(), context, args });
+    // The hosted cloud has no review queue (#427), so a review-band hit is
+    // denied here rather than held for a reviewer nobody can reach.
     if (injection.detected) {
       result = {
         decision: "deny",
-        reason: `prompt injection detected in ${injection.source}: "${injection.pattern}"`,
+        reason: hostedInjectionReason(injection),
         rule: "deny:prompt-injection",
       };
     } else {
@@ -209,6 +212,7 @@ export async function POST(req: NextRequest) {
       safe_args?: Record<string, unknown>;
       confidence_used?: number;
       provider_signal_present?: boolean;
+      confidence_source?: string;
       risk_score?: number;
     } | null;
 
@@ -251,6 +255,7 @@ export async function POST(req: NextRequest) {
     };
     confidenceUsed = engineData.confidence_used ?? 0;
     providerSignalPresent = engineData.provider_signal_present;
+    confidenceSource = engineData.confidence_source;
     riskScore = engineData.risk_score;
   }
 
@@ -268,7 +273,10 @@ export async function POST(req: NextRequest) {
 
   // Log async — don't await so response isn't delayed. The Free quota is
   // enforced by the counter reserved above, not by these rows.
-  void logAuditEvent({
+  // after(): the platform keeps the function alive until the event is
+  // written (a bare unawaited promise can be frozen with the response, and
+  // the append holds its account's chain locked while it runs).
+  after(() => logAuditEvent({
     traceId: requestId,
     userId,
     keyId,
@@ -283,7 +291,8 @@ export async function POST(req: NextRequest) {
     inputHash,
     outputHash,
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
-  });
+    ...(confidenceSource !== undefined ? { confidenceSource } : {}),
+  }));
 
   const response = {
     requestId,
@@ -296,6 +305,7 @@ export async function POST(req: NextRequest) {
     ...(result.safeTool ? { safeTool: result.safeTool } : {}),
     ...(result.safeArgs ? { safeArgs: result.safeArgs } : {}),
     ...(providerSignalPresent !== undefined ? { providerSignalPresent } : {}),
+    ...(confidenceSource !== undefined ? { confidenceSource } : {}),
     ...(riskScore !== undefined ? { riskScore } : {}),
     ...(quotaInfo ? { quota: quotaInfo } : {}),
     latencyMs,

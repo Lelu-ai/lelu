@@ -406,3 +406,40 @@ func TestNewClient_DefaultURL(t *testing.T) {
 		t.Fatalf("expected custom URL, got %s", c3.baseURL)
 	}
 }
+
+// #378: a Claude-based agent sends a consistency signal and reads where the
+// engine's confidence came from.
+func TestAuthorize_ConsistencySignal(t *testing.T) {
+	var body map[string]any
+	ts := engineServer(t, map[string]any{
+		"allowed":                 false,
+		"reason":                  "lower-assurance consistency signal: confidence 80% requires human approval (threshold 95%)",
+		"trace_id":                "trace-c",
+		"requires_human_review":   true,
+		"confidence_used":         0.8,
+		"provider_signal_present": false,
+		"confidence_source":       "consistency",
+	}, &body)
+
+	c := NewClient(ClientConfig{BaseURL: ts.URL})
+	res, err := c.Authorize(context.Background(), AuthorizeRequest{Tool: "send_email", Signal: ConsistencySignalFor(5, 4)})
+	if err != nil {
+		t.Fatalf("authorize failed: %v", err)
+	}
+	sig, _ := body["confidence_signal"].(map[string]any)
+	cons, _ := sig["consistency"].(map[string]any)
+	if sig["provider"] != "anthropic" || cons["method"] != "self_consistency" || cons["samples"] != float64(5) || cons["agreeing"] != float64(4) {
+		t.Fatalf("unexpected confidence_signal: %v", body["confidence_signal"])
+	}
+	if _, ok := sig["token_logprobs"]; ok {
+		t.Fatalf("token_logprobs must not be sent with consistency: %v", sig)
+	}
+	if res.ConfidenceSource != "consistency" || res.ProviderSignalPresent {
+		t.Fatalf("confidence source not mapped: %+v", res)
+	}
+
+	v := VerifierSignalFor(0.9)
+	if v.Consistency.Method != "verifier" || *v.Consistency.Score != 0.9 {
+		t.Fatalf("unexpected verifier signal: %+v", v.Consistency)
+	}
+}

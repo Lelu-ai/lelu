@@ -8,12 +8,32 @@ import { z } from "zod";
  * Build one with LeluClient.signalFrom.openai(response) / .bedrock(response),
  * or construct it directly for local models.
  */
+/**
+ * Lower-assurance consistency signal for providers without log-probs, such
+ * as Anthropic (#378): either agreement across `samples` samples of the
+ * proposed tool call (`self_consistency`, the default), or a verifier
+ * model's `score` in [0,1] (`verifier`). The engine scores it against its
+ * own, stricter thresholds and reports it as `confidenceSource:
+ * "consistency"`, never as a provider signal.
+ */
+export const ConsistencySignalSchema = z.object({
+  method: z.enum(["self_consistency", "verifier"]).optional(),
+  /** Number of samples drawn (self_consistency). The engine requires at least 3 by default. */
+  samples: z.number().int().positive().optional(),
+  /** Samples that proposed the same tool call (self_consistency). */
+  agreeing: z.number().int().nonnegative().optional(),
+  /** Verifier model score in [0,1] (verifier). */
+  score: z.number().min(0).max(1).optional(),
+});
+
+export type ConsistencySignal = z.infer<typeof ConsistencySignalSchema>;
+
 export const ConfidenceSignalSchema = z.object({
-  // "anthropic" is deliberately not a valid provider here: Anthropic's API
-  // exposes no token-level log-probs or probabilities on any model, so a
-  // signal claiming that provenance is necessarily fabricated by the caller,
-  // never real data. The engine rejects it too (confidence/extract.go).
-  provider: z.enum(["openai", "bedrock", "local"]),
+  // "anthropic" is valid only with a consistency block: Anthropic's API
+  // exposes no token-level log-probs or probabilities on any model, so
+  // token data claiming that provenance is necessarily fabricated by the
+  // caller. The engine rejects it too (confidence/extract.go).
+  provider: z.enum(["openai", "anthropic", "bedrock", "local"]),
   /** Token log-probs (OpenAI/Bedrock log-prob families). */
   tokenLogProbs: z.array(z.number()).optional(),
   /** Token probabilities in [0,1] (Bedrock/local). */
@@ -22,6 +42,17 @@ export const ConfidenceSignalSchema = z.object({
   entropy: z.number().optional(),
   /** Max entropy used to normalise `entropy` (local models). */
   entropyMax: z.number().optional(),
+  /** Lower-assurance consistency signal. Not combinable with token data. */
+  consistency: ConsistencySignalSchema.optional(),
+}).superRefine((sig, ctx) => {
+  const hasTokens = !!sig.tokenLogProbs || !!sig.tokenProbabilities ||
+    sig.entropy !== undefined || sig.entropyMax !== undefined;
+  if (sig.consistency && hasTokens) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "a confidence signal carries either token data or consistency, not both" });
+  }
+  if (sig.provider === "anthropic" && !sig.consistency) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Anthropic exposes no token-level data; send a consistency signal (LeluClient.signalFrom.consistency) or omit the signal" });
+  }
 });
 
 export type ConfidenceSignal = z.infer<typeof ConfidenceSignalSchema>;
@@ -169,6 +200,13 @@ export interface AuthDecision {
    * checks the signal's shape, not that a provider produced it.
    */
   providerSignalPresent?: boolean;
+  /**
+   * Where the engine's confidence came from: "logprobs", "consistency" (a
+   * lower-assurance signal scored against its own thresholds), "self_reported"
+   * or "none". Policy can read it (`context.confidence_source`). Absent from
+   * engines that predate it.
+   */
+  confidenceSource?: "logprobs" | "consistency" | "self_reported" | "none";
 }
 
 /** @deprecated Use AuthDecision. Kept for backward compatibility. */
@@ -745,6 +783,8 @@ export interface ReviewWhy {
   confidence: number;
   /** True when that confidence came from a provider signal. */
   provider_signal_present: boolean;
+  /** "logprobs", "consistency" (lower assurance), "self_reported" or "none". Absent from older engines. */
+  confidence_source?: "logprobs" | "consistency" | "self_reported" | "none";
   /** True when the call sent no confidence at all. */
   confidence_missing?: boolean;
   risk_score?: number;

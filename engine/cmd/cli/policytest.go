@@ -26,14 +26,15 @@ const (
 )
 
 const policyTestUsageText = `Usage:
-  lelu-cli policy test --policy <policy.yaml|.rego> --cases <cases.yaml> [options]
+  lelu-cli policy test --policy <policy.yaml|.rego|.cedar> --cases <cases.yaml> [options]
 
 Runs table-driven test cases against a policy and fails if any decision
 differs from the expected one. Use it in CI on every policy change.
 ` + "`lelu-cli policy replay --json`" + ` lists real decisions to copy into cases.
 
 Options:
-  --policy path        policy to test: YAML, or Rego (.rego file or a directory)
+  --policy path        policy to test: YAML, Rego (.rego file or a directory)
+                       or Cedar (.cedar file)
   --cases path         test cases, YAML or JSON (see below)
   --rego-query query   Rego query for Rego policies (default "data.lelu.authz")
   --json               print the results as JSON
@@ -43,9 +44,11 @@ Cases file:
     - name: small refunds go through
       actor: billing_bot             # agent name (kind: agent, the default)
       action: refund_payment
-      args: {amount: 20}             # optional, for when: and Rego input.args
+      args: {amount: 20}             # optional, for when:, Rego input.args
+                                     # and Cedar context.args
       confidence: 0.95               # optional, default 1.0
       provider_signal_present: true  # optional, default false
+      confidence_source: logprobs    # optional: logprobs | consistency | self_reported
       expect: allow                  # allow | review | deny | compute | read_only
     - name: big refunds need a human
       actor: billing_bot
@@ -83,6 +86,7 @@ type policyTestCase struct {
 	Scope                 string                 `yaml:"scope,omitempty" json:"scope"`
 	Confidence            *float64               `yaml:"confidence,omitempty" json:"confidence"`
 	ProviderSignalPresent bool                   `yaml:"provider_signal_present,omitempty" json:"provider_signal_present"`
+	ConfidenceSource      string                 `yaml:"confidence_source,omitempty" json:"confidence_source,omitempty"`
 	Expect                string                 `yaml:"expect" json:"expect"`
 	ReasonContains        string                 `yaml:"reason_contains,omitempty" json:"reason_contains"`
 }
@@ -272,6 +276,7 @@ func runPolicyTestCase(ctx context.Context, sim *simulate.Evaluator, eval *evalu
 		Scope:                 c.Scope,
 		Args:                  c.Args,
 		ProviderSignalPresent: c.ProviderSignalPresent,
+		ConfidenceSource:      c.ConfidenceSource,
 	}
 	if kind == "agent" {
 		conf := 1.0

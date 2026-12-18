@@ -146,3 +146,64 @@ The flag records that a well-formed signal was submitted. The engine doesn't
 call the provider, so it is not proof the log-probs came from a real response
 (#253).
 
+## Consistency signal for providers without log-probs
+
+Anthropic's API returns no log-probs, so a Claude-based agent has no
+token-level signal to send. It can send a lower-assurance **consistency**
+signal instead (#378), in the same `confidence_signal` field:
+
+```json
+{"confidence_signal": {"provider": "anthropic",
+  "consistency": {"method": "self_consistency", "samples": 5, "agreeing": 4}}}
+```
+
+- `self_consistency` (the default method): the agent sampled the next tool
+  call `samples` times and `agreeing` of them proposed the same call. The
+  score is `agreeing / samples`. At least 3 samples are required.
+- `verifier`: `{"method": "verifier", "score": 0.9}`, a second model's score
+  in [0, 1] for the proposed call.
+
+A consistency block cannot be combined with token data, and `provider` may be
+left out. The SDKs build it: `LeluClient.signalFrom.consistency({samples,
+agreeing})` / `.verifier(score)` (TypeScript), `LeluClient.signal_from.consistency(...)`
+/ `.verifier(...)` (Python), `lelu.ConsistencySignalFor` / `VerifierSignalFor`
+(Go), and the `consistency` parameter of `lelu_agent_authorize` (MCP).
+
+It is never treated as equal to log-probs:
+
+- It is gated against its own thresholds, each at least as strict as the
+  log-prob one:
+
+  | | log-probs | consistency (default) | env var |
+  |---|---|---|---|
+  | full permission at or above | 0.90 | 0.95 | `CONFIDENCE_CONSISTENCY_FULL` |
+  | human review at or above | 0.70 | 0.80 | `CONFIDENCE_CONSISTENCY_REVIEW` |
+  | hard deny below | 0.50 | 0.60 | `CONFIDENCE_CONSISTENCY_DENY` |
+  | minimum samples | | 3 | `CONFIDENCE_CONSISTENCY_MIN_SAMPLES` |
+
+  With five samples, 5/5 runs on its own, 4/5 goes to a person, 3/5 is
+  downgraded to read_only and 2/5 or fewer is denied. A configured threshold
+  below its log-prob counterpart is raised to it; one above 1, or thresholds
+  out of order, stop the engine at startup. The gate's reason starts with
+  "lower-assurance consistency signal".
+- `provider_signal_present` stays `false`, so a rule that requires a provider
+  signal still applies.
+- `confidence_source` says where the score came from: `logprobs`,
+  `consistency`, `self_reported` or `none`. It is in the authorize response,
+  the audit event (also in the signed receipt and the OCSF export), the review
+  item's `why`, and the dashboard. Policy reads it as
+  `context.confidence_source` in a `when:` condition and
+  `input.confidence_source` in Rego:
+
+```yaml
+rules:
+  - id: wire-needs-logprobs
+    match: "wire_transfer*"
+    when: 'context.confidence_source == "consistency"'
+    decision: human_review
+    reason: consistency is not enough on its own for a wire transfer
+```
+
+Like log-probs, the engine cannot check that the samples were really drawn;
+the counts are the agent's report.
+

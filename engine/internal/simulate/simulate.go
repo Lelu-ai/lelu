@@ -39,6 +39,10 @@ type Trace struct {
 	// signal when only a confidence number is given (replay reads it from the
 	// audit event). A confidence_signal implies it.
 	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
+	// ConfidenceSource simulates where a bare confidence number came from:
+	// "logprobs", "consistency" (gated against the consistency thresholds,
+	// #378) or "self_reported". A confidence_signal sets it from the signal.
+	ConfidenceSource string `json:"confidence_source,omitempty"`
 }
 
 // Decision is the simulated result.
@@ -60,6 +64,9 @@ type Evaluator struct {
 	// Calibrator maps a raw score to a calibrated one. Nil means no
 	// calibration, the same as an unfitted calibrator.
 	Calibrator *confidence.GateCalibrator
+	// Consistency holds the thresholds a consistency signal is gated
+	// against. Zero values take the defaults.
+	Consistency confidence.ConsistencyConfig
 }
 
 // Outcome maps a decision's flags to allow, review or deny.
@@ -97,7 +104,7 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 		if strings.TrimSpace(tr.Actor) == "" {
 			return Decision{}, fmt.Errorf("actor is required for agent traces")
 		}
-		confidenceScore, err := resolveConfidence(tr)
+		confidenceScore, source, err := resolveConfidence(tr, s.Consistency.MinSamples)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -111,7 +118,7 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 		if gate == nil {
 			gate = confidence.New()
 		}
-		confDec, err := gate.Evaluate(ctx, calibrated, nil)
+		confDec, err := gate.EvaluateSource(ctx, calibrated, source, s.Consistency)
 		if err != nil {
 			return Decision{}, err
 		}
@@ -135,7 +142,8 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 			Args:       tr.Args,
 			// As in the engine: a submitted confidence_signal is a provider
 			// signal; a bare confidence number is self-reported.
-			ProviderSignalPresent: tr.Signal != nil || tr.ProviderSignalPresent,
+			ProviderSignalPresent: source == confidence.SourceLogProbs,
+			ConfidenceSource:      string(source),
 		})
 		if err != nil {
 			return Decision{}, err
@@ -157,12 +165,22 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 	}
 }
 
-func resolveConfidence(tr Trace) (float64, error) {
+func resolveConfidence(tr Trace, minSamples int) (float64, confidence.Source, error) {
 	if tr.Signal != nil {
-		return confidence.ExtractScore(tr.Signal)
+		return confidence.Extract(tr.Signal, minSamples)
 	}
 	if tr.Confidence != nil {
-		return *tr.Confidence, nil
+		switch src := confidence.Source(tr.ConfidenceSource); src {
+		case confidence.SourceLogProbs, confidence.SourceConsistency, confidence.SourceSelfReported:
+			return *tr.Confidence, src, nil
+		case "":
+			if tr.ProviderSignalPresent {
+				return *tr.Confidence, confidence.SourceLogProbs, nil
+			}
+			return *tr.Confidence, confidence.SourceSelfReported, nil
+		default:
+			return 0, confidence.SourceNone, fmt.Errorf("confidence_source must be logprobs, consistency or self_reported")
+		}
 	}
-	return 0, fmt.Errorf("agent trace requires confidence or confidence_signal")
+	return 0, confidence.SourceNone, fmt.Errorf("agent trace requires confidence or confidence_signal")
 }

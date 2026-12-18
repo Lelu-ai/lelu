@@ -182,6 +182,7 @@ func leluFields(e audit.Event) map[string]any {
 	if e.ProviderSignalPresent {
 		m["provider_signal_present"] = true
 	}
+	put("confidence_source", e.ConfidenceSource)
 	if e.ActorVerified {
 		m["actor_verified"] = true
 	}

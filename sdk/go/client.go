@@ -87,9 +87,10 @@ func NewClient(cfg ClientConfig) *Client {
 // production engines that ignore a self-reported Confidence. It is sent as the
 // engine's confidence_signal field.
 //
-// Provider is "openai", "bedrock" or "local". The engine rejects "anthropic":
-// Anthropic's API exposes no token-level log-probs or probabilities, so such a
-// signal could only be made up.
+// Provider is "openai", "anthropic", "bedrock" or "local". The engine rejects
+// token data for "anthropic": Anthropic's API exposes no token-level log-probs
+// or probabilities, so such a signal could only be made up. A Claude-based
+// agent sends Consistency instead (see ConsistencySignalFor).
 type ConfidenceSignal struct {
 	Provider string `json:"provider"`
 	// TokenLogProbs are token log-probabilities (OpenAI, Bedrock log-prob families).
@@ -100,6 +101,34 @@ type ConfidenceSignal struct {
 	Entropy *float64 `json:"entropy,omitempty"`
 	// EntropyMax normalises Entropy (local models).
 	EntropyMax *float64 `json:"entropy_max,omitempty"`
+	// Consistency is a lower-assurance signal for providers without
+	// log-probs. It may not be combined with the token fields above.
+	Consistency *Consistency `json:"consistency,omitempty"`
+}
+
+// Consistency is a lower-assurance confidence signal for providers without
+// log-probs, such as Claude. Method "self_consistency" (the default): Agreeing
+// of Samples samples of the next tool call proposed the same call. Method
+// "verifier": a second model rated the proposed call Score in [0,1]. The
+// engine scores it against its own, stricter thresholds and reports
+// ConfidenceSource "consistency", never ProviderSignalPresent.
+type Consistency struct {
+	Method   string   `json:"method,omitempty"`
+	Samples  int      `json:"samples,omitempty"`
+	Agreeing int      `json:"agreeing,omitempty"`
+	Score    *float64 `json:"score,omitempty"`
+}
+
+// ConsistencySignalFor builds an "anthropic" self-consistency signal:
+// agreeing of samples samples proposed the same tool call.
+func ConsistencySignalFor(samples, agreeing int) *ConfidenceSignal {
+	return &ConfidenceSignal{Provider: "anthropic", Consistency: &Consistency{Method: "self_consistency", Samples: samples, Agreeing: agreeing}}
+}
+
+// VerifierSignalFor builds an "anthropic" verifier signal from a verifier
+// model's score in [0,1].
+func VerifierSignalFor(score float64) *ConfidenceSignal {
+	return &ConfidenceSignal{Provider: "anthropic", Consistency: &Consistency{Method: "verifier", Score: &score}}
 }
 
 // AuthorizeRequest asks whether an AI agent may call a tool. Authorize sends it
@@ -182,6 +211,9 @@ type AuthDecision struct {
 	// ProviderSignalPresent is true when ConfidenceUsed came from a
 	// well-formed provider Signal rather than a self-reported score.
 	ProviderSignalPresent bool `json:"providerSignalPresent"`
+	// ConfidenceSource is "logprobs", "consistency" (lower assurance),
+	// "self_reported" or "none"; empty from engines that don't report it.
+	ConfidenceSource string `json:"confidenceSource,omitempty"`
 	// ActorVerified is true when a signed agent token or a named agent key
 	// proves the actor.
 	ActorVerified bool    `json:"actorVerified"`
@@ -286,6 +318,7 @@ type agentAuthorizeWire struct {
 	ReviewID              string                 `json:"review_id"`
 	ConfidenceUsed        float64                `json:"confidence_used"`
 	ProviderSignalPresent bool                   `json:"provider_signal_present"`
+	ConfidenceSource      string                 `json:"confidence_source"`
 	RiskScore             float64                `json:"risk_score"`
 	ShadowMode            bool                   `json:"shadow_mode"`
 	WouldHaveAllowed      *bool                  `json:"would_have_allowed"`
@@ -353,6 +386,7 @@ func (w *agentAuthorizeWire) toDecision(tool string, latency time.Duration) *Aut
 		EffectiveScope:        w.EffectiveScope,
 		ConfidenceUsed:        w.ConfidenceUsed,
 		ProviderSignalPresent: w.ProviderSignalPresent,
+		ConfidenceSource:      w.ConfidenceSource,
 		ActorVerified:         w.ActorVerified,
 		RiskScore:             w.RiskScore,
 		ShadowMode:            w.ShadowMode,

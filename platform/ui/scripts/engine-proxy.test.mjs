@@ -143,6 +143,20 @@ test("rejects malformed confidence_signal", () => {
   fails({ action: "x", confidence_signal: { provider: "openai", token_logprobs: ["-0.1"] } }, /token_logprobs/);
   fails({ action: "x", confidence_signal: { provider: "local", entropy: "0.1" } }, /entropy/);
 });
+test("forwards a consistency signal, with or without a provider (#378)", () => {
+  assert.deepEqual(
+    ok({ action: "x", confidence_signal: { provider: "anthropic", consistency: { method: "self_consistency", samples: 5, agreeing: 4, extra: 1 } } }).confidence_signal,
+    { provider: "anthropic", consistency: { method: "self_consistency", samples: 5, agreeing: 4 } },
+  );
+  assert.deepEqual(
+    ok({ action: "x", confidence_signal: { consistency: { method: "verifier", score: 0.9 } } }).confidence_signal,
+    { consistency: { method: "verifier", score: 0.9 } },
+  );
+  fails({ action: "x", confidence_signal: { consistency: "5/5" } }, /consistency' must be an object/);
+  fails({ action: "x", confidence_signal: { consistency: { samples: 4.5, agreeing: 4 } } }, /samples/);
+  fails({ action: "x", confidence_signal: { consistency: { method: "verifier", score: "0.9" } } }, /score/);
+  fails({ action: "x", confidence_signal: { provider: 7, consistency: { samples: 5, agreeing: 5 } } }, /provider/);
+});
 
 // ── decision mapping (same precedence as the SDKs) ──
 test("maps engine responses to decisions", () => {

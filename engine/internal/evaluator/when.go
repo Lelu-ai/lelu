@@ -33,7 +33,10 @@ import (
 //	                               provider_signal_present (bool: confidence
 //	                               came from a confidence_signal, not a
 //	                               self-reported number; always false on the
-//	                               human path)
+//	                               human path) and confidence_source
+//	                               (string: "logprobs", "consistency",
+//	                               "self_reported" or "none"; "none" on
+//	                               the human path)
 //
 // and three the engine derives from action and args to find SQL and shell
 // wherever it was sent (see codeargs.go): code_tool (bool), code_args
@@ -140,6 +143,10 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 			// Lets a rule require a provider signal for risky actions, e.g.
 			// when: '!context.provider_signal_present' → human_review (#253).
 			"provider_signal_present": req.ProviderSignalPresent,
+			// Tells a lower-assurance consistency signal apart from
+			// log-probs, e.g. when: 'context.confidence_source ==
+			// "consistency"' → human_review (#378).
+			"confidence_source": req.confidenceSource(),
 		},
 	}
 }
@@ -153,6 +160,7 @@ func humanWhenInput(req AuthRequest) whenInput {
 			"tenant_id":               req.TenantID,
 			"resource":                stringMap(req.Resource),
 			"provider_signal_present": false,
+			"confidence_source":       "none",
 		},
 	}
 }

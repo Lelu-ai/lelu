@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateApiKey } from "@/lib/apikeys";
 import { auditNextCursor, listAuditEvents, parseAuditQuery } from "@/lib/audit";
+import { signingStatus } from "@/lib/audit-chain";
 import { PLANS } from "@/lib/billing/plans";
 import { getUserPlan } from "@/lib/quota";
 
@@ -55,6 +56,8 @@ export async function GET(req: NextRequest) {
       limit: pageSize,
       cursor,
       next_cursor: auditNextCursor(events, pageSize),
+      // Whether new events are signed; see /api/v1/audit/export and /api/v1/audit/jwks.
+      integrity: signingStatus(),
     });
   } catch (err) {
     console.error("[api/v1/audit]", err);

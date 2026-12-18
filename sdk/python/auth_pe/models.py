@@ -24,7 +24,8 @@ from pydantic import (
 # "anthropic" is deliberately excluded: Anthropic's API exposes no token-level
 # log-probs or probabilities on any model, and the engine rejects it too
 # (engine/internal/confidence/extract.go).
-ConfidenceProvider = Literal["openai", "bedrock", "local"]
+ConfidenceProvider = Literal["openai", "anthropic", "bedrock", "local"]
+ConfidenceSource = Literal["logprobs", "consistency", "self_reported", "none"]
 
 
 def resource_strings(value: Any) -> Any:
@@ -57,6 +58,60 @@ def _ensure_finite_float(value: float, field_name: str) -> float:
     return float(value)
 
 
+class ConsistencySignal(BaseModel):
+    """Lower-assurance confidence for providers without log-probs, such as Claude.
+
+    ``self_consistency`` (default): ``agreeing`` of ``samples`` samples of the
+    next tool call proposed the same call. ``verifier``: a second model rated
+    the proposed call ``score`` in [0, 1]. The engine scores it against its own,
+    stricter thresholds and reports ``confidence_source == "consistency"``,
+    never as a provider signal. Mirrors ``confidence.Consistency`` in
+    ``engine/internal/confidence/consistency.go``.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    method: Literal["self_consistency", "verifier"] = "self_consistency"
+    samples: int | None = Field(default=None, ge=1)
+    agreeing: int | None = Field(default=None, ge=0)
+    score: float | None = Field(default=None)
+
+    @model_validator(mode="after")
+    def _validate_method_fields(self) -> "ConsistencySignal":
+        if self.method == "self_consistency":
+            if self.samples is None or self.agreeing is None:
+                raise ValueError("self_consistency requires samples and agreeing")
+            if self.agreeing > self.samples:
+                raise ValueError("agreeing cannot exceed samples")
+            if self.score is not None:
+                raise ValueError("score is for method 'verifier'")
+        else:
+            if self.score is None:
+                raise ValueError("verifier requires score")
+            fv = _ensure_finite_float(self.score, "score")
+            if not 0.0 <= fv <= 1.0:
+                raise ValueError("score must be in [0, 1]")
+            if self.samples is not None or self.agreeing is not None:
+                raise ValueError("samples and agreeing are for method 'self_consistency'")
+        return self
+
+    def to_wire_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"method": self.method}
+        if self.method == "self_consistency":
+            out["samples"] = self.samples
+            out["agreeing"] = self.agreeing
+        else:
+            out["score"] = self.score
+        return out
+
+    def extract_score(self) -> float:
+        if self.method == "self_consistency":
+            assert self.samples is not None and self.agreeing is not None
+            return self.agreeing / self.samples
+        assert self.score is not None
+        return float(self.score)
+
+
 class ConfidenceSignal(BaseModel):
     """Raw token-level or entropy confidence data from an LLM provider response.
 
@@ -87,6 +142,13 @@ class ConfidenceSignal(BaseModel):
         default=None,
         validation_alias=AliasChoices("entropy_max", "entropyMax"),
         description="Max entropy > 0 used to normalise entropy (local models).",
+    )
+    consistency: ConsistencySignal | None = Field(
+        default=None,
+        description=(
+            "Lower-assurance consistency signal for providers without log-probs "
+            "(e.g. Anthropic). Not combinable with token data."
+        ),
     )
 
     @field_validator("token_logprobs")
@@ -135,6 +197,22 @@ class ConfidenceSignal(BaseModel):
 
     @model_validator(mode="after")
     def _validate_provider_fields(self) -> "ConfidenceSignal":
+        if self.consistency is not None:
+            if (
+                self.token_logprobs is not None
+                or self.token_probabilities is not None
+                or self.entropy is not None
+                or self.entropy_max is not None
+            ):
+                raise ValueError(
+                    "a confidence signal carries either token data or consistency, not both"
+                )
+            return self
+        if self.provider == "anthropic":
+            raise ValueError(
+                "provider 'anthropic' exposes no token-level data; send consistency "
+                "(LeluClient.signal_from.consistency) or omit the signal"
+            )
         if self.provider == "openai":
             if not self.token_logprobs:
                 raise ValueError("provider 'openai' requires token_logprobs")
@@ -161,6 +239,8 @@ class ConfidenceSignal(BaseModel):
             payload["entropy"] = self.entropy
         if self.entropy_max is not None:
             payload["entropy_max"] = self.entropy_max
+        if self.consistency is not None:
+            payload["consistency"] = self.consistency.to_wire_dict()
         return payload
 
     @model_serializer
@@ -169,6 +249,8 @@ class ConfidenceSignal(BaseModel):
 
     def extract_score(self) -> float:
         """Compute the confidence score in [0, 1] matching ``confidence/extract.go``."""
+        if self.consistency is not None:
+            return self.consistency.extract_score()
         if self.provider == "openai":
             assert self.token_logprobs is not None
             return _score_from_logprobs(self.token_logprobs)
@@ -362,6 +444,15 @@ class AuthDecision(BaseModel):
             "provider produced it."
         ),
     )
+    confidence_source: ConfidenceSource | None = Field(
+        default=None,
+        description=(
+            "Where the engine's confidence came from: 'logprobs', 'consistency' (a "
+            "lower-assurance signal scored against its own thresholds), 'self_reported' "
+            "or 'none'; None from engines that don't report it. Policy can read it "
+            "(context.confidence_source)."
+        ),
+    )
 
     @property
     def allowed(self) -> bool:
@@ -470,6 +561,8 @@ class ReviewWhy(BaseModel):
     confidence: float = 0.0
     #: True when that confidence came from a provider signal.
     provider_signal_present: bool = False
+    #: "logprobs", "consistency", "self_reported" or "none"; None from older engines.
+    confidence_source: ConfidenceSource | None = None
     #: True when the call sent no confidence at all.
     confidence_missing: bool = False
     risk_score: float | None = None

@@ -138,6 +138,13 @@ const STRING_TAIL = 150;
 const MAX_ARGS = 4000;
 const MAX_REASON = 400;
 const MAX_NAME = 120;
+/**
+ * The width of the two summary lines under the first line. Some clients show
+ * only the first few lines of a prompt (Claude Code shows three, blank ones
+ * included, and can't expand the rest), so the call and its arguments come
+ * first, each on one line short enough not to wrap in a narrow panel.
+ */
+const SUMMARY_WIDTH = 100;
 
 /**
  * Everything that can hide or reorder text: control, format, private-use and
@@ -223,10 +230,18 @@ export function buildPrompt(call: HeldCall, item: ReviewItem): ElicitRequestForm
     "Arguments:",
     ...lines,
   ].map((l) => `    ${l}`);
+  // Lines 2 and 3, for clients that show only the start of the message. They
+  // are indented like the block, since the names and arguments come from the
+  // server and the agent.
+  const summary = [
+    oneLine(`${call.action} on ${call.serverName}`, SUMMARY_WIDTH),
+    oneLine(JSON.stringify(call.args), SUMMARY_WIDTH),
+  ].map((l) => `    ${l}`);
   return {
     mode: "form",
     message: [
       "Lelu is holding a call until you decide.",
+      ...summary,
       "",
       ...block,
       "",

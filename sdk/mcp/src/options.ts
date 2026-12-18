@@ -7,7 +7,7 @@
 /** Options that take no value. */
 const BOOLEAN = {
   engine: ["no-local"],
-  proxy: ["allow-insecure-http", "no-scan-output"],
+  proxy: ["allow-insecure-http", "no-scan-output", "approve-in-chat"],
   add: ["cursor", "claude", "open-code", "vscode", "manual", "write"],
   "reviewer-key": ["stdin", "allow-pipe"],
 } as const;

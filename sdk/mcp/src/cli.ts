@@ -43,6 +43,7 @@
 import { runAdd } from "./add.js";
 import { LELU_MCP_VERSION, NO_DECISION, runStdio, runHttp } from "./server.js";
 import { COMMANDS, engineUrlError, optionError, parseArgs, type Command } from "./options.js";
+import { chatReviewerKey } from "./chat-approval.js";
 import { describeUpstream, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { parseHostList } from "./sanitize.js";
 import { resolveRemoteUpstream, type UpstreamSpec } from "./upstream.js";
@@ -161,6 +162,11 @@ the redirect's tool instead. The engine options above apply. Give either
                           confidence threshold in your policy never fires; none
                           lets the engine's missing-signal mode decide
   --review-timeout <ms>   How long to hold a call for human review (default: 300000)
+  --approve-in-chat       Also ask about a held call in the MCP client, if it can show
+                          prompts. Local engine only, and only while the reviewer
+                          key file exists (not after "lelu-mcp reviewer-key"). An
+                          approval is only as trustworthy as the client: some can
+                          be set to answer prompts without asking you
   --no-scan-output        Don't send tool output, resource and prompt text to the
                           engine's injection scan (or LELU_SCAN_OUTPUT=off). Output
                           is still wrapped in <untrusted_tool_output> and image-stripped
@@ -565,6 +571,7 @@ async function main() {
         process.exit(1);
       }
     }
+    const chat = flags["approve-in-chat"] === "true" ? await chatReviewerKey(localEngine !== undefined) : undefined;
     console.error(`[lelu-mcp] Starting enforcing proxy`);
     console.error(`[lelu-mcp]   Engine URL : ${engineUrl}`);
     console.error(`[lelu-mcp]   Upstream   : ${describeUpstream(spec)}`);
@@ -574,8 +581,12 @@ async function main() {
       console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
     }
     console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
+    if (chat) {
+      console.error(`[lelu-mcp]   Chat approval: ${chat.reviewerKey ? "on; an approval is only as trustworthy as the MCP client" : `off: ${chat.unavailable}`}`);
+    }
     try {
       await runProxy({
+        ...(chat?.reviewerKey ? { chatApproval: { reviewerKey: chat.reviewerKey } } : {}),
         engineUrl,
         apiKey,
         ...(proxyApiKey ? { proxyApiKey } : {}),

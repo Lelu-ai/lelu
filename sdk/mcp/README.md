@@ -225,10 +225,48 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 | `--actor <name>` | `mcp_proxy` | Actor the engine sees for every call |
 | `--confidence <0-1\|none>` | `1` | The proxy has no confidence signal from the model, so it reports the same number for every call. **With the default `1`, confidence thresholds in your policy never trigger: the confidence gate does nothing.** Only policy rules and the risk model decide (high-criticality actions still go to review). `none` sends no confidence, so the engine's missing-signal mode decides (in local mode that routes every call to review) |
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
+| `--approve-in-chat` | off | Also ask about a held call in the MCP client; see [Approve in the chat](#approve-in-the-chat---approve-in-chat) |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
 | `--inject-credential <spec>` | | Inject a stored vault credential into upstream `Authorization`/custom headers (`provider:header=Name[:raw]`) or stdio env (`provider:env=VAR`) only after the call is allowed, using `LELU_PROXY_KEY` (`--proxy-api-key`). **Security boundary:** if `lelu-mcp proxy` runs as the same OS user as an agent with shell access, the agent can read `LELU_PROXY_KEYS` from the proxy's config or environment and fetch tokens for its own allowed calls. To keep raw tokens fully away from the agent, run the proxy as a separate OS user or on another host |
 | `--user-id <id>` | `default` | User identity for `--inject-credential` (also sent as `acting_for` on authorize requests) |
+
+### Approve in the chat (`--approve-in-chat`)
+
+With this flag, the proxy also asks about a held call in your MCP client, if
+the client can show prompts (MCP elicitation, form mode). You see the server,
+the call, why it was held and its arguments, and choose **Approve this call
+once** or **Deny**:
+
+```bash
+claude mcp add filesystem -- npx -y lelu-mcp proxy --server-name filesystem \
+  --preset coding-agent --approve-in-chat -- npx -y @modelcontextprotocol/server-filesystem "$PWD"
+```
+
+The answer resolves the same review that Slack or `curl` would, so whoever
+answers first decides. Declining the prompt denies the call. Closing it, or
+sending no choice, decides nothing: the call stays held for the other channels
+until `--review-timeout`.
+
+**A chat approval is only as trustworthy as the client.** The model can't
+answer the prompt, but the proxy relies on the client to ask you. Some clients
+can answer for you: a Claude Code
+[`Elicitation` hook](https://code.claude.com/docs/en/hooks#elicitation) can
+accept prompts with no dialog, and an agent that can edit the client's settings
+could add one.
+
+The proxy approves with `~/.lelu/engine.reviewer.key`, so the flag has no
+effect, and says so at startup, when:
+
+- you ran `lelu-mcp reviewer-key`, which takes the secret off this machine
+- you set your own `LELU_REVIEWER_KEYS` or `LELU_REVIEWER_KEY_HASHES`
+- the engine isn't the local one (`--engine-url`, `--no-local`)
+
+The proxy never asks in the chat about a tool whose definition changed or that
+looks like another tool: approving that accepts the new definition for good, not
+one call. It needs an engine that reports why a call was held; with an older one
+(0.4.3, for example) there is no prompt. The audit log records a chat approval
+in the reviewer's note.
 
 ### Remote servers (`--url`)
 

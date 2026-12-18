@@ -38,7 +38,7 @@ describe("optionError", () => {
     expect(check("start", "--engine-url", "http://x", "--api-key", "k", "--timeout", "1", "--transport", "http", "--port", "1",
       "--no-local", "--preset", "general", "--audit-file", "a")).toBeUndefined();
     expect(check("proxy", "--url", "https://x", "--header", "A: b", "--allow-insecure-http", "--server-name", "s", "--actor", "a",
-      "--confidence", "none", "--review-timeout", "1", "--no-scan-output", "--allow-image-hosts", "h", "--inject-credential", "g:env=T",
+      "--confidence", "none", "--review-timeout", "1", "--no-scan-output", "--approve-in-chat", "--allow-image-hosts", "h", "--inject-credential", "g:env=T",
       "--user-id", "u", "--proxy-api-key", "k", "--filter-tools", "off", "--preset", "general", "--no-local")).toBeUndefined();
     expect(check("add", "--cursor", "--claude", "--open-code", "--manual", "--write", "--mode", "sse", "--preset", "general", "--url", "http://x")).toBeUndefined();
     expect(check("reviewer-key", "--stdin", "--allow-pipe", "--format", "scrypt")).toBeUndefined();

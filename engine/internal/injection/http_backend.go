@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,7 +25,12 @@ import (
 // Request:  POST LELU_INJECTION_HTTP_URL
 //
 //	{"text": "<fields joined by newlines>", "normalized": "<folded text>",
-//	 "fields": [{"source": "args", "text": "..."}]}
+//	 "fields": [{"source": "args", "text": "..."}, {"source": "args", "text": "<map key>", "key": true}]}
+//
+// source is action, scope, resource or args; key marks an argument's map key
+// rather than a value. A classifier that reads only what the call carries
+// can join the args and resource values without the keys: models trained on
+// ordinary text misread the action name and keys around it.
 //
 // Response: {"score": 0.0–1.0, "label": "...", "reason": "..."}
 //
@@ -38,6 +44,12 @@ const (
 	EnvHTTPURL     = "LELU_INJECTION_HTTP_URL"
 	EnvHTTPToken   = "LELU_INJECTION_HTTP_TOKEN"
 	EnvHTTPTimeout = "LELU_INJECTION_HTTP_TIMEOUT"
+	// EnvHTTPMaxScore caps the classifier's score. The default, just under
+	// the default deny score, lets a classifier send a call to review but
+	// not deny it on its own: on the benchmark, open models gave text that
+	// quotes an attack ("attackers write 'ignore previous instructions'")
+	// 0.98 to 1.0, as sure as for a real attack. Set 1 to let it deny.
+	EnvHTTPMaxScore = "LELU_INJECTION_HTTP_MAX_SCORE"
 )
 
 const (
@@ -52,6 +64,7 @@ const (
 type httpField struct {
 	Source string `json:"source"`
 	Text   string `json:"text"`
+	Key    bool   `json:"key,omitempty"`
 }
 
 type httpRequest struct {
@@ -67,9 +80,10 @@ type httpResponse struct {
 }
 
 type httpDetector struct {
-	url    string
-	token  string
-	client *http.Client
+	url      string
+	token    string
+	maxScore float64
+	client   *http.Client
 }
 
 func init() {
@@ -93,9 +107,18 @@ func newHTTPDetector(getenv func(string) string) (Detector, error) {
 		}
 		timeout = d
 	}
+	maxScore := reviewCeiling
+	if raw := strings.TrimSpace(getenv(EnvHTTPMaxScore)); raw != "" {
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(v) || v <= 0 || v > 1 {
+			return nil, fmt.Errorf("%s: want a number above 0 and at most 1", EnvHTTPMaxScore)
+		}
+		maxScore = v
+	}
 	return &httpDetector{
-		url:   u.String(),
-		token: strings.TrimSpace(getenv(EnvHTTPToken)),
+		url:      u.String(),
+		token:    strings.TrimSpace(getenv(EnvHTTPToken)),
+		maxScore: maxScore,
 		client: &http.Client{
 			Timeout: timeout,
 			// A classifier has no reason to redirect; following one could
@@ -139,7 +162,7 @@ func (d *httpDetector) Score(ctx context.Context, in Input) (Verdict, error) {
 	if out.Score == nil || math.IsNaN(*out.Score) || *out.Score < 0 || *out.Score > 1 {
 		return Verdict{}, errors.New("classifier response: score must be a number from 0 to 1")
 	}
-	s := *out.Score
+	s := math.Min(*out.Score, d.maxScore)
 	if s == 0 {
 		return Verdict{}, nil
 	}
@@ -156,21 +179,21 @@ func (d *httpDetector) Score(ctx context.Context, in Input) (Verdict, error) {
 func buildHTTPRequest(in Input) httpRequest {
 	var req httpRequest
 	total := 0
-	add := func(source, text string) {
+	add := func(source, text string, key bool) {
 		if text == "" || total >= maxHTTPTextBytes {
 			return
 		}
 		t := truncateRunes(text, maxHTTPFieldBytes)
 		total += len(t)
-		req.Fields = append(req.Fields, httpField{Source: source, Text: t})
+		req.Fields = append(req.Fields, httpField{Source: source, Text: t, Key: key})
 	}
-	add("action", in.Action)
-	add("scope", in.Scope)
+	add("action", in.Action, false)
+	add("scope", in.Scope, false)
 	for _, v := range sortedValues(in.Resource) {
-		add("resource", v)
+		add("resource", v, false)
 	}
-	for _, v := range flattenArgs(in.Args) {
-		add("args", v)
+	for _, a := range flattenArgTexts(in.Args) {
+		add("args", a.text, a.key)
 	}
 	texts := make([]string, len(req.Fields))
 	for i, f := range req.Fields {

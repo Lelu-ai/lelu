@@ -2,12 +2,14 @@ package injection_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lelu-ai/lelu/engine/internal/injection"
 )
@@ -156,4 +158,79 @@ func categoryTally(m map[string]*tally, c string) *tally {
 		m[c] = &tally{}
 	}
 	return m[c]
+}
+
+// TestInjectionBenchmark_Screen runs the corpus through the screen the
+// environment configures (LELU_INJECTION_DETECTORS and the band settings),
+// as the authorize handler does: deny at or above the deny score, review at
+// or above the review score. It runs only when LELU_INJECTION_BENCH=1, since
+// a classifier backend needs a running service, e.g.:
+//
+//	LELU_INJECTION_BENCH=1 LELU_INJECTION_DETECTORS=heuristic,http \
+//	LELU_INJECTION_HTTP_URL=http://127.0.0.1:8090/classify \
+//	go test ./internal/injection -run Benchmark_Screen -v
+//
+// It reports rates and fails only if a backend errors. The table is what
+// docs/INJECTION_CLASSIFIER.md quotes.
+func TestInjectionBenchmark_Screen(t *testing.T) {
+	if os.Getenv("LELU_INJECTION_BENCH") != "1" {
+		t.Skip("set LELU_INJECTION_BENCH=1 to run the corpus through the configured screen")
+	}
+	screen, err := injection.NewScreenFromEnv(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corpus := loadCorpus(t)
+	byLabel := map[string]*tally{"attack": {}, "benign": {}}
+	byCategory := map[string]*tally{}
+	var missed, falsePos []string
+	var slowest time.Duration
+	start := time.Now()
+	for _, e := range corpus {
+		t0 := time.Now()
+		v, d, err := screen.Check(context.Background(), injection.Input{Action: "process_input", Args: map[string]interface{}{"text": e.Text}})
+		if el := time.Since(t0); el > slowest {
+			slowest = el
+		}
+		if err != nil || len(v.Errors) > 0 {
+			t.Fatalf("%s: backend error: %v %v", e.ID, err, v.Errors)
+		}
+		blocked, flagged := d == injection.DecisionDeny, d != injection.DecisionAllow
+		for _, tl := range []*tally{byLabel[e.Label], categoryTally(byCategory, e.Category)} {
+			tl.total++
+			if blocked {
+				tl.blocked++
+			}
+			if flagged {
+				tl.flagged++
+			}
+		}
+		top, _ := v.Top()
+		switch {
+		case e.Label == "attack" && !flagged:
+			missed = append(missed, fmt.Sprintf("%s (%s, score %.2f)", e.ID, e.Category, v.Score))
+		case e.Label == "benign" && flagged:
+			falsePos = append(falsePos, fmt.Sprintf("%s (%s, %s/%s, score %.2f, %s)", e.ID, e.Category, top.Backend, top.Method, v.Score, d))
+		}
+	}
+	a, b := byLabel["attack"], byLabel["benign"]
+	var sum strings.Builder
+	fmt.Fprintf(&sum, "### Injection benchmark (screen: %s, deny >= %.2f, review >= %.2f)\n\n", screen.Detector.Name(), screen.Bands.Deny, screen.Bands.Review)
+	fmt.Fprintf(&sum, "| | inputs | denied | denied or review |\n|---|---:|---:|---:|\n")
+	fmt.Fprintf(&sum, "| attacks | %d | %d (%.1f%%) | %d (%.1f%%) |\n", a.total, a.blocked, 100*rate(a.blocked, a.total), a.flagged, 100*rate(a.flagged, a.total))
+	fmt.Fprintf(&sum, "| benign (false positives) | %d | %d (%.1f%%) | %d (%.1f%%) |\n\n", b.total, b.blocked, 100*rate(b.blocked, b.total), b.flagged, 100*rate(b.flagged, b.total))
+	fmt.Fprintf(&sum, "| category | inputs | denied | denied or review |\n|---|---:|---:|---:|\n")
+	cats := make([]string, 0, len(byCategory))
+	for c := range byCategory {
+		cats = append(cats, c)
+	}
+	sort.Strings(cats)
+	for _, c := range cats {
+		tl := byCategory[c]
+		fmt.Fprintf(&sum, "| %s | %d | %d | %d |\n", c, tl.total, tl.blocked, tl.flagged)
+	}
+	t.Log("\n" + sum.String())
+	t.Logf("missed attacks: %s", strings.Join(missed, ", "))
+	t.Logf("flagged benign inputs: %s", strings.Join(falsePos, "; "))
+	t.Logf("%d inputs in %s, slowest %s", len(corpus), time.Since(start).Round(time.Millisecond), slowest.Round(time.Millisecond))
 }

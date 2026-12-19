@@ -241,8 +241,8 @@ func TestDecisionFor_NeverEmitsAllow(t *testing.T) {
 			t.Errorf("%s: output must not contain permissionDecision at all, got %s", name, raw)
 		}
 	}
-	if got := decisionFor(lelu.Response{Outcome: lelu.OutcomeAllow, Shadow: true, Reason: "r"}).HookSpecificOutput.AdditionalContext; got != "r" {
-		t.Errorf("shadow reason should still reach the model, got %q", got)
+	if got := decisionFor(lelu.Response{Outcome: lelu.OutcomeAllow, Shadow: true, Reason: "r"}).HookSpecificOutput.AdditionalContext; got != "" {
+		t.Errorf("shadow mode should not send additionalContext to the model, got %q", got)
 	}
 }
 

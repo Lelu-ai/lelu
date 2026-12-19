@@ -71,8 +71,8 @@ func (e *Engine) Decide(req Request) Response {
 			real = Response{
 				Outcome: OutcomeAsk,
 				Rule:    "loop-detection",
-				Reason: fmt.Sprintf("this exact action has repeated %d times in this session within the last %ds — possible runaway loop, routing to human review",
-					count, e.Policy.LoopDetection.WindowSeconds),
+				Reason: fmt.Sprintf("repeated %s (%d identical calls in this session within the last %ds) — possible runaway loop, routing to human review",
+					loopTargetLabel(req), count, e.Policy.LoopDetection.WindowSeconds),
 			}
 		}
 	}

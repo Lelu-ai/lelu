@@ -278,8 +278,8 @@ func TestCodexOutputFor_ShadowModeNeverBlocksOrdinaryRules(t *testing.T) {
 	if ok && out.HookSpecificOutput.PermissionDecision != "" {
 		t.Fatalf("shadow mode blocked: %+v", out)
 	}
-	if !ok || !strings.Contains(out.HookSpecificOutput.AdditionalContext, "shadow mode") {
-		t.Errorf("shadow mode should still report what it would have done: %+v", out)
+	if ok && out.HookSpecificOutput.AdditionalContext != "" {
+		t.Errorf("shadow mode should not send additionalContext to the model: %+v", out)
 	}
 }
 

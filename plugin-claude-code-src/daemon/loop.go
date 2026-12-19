@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 	"time"
 )
@@ -29,15 +31,19 @@ type loopEvent struct {
 type LoopTracker struct {
 	mu      sync.Mutex
 	history map[string][]loopEvent
+	asked   map[string]bool
 }
 
 func NewLoopTracker() *LoopTracker {
-	return &LoopTracker{history: make(map[string][]loopEvent)}
+	return &LoopTracker{
+		history: make(map[string][]loopEvent),
+		asked:   make(map[string]bool),
+	}
 }
 
 // Check records this action under (sessionID, key) and reports whether it
-// has now recurred at least cfg.RepeatThreshold times within the trailing
-// cfg.WindowSeconds for that session.
+// has now reached cfg.RepeatThreshold within the trailing cfg.WindowSeconds
+// for that session (asking once per loop until the key ages out of the window).
 func (lt *LoopTracker) Check(cfg LoopConfig, sessionID, key string, now time.Time) (isLoop bool, count int) {
 	if !cfg.Enabled || sessionID == "" || key == "" {
 		return false, 0
@@ -54,6 +60,19 @@ func (lt *LoopTracker) Check(cfg LoopConfig, sessionID, key string, now time.Tim
 			kept = append(kept, e)
 		}
 	}
+	// If the key had already aged out of the window before this call, allow asking again.
+	stillPresent := false
+	for _, e := range kept {
+		if e.key == key {
+			stillPresent = true
+			break
+		}
+	}
+	askKey := sessionID + "\x00" + key
+	if !stillPresent {
+		delete(lt.asked, askKey)
+	}
+
 	kept = append(kept, loopEvent{key: key, ts: now})
 	lt.history[sessionID] = kept
 
@@ -63,22 +82,58 @@ func (lt *LoopTracker) Check(cfg LoopConfig, sessionID, key string, now time.Tim
 		}
 	}
 
-	return count >= cfg.RepeatThreshold, count
+	if count >= cfg.RepeatThreshold && !lt.asked[askKey] {
+		lt.asked[askKey] = true
+		return true, count
+	}
+	return false, count
 }
 
 // LoopKey builds the identity a repeated action is tracked under — the
-// exact tool + exact command/path, not a fuzzy similarity match. Exact
-// repetition is the actual signature seen in the real runaway-loop and
-// recursive-sub-agent issues this is meant to catch.
+// exact tool + exact command/path/content, not a fuzzy similarity match.
+// Edits include a hash of old_string+new_string (or content) so distinct
+// edits to the same file never trip loop detection.
 func LoopKey(req Request) string {
 	switch req.Tool {
 	case "Bash":
 		return "Bash:" + req.Command
-	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+	case "Edit", "MultiEdit", "NotebookEdit":
+		if req.OldString != "" || req.NewString != "" || req.Content != "" {
+			h := sha256.Sum256([]byte(req.OldString + "\x00" + req.NewString + "\x00" + req.Content))
+			return req.Tool + ":" + req.FilePath + ":" + hex.EncodeToString(h[:8])
+		}
 		return req.Tool + ":" + req.FilePath
+	case "Write":
+		if req.Content != "" {
+			h := sha256.Sum256([]byte(req.Content))
+			return "Write:" + req.FilePath + ":" + hex.EncodeToString(h[:8])
+		}
+		return "Write:" + req.FilePath
 	case "WebFetch":
 		return "WebFetch:" + req.URL
 	default:
 		return ""
+	}
+}
+
+func loopTargetLabel(req Request) string {
+	switch req.Tool {
+	case "Bash":
+		if req.Command != "" {
+			return "Bash command"
+		}
+		return "Bash"
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		if req.FilePath != "" {
+			return req.Tool + " on " + req.FilePath
+		}
+		return req.Tool
+	case "WebFetch":
+		if req.URL != "" {
+			return "WebFetch to " + req.URL
+		}
+		return "WebFetch"
+	default:
+		return req.Tool
 	}
 }

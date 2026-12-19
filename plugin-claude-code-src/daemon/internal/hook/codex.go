@@ -290,10 +290,7 @@ func codexDecisionFor(resp daemon.Response) (hookOutput, bool) {
 		out.PermissionDecision = "deny"
 		out.PermissionDecisionReason = codexAskPrefix + resp.Reason
 	default:
-		if !(resp.Shadow && resp.Reason != "") {
-			return hookOutput{}, false
-		}
-		out.AdditionalContext = resp.Reason
+		return hookOutput{}, false
 	}
 	return hookOutput{HookSpecificOutput: out}, true
 }

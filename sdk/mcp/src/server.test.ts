@@ -32,7 +32,37 @@ describe("formatAgentDecision", () => {
   it("passes compute, safe_tool and safe_args through", () => {
     const safe_args = { path: "/tmp/lelu-sandbox/{original}", sandboxed: true };
     const out = formatAgentDecision({ ...base, allowed: true, compute: true, safe_tool: "write_file", safe_args });
-    expect(out).toMatchObject({ status: "COMPUTE", compute: true, safe_tool: "write_file", safe_args });
+    expect(out).toMatchObject({ status: "COMPUTE", allowed: false, compute: true, safe_tool: "write_file", safe_args });
+  });
+
+  it("derives allowed from status across all decision states", () => {
+    const safe_args = { env: "staging" };
+    expect(formatAgentDecision({ ...base, allowed: true })).toMatchObject({
+      status: "ALLOWED",
+      allowed: true,
+    });
+    expect(formatAgentDecision({ ...base, allowed: false })).toMatchObject({
+      status: "DENIED",
+      allowed: false,
+    });
+    expect(formatAgentDecision({ ...base, allowed: true, requires_human_review: true, review_id: "rev-2" })).toMatchObject({
+      status: "REQUIRES_HUMAN_REVIEW",
+      allowed: false,
+      review_id: "rev-2",
+    });
+    expect(formatAgentDecision({
+      ...base,
+      allowed: true,
+      compute: true,
+      safe_tool: "view_staging_report",
+      safe_args,
+    })).toMatchObject({
+      status: "COMPUTE",
+      allowed: false,
+      compute: true,
+      safe_tool: "view_staging_report",
+      safe_args,
+    });
   });
 
   it("reads a redirect sent with allowed: false (#115)", () => {

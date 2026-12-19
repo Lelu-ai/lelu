@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# agentgateway in front of an MCP server, with every tool call, tool result
+# and tool list sent to lelu-extmcp (listening on localhost:9001).
+mcp:
+  port: 3000
+  policies:
+    cors:
+      allowOrigins: ["*"]
+      allowHeaders: ["*"]
+      exposeHeaders: ["Mcp-Session-Id"]
+    mcpGuardrails:
+      processors:
+      - kind: remote
+        host: "localhost:9001"
+        # Reject the call if lelu-extmcp can't be reached.
+        failureMode: failClosed
+        # CEL values sent to lelu-extmcp as metadata_context.
+        metadata:
+          # The tool's name, so results can be attributed to it.
+          tool: "mcp.tool.name"
+          # The MCP session, so injected output taints the session's later
+          # calls. In the request phase lelu-extmcp also reads the
+          # mcp-session-id header.
+          session: "mcp.sessionId"
+          # With mcpAuthentication or a jwtAuth policy, use the verified
+          # caller as Lelu's actor:
+          # actor: "jwt.sub"
+        # Headers lelu-extmcp reads in the request phase. Nothing else is sent.
+        requestHeaders:
+          allowed: ["mcp-session-id", "x-lelu-agent-token"]
+        methods:
+          tools/call: full     # authorize the call, then scan its result
+          tools/list: response # hide poisoned or drifted tools
+  targets:
+  - name: everything
+    stdio:
+      cmd: npx
+      args: ["-y", "@modelcontextprotocol/server-everything"]

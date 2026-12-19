@@ -86,9 +86,10 @@ Run the tests for the part you changed before opening a pull request.
 | Control plane | `cd platform && go test ./...` |
 | Dashboard | `cd platform/ui && npm ci && npm run typecheck && npm run lint` |
 
-CI runs the engine, TypeScript SDK, Python SDK, control-plane and dashboard
-checks on every pull request. The plugin, Go SDK, MCP server and OpenClaw
-tests only run at release time today, so run them locally if you touch those.
+CI runs the engine, TypeScript SDK, Python SDK, Go SDK, MCP server,
+control-plane and dashboard checks on every pull request. The Claude Code
+plugin unit tests and OpenClaw tests only run at release time today, so run
+them locally if you touch those.
 
 ## Open a pull request
 
@@ -117,14 +118,15 @@ tests only run at release time today, so run them locally if you touch those.
 
 | Check | Runs | What it does |
 |---|---|---|
-| `Go Engine — test & lint`, `Go Engine — govulncheck` | every PR | Engine build, tests with `-race` and golangci-lint; govulncheck |
-| `Go Platform — build & lint` | every PR | Control-plane build, tests and golangci-lint |
-| `TypeScript SDK — test`, `Python SDK — test (3.11)`, `(3.12)` | every PR | SDK tests |
-| `UI — Trace Explorer build check` | every PR | Dashboard type-check and `next build` |
-| `Docker — build check`, `Helm — lint & template` | every PR | Images build; the chart lints and renders |
-| `shadow-smoke` | every PR | Shadow-mode detector smoke tests |
+| `Go Engine — test & lint`, `Go Engine — govulncheck` | every PR | Engine build, tests with `-race`, conformance cases, and golangci-lint; govulncheck |
+| `Go Platform — build & lint` | every PR | Control-plane build, tests with `-race` (against Postgres), and golangci-lint |
+| `TypeScript SDK — test`, `Python SDK — test (3.11)`, `(3.12)` | every PR | TypeScript SDK audit, type-check, tests and build; Python SDK tests and mypy |
+| `Go SDK — test`, `MCP server — test` | every PR | Go SDK `go vet` and `-race` tests (including conformance); MCP server type-check and tests |
+| `UI — Trace Explorer build check` | every PR | Dashboard type-check, billing and injection-benchmark tests, and `next build` |
+| `Docker — build check`, `Helm — lint & template` | every PR | Engine Docker image builds; Helm chart lints and renders |
+| `shadow-smoke` | every PR | Shadow-mode detector smoke tests (`engine` unit tests) |
 | `Analyze (go)`, `(javascript-typescript)`, `(python)`, `(actions)`, `CodeQL` | every PR | CodeQL code scanning |
-| `Fuzz…` (one per fuzz target) | PRs that touch `engine/` or `plugin-claude-code-src/daemon/` | Short fuzzing run |
+| `Fuzz…` (one per fuzz target) | PRs that touch `engine/`, `plugin-claude-code-src/daemon/`, or `.github/workflows/fuzz.yml` | Short fuzzing run (30s per target) |
 | `Security — Trivy scan` | pushes to `main` only | Shows as skipped on a PR |
 | `Vercel` | every PR; builds only if `platform/ui/` changed | Preview deploy of the website and dashboard |
 

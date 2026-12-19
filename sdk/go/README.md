@@ -106,6 +106,10 @@ client := lelu.NewClient(lelu.ClientConfig{
 - `RedeemReview(ctx, reviewID, req)` — check an approval against the request about to run (`POST /v1/queue/{id}/redeem`). Pass the same `AuthorizeRequest`; a request that differs from the approved one, or a second redemption, is refused with `Allowed: false`, not an error.
 - `WaitAndRedeem(ctx, reviewID, req, timeout)` — both of the above; the call to make after a `human_review` decision.
 - `GetReview(ctx, reviewID)` — fetch a review item.
+- `ListPendingReviews(ctx, reviewerKey)` — list pending reviews (`GET /v1/queue/pending`; requires a reviewer key when `LELU_REVIEWER_KEYS` is set).
+- `ApproveReview(ctx, reviewID, opts)` / `DenyReview(ctx, reviewID, opts)` — approve or deny a review (`POST /v1/queue/{id}/approve|deny`). Agents should not hold reviewer keys.
+- `ReportExecution(ctx, report)` — report execution outcome (`POST /v1/executions`).
+- `ListGrants(ctx, activeOnly)` / `RevokeGrant(ctx, grantID)` — manage standing grants.
 - `DiscoverLocalEngine()` — the running `lelu-mcp` engine recorded in `LELU_HOME`, if any.
 - `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`.
 - `MintToken(ctx, req)` — mint JIT tokens via `/v1/tokens/mint`

@@ -592,6 +592,16 @@ the actor its token names.
 - Run it behind TLS (an ingress or reverse proxy) when clients reach it over
   a network.
 
+One container over stdio: `sdk/mcp/Dockerfile.catalog` (built from the
+repository root, `docker build -f sdk/mcp/Dockerfile.catalog .`) runs
+`lelu-mcp start --transport stdio` with an engine built into the image, so it
+needs no network (`docker run -i --rm --network none <image>`). This is the
+image the Docker MCP Catalog builds. Mount a volume at `/home/node/.lelu` to
+keep the policy, keys and audit chain between runs and to edit `policy.yaml`.
+The engine listens only inside the container, so to approve human reviews from
+the host, run the engine yourself and set `LELU_ENGINE_URL` (and
+`LELU_API_KEY`) instead.
+
 Container and Kubernetes: `sdk/mcp/Dockerfile.gateway` builds an image that
 runs `gateway` over HTTP on port 3002 as a non-root user, reading the config
 from `/etc/lelu-gateway/gateway.json` (`LELU_GATEWAY_CONFIG`). The Helm chart

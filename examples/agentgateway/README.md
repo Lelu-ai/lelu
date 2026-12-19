@@ -71,7 +71,9 @@ from the model response via `LeluClient.confidenceFrom.*`).
 
 ## Production note
 
-This adapter is the fast path to a working integration. The clean productionized
-form is a native Lelu engine endpoint that speaks agentgateway's gRPC ext_authz
-(Envoy-compatible) directly — no sidecar. The adapter exists so you can run the
-whole thing today and see real allow/deny at the gateway.
+This adapter sees only HTTP headers, so the gateway has to put the action and
+confidence into headers for it. For MCP traffic, use the ExtMCP processor in
+[integrations/agentgateway](../../integrations/agentgateway) instead: agentgateway
+sends it each tool call with its arguments, each tool result and each tool list,
+so argument rules, human review, tool pinning and session taint all work at the
+gateway.

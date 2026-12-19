@@ -1,0 +1,58 @@
+# lelu-mcp for the Docker MCP Catalog: one container that speaks MCP over
+# stdio and runs its own Lelu engine, with nothing downloaded at runtime.
+#
+# Build from the repository root (the engine and the MCP server both live
+# here):
+#
+#   docker build -f sdk/mcp/Dockerfile.catalog -t lelu-mcp .
+#   docker run -i --rm --network none lelu-mcp
+#
+# The engine is built from source in this image rather than downloaded on first
+# start the way `npx lelu-mcp start` does, so the container needs no network,
+# and LELU_ENGINE_BINARY points lelu-mcp at it.
+#
+# sdk/mcp/Dockerfile is a different image: HTTP transport, next to a separate
+# engine container (docker-compose.yml).
+
+# ── Engine ────────────────────────────────────────────────────────────────────
+# Same build as engine/Dockerfile: cgo for go-sqlite3, linked statically
+# against musl. See that file for why a no-cgo engine is not an option.
+FROM golang:1.26-alpine AS engine
+RUN apk add --no-cache gcc musl-dev
+ENV GOTOOLCHAIN=auto
+WORKDIR /build
+COPY engine/ .
+ARG VERSION=dev
+RUN CGO_ENABLED=1 GOOS=linux \
+    go build -mod=vendor -tags "sqlite_omit_load_extension" \
+    -ldflags="-s -w -extldflags '-static' -X github.com/lelu-ai/lelu/engine/internal/server.Version=${VERSION}" \
+    -o /lelu-engine ./cmd/engine
+
+# ── MCP server ────────────────────────────────────────────────────────────────
+FROM node:26-alpine AS mcp
+WORKDIR /app
+COPY sdk/mcp/package.json sdk/mcp/package-lock.json ./
+RUN npm ci
+COPY sdk/mcp/tsconfig.json sdk/mcp/tsup.config.ts ./
+COPY sdk/mcp/src ./src
+RUN npm run build && npm prune --omit=dev
+
+# ── Runtime ───────────────────────────────────────────────────────────────────
+FROM node:26-alpine
+RUN apk add --no-cache ca-certificates tzdata
+WORKDIR /app
+COPY --from=mcp /app/package.json ./
+COPY --from=mcp /app/node_modules ./node_modules
+COPY --from=mcp /app/dist ./dist
+COPY --from=engine /lelu-engine /usr/local/bin/lelu-engine
+
+# The policy, the engine's keys and database, the reviewer secret and the
+# audit chain live in LELU_HOME. Mount a volume there to keep them, and to edit
+# policy.yaml from the host; without one, each container starts from the
+# starter policy with new keys.
+ENV LELU_HOME=/home/node/.lelu \
+    LELU_ENGINE_BINARY=/usr/local/bin/lelu-engine
+RUN mkdir -p /home/node/.lelu && chown node:node /home/node/.lelu
+USER node
+
+ENTRYPOINT ["node", "/app/dist/cli.js", "start", "--transport", "stdio"]

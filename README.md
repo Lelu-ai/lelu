@@ -1,3 +1,7 @@
+
+
+
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/lelu-ai/lelu/main/platform/ui/public/lelu-mark.svg" alt="Lelu" width="56" />
 </p>
@@ -35,8 +39,7 @@
 
 
 
-https://github.com/user-attachments/assets/f9dfae5e-48b6-4731-a457-dabf8464ad86
-
+https://github.com/user-attachments/assets/17e98ca9-93c9-4a16-9a67-fd0d7e6b4ede
 
 
 

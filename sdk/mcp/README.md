@@ -1,4 +1,6 @@
 # lelu-mcp
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-lelu-ai-lelu-cae376f7/badge.svg)](https://www.tensorblock.co/mcp/servers/github-lelu-ai-lelu-cae376f7)
+
 
 MCP (Model Context Protocol) server for [Lelu](https://github.com/Lelu-ai/lelu) — policy-gated authorization for AI agents.
 

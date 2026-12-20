@@ -19,13 +19,13 @@
   <a href="https://github.com/lelu-ai/lelu/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT" /></a>
   <a href="https://pypi.org/project/lelu-agent-auth-sdk/"><img src="https://img.shields.io/pypi/v/lelu-agent-auth-sdk?style=flat-square&label=PyPI" alt="PyPI" /></a>
   <a href="https://www.npmjs.com/package/lelu-agent-auth"><img src="https://img.shields.io/npm/v/lelu-agent-auth?style=flat-square&label=npm" alt="npm" /></a>
-  <a href="https://lelu-ai.com/sandbox"><img src="https://img.shields.io/badge/try%20it-sandbox-10b981?style=flat-square" alt="Sandbox" /></a>
+  <a href="https://lelu-ai.com/sandbox?utm_source=github&utm_medium=readme&utm_campaign=badge"><img src="https://img.shields.io/badge/try%20it-sandbox-10b981?style=flat-square" alt="Sandbox" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/Lelu-ai/lelu"><img src="https://api.scorecard.dev/projects/github.com/Lelu-ai/lelu/badge?style=flat-square" alt="OpenSSF Scorecard" /></a>
   <a href="https://glama.ai/mcp/servers/Lelu-ai/lelu"><img src="https://glama.ai/mcp/servers/Lelu-ai/lelu/badges/score.svg" alt="lelu-mcp on Glama" /></a>
 </p>
 
 <p align="center">
-  <a href="https://lelu-ai.com/sandbox"><b>Live Sandbox</b></a> ·
+  <a href="https://lelu-ai.com/sandbox?utm_source=github&utm_medium=readme&utm_campaign=nav"><b>Live Sandbox</b></a> ·
   <a href="#try-it-in-one-command"><b>One-Command Start</b></a> ·
   <a href="examples/"><b>Examples</b></a> ·
   <a href="sdk/mcp"><b>MCP Server</b></a> ·
@@ -94,6 +94,17 @@ claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-a
 
 To enforce on another MCP server rather than offer a tool, put the proxy in front of it: `npx -y lelu-mcp proxy -- <server command>`. Recipe: [add approvals to the filesystem MCP server](docs/recipes/filesystem.md). Cursor, Claude Desktop and proxy setup → [sdk/mcp](sdk/mcp)
 
+## Two ways to run Lelu
+
+| | **Self-host** | **Lelu Cloud** |
+|---|---|---|
+| What you run | The engine, on your machine or servers | Nothing: we host the engine and dashboard |
+| Price | Free forever, MIT | Free for 1,000 authorize calls a month, no card needed |
+| Best for | Local agents, air-gapped setups, full control | Teams that want a shared dashboard, policy editor and Slack approvals |
+| Start | `npx -y lelu-mcp start` | [Create a free account](https://lelu-ai.com/register?utm_source=github&utm_medium=readme&utm_campaign=two-ways) |
+
+Both run the same open-source engine, and every security feature is in both ([GOVERNANCE.md](GOVERNANCE.md#open-source-and-the-hosted-service)). Plans: [lelu-ai.com/pricing](https://lelu-ai.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=two-ways)
+
 ## Quickstart (SDK)
 
 ```bash
@@ -157,7 +168,7 @@ Self-hosting: `npx -y lelu-mcp start`, or build from source with `go build ./cmd
 <details>
 <summary><b>Is it really free?</b></summary>
 
-Yes. The engine, SDKs, MCP server, plugins and dashboard are MIT licensed, and you can self-host all of it. lelu-ai.com also offers a hosted version; its paid plans pay for hosting, call volume and support, never for security features ([GOVERNANCE.md](GOVERNANCE.md#open-source-and-the-hosted-service)).
+Yes. The engine, SDKs, MCP server, plugins and dashboard are MIT licensed, and you can self-host all of it. [lelu-ai.com](https://lelu-ai.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=faq) also offers a hosted version; its paid plans pay for hosting, call volume and support, never for security features ([GOVERNANCE.md](GOVERNANCE.md#open-source-and-the-hosted-service)).
 </details>
 
 <details>
@@ -236,4 +247,4 @@ Thanks to everyone who has helped build Lelu. Code, docs, examples, design and s
 
 ---
 
-MIT © [Lelu](https://lelu-ai.com)
+MIT © [Lelu](https://lelu-ai.com?utm_source=github&utm_medium=readme&utm_campaign=footer)

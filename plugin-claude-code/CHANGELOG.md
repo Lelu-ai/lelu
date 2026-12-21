@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.1](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.4.0...plugin-claude-code-v0.4.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **plugin:** deny recursive deletes that word-split or hit the working directory ([ca94301](https://github.com/Lelu-ai/lelu/commit/ca943012))
+  * When an unquoted variable splits into several paths (`rm -rf $R` with a space in `R`), the delete is denied with a reason asking to quote it. Unquoted variables without a space, quoted variables and globs are unaffected. From anthropics/claude-code#118331, where this deleted a sibling repository.
+  * `rm -rf` of the working directory or any folder above it is denied. Folders are compared by whole name, so `~/Dev/Foo` is not a parent of `~/Dev/Foo Git/Proj`.
+
+
+### Behavior changes
+
+* `FILES="a b"; rm -rf $FILES` is now denied: a list kept in one unquoted variable looks the same as the bug. Use an array or quote each path.
+
 ## [0.4.0](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.3.1...plugin-claude-code-v0.4.0) (2026-12-21)
 
 

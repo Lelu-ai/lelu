@@ -195,6 +195,10 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 		}
 	}
 
+	if a.Opaque != "" {
+		consider(Decision{Outcome: OutcomeAsk, Rule: "unreadable-inner-command", Reason: a.Opaque + " — routed to human review"})
+	}
+
 	selfProtect := false
 	for _, call := range a.Calls {
 		if d, matched := ps.evaluateCall(call, home); matched {
@@ -295,14 +299,15 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home string) (Decision, bool
 	return Decision{}, false
 }
 
-// effectiveCommand strips a leading "sudo" so policy still applies to what's
+// effectiveCommand skips prefix commands such as `sudo -u www-data`,
+// `env X=1`, `nohup` and `timeout 5`, so policy still applies to what's
 // actually being run.
 func effectiveCommand(call CommandCall) (string, []string) {
 	if call.Name == "" {
 		return "", nil
 	}
-	if call.Name == "sudo" && len(call.Args) > 1 {
-		return baseName(call.Args[1]), call.Args[2:]
+	if start := commandStart(call.Args); start > 0 && start < len(call.Args) {
+		return baseName(call.Args[start]), call.Args[start+1:]
 	}
 	if len(call.Args) == 0 {
 		return call.Name, nil

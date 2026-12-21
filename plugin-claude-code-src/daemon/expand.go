@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -19,25 +21,51 @@ import (
 // containing one is classified Dynamic instead of being expanded.
 var errDynamicContent = fmt.Errorf("dynamic content: refused to evaluate")
 
+const (
+	// maxUnwrapDepth bounds how many `bash -c` / `eval` layers are opened.
+	// Deeper nesting is reported as Opaque rather than followed.
+	maxUnwrapDepth = 4
+	// maxVariants bounds how many value combinations of the line's own
+	// variables one command is resolved against. Past it the command is
+	// treated as Dynamic.
+	maxVariants = 32
+	// maxCalls bounds the total work for one line, nesting included, so a
+	// crafted command cannot make the daemon spin.
+	maxCalls = 512
+)
+
 // CommandCall is one simple command extracted from a (possibly compound,
 // piped, or chained) shell line, with its arguments resolved as far as
 // static analysis safely allows.
 type CommandCall struct {
-	Name           string   // resolved argv[0], e.g. "rm"
-	Args           []string // resolved argv[1:], with ~, $VARS, globs expanded
-	RawArgs        []string // pre-expansion source text, for display/audit
-	Dynamic        bool     // true if any arg contains unresolvable dynamic content
-	ResolvedPaths  []string // Args that look like filesystem paths, made absolute against cwd
-	RedirectPaths  []string // redirection targets (> >> <), made absolute against cwd
+	Name          string   // resolved argv[0], e.g. "rm"
+	Args          []string // resolved argv[1:], with ~, $VARS, globs expanded
+	RawArgs       []string // pre-expansion source text, for display/audit
+	Dynamic       bool     // true if any arg contains unresolvable dynamic content
+	ResolvedPaths []string // Args that look like filesystem paths, made absolute against cwd
+	RedirectPaths []string // redirection targets (> >> <), made absolute against cwd
+
+	// dynArg marks the indexes of Args that hold unexpanded source text
+	// because their word could not be resolved.
+	dynArg map[int]bool
 }
 
 // Analysis is the result of expansion-aware analysis of a full command line,
 // which may contain multiple simple commands (pipes, &&, ;, subshells).
+//
+// Commands run through `bash -c`, `sh -c`, `eval` or `wsl.exe --` are parsed
+// and their calls are listed here too. A command that uses a variable the
+// line itself assigns is listed once for each value the variable may hold at
+// that point, so policy sees every target it might delete.
 type Analysis struct {
 	Raw      string
 	Calls    []CommandCall
 	Dynamic  bool // true if ANY call in the line has unresolvable dynamic content
 	ParseErr bool // true if the shell syntax itself failed to parse
+	// Opaque, when set, says why part of the line runs code the analysis
+	// could not read: a `bash -c` or `eval` script built at run time, or
+	// nesting past maxUnwrapDepth. Evaluate routes such a line to review.
+	Opaque string
 }
 
 // AnalyzeCommand parses a bash command line and resolves tilde expansion,
@@ -57,14 +85,195 @@ func AnalyzeCommand(command string, cwd string, env map[string]string) (result A
 		}
 	}()
 
+	base := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		base[k] = v
+	}
+	if _, ok := base["HOME"]; !ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			base["HOME"] = home
+		}
+	}
+
+	a := &analyzer{cwd: cwd, out: &result, budget: maxCalls}
+	a.run(command, newScope(base), true, 0)
+
+	for _, c := range result.Calls {
+		if c.Dynamic {
+			result.Dynamic = true
+			break
+		}
+	}
+	return result
+}
+
+// candidate is one value a shell variable may hold at a point in the line.
+type candidate struct {
+	value   string
+	unset   bool // not set
+	dynamic bool // set by code the analysis will not run, e.g. $(mktemp -d)
+}
+
+// scope is one shell's variables: the environment it inherited, and what
+// the line has assigned so far. `eval` shares its caller's scope; `bash -c`
+// gets a fresh one built from the caller's environment.
+type scope struct {
+	env     map[string]string
+	tracked map[string][]candidate
+}
+
+func newScope(env map[string]string) *scope {
+	return &scope{env: env, tracked: map[string][]candidate{}}
+}
+
+// current returns the values name may hold now.
+func (s *scope) current(name string) []candidate {
+	if c, ok := s.tracked[name]; ok {
+		return append([]candidate(nil), c...)
+	}
+	if v, ok := s.env[name]; ok {
+		return []candidate{{value: v}}
+	}
+	return []candidate{{unset: true}}
+}
+
+// set records an assignment. A definite one (a top-level statement, which
+// runs whatever came before it) replaces the old values. Any other one
+// (after && or ||, inside if, a loop, a subshell or a function) may not
+// run, so the old values stay possible.
+func (s *scope) set(name string, vals []candidate, definite bool) {
+	if !definite {
+		vals = append(s.current(name), vals...)
+	}
+	var out []candidate
+	seen := map[candidate]bool{}
+	for _, v := range vals {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	s.tracked[name] = out
+}
+
+// taintAll marks every variable the line has assigned as possibly changed
+// by code the analysis cannot read, such as a sourced file.
+func (s *scope) taintAll() {
+	for name := range s.tracked {
+		s.set(name, []candidate{{dynamic: true}}, false)
+	}
+}
+
+// variant is one combination of values for the tracked variables a command
+// uses.
+type variant struct {
+	env     map[string]string
+	dynamic bool
+}
+
+// variants returns the environments to resolve words in: one per
+// combination of values of the tracked variables the words refer to.
+func (s *scope) variants(words []*syntax.Word) []variant {
+	var names []string
+	for name := range referencedNames(words) {
+		if _, ok := s.tracked[name]; ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+
+	total := 1
+	for _, n := range names {
+		total *= len(s.tracked[n])
+		if total > maxVariants {
+			env := copyEnv(s.env)
+			for _, n := range names {
+				delete(env, n)
+			}
+			return []variant{{env: env, dynamic: true}}
+		}
+	}
+
+	out := []variant{{env: copyEnv(s.env)}}
+	for _, n := range names {
+		var next []variant
+		for _, v := range out {
+			for _, c := range s.tracked[n] {
+				env := copyEnv(v.env)
+				dyn := v.dynamic || c.dynamic
+				if c.unset || c.dynamic {
+					delete(env, n)
+				} else {
+					env[n] = c.value
+				}
+				next = append(next, variant{env: env, dynamic: dyn})
+			}
+		}
+		out = next
+	}
+	return out
+}
+
+// referencedNames lists the parameters words expand. A tilde counts as a
+// use of HOME.
+func referencedNames(words []*syntax.Word) map[string]bool {
+	names := map[string]bool{}
+	for _, w := range words {
+		if w == nil {
+			continue
+		}
+		syntax.Walk(w, func(node syntax.Node) bool {
+			switch n := node.(type) {
+			case *syntax.ParamExp:
+				if n.Param != nil {
+					names[n.Param.Value] = true
+				}
+			case *syntax.Lit:
+				if strings.Contains(n.Value, "~") {
+					names["HOME"] = true
+				}
+			}
+			return true
+		})
+	}
+	return names
+}
+
+func copyEnv(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env))
+	for k, v := range env {
+		out[k] = v
+	}
+	return out
+}
+
+type analyzer struct {
+	cwd    string
+	out    *Analysis
+	budget int
+}
+
+func (a *analyzer) opaque(reason string) {
+	if a.out.Opaque == "" {
+		a.out.Opaque = reason
+	}
+}
+
+// run analyzes one shell program in scope s. definite says whether the
+// program as a whole is sure to run (false for an `eval` behind && and the
+// like), which decides whether its top-level assignments replace old values.
+func (a *analyzer) run(command string, s *scope, definite bool, depth int) {
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
-		result.ParseErr = true
-		return result
+		a.out.ParseErr = true
+		return
 	}
 
-	cfg := buildExpandConfig(cwd, env)
+	top := map[*syntax.Stmt]bool{}
+	for _, st := range file.Stmts {
+		top[st] = true
+	}
 
 	// Redirections hang off the statement, not the call, so a statement's
 	// call is resolved here together with its redirect targets — otherwise
@@ -73,45 +282,402 @@ func AnalyzeCommand(command string, cwd string, env map[string]string) (result A
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.Stmt:
-			call, ok := n.Cmd.(*syntax.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			cc := resolveCall(cfg, cwd, call)
-			for _, r := range n.Redirs {
-				if r.Word == nil {
-					continue
+			sure := definite && top[n] && !n.Background && !n.Coprocess
+			switch c := n.Cmd.(type) {
+			case *syntax.CallExpr:
+				seen[c] = true
+				if len(c.Args) == 0 {
+					for _, as := range c.Assigns {
+						a.assign(s, as, sure)
+					}
+					return true
 				}
-				fields, err := expand.Fields(cfg, r.Word)
-				if err != nil {
-					cc.Dynamic = true
-					continue
-				}
-				for _, f := range fields {
-					if looksLikePath(f) {
-						cc.RedirectPaths = append(cc.RedirectPaths, absPath(cwd, f))
+				a.call(s, c, n.Redirs, sure, depth)
+			case *syntax.DeclClause:
+				for _, as := range c.Args {
+					if !as.Naked {
+						a.assign(s, as, sure)
 					}
 				}
+			case *syntax.ForClause:
+				if wi, ok := c.Loop.(*syntax.WordIter); ok && wi.Name != nil {
+					a.loopVar(s, wi)
+				}
 			}
-			seen[call] = true
-			result.Calls = append(result.Calls, cc)
 		case *syntax.CallExpr:
 			if len(n.Args) > 0 && !seen[n] {
 				seen[n] = true
-				result.Calls = append(result.Calls, resolveCall(cfg, cwd, n))
+				a.call(s, n, nil, false, depth)
 			}
 		}
 		return true
 	})
+}
 
-	for _, c := range result.Calls {
-		if c.Dynamic {
-			result.Dynamic = true
-			break
+// assign records `name=value`, `export name=value` and the like.
+func (a *analyzer) assign(s *scope, as *syntax.Assign, definite bool) {
+	if as.Name == nil {
+		return
+	}
+	var vals []candidate
+	switch {
+	case as.Append, as.Index != nil, as.Array != nil:
+		vals = []candidate{{dynamic: true}}
+	case as.Value == nil:
+		vals = []candidate{{}}
+	default:
+		for _, v := range s.variants([]*syntax.Word{as.Value}) {
+			if v.dynamic {
+				vals = append(vals, candidate{dynamic: true})
+				continue
+			}
+			lit, err := expand.Literal(buildExpandConfig(a.cwd, v.env), as.Value)
+			if err != nil {
+				vals = append(vals, candidate{dynamic: true})
+				continue
+			}
+			vals = append(vals, candidate{value: lit})
+		}
+	}
+	s.set(as.Name.Value, vals, definite)
+}
+
+// loopVar records the values `for name in items` gives name. The loop may
+// not run, so the old values stay possible.
+func (a *analyzer) loopVar(s *scope, wi *syntax.WordIter) {
+	var vals []candidate
+	if len(wi.Items) == 0 {
+		vals = []candidate{{dynamic: true}} // iterates "$@"
+	}
+	for _, v := range s.variants(wi.Items) {
+		fields, err := expand.Fields(buildExpandConfig(a.cwd, v.env), wi.Items...)
+		if err != nil || v.dynamic {
+			vals = append(vals, candidate{dynamic: true})
+			continue
+		}
+		for _, f := range fields {
+			vals = append(vals, candidate{value: f})
+		}
+	}
+	s.set(wi.Name.Value, vals, false)
+}
+
+// call resolves one simple command once per variant, records it, and opens
+// any script it hands to another shell.
+func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect, definite bool, depth int) {
+	words := append([]*syntax.Word(nil), c.Args...)
+	for _, r := range redirs {
+		if r.Word != nil {
+			words = append(words, r.Word)
+		}
+	}
+	for _, as := range c.Assigns {
+		if as.Value != nil {
+			words = append(words, as.Value)
 		}
 	}
 
-	return result
+	vs := s.variants(words)
+	for _, v := range vs {
+		if a.budget <= 0 {
+			a.opaque("this command is too large to check")
+			return
+		}
+		a.budget--
+
+		cfg := buildExpandConfig(a.cwd, v.env)
+		cc := resolveCall(cfg, a.cwd, c)
+		if v.dynamic {
+			cc.Dynamic = true
+		}
+		for _, r := range redirs {
+			if r.Word == nil {
+				continue
+			}
+			fields, err := expand.Fields(cfg, r.Word)
+			if err != nil {
+				cc.Dynamic = true
+				continue
+			}
+			for _, f := range fields {
+				if looksLikePath(f) {
+					cc.RedirectPaths = append(cc.RedirectPaths, absPath(a.cwd, f))
+				}
+			}
+		}
+		a.out.Calls = append(a.out.Calls, cc)
+		a.unwrap(s, c, cc, cfg, v, definite && len(vs) == 1, depth)
+	}
+
+	// `unset name` and `source file` change the shell's variables.
+	if lit := c.Args[0].Lit(); lit == "unset" {
+		for _, w := range c.Args[1:] {
+			if name := w.Lit(); name != "" && !strings.HasPrefix(name, "-") {
+				s.set(name, []candidate{{unset: true}}, definite)
+			}
+		}
+	} else if lit == "source" || lit == "." {
+		s.taintAll()
+	}
+}
+
+// unwrap analyzes the script cc hands to another shell, if any.
+func (a *analyzer) unwrap(s *scope, c *syntax.CallExpr, cc CommandCall, cfg *expand.Config, v variant, definite bool, depth int) {
+	in, ok := innerCommand(cc)
+	if !ok {
+		return
+	}
+	if in.dynamic {
+		a.opaque("this command runs a shell script (" + in.via + ") that is built at run time, so Lelu can't read what it will do")
+		return
+	}
+	if depth+1 > maxUnwrapDepth {
+		a.opaque("this command nests " + in.via + " too deeply for Lelu to read what it will do")
+		return
+	}
+
+	if in.sameShell {
+		// eval runs in the calling shell: its assignments stay.
+		a.run(in.text, s, definite, depth+1)
+		return
+	}
+	if in.alt != "" {
+		a.run(in.alt, newScope(copyEnv(v.env)), true, depth+1)
+	}
+
+	env := copyEnv(v.env)
+	// `X=v bash -c '…'` puts X in the inner shell's environment.
+	for _, as := range c.Assigns {
+		if as.Name == nil {
+			continue
+		}
+		if as.Value == nil {
+			env[as.Name.Value] = ""
+			continue
+		}
+		if lit, err := expand.Literal(cfg, as.Value); err == nil && !v.dynamic {
+			env[as.Name.Value] = lit
+		} else {
+			delete(env, as.Name.Value)
+		}
+	}
+	if in.positional {
+		for i, p := range in.args {
+			if !p.dynamic {
+				env[strconv.Itoa(i)] = p.value
+			}
+		}
+	}
+	a.run(in.text, newScope(env), true, depth+1)
+}
+
+type innerArg struct {
+	value   string
+	dynamic bool
+}
+
+// inner describes a script one command hands to a shell.
+type inner struct {
+	text       string
+	alt        string     // a second reading of the same command line, also checked
+	dynamic    bool       // the script could not be resolved
+	via        string     // how it is run, for messages: "bash -c", "eval"
+	sameShell  bool       // eval: runs in the calling shell
+	positional bool       // sh -c: args become $0, $1, …
+	args       []innerArg // $0, $1, … for sh -c
+}
+
+var shells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "ash": true}
+
+// innerCommand recognizes `bash -c script [$0 $1 …]`, `eval args…` and
+// `wsl.exe [options] -- command…`, after any sudo/env/nohup-style prefix.
+func innerCommand(cc CommandCall) (inner, bool) {
+	start := commandStart(cc.Args)
+	if start >= len(cc.Args) {
+		return inner{}, false
+	}
+	name := baseName(cc.Args[start])
+	args := cc.Args[start+1:]
+	dyn := func(i int) bool { return cc.dynArg[start+1+i] }
+
+	switch {
+	case shells[name]:
+		i, hasC := 0, false
+	opts:
+		for i < len(args) {
+			a := args[i]
+			switch {
+			case a == "--" || a == "-":
+				i++
+				break opts
+			case strings.HasPrefix(a, "--"):
+				if a == "--rcfile" || a == "--init-file" {
+					i++
+				}
+				i++
+			case len(a) > 1 && (a[0] == '-' || a[0] == '+'):
+				takesValue := false
+				for _, ch := range a[1:] {
+					if ch == 'c' && a[0] == '-' {
+						hasC = true
+					}
+					if ch == 'o' || ch == 'O' {
+						takesValue = true
+					}
+				}
+				i++
+				if takesValue {
+					i++
+				}
+			default:
+				break opts
+			}
+		}
+		if !hasC || i >= len(args) {
+			return inner{}, false
+		}
+		in := inner{text: args[i], dynamic: dyn(i), via: name + " -c", positional: true}
+		for j := i + 1; j < len(args); j++ {
+			in.args = append(in.args, innerArg{value: args[j], dynamic: dyn(j)})
+		}
+		return in, true
+
+	case name == "eval":
+		if len(args) == 0 {
+			return inner{}, false
+		}
+		in := inner{text: strings.Join(args, " "), via: "eval", sameShell: true}
+		for i := range args {
+			in.dynamic = in.dynamic || dyn(i)
+		}
+		return in, true
+
+	case name == "wsl" || name == "wsl.exe":
+		withValue := map[string]bool{"-d": true, "--distribution": true, "-u": true, "--user": true, "--cd": true, "--shell-type": true}
+		i := 0
+		for i < len(args) {
+			a := args[i]
+			switch {
+			case a == "--":
+				// The rest is a command line for the distribution's shell.
+				return wslLine(args[i+1:], i+1, dyn, "wsl.exe --")
+			case a == "-e" || a == "--exec":
+				// The rest is an argv, run without a shell.
+				return argvLine(args[i+1:], i+1, dyn, "wsl.exe --exec")
+			case withValue[a]:
+				i += 2
+			case a == "--system":
+				i++
+			case strings.HasPrefix(a, "-"):
+				// A management option (--shutdown, --install, …), not a
+				// command line.
+				return inner{}, false
+			default:
+				return wslLine(args[i:], i, dyn, "wsl.exe")
+			}
+		}
+	}
+	return inner{}, false
+}
+
+// wslLine reads the command wsl.exe runs both ways it can arrive: as an
+// argv (when the caller quoted each argument) and as the arguments joined
+// into one line for the Linux shell. Both are checked.
+func wslLine(args []string, off int, dyn func(int) bool, via string) (inner, bool) {
+	in, ok := argvLine(args, off, dyn, via)
+	if !ok {
+		return in, false
+	}
+	in.alt = strings.Join(args, " ")
+	return in, true
+}
+
+func argvLine(args []string, off int, dyn func(int) bool, via string) (inner, bool) {
+	if len(args) == 0 {
+		return inner{}, false
+	}
+	in := inner{via: via}
+	quoted := make([]string, 0, len(args))
+	for i, a := range args {
+		q, err := syntax.Quote(a, syntax.LangBash)
+		if err != nil || dyn(off+i) {
+			in.dynamic = true
+			q = a
+		}
+		quoted = append(quoted, q)
+	}
+	in.text = strings.Join(quoted, " ")
+	return in, true
+}
+
+// commandStart returns the index in args of the command that actually runs
+// once prefix commands such as `sudo -u www-data`, `env X=1`, `nohup` and
+// `timeout 5` are skipped. It returns len(args) if there is none.
+func commandStart(args []string) int {
+	i := 0
+	for i < len(args) {
+		switch baseName(args[i]) {
+		case "sudo", "doas":
+			i++
+			for i < len(args) && strings.HasPrefix(args[i], "-") {
+				a := args[i]
+				i++
+				if a == "--" {
+					break
+				}
+				if len(a) == 2 && strings.ContainsRune("ugCDhprRtTU", rune(a[1])) {
+					i++
+				} else if strings.HasPrefix(a, "--") && !strings.Contains(a, "=") {
+					switch a {
+					case "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--chroot", "--role", "--type", "--command-timeout", "--other-user":
+						i++
+					}
+				}
+			}
+		case "env":
+			i++
+			for i < len(args) {
+				a := args[i]
+				if a == "-u" || a == "--unset" || a == "-C" || a == "--chdir" {
+					i += 2
+					continue
+				}
+				if strings.HasPrefix(a, "-") || (strings.Contains(a, "=") && !strings.HasPrefix(a, "=")) {
+					i++
+					continue
+				}
+				break
+			}
+		case "nohup", "command", "builtin", "exec":
+			i++
+			for i < len(args) && strings.HasPrefix(args[i], "-") {
+				if args[i] == "-a" {
+					i++
+				}
+				i++
+			}
+		case "nice":
+			i++
+			for i < len(args) && strings.HasPrefix(args[i], "-") {
+				if args[i] == "-n" {
+					i++
+				}
+				i++
+			}
+		case "timeout":
+			i++
+			for i < len(args) && strings.HasPrefix(args[i], "-") {
+				if args[i] == "-s" || args[i] == "-k" || args[i] == "--signal" || args[i] == "--kill-after" {
+					i++
+				}
+				i++
+			}
+			i++ // the duration
+		default:
+			return i
+		}
+	}
+	return len(args)
 }
 
 func buildExpandConfig(cwd string, env map[string]string) *expand.Config {
@@ -119,15 +685,14 @@ func buildExpandConfig(cwd string, env map[string]string) *expand.Config {
 	for k, v := range env {
 		pairs = append(pairs, k+"="+v)
 	}
-	if _, ok := env["HOME"]; !ok {
-		if home, err := os.UserHomeDir(); err == nil {
-			pairs = append(pairs, "HOME="+home)
-		}
-	}
 
 	return &expand.Config{
 		Env:      expand.ListEnviron(pairs...),
 		GlobStar: true,
+		// An unset variable is unknown, not empty: `rm -rf "$DIR"/*` with
+		// DIR unset would delete /*. Failing the expansion marks the call
+		// Dynamic, which a destructive rule routes to review.
+		NoUnset: true,
 		ReadDir2: func(path string) ([]fs.DirEntry, error) {
 			if !filepath.IsAbs(path) && cwd != "" {
 				path = filepath.Join(cwd, path)
@@ -155,6 +720,10 @@ func resolveCall(cfg *expand.Config, cwd string, call *syntax.CallExpr) CommandC
 		fields, err := expand.Fields(cfg, word)
 		if err != nil {
 			cc.Dynamic = true
+			if cc.dynArg == nil {
+				cc.dynArg = map[int]bool{}
+			}
+			cc.dynArg[len(cc.Args)] = true
 			cc.Args = append(cc.Args, raw)
 			continue
 		}

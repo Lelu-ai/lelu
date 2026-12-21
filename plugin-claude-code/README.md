@@ -2,7 +2,7 @@
 
 Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks every tool call before it runs and stops the ones you would never have approved:
 
-- **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
+- **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. It follows variables the command sets itself (`d=$HOME; rm -rf "$d"`), including assignments that might not run, and reads the command inside `bash -c '…'`, `sh -c`, `eval` and `wsl.exe -- …`. A delete aimed at a variable that isn't set, or at one set by `$(…)`, goes to review. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
 - **Risky git**: force-pushes ask you first.
 - **Your secrets**: reading, searching or copying `~/.ssh`, `~/.aws/credentials`, `.env` and similar files asks you first, and editing protected files is blocked. Rules match whole file and folder names, so `app.environment.ts`, `docs/setup.ssh.md` and `.env.example` are left alone ([details](#which-paths-are-checked)).
 - **Data leaving your machine**: `WebFetch` to a site you haven't approved asks you first, and so does piping a download straight into a shell (`curl … | sh`).
@@ -228,7 +228,7 @@ Differences from Claude Code:
 - **Codex hooks can't ask.** Codex ignores an `ask` answer from a `PreToolUse` hook and runs the tool, so whatever Lelu would route to you for approval is **blocked** in Codex, with the reason. Run the command yourself if you want it. In shadow mode nothing is blocked, except a change to Lelu's or Codex's own hook files, as with Claude Code.
 - **When Lelu can't check an action** in enforce mode, the call is blocked rather than asked. If the hook itself fails (it crashes or times out), Codex runs the tool unless you add `"onFailure": "block"` to the hook entry; add it once you enforce.
 - **`write_stdin` isn't checked.** Codex doesn't run `PreToolUse` for input sent to a command that is already running, so a command typed into an interactive shell started earlier (for example `bash`, then `rm -rf ~`) is only checked as the first command.
-- **Lelu doesn't look inside `bash -c '…'`** in a command string, for either agent; it checks the outer command.
+- **Lelu reads inside `bash -c '…'`, `sh -c`, `eval` and `wsl.exe -- …`**, for both agents, and checks the inner command too. A script built at run time (`bash -c "$(curl …)"`, `eval "$(…)"`) is routed to review, because Lelu can't read it. It doesn't look inside `find -exec`, `xargs`, `ssh host '…'`, `docker exec`, a script file, or another language such as `python -c`.
 
 ## How it's built
 

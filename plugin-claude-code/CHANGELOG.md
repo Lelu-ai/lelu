@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.4.0](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.3.1...plugin-claude-code-v0.4.0) (2026-12-21)
+
+
+### Features
+
+* **plugin:** check commands inside `bash -c`, `sh -c`, `eval` and `wsl.exe --`, and follow variables the command sets ([f3b217d](https://github.com/Lelu-ai/lelu/commit/f3b217d9))
+  * `d=$HOME; rm -rf "$d"` is denied. An assignment that may not run (after `&&`, inside `if`, a loop or a subshell) keeps the old value possible, so `cd /nope && export HOME=$(mktemp -d) && …; rm -rf "$HOME"` is denied too.
+  * The script given to `bash/sh/zsh/dash/ksh -c` (with `$0`, `$1` taken from the trailing arguments), `eval` and `wsl.exe -- …` is parsed and checked with the rest of the line. `sudo -u user`, `env`, `nohup`, `timeout` and `nice` prefixes are skipped when finding the command that runs, so `sudo -u root rm -rf ~` is caught.
+  * A script built at run time (`bash -c "$(curl …)"`, `eval "$(…)"`) is routed to review with the rule `unreadable-inner-command`.
+* **plugin:** session taint: after a session reads a credential, key or env file, any later egress (`curl`, `ssh`, `scp`, `git push`, `WebFetch`, `mcp__*` tools and similar) asks for the rest of the session ([2351b1f](https://github.com/Lelu-ai/lelu/commit/2351b1fb))
+* **plugin:** Codex CLI adapter: `lelu-hook --codex` answers Codex's `PreToolUse` hook with the same policy, including `apply_patch` and `spawn_agent` ([9f3e683](https://github.com/Lelu-ai/lelu/commit/9f3e6833))
+* **plugin:** `MultiEdit`, `NotebookEdit` and reads of secret files are checked against the resolved path, so `../.aws/credentials`, `~/.ssh/id_rsa` and symlinks no longer slip past the path rules ([7a3cb9f](https://github.com/Lelu-ai/lelu/commit/7a3cb9ff))
+
+
+### Bug Fixes
+
+* **plugin:** reads of Lelu's own keys (`~/.lelu/*.key`, `~/.lelu/*.pem`, `engine.reviewer.key`) go to review ([4a94e71](https://github.com/Lelu-ai/lelu/commit/4a94e719))
+* **plugin:** the plugin folder holds only what Claude Code loads; the Go source, benchmarks and `install.sh` moved to `plugin-claude-code-src/` ([a84c023](https://github.com/Lelu-ai/lelu/commit/a84c0235))
+
+
+### Behavior changes
+
+* A recursive delete whose target can't be known without running code now asks: `X=$(mktemp -d); …; rm -rf "$X"`, a variable that isn't set, and `eval "$(…)"`.
+
 ## [0.3.1](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.3.0...plugin-claude-code-v0.3.1) (2026-11-29)
 
 

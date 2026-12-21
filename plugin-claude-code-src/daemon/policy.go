@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -201,7 +202,7 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 
 	selfProtect := false
 	for _, call := range a.Calls {
-		if d, matched := ps.evaluateCall(call, home); matched {
+		if d, matched := ps.evaluateCall(call, home, a.Cwd); matched {
 			consider(d)
 		}
 		if p, ok := ps.guardedPathIn(call, home); ok {
@@ -260,7 +261,7 @@ func (ps *PolicySet) pipesRemoteScript(a Analysis) bool {
 	return downloader && stdinInterpreter
 }
 
-func (ps *PolicySet) evaluateCall(call CommandCall, home string) (Decision, bool) {
+func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision, bool) {
 	name, args := effectiveCommand(call)
 	if name == "" {
 		return Decision{}, false
@@ -287,6 +288,12 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home string) (Decision, bool
 		case "ask":
 			return Decision{Outcome: OutcomeAsk, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " — routed to human review"}, true
 		case "deny_if_protected":
+			if len(call.SplitArgs) > 0 {
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable"}, true
+			}
+			if p, ok := cwdOrAbove(call.ResolvedPaths, cwd); ok {
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + p + " is the working directory or a folder above it"}, true
+			}
 			if ps.anyPathProtected(call.ResolvedPaths, home) {
 				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " against a protected path"}, true
 			}
@@ -388,6 +395,25 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// cwdOrAbove returns the first path that is cwd itself or a folder that
+// contains it, comparing whole path components.
+func cwdOrAbove(paths []string, cwd string) (string, bool) {
+	if cwd == "" || !strings.HasPrefix(cwd, "/") {
+		return "", false
+	}
+	cwd = filepath.Clean(cwd)
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "/") {
+			continue
+		}
+		p = filepath.Clean(p)
+		if p == cwd || p == "/" || strings.HasPrefix(cwd, p+"/") {
+			return p, true
+		}
+	}
+	return "", false
 }
 
 func (ps *PolicySet) anyPathProtected(paths []string, home string) bool {

@@ -44,6 +44,10 @@ type CommandCall struct {
 	Dynamic       bool     // true if any arg contains unresolvable dynamic content
 	ResolvedPaths []string // Args that look like filesystem paths, made absolute against cwd
 	RedirectPaths []string // redirection targets (> >> <), made absolute against cwd
+	// SplitArgs holds the source of each word whose unquoted expansion was
+	// split into several arguments, as `rm -rf $H` does when H contains a
+	// space. The command then acts on paths nobody wrote.
+	SplitArgs []string
 
 	// dynArg marks the indexes of Args that hold unexpanded source text
 	// because their word could not be resolved.
@@ -59,6 +63,7 @@ type CommandCall struct {
 // that point, so policy sees every target it might delete.
 type Analysis struct {
 	Raw      string
+	Cwd      string // the directory the command runs in
 	Calls    []CommandCall
 	Dynamic  bool // true if ANY call in the line has unresolvable dynamic content
 	ParseErr bool // true if the shell syntax itself failed to parse
@@ -73,7 +78,7 @@ type Analysis struct {
 // env and cwd, WITHOUT executing anything — including command substitutions,
 // which are refused and marked Dynamic rather than run.
 func AnalyzeCommand(command string, cwd string, env map[string]string) (result Analysis) {
-	result = Analysis{Raw: command}
+	result = Analysis{Raw: command, Cwd: cwd}
 
 	// The shell library panics on constructs it doesn't expect a caller to
 	// leave unhandled. A command we can't analyze is a command we can't vouch
@@ -386,7 +391,9 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 		a.budget--
 
 		cfg := buildExpandConfig(a.cwd, v.env)
-		cc := resolveCall(cfg, a.cwd, c)
+		noSplit := copyEnv(v.env)
+		noSplit["IFS"] = ""
+		cc := resolveCall(cfg, buildExpandConfig(a.cwd, noSplit), a.cwd, c)
 		if v.dynamic {
 			cc.Dynamic = true
 		}
@@ -710,7 +717,10 @@ func buildExpandConfig(cwd string, env map[string]string) *expand.Config {
 	}
 }
 
-func resolveCall(cfg *expand.Config, cwd string, call *syntax.CallExpr) CommandCall {
+// resolveCall expands a call's words with cfg. noSplit is the same
+// configuration with field splitting turned off; a word that gives fewer
+// fields under it was split.
+func resolveCall(cfg, noSplit *expand.Config, cwd string, call *syntax.CallExpr) CommandCall {
 	cc := CommandCall{}
 
 	for _, word := range call.Args {
@@ -731,6 +741,11 @@ func resolveCall(cfg *expand.Config, cwd string, call *syntax.CallExpr) CommandC
 			cc.Args = append(cc.Args, "")
 			continue
 		}
+		if len(fields) > 1 && hasUnquotedExpansion(word) {
+			if whole, err := expand.Fields(noSplit, word); err == nil && len(whole) < len(fields) {
+				cc.SplitArgs = append(cc.SplitArgs, raw)
+			}
+		}
 		cc.Args = append(cc.Args, fields...)
 	}
 
@@ -745,6 +760,18 @@ func resolveCall(cfg *expand.Config, cwd string, call *syntax.CallExpr) CommandC
 	}
 
 	return cc
+}
+
+// hasUnquotedExpansion reports whether a word has a parameter expansion
+// outside double quotes, the only kind the shell splits on spaces.
+func hasUnquotedExpansion(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		switch p.(type) {
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			return true
+		}
+	}
+	return false
 }
 
 // wordSource reconstructs the original source text of a word for display,

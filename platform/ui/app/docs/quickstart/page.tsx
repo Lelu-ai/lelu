@@ -18,13 +18,58 @@ export default function DocsQuickStart() {
 
       <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
 
+      {/* Coding agents */}
+      <section className="mb-14">
+        <h2
+          id="coding-agents"
+          className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-3"
+        >
+          Guard Claude Code and Codex
+        </h2>
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+          One command installs a hook that checks every tool call before it runs. It shows what it
+          will change and asks first, and it keeps your own hooks. Linux and macOS.
+        </p>
+        <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-4">
+          <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+            <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">terminal</span>
+          </div>
+          <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
+{"npx -y lelu-mcp setup"}
+          </pre>
+        </div>
+        <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
+          It starts in shadow mode, which records what it would have done and blocks nothing. To turn
+          blocking on, run <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">/lelu:enforce</code>{" "}
+          in Claude Code, or this in a terminal:
+        </p>
+        <div className="rounded-lg overflow-hidden border border-zinc-200 dark:border-white/[0.08] text-sm mb-4">
+          <div className="px-4 py-2 bg-zinc-100 dark:bg-[#0D0E13] border-b border-zinc-200 dark:border-white/[0.08]">
+            <span className="text-[12px] text-zinc-600 dark:text-zinc-400 font-mono">terminal</span>
+          </div>
+          <pre className="p-4 bg-white dark:bg-[#0A0B10] font-mono text-[13px] text-zinc-950 dark:text-zinc-200 leading-relaxed overflow-x-auto">
+{"echo enforce > ~/.lelu/claude-plugin/mode"}
+          </pre>
+        </div>
+        <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65]">
+          Recursive deletes of protected paths such as your home folder are then blocked. Force-pushes
+          and reads of <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.env</code>{" "}
+          files and SSH keys ask you first in Claude Code, and are blocked in Codex, whose hooks cannot
+          ask. It does not stop every file delete. Remove it with{" "}
+          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx -y lelu-mcp setup --uninstall</code>. Full details:{" "}
+          <a href="/docs/integrations/claude-code-plugin" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Claude Code and Codex hooks</a>.
+        </p>
+      </section>
+
+      <hr className="border-zinc-200 dark:border-white/[0.08] mb-10" />
+
       {/* Zero-setup path */}
       <section className="mb-14">
         <h2
           id="zero-setup"
           className="text-[22px] font-bold tracking-[-0.02em] text-zinc-950 dark:text-white mb-3"
         >
-          Fastest path: zero setup, no account
+          Run the engine locally: no account
         </h2>
         <p className="text-[15px] text-zinc-600 dark:text-zinc-400 leading-[1.65] mb-4">
           One command downloads the Lelu engine, starts it on your machine with a starter

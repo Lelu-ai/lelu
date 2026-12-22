@@ -11,11 +11,11 @@ const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
   title: {
-    default: "Lelu - Authorization Engine for AI Agents",
+    default: "Lelu - Guardrails for Claude Code, Codex and AI Agents",
     template: "%s | Lelu",
   },
   description:
-    "Authorization and security platform for AI agents. Control what your agents can do with confidence-aware gating, human oversight, and complete audit trails.",
+    "Stop Claude Code before it runs rm -rf ~. Lelu is an open-source authorization engine that checks what AI agents do before they do it, with human approval and an audit log.",
   applicationName: "Lelu",
   icons: {
     icon: [

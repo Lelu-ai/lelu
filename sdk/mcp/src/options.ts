@@ -11,6 +11,7 @@ const BOOLEAN = {
   add: ["cursor", "claude", "open-code", "vscode", "manual", "write"],
   "reviewer-key": ["stdin", "allow-pipe"],
   gateway: ["no-scan-output", "approve-in-chat"],
+  setup: ["claude", "codex", "uninstall", "yes", "dry-run"],
 } as const;
 
 /** Options that need a value. */
@@ -23,11 +24,12 @@ const VALUE = {
   add: ["mode", "preset", "url", "engine-url", "api-key"],
   "reviewer-key": ["format"],
   gateway: ["config", "host", "actor", "confidence", "review-timeout", "allow-image-hosts", "user-id", "filter-tools"],
+  setup: [],
 } as const;
 
-export type Command = "start" | "proxy" | "gateway" | "add" | "reviewer-key";
+export type Command = "start" | "proxy" | "gateway" | "add" | "setup" | "reviewer-key";
 
-export const COMMANDS: readonly Command[] = ["start", "add", "proxy", "gateway", "reviewer-key"];
+export const COMMANDS: readonly Command[] = ["start", "setup", "add", "proxy", "gateway", "reviewer-key"];
 
 /** These say what their value should be themselves, in cli.ts. */
 const OWN_MISSING_VALUE_MESSAGE = new Set(["audit-file", "url", "header", "allow-image-hosts", "inject-credential", "config"]);

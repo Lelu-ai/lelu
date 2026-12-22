@@ -27,7 +27,7 @@ The download comes from the newest engine release that has a binary for your pla
 [![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=lelu&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlbHUtbWNwIiwic3RhcnQiLCItLXRyYW5zcG9ydCIsInN0ZGlvIiwiLS1wcmVzZXQiLCJjb2RpbmctYWdlbnQiXX0%3D)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Lelu-0098FF?style=flat-square)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522lelu%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522lelu-mcp%2522%252C%2522start%2522%252C%2522--transport%2522%252C%2522stdio%2522%252C%2522--preset%2522%252C%2522coding-agent%2522%255D%257D)
 
-**Claude Code:**
+**Claude Code** (to check every tool call rather than offer tools, see [`setup`](#check-every-tool-call-lelu-mcp-setup)):
 
 ```bash
 claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent
@@ -58,6 +58,27 @@ npx lelu-mcp add --open-code --write  # add it to ./opencode.json (Open Code's f
 ```
 
 `--write` keeps the other servers already in the file, and refuses to touch a file it can't parse (or an `opencode.jsonc`). `--mode sse` targets the Docker Compose HTTP/SSE server instead (`http://localhost:3003/sse`, override with `--url`); that config carries an `Authorization: Bearer <MCP_AUTH_TOKEN>` header for you to fill in.
+
+### Check every tool call: `lelu-mcp setup`
+
+The MCP tools above only help when the model chooses to call them. `setup` installs Lelu's hook into Claude Code and Codex CLI, which runs before every tool call, outside the model:
+
+```bash
+npx -y lelu-mcp setup              # each agent found; shows the changes and asks first
+npx -y lelu-mcp setup --codex      # only one: --claude or --codex
+npx -y lelu-mcp setup --dry-run    # only show the changes
+npx -y lelu-mcp setup --uninstall  # take it out again
+```
+
+- **Claude Code:** installs the [`lelu` plugin](https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code) for your user, through `claude plugin`.
+- **Codex CLI:** downloads the checker to `~/.lelu/claude-plugin/codex`, verifies it against the release's checksums, and adds one entry to `~/.codex/hooks.json` (or `$CODEX_HOME`). Codex asks you to trust the hook when it next starts.
+- Your own hooks stay. Running it again changes nothing, or updates Codex's checker if this `lelu-mcp` has a newer one. A `hooks.json` it can't parse is left alone.
+- It starts in shadow mode, which records and blocks nothing. Setup never changes the mode; it tells you how to turn blocking on.
+- `--uninstall` leaves your ledger, mode and rules in `~/.lelu/claude-plugin`.
+- `--yes` skips the question, for scripts. Without a terminal and without `--yes`, nothing changes.
+- If you use several Claude Code accounts through `CLAUDE_CONFIG_DIR`, run setup once with each: every folder has its own plugins.
+
+It needs Linux or macOS, and doesn't use the engine: the hook makes its decisions locally with its own rules.
 
 ### Engine version and updates
 

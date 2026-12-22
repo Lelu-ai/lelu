@@ -4,6 +4,7 @@
  *
  * Usage:
  *   npx lelu-mcp start [options]
+ *   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
@@ -55,6 +56,7 @@ import {
   engineIsHealthy, leluHome, startLocalEngine, type LocalEngine, type StartLocalEngineOptions,
 } from "./local-engine.js";
 import { runReviewerKey } from "./reviewer-key.js";
+import { runSetup } from "./setup.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Repeatable options ───────────────────────────────────────────────────────
@@ -81,6 +83,7 @@ lelu-mcp — Model Context Protocol server for Lelu
 
 Usage:
   npx lelu-mcp start [options]
+  npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
@@ -117,6 +120,16 @@ Options:
 If the local engine can't be started, lelu-mcp exits with the reason. It only
 talks to an engine elsewhere when you ask for one (--engine-url, LELU_ENGINE_URL
 or --no-local).
+
+Setup command: installs the Lelu hook into Claude Code and Codex CLI, so every
+tool call is checked before it runs, whatever the model decides. ("add" gives
+the agent MCP tools it may choose to call.) Shows what it will change and asks
+first. Starts in shadow mode, which records and blocks nothing. Linux and macOS.
+  --claude, --codex    Only this agent (default: each one found)
+  --uninstall          Remove only what setup added; your own hooks and Lelu's
+                       ledger, mode and rules stay
+  --yes                Don't ask before making the changes
+  --dry-run            Only show the changes
 
 Add command options (prints the config; notes on where it goes go to stderr):
   --cursor             Cursor config (.cursor/mcp.json)
@@ -507,6 +520,8 @@ async function main() {
     }
     return;
   }
+
+  if (command === "setup") process.exit(await runSetup(flags));
 
   if (command === "add") {
     try {

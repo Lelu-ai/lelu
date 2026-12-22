@@ -1020,7 +1020,10 @@ export async function downloadWithResume(url: string, opts: DownloadOptions = {}
 
       try {
         armStallTimer();
-        const headers: Record<string, string> = { "User-Agent": "lelu-mcp" };
+        // identity: with a compressed response, Content-Length and ranges count
+        // compressed bytes while fetch hands over decompressed ones, so a
+        // complete file looked cut short (raw.githubusercontent.com does this).
+        const headers: Record<string, string> = { "User-Agent": "lelu-mcp", "Accept-Encoding": "identity" };
         if (received > 0) headers["Range"] = `bytes=${received}-`;
         const res = await githubFetch(url, { headers, signal: controller.signal });
 

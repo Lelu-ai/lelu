@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.10](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.9...lelu-mcp-v0.1.10) (2026-12-22)
+
+
+### Features
+
+* hosted review queue, MCP gateway, verified agent and user identity, task-aligned auto-approve ([#464](https://github.com/Lelu-ai/lelu/issues/464)) ([e03cc40](https://github.com/Lelu-ai/lelu/commit/e03cc408745e7796cefa1af95eb4357153d08106))
+* **mcp:** add a stdio image with a bundled engine for the Docker MCP Catalog ([#473](https://github.com/Lelu-ai/lelu/issues/473)) ([301efa5](https://github.com/Lelu-ai/lelu/commit/301efa513cc45ba9d29c34551d30fd5e22e12c19))
+* **mcp:** add lelu-mcp setup for the Claude Code and Codex hooks ([#482](https://github.com/Lelu-ai/lelu/issues/482)) ([b8613f0](https://github.com/Lelu-ai/lelu/commit/b8613f084a5d950563a79451ec0398cae100be9f))
+* **mcp:** approve a held call in the chat with --approve-in-chat ([#461](https://github.com/Lelu-ai/lelu/issues/461)) ([c5451b9](https://github.com/Lelu-ai/lelu/commit/c5451b93cd067728366603b4267f3d8c18c985a1))
+* **mcp:** list lelu-mcp in Cursor Directory ([165459f](https://github.com/Lelu-ai/lelu/commit/165459f9af997f0062e2007afe41674cdee77bda))
+* signed hosted audit log, Teams approvals, Cedar policies, consistency confidence and injection scoring ([#462](https://github.com/Lelu-ai/lelu/issues/462)) ([52a7e27](https://github.com/Lelu-ai/lelu/commit/52a7e27faec488616328f3201927dc78b3fd4d37))
+
+
+### Bug Fixes
+
+* **mcp:** derive allowed from status in formatAgentDecision ([#372](https://github.com/Lelu-ai/lelu/issues/372)) ([58eca80](https://github.com/Lelu-ai/lelu/commit/58eca80e18f0ae492a6d3c2468fe0be4d6f16436))
+* **mcp:** show the held call and its arguments in the first lines of the chat prompt ([#463](https://github.com/Lelu-ai/lelu/issues/463)) ([8249683](https://github.com/Lelu-ai/lelu/commit/82496836bf3bef02bead18948cf2f8121709f80a))
+* ten open issues: reviewer queue, notifications, SDK waits and health, compose settings, VS Code setup and release checks ([#458](https://github.com/Lelu-ai/lelu/issues/458)) ([31c6ed6](https://github.com/Lelu-ai/lelu/commit/31c6ed6da87650851fbd0b894c343495b68f68e4))
+
+
+### Documentation
+
+* add TensorBlock MCP Index badge ([#474](https://github.com/Lelu-ai/lelu/issues/474)) ([41163a2](https://github.com/Lelu-ai/lelu/commit/41163a2450d84532d6b5d223723c1b975643d3a7))
+
 ## [0.1.9](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.8...lelu-mcp-v0.1.9) (2026-12-17)
 
 

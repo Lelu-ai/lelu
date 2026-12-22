@@ -34,6 +34,21 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.10](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.9...engine-v0.4.10) (2026-12-22)
+
+
+### Features
+
+* **engine:** count the prompt-injection score below the review band ([#465](https://github.com/Lelu-ai/lelu/issues/465)) ([c486112](https://github.com/Lelu-ai/lelu/commit/c4861121fa513aa1479649767ba181fbd03e6255))
+* hosted review queue, MCP gateway, verified agent and user identity, task-aligned auto-approve ([#464](https://github.com/Lelu-ai/lelu/issues/464)) ([e03cc40](https://github.com/Lelu-ai/lelu/commit/e03cc408745e7796cefa1af95eb4357153d08106))
+* local prompt-injection classifier for the http backend ([#466](https://github.com/Lelu-ai/lelu/issues/466)) ([d25addd](https://github.com/Lelu-ai/lelu/commit/d25addd61dcfecd31adb4567b689e850751abbeb))
+* signed hosted audit log, Teams approvals, Cedar policies, consistency confidence and injection scoring ([#462](https://github.com/Lelu-ai/lelu/issues/462)) ([52a7e27](https://github.com/Lelu-ai/lelu/commit/52a7e27faec488616328f3201927dc78b3fd4d37))
+
+
+### Bug Fixes
+
+* ten open issues: reviewer queue, notifications, SDK waits and health, compose settings, VS Code setup and release checks ([#458](https://github.com/Lelu-ai/lelu/issues/458)) ([31c6ed6](https://github.com/Lelu-ai/lelu/commit/31c6ed6da87650851fbd0b894c343495b68f68e4))
+
 ## [0.4.9](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.8...engine-v0.4.9) (2026-12-17)
 
 

@@ -293,8 +293,8 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               transition={{ duration: 0.55, delay: 0.06 }}
               className="mt-7 text-[42px] font-semibold leading-[1.04] tracking-[-0.045em] sm:text-[56px]"
             >
-              <span className="block text-balance">Authorization for AI agents.</span>
-              <span className="block text-balance text-zinc-400 dark:text-zinc-500">Checked before they act.</span>
+              <span className="block text-balance">Stop Claude Code before it runs</span>{" "}
+              <span className="block whitespace-nowrap font-mono tracking-[-0.06em] text-zinc-400 dark:text-zinc-500">rm -rf ~</span>
             </motion.h1>
 
             <motion.p
@@ -303,8 +303,9 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               transition={{ duration: 0.55, delay: 0.12 }}
               className="mt-6 max-w-[480px] text-[18px] leading-relaxed text-zinc-600 dark:text-zinc-400"
             >
-              Lelu sits between your agents and their tools. Every action is checked against policy,
-              risky ones wait for a human, and every decision is logged.
+              One command makes Claude Code and Codex check every tool call with Lelu first. It starts
+              by only recording; you turn blocking on when you are ready. The same open-source engine
+              authorizes any AI agent you build.
             </motion.p>
 
             <motion.div
@@ -325,12 +326,12 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.6, delay: 0.3 }}
-              onClick={() => copy("npx", "npx -y lelu-mcp start")}
+              onClick={() => copy("npx", "npx -y lelu-mcp setup")}
               className="group mt-6 inline-flex items-center gap-3 font-mono text-[14px] text-zinc-500 transition-colors hover:text-zinc-950 dark:hover:text-white"
               aria-label="Copy install command"
             >
               <span className="text-zinc-400 dark:text-zinc-600">$</span>
-              npx -y lelu-mcp start
+              npx -y lelu-mcp setup
               <span className="opacity-60 group-hover:opacity-100"><CopyIcon done={copied === "npx"} /></span>
             </motion.button>
           </div>

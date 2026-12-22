@@ -9,8 +9,12 @@
 <h1 align="center">Lelu</h1>
 
 <p align="center">
-  <strong>Authorization engine for AI agents.</strong><br/>
-  Every action checked. Every decision logged. Humans in the loop when it matters.
+  <strong>Stop Claude Code before it runs <code>rm -rf ~</code></strong><br/>
+  Open-source authorization engine for Claude Code, Codex and the AI agents you build.
+</p>
+
+<p align="center">
+  <code>npx -y lelu-mcp setup</code>
 </p>
 
 <p align="center">
@@ -43,6 +47,26 @@ https://github.com/user-attachments/assets/17e98ca9-93c9-4a16-9a67-fd0d7e6b4ede
 
 
 
+## Try it in one command
+
+Guard Claude Code and Codex:
+
+```bash
+npx -y lelu-mcp setup
+```
+
+This installs a hook that checks every tool call before it runs: recursive deletes of protected paths, force-pushes, reads of `.env` and SSH keys. It shows what it will change and asks first, keeps your own hooks, and starts in shadow mode, which records and blocks nothing until you turn blocking on: run `/lelu:enforce` in Claude Code, or `echo enforce > ~/.lelu/claude-plugin/mode`. `npx -y lelu-mcp setup --uninstall` removes it. Linux and macOS.
+
+| Agent | How Lelu connects | Block | Ask you | Log |
+|---|---|---|---|---|
+| Claude Code | hook (`setup`) | ✅ | ✅ | ✅ |
+| Codex CLI | hook (`setup`) | ✅ | blocks instead: Codex hooks can't ask | ✅ |
+| OpenClaw | [`lelu-openclaw`](sdk/openclaw) plugin | ✅ | ✅ | see its README |
+| Any MCP client | [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy) or [`gateway`](sdk/mcp#several-servers-behind-one-endpoint-lelu-mcp-gateway), for the MCP servers behind it | ✅ | ✅ | ✅ |
+| Cursor, VS Code, Open Code | MCP tools only (below) | only if the model asks Lelu and obeys | same | what the model asks about |
+
+Running several agents at once? See [guardrails for parallel agents in Paradev](docs/recipes/paradev.md).
+
 ## What is Lelu?
 
 **Lelu is an open-source authorization engine that sits between your AI agent and the real world.** Before the agent acts (issuing a refund, sending an email, deleting a record) it asks Lelu, and gets one of four decisions:
@@ -56,31 +80,13 @@ It's one HTTP call from any language or framework, every decision is written to 
 
 Lelu sits next to your policy engine, not in place of it. OPA, Cedar and your identity provider decide who may do what; Lelu adds a human-approval step bound to the exact call that was reviewed, the audit record, and advisory signals (a prompt-injection screen, confidence gating, anomaly scoring) that can only make a decision stricter.
 
-## Try it in one command
+## Run the engine for your own agents
 
 No account, no Docker, no config. The real engine runs on your machine:
 
 ```bash
 npx -y lelu-mcp start
 ```
-
-### Guard Claude Code and Codex
-
-```bash
-npx -y lelu-mcp setup
-```
-
-This installs a hook that checks every tool call before it runs: recursive deletes of protected paths, force-pushes, reads of `.env` and SSH keys. It shows what it will change and asks first, keeps your own hooks, and starts in shadow mode, which records and blocks nothing until you turn blocking on. `npx -y lelu-mcp setup --uninstall` removes it. Linux and macOS.
-
-| Agent | How Lelu connects | Block | Ask you | Log |
-|---|---|---|---|---|
-| Claude Code | hook (`setup`) | ✅ | ✅ | ✅ |
-| Codex CLI | hook (`setup`) | ✅ | blocks instead: Codex hooks can't ask | ✅ |
-| OpenClaw | [`lelu-openclaw`](sdk/openclaw) plugin | ✅ | ✅ | see its README |
-| Any MCP client | [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy) or [`gateway`](sdk/mcp#several-servers-behind-one-endpoint-lelu-mcp-gateway), for the MCP servers behind it | ✅ | ✅ | ✅ |
-| Cursor, VS Code, Open Code | MCP tools only (below) | only if the model asks Lelu and obeys | same | what the model asks about |
-
-Running several agents at once? See [guardrails for parallel agents in Paradev](docs/recipes/paradev.md).
 
 ### Add Lelu's MCP tools
 

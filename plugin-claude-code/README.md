@@ -20,6 +20,8 @@ Inside Claude Code:
 /plugin install lelu@lelu
 ```
 
+Or from a terminal, for Claude Code and Codex CLI together: `npx -y lelu-mcp setup`. It downloads only the plugin's folders rather than the whole repository, so it is quicker on a slow connection.
+
 That's all. No account and no cloud service: decisions are made and logged on your machine, in about 20 ms per tool call.
 
 ## Commands
@@ -172,6 +174,14 @@ At the start of each session the plugin also checks for changes made outside Cla
 
 The daemon and its rules don't depend on Claude Code. `lelu-hook --codex` reads [Codex CLI](https://github.com/openai/codex)'s `PreToolUse` hook input and writes Codex's hook output, and every check above applies: the same shell analysis, path rules, self-protection, loop detection, ledger and mode file.
 
+```bash
+npx -y lelu-mcp setup --codex
+```
+
+This downloads the checker, verifies it, and adds the hook to `~/.codex/hooks.json` next to any you have ([details](https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#check-every-tool-call-lelu-mcp-setup)). Then start Codex. Codex runs a hook from your own config only once you have reviewed and trusted it, so approve the Lelu hook when Codex lists it. The hook starts the daemon itself on the first tool call.
+
+To build from source instead:
+
 1. Build the checker from a checkout. This puts `hooks/lelu-hook` and `bin/lelu-daemon` inside `plugin-claude-code/`:
 
    ```bash
@@ -209,7 +219,7 @@ The daemon and its rules don't depend on Claude Code. `lelu-hook --codex` reads 
    timeout = 600
    ```
 
-3. Start Codex. Codex runs a hook from your own config only once you have reviewed and trusted it, so approve the Lelu hook when Codex lists it. The hook starts the daemon itself on the first tool call.
+3. Start Codex and approve the hook, as above.
 
 Lelu starts in shadow mode, as with Claude Code. Turn blocking on with `echo enforce > ~/.lelu/claude-plugin/mode` (the `/lelu:` commands are Claude Code only). Both agents share the daemon, mode and ledger unless you give one of them its own `LELU_DATA_DIR`.
 

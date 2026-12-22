@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
@@ -21,6 +22,13 @@ func Main() {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		log.Fatalf("lelu-daemon: creating data dir: %v", err)
 	}
+
+	// Held until the process exits.
+	lock, first := claimDataDir(dataDir, 2*time.Second)
+	if !first {
+		return // another daemon is serving this data directory
+	}
+	defer lock.Close()
 
 	policyPath := os.Getenv("LELU_POLICY_PATH")
 	if policyPath == "" {
@@ -82,6 +90,36 @@ func Main() {
 
 	log.Printf("lelu-daemon: listening on %s (policy=%s, mode file=%s)", sockPath, policyPath, modePath)
 	serve(listener, engine)
+}
+
+// claimDataDir makes sure one daemon serves a data directory. Agents working
+// in parallel can make their first tool calls together, and each hook that
+// finds no daemon starts one; without this every one of them kept running,
+// all but the last with its socket taken over.
+//
+// It returns false if another daemon holds the lock and answers on the socket.
+// If the holder doesn't answer within wait (its socket file was deleted, say),
+// this daemon takes over, so Lelu can't be left without a working one.
+func claimDataDir(dataDir string, wait time.Duration) (*os.File, bool) {
+	f, err := os.OpenFile(filepath.Join(dataDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		log.Printf("lelu-daemon: opening the lock file: %v; starting without it", err)
+		return nil, true
+	}
+	for deadline := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			return f, true
+		}
+		if conn, err := net.DialTimeout("unix", filepath.Join(dataDir, "daemon.sock"), 100*time.Millisecond); err == nil {
+			conn.Close()
+			f.Close()
+			return nil, false
+		}
+		if time.Now().After(deadline) {
+			log.Printf("lelu-daemon: the running daemon does not answer; taking over")
+			return f, true
+		}
+	}
 }
 
 // loadLocalRules adds the user's own rules from path to policy. A missing

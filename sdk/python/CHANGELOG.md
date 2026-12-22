@@ -9,6 +9,20 @@
 * **Clear errors for non-JSON and 404/501 responses.** An HTML page from a server that does not serve an endpoint (the hosted cloud does not serve the review queue) now raises `AuthEngineError` saying `<METHOD> <path> returned HTTP <status> with a non-JSON body (<content-type>)` instead of a JSON decode error or the whole page, and a JSON 404/501 names the request and status with the server's `error` message. The error has new `method`, `path`, `content_type` and `body_preview` (at most 100 characters) attributes.
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.7](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.6...python-sdk-v0.5.7) (2026-12-22)
+
+
+### Features
+
+* **engine:** count the prompt-injection score below the review band ([#465](https://github.com/Lelu-ai/lelu/issues/465)) ([c486112](https://github.com/Lelu-ai/lelu/commit/c4861121fa513aa1479649767ba181fbd03e6255))
+* hosted review queue, MCP gateway, verified agent and user identity, task-aligned auto-approve ([#464](https://github.com/Lelu-ai/lelu/issues/464)) ([e03cc40](https://github.com/Lelu-ai/lelu/commit/e03cc408745e7796cefa1af95eb4357153d08106))
+* signed hosted audit log, Teams approvals, Cedar policies, consistency confidence and injection scoring ([#462](https://github.com/Lelu-ai/lelu/issues/462)) ([52a7e27](https://github.com/Lelu-ai/lelu/commit/52a7e27faec488616328f3201927dc78b3fd4d37))
+
+
+### Bug Fixes
+
+* ten open issues: reviewer queue, notifications, SDK waits and health, compose settings, VS Code setup and release checks ([#458](https://github.com/Lelu-ai/lelu/issues/458)) ([31c6ed6](https://github.com/Lelu-ai/lelu/commit/31c6ed6da87650851fbd0b894c343495b68f68e4))
+
 ## [0.5.6](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.5...python-sdk-v0.5.6) (2026-12-16)
 
 

@@ -2,7 +2,7 @@
   "name": "lelu",
   "displayName": "Lelu",
   "description": "Authorization for AI agents: allow, deny, or wait for human approval before an action runs, with a signed, hash-chained audit log. Runs locally, no account needed.",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "author": {
     "name": "Lelu",
     "url": "https://lelu-ai.com"
@@ -11,5 +11,13 @@
   "repository": "https://github.com/Lelu-ai/lelu",
   "license": "MIT",
   "logo": "https://raw.githubusercontent.com/Lelu-ai/lelu/main/platform/ui/public/Lelu-logo-1080x1080.png",
-  "keywords": ["mcp", "authorization", "human-in-the-loop", "audit-log", "agent-security", "policy", "coding-agent"]
+  "keywords": [
+    "mcp",
+    "authorization",
+    "human-in-the-loop",
+    "audit-log",
+    "agent-security",
+    "policy",
+    "coding-agent"
+  ]
 }

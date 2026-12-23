@@ -97,6 +97,12 @@ services:
       LELU_INJECTION_HTTP_TOKEN: "${LELU_INJECTION_HTTP_TOKEN:-}"
       LELU_INJECTION_HTTP_TIMEOUT: "${LELU_INJECTION_HTTP_TIMEOUT:-2s}"
       LELU_INJECTION_HTTP_MAX_SCORE: "${LELU_INJECTION_HTTP_MAX_SCORE:-0.89}"
+      # Or add "gemini" to ask Google's Gemini API ("heuristic,gemini"). Each
+      # call's text is sent to Google. See docs/INJECTION_CLASSIFIER.md.
+      LELU_INJECTION_GEMINI_API_KEY: "${LELU_INJECTION_GEMINI_API_KEY:-}"
+      LELU_INJECTION_GEMINI_MODEL: "${LELU_INJECTION_GEMINI_MODEL:-gemini-3.5-flash-lite}"
+      LELU_INJECTION_GEMINI_TIMEOUT: "${LELU_INJECTION_GEMINI_TIMEOUT:-5s}"
+      LELU_INJECTION_GEMINI_MAX_SCORE: "${LELU_INJECTION_GEMINI_MAX_SCORE:-0.89}"
     volumes:
       - ./config:/etc/lelu:ro
       # Signing key, database, audit chain state, and the audit log when

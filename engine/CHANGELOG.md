@@ -4,6 +4,8 @@
 
 ### Features
 
+* **A Gemini backend for the prompt-injection screen** ([#217](https://github.com/Lelu-ai/lelu/issues/217)). `LELU_INJECTION_DETECTORS=heuristic,gemini` with `LELU_INJECTION_GEMINI_API_KEY` also asks Google's Gemini API to score each authorize request. It is off by default, because it sends the request's text to Google. A hit goes to review and cannot deny on its own by default. See `docs/INJECTION_CLASSIFIER.md`.
+
 * **A local prompt-injection classifier for the `http` backend** ([#217](https://github.com/Lelu-ai/lelu/issues/217)). `classifier/` runs an open-weight model (Meta's Prompt Guard 2 22M by default) on your own machine, and `docker compose --profile classifier up` starts it next to the engine. On the benchmark corpus, heuristics plus the classifier send 92.2% of attacks to denial or review, up from 84.4%, and catch 13 of 18 paraphrases instead of 8. Benign inputs sent to review rise from 6.3% to 12.7%; benign inputs denied stay at 1.6%. See docs/INJECTION_CLASSIFIER.md. `TestInjectionBenchmark_Screen` (`LELU_INJECTION_BENCH=1`) runs the corpus through any configured screen.
 
 * **A classifier hit sends a call to review rather than denying it.** `LELU_INJECTION_HTTP_MAX_SCORE` (default `0.89`, just under the deny score) caps the `http` backend's score. Open models gave benign text that quotes an attack 0.98–1.0, so only the heuristic layers deny by default. Set it to `1` to let a classifier deny on its own. If you already run an `http` classifier, its hits at 0.9 or above used to be denied and now go to review.

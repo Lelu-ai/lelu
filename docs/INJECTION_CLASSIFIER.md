@@ -148,6 +148,45 @@ have no ONNX export: build with `--secret id=hf_token,env=HF_TOKEN`, and the
 first build stage exports the model, installing PyTorch only in that stage.
 The image keeps the model's LICENSE and NOTICE in `/models/current`.
 
+## Use Gemini instead
+
+The `gemini` backend asks Google's Gemini API rather than a local model, so
+there is no service to run:
+
+```bash
+LELU_INJECTION_DETECTORS=heuristic,gemini
+LELU_INJECTION_GEMINI_API_KEY=...        # from https://aistudio.google.com/apikey
+```
+
+**The text of every agent authorize request goes to Google**, including any
+personal data or secrets in its arguments. On the free tier Google uses that
+content to improve its products; on the paid tier it does not. Use a
+paid-tier key for real data, or the local classifier to keep text on your
+network.
+
+A Gemini hit works like a classifier hit: it sends the call to review, and
+`LELU_INJECTION_GEMINI_MAX_SCORE` (default 0.89) keeps it from denying on its
+own. It can't lower the heuristics' score. Gemini answers with only a number
+and one of a fixed set of categories, so text an attacker steers it to write
+never reaches a reviewer. If Google's safety filter refuses to read the text,
+the call goes to review.
+
+If Gemini is down, rate-limited or slower than
+`LELU_INJECTION_GEMINI_TIMEOUT` (default 5 s), the engine logs it and keeps
+the heuristic score. Its latency adds to every authorize call.
+
+Gemini can itself be fooled by the text it reads. Treat it as one more signal,
+not a security boundary. It has not been measured on the benchmark corpus yet;
+to measure it (140 API calls, which can exceed a free-tier rate limit):
+
+```bash
+cd engine
+LELU_INJECTION_BENCH=1 \
+LELU_INJECTION_DETECTORS=heuristic,gemini \
+LELU_INJECTION_GEMINI_API_KEY=... \
+go test ./internal/injection -run Benchmark_Screen -v
+```
+
 ## Service settings
 
 | Variable | Default | Meaning |

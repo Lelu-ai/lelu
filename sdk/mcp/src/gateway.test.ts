@@ -584,6 +584,25 @@ describe("gateway HTTP listener", () => {
     await client.close();
   });
 
+  it("keeps sessions apart when two tokens share a name (GHSA-6ghm-pvrh-jwrp)", async () => {
+    const { url } = await listen(parseEnvTokens(`ci:${TOKEN_A},ci:${TOKEN_B}`));
+    const { client, transport } = await httpClient(url, TOKEN_A);
+    const list = (token: string) => fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${token}`,
+        "Mcp-Session-Id": transport.sessionId!,
+        "Mcp-Protocol-Version": "2025-06-18",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/list" }),
+    });
+    expect((await list(TOKEN_B)).status).toBe(404);
+    expect((await list(TOKEN_A)).status).toBe(200);
+    await client.close();
+  });
+
   it("without tokens, only answers loopback Host headers (no DNS rebinding)", async () => {
     const { url } = await listen([]);
     const { client } = await httpClient(url);
@@ -593,6 +612,9 @@ describe("gateway HTTP listener", () => {
     // fetch may not let Host be overridden; the Origin check covers browsers either way.
     const res2 = await fetch(url, { method: "POST", headers: { Origin: "https://evil.example", "Content-Type": "application/json" }, body: "{}" });
     expect(res2.status).toBe(403);
+    // Sandboxed frames and file: pages send "null".
+    const res3 = await fetch(url, { method: "POST", headers: { Origin: "null", "Content-Type": "application/json" }, body: "{}" });
+    expect(res3.status).toBe(403);
     expect([400, 403]).toContain(res.status);
   });
 });

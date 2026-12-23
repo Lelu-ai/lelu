@@ -781,7 +781,7 @@ export function gatewayListenError(host: string, tokens: readonly GatewayToken[]
 interface HttpSession {
   transport: StreamableHTTPServerTransport;
   server: Server;
-  /** Who opened it; only the same token may use it. */
+  /** Digest of the token that opened it; only the same token may use it. */
   principal: string;
   lastSeen: number;
 }
@@ -841,12 +841,15 @@ export async function runGatewayHttp(gw: Gateway, o: GatewayHttpOptions): Promis
       return;
     }
 
+    // The session owner is the token itself: names are labels, and two tokens
+    // may share one.
     let principal = "local";
+    let label = "local";
     let actor = o.defaultActor;
     if (open) {
       const host = hostnameOf(String(req.headers.host ?? ""), false);
       const origin = req.headers.origin;
-      if (!host || !isLoopbackHost(host) || (origin !== undefined && origin !== "null" && !isLoopbackHost(hostnameOf(origin, true) ?? ""))) {
+      if (!host || !isLoopbackHost(host) || (origin !== undefined && !isLoopbackHost(hostnameOf(origin, true) ?? ""))) {
         sendJson(res, 403, { error: "forbidden: this gateway only answers loopback hosts and origins" });
         return;
       }
@@ -856,7 +859,8 @@ export async function runGatewayHttp(gw: Gateway, o: GatewayHttpOptions): Promis
         sendJson(res, 401, { error: "unauthorized" }, { "WWW-Authenticate": 'Bearer realm="lelu-mcp-gateway"' });
         return;
       }
-      principal = who.name;
+      principal = `token:${crypto.createHash("sha256").update(who.token, "utf8").digest("hex")}`;
+      label = who.name;
       actor = who.actor ?? o.defaultActor;
     }
 
@@ -909,7 +913,7 @@ export async function runGatewayHttp(gw: Gateway, o: GatewayHttpOptions): Promis
       jsonRpcError(res, 503, -32000, "Too many sessions; try again later");
       return;
     }
-    const { server } = gw.createServer({ actor, label: principal }, o.version);
+    const { server } = gw.createServer({ actor, label }, o.version);
     const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
       onsessioninitialized: (id) => {

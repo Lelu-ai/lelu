@@ -23,19 +23,6 @@ const TEAM = [
     avatarBg: "bg-zinc-950 dark:bg-[#20222B]",
     badge: "bg-zinc-950 dark:bg-white text-white dark:text-zinc-950",
   },
-  {
-    initials: "B",
-    name: "Bereket",
-    role: "Team",
-    title: "Software Developer · UI/UX Designer",
-    bio: [
-      "Full-stack developer and UI/UX designer responsible for Lelu's platform interface, design system, and developer experience.",
-      "Shapes how developers interact with Lelu — from the sandbox playground to the audit dashboard — ensuring security primitives feel approachable and intuitive.",
-    ],
-    links: [],
-    avatarBg: "bg-zinc-600 dark:bg-zinc-700",
-    badge: "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-300",
-  },
 ];
 
 const OVERVIEW = [

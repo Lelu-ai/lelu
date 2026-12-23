@@ -319,7 +319,11 @@ func (h *Handler) decideTeamsAction(ctx context.Context, a *teamsActivity) map[s
 	if approve {
 		verdict = "Approved"
 	}
-	return h.teamsCardResponse(ctx, id, true, fmt.Sprintf("%s by %s in Teams, %s", verdict, reviewer, t.now().UTC().Format("2006-01-02 15:04 UTC")))
+	line := fmt.Sprintf("%s by %s in Teams, %s", verdict, reviewer, t.now().UTC().Format("2006-01-02 15:04 UTC"))
+	if msg, _ := out["mcp_tool_error"].(string); msg != "" {
+		line += " (the MCP tool's pinned definition was not updated: " + msg + ")"
+	}
+	return h.teamsCardResponse(ctx, id, true, line)
 }
 
 // teamsCardResponse is an invoke response carrying the review's card rebuilt

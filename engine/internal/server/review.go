@@ -247,6 +247,15 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 		if msg, code := checkApproval(item, req, reviewerAuthenticated); code != 0 {
 			return code, errorBody(msg)
 		}
+		// Approving a tool-definition review also accepts the definition. If
+		// that would be refused, don't record an approval the agent could
+		// redeem: the item stays pending and can still be denied.
+		if h.mcpTools != nil {
+			principal, _ := principalFromContext(ctx)
+			if cerr := h.mcpTools.CheckAcceptByReviewID(item.TenantID, principal.IsStaticAdminKey, id); cerr != nil {
+				return http.StatusConflict, errorBody(fmt.Sprintf("not approved: the MCP tool definition under review can't be accepted: %v", cerr))
+			}
+		}
 		vote, err = h.queue.ApproveVote(ctx, id, resolvedBy, req.Note)
 	} else {
 		err = h.queue.Deny(ctx, id, resolvedBy, req.Note)
@@ -339,17 +348,20 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 
 	// If this review item was raised for an MCP tool definition drift or
 	// server typosquat, propagate the human resolution to the pin registry.
+	var mcpToolErr error
 	if h.mcpTools != nil {
 		principal, _ := principalFromContext(ctx)
 		if approve {
 			if acc, found, aerr := h.mcpTools.AcceptByReviewID(ctx, item.TenantID, principal.IsStaticAdminKey, id, resolvedBy); aerr != nil {
 				log.Printf("mcp tool accept on review %s failed: %v", id, aerr)
+				mcpToolErr = aerr
 			} else if found {
 				h.logMCPToolAccepted(acc, id, reviewerAuthenticated)
 			}
 		} else {
 			if _, rerr := h.mcpTools.RejectByReviewID(ctx, item.TenantID, principal.IsStaticAdminKey, id); rerr != nil {
 				log.Printf("mcp tool reject on review %s failed: %v", id, rerr)
+				mcpToolErr = rerr
 			}
 		}
 	}
@@ -358,6 +370,11 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 		"success":                true,
 		"resolved_by":            resolvedBy,
 		"reviewer_authenticated": reviewerAuthenticated,
+	}
+	// The decision stands, but the tool's pin didn't follow it, so its calls
+	// stay held for review. Say so rather than reporting a clean success.
+	if mcpToolErr != nil {
+		resp["mcp_tool_error"] = mcpToolErr.Error()
 	}
 	if approve {
 		resp["approvals"] = vote.Count

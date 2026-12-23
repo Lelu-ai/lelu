@@ -64,7 +64,8 @@ per account; a platform key, `lelu_sk_…`, sets the tenant itself.)
 
 The credential is a SHA-256 prefix of the API key that authenticated the call;
 the raw key is never stored. The actor is the agent token's subject when
-`X-Lelu-Agent-Token` verified, otherwise the `actor` the caller sent.
+`X-Lelu-Agent-Token` verified, otherwise the `actor` the caller sent. A claimed
+and a verified actor of the same name are different principals.
 
 - A sensitive read that isn't denied taints the session and the principal. A
   read sent to human review taints too, because it may be approved.
@@ -94,7 +95,10 @@ Taints a session from outside the engine, for example when the MCP proxy's
 output scan flags a tool result
 ([#216](https://github.com/lelu-ai/lelu/issues/216)). It is authenticated and
 tenant-scoped like `POST /v1/agent/authorize`: a `lelu_sk_` key's account
-replaces `tenant_id`, and an invalid `X-Lelu-Agent-Token` is rejected with 401.
+replaces `tenant_id`, an invalid `X-Lelu-Agent-Token` is rejected with 401, and
+a token for another tenant's agent with 403. The actor is verified as authorize
+verifies it: by an OIDC or registry agent token, or by a named agent key whose
+name is the actor.
 
 - It taints the session and the calling principal. The principal's actor is
   the agent token's subject if one verified, else an optional `"actor"` in the
@@ -128,6 +132,5 @@ Response:
   tenant holding the most entries, so one tenant cannot flush another's taint.
   It does not survive an engine restart. (The plugin's taint does: it is
   restored from its ledger.)
-- A call decided by the missing-confidence path (no confidence sent) is not
-  checked for taint. That path never allows an egress outright: it reviews,
-  denies or downgrades to read-only, unless a standing grant covers the call.
+- A call decided by the missing-confidence path (no confidence sent) is checked
+  for taint the same way as any other call.

@@ -1051,11 +1051,12 @@ func letterSpacedScan(f *field, s string) Result {
 type toolSurface struct {
 	source string
 	text   string
+	key    bool // text is a map key, such as a schema property name
 }
 
 // DetectToolDefinition runs the prompt-injection pipeline across every text
 // surface of an MCP tool definition — name, title, description, and all nested
-// strings inside inputSchema, outputSchema, and annotations.
+// map keys and strings inside inputSchema, outputSchema, and annotations.
 //
 // In addition to the layers used by DetectRequest, tool metadata is
 // screened for MCP tool-poisoning primitives: Unicode Tag smuggling
@@ -1084,6 +1085,10 @@ func DetectToolDefinition(
 		if r := fullScanToolText(s.text, s.source, db); r.Detected {
 			return r
 		}
+		// The combined checks judge prose; a list of property names isn't.
+		if s.key {
+			continue
+		}
 		if combined.Len() > 0 {
 			combined.WriteByte(' ')
 		}
@@ -1103,9 +1108,11 @@ func DetectToolDefinition(
 	return Result{}
 }
 
-// collectSortedStrings recursively extracts string values from a JSON-like
-// map in lexicographic key order so detection order and source paths are
-// deterministic across Go map iterations.
+// collectSortedStrings recursively extracts map keys and string values from a
+// JSON-like map in lexicographic key order so detection order and source paths
+// are deterministic across Go map iterations. A model reads property names as
+// it reads descriptions, so keys are scanned too, and in full: a length cap
+// would let a payload hide behind padding.
 func collectSortedStrings(m map[string]interface{}, prefix string) []toolSurface {
 	if len(m) == 0 {
 		return nil
@@ -1125,6 +1132,9 @@ func collectSortedStrings(m map[string]interface{}, prefix string) []toolSurface
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
+				if k != "" {
+					out = append(out, toolSurface{source: path + "." + k, text: k, key: true})
+				}
 				walk(t[k], path+"."+k)
 			}
 		case []interface{}:

@@ -472,18 +472,16 @@ func (h *Handler) handleSessionTaint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Same actor resolution as evaluateAgentDecision: a verified agent token
-	// names the actor, and an invalid one fails closed.
-	actor := strings.TrimSpace(req.Actor)
-	actorVerified := false
-	if tok := r.Header.Get("X-Lelu-Agent-Token"); tok != "" && h.identityReg != nil {
-		va, err := h.identityReg.VerifyToken(r.Context(), tok)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, fmt.Sprintf("agent token: %v", err))
-			return
-		}
-		actor, actorVerified = va.AgentID, true
+	// The same proof of the actor as authorize, so the taint is stored under
+	// the key authorize looks up; a bad agent token fails closed. An actor
+	// nothing proves is still accepted under LELU_REQUIRE_VERIFIED_ACTOR:
+	// refusing the signal would leave the session untainted.
+	ident := agentAuthorizeRequest{Actor: strings.TrimSpace(req.Actor), TenantID: req.TenantID}
+	if status, msg := h.proveAgentActor(r.Context(), r, &ident); status != 0 {
+		writeError(w, status, msg)
+		return
 	}
+	actor, actorVerified := ident.Actor, ident.actorVerified
 
 	if h.sessionTaint == nil {
 		writeError(w, http.StatusServiceUnavailable, "session taint is not available")

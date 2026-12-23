@@ -248,6 +248,9 @@ type Handler struct {
 	// that minted them, so an agent can only revoke its own tokens.
 	tokenOwnersMu sync.Mutex
 	tokenOwners   map[string]string
+	// tokenOwnerOrder lists token IDs oldest first, for eviction. It may
+	// still name tokens already removed from tokenOwners.
+	tokenOwnerOrder []string
 
 	// injectGrants binds /v1/vault/inject calls to an approved decision's
 	// trace_id, actor, user (acting_for or tenant_id), and server (single-use per provider).

@@ -109,8 +109,30 @@ func (h *Handler) resolveAgentActor(ctx context.Context, r *http.Request, req *a
 	return h.resolveUser(ctx, r, req)
 }
 
-// resolveAgentIdentity is resolveAgentActor's agent half.
+// resolveAgentIdentity is resolveAgentActor's agent half: it looks for proof
+// of the actor, then applies LELU_REQUIRE_VERIFIED_ACTOR if there is none.
 func (h *Handler) resolveAgentIdentity(ctx context.Context, r *http.Request, req *agentAuthorizeRequest) (int, string) {
+	if status, msg := h.proveAgentActor(ctx, r, req); status != 0 || req.actorVerified {
+		return status, msg
+	}
+	switch h.verifiedActorMode {
+	case verifiedActorDeny:
+		if p, ok := principalFromContext(r.Context()); ok && p.Class == ClassAgent && p.CredentialName != "" {
+			return http.StatusForbidden, fmt.Sprintf("actor %q does not match the agent key %q: with LELU_REQUIRE_VERIFIED_ACTOR=deny an agent key may only act as the actor it is named after", req.Actor, p.CredentialName)
+		}
+		return http.StatusForbidden, "actor is not verified: LELU_REQUIRE_VERIFIED_ACTOR=deny needs an X-Lelu-Agent-Token from a trusted issuer or the identity registry, or an agent key from LELU_AGENT_KEYS named after the actor"
+	case verifiedActorReview:
+		req.unverifiedReview = true
+	}
+	return 0, ""
+}
+
+// proveAgentActor sets req.Actor and req.actorVerified from an agent token or
+// a named agent key. It returns an error status for a bad token, and leaves
+// req.actorVerified false when nothing proves the actor. Every endpoint that
+// keys state on the actor must use it, so that they all agree on the key:
+// authorize and the session taint endpoint do.
+func (h *Handler) proveAgentActor(ctx context.Context, r *http.Request, req *agentAuthorizeRequest) (int, string) {
 	// A token that's present but invalid fails closed rather than silently
 	// falling back to the unverified claim — falling back would let an
 	// attacker probe for a working token for free, with a wrong guess
@@ -152,26 +174,9 @@ func (h *Handler) resolveAgentIdentity(ctx context.Context, r *http.Request, req
 		return 0, ""
 	}
 
-	if p, ok := principalFromContext(r.Context()); ok && p.Class == ClassAgent && p.CredentialName != "" {
-		if req.Actor == p.CredentialName {
-			req.actorVerified = true
-			req.agentIdentity = evaluator.Identity{Verified: true, Method: "agent_key", ID: req.Actor, Tenant: req.TenantID}
-			return 0, ""
-		}
-		switch h.verifiedActorMode {
-		case verifiedActorDeny:
-			return http.StatusForbidden, fmt.Sprintf("actor %q does not match the agent key %q: with LELU_REQUIRE_VERIFIED_ACTOR=deny an agent key may only act as the actor it is named after", req.Actor, p.CredentialName)
-		case verifiedActorReview:
-			req.unverifiedReview = true
-		}
-		return 0, ""
-	}
-
-	switch h.verifiedActorMode {
-	case verifiedActorDeny:
-		return http.StatusForbidden, "actor is not verified: LELU_REQUIRE_VERIFIED_ACTOR=deny needs an X-Lelu-Agent-Token from a trusted issuer or the identity registry, or an agent key from LELU_AGENT_KEYS named after the actor"
-	case verifiedActorReview:
-		req.unverifiedReview = true
+	if p, ok := principalFromContext(r.Context()); ok && p.Class == ClassAgent && p.CredentialName != "" && req.Actor == p.CredentialName {
+		req.actorVerified = true
+		req.agentIdentity = evaluator.Identity{Verified: true, Method: "agent_key", ID: req.Actor, Tenant: req.TenantID}
 	}
 	return 0, ""
 }

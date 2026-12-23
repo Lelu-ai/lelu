@@ -99,10 +99,27 @@ const maxTrackedTokenOwners = 10_000
 func (h *Handler) recordTokenOwner(tokenID, credentialID string) {
 	h.tokenOwnersMu.Lock()
 	defer h.tokenOwnersMu.Unlock()
-	if h.tokenOwners == nil || len(h.tokenOwners) >= maxTrackedTokenOwners {
+	if h.tokenOwners == nil {
 		h.tokenOwners = make(map[string]string)
 	}
+	// When full, forget the oldest token only, so one busy agent's mints
+	// don't stop every other agent from revoking its own.
+	for len(h.tokenOwners) >= maxTrackedTokenOwners && len(h.tokenOwnerOrder) > 0 {
+		delete(h.tokenOwners, h.tokenOwnerOrder[0])
+		h.tokenOwnerOrder = h.tokenOwnerOrder[1:]
+	}
+	// Revoked tokens leave stale IDs in the order; drop them now and then.
+	if len(h.tokenOwnerOrder) >= 2*maxTrackedTokenOwners {
+		live := make([]string, 0, len(h.tokenOwners)+1)
+		for _, id := range h.tokenOwnerOrder {
+			if _, ok := h.tokenOwners[id]; ok {
+				live = append(live, id)
+			}
+		}
+		h.tokenOwnerOrder = live
+	}
 	h.tokenOwners[tokenID] = credentialID
+	h.tokenOwnerOrder = append(h.tokenOwnerOrder, tokenID)
 }
 
 func (h *Handler) checkAndDeleteTokenOwner(tokenID, credentialID string) bool {

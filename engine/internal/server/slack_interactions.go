@@ -254,7 +254,11 @@ func (h *Handler) decideSlackAction(p slackBlockAction) {
 	if !approve {
 		icon = ":x:"
 	}
-	reply(slackUpdate(p.Message.Blocks, true, fmt.Sprintf("%s %s by %s in Slack, %s", icon, verdict, reviewer, s.now().UTC().Format("2006-01-02 15:04 UTC"))))
+	line := fmt.Sprintf("%s %s by %s in Slack, %s", icon, verdict, reviewer, s.now().UTC().Format("2006-01-02 15:04 UTC"))
+	if msg, _ := out["mcp_tool_error"].(string); msg != "" {
+		line += " (the MCP tool's pinned definition was not updated: " + msg + ")"
+	}
+	reply(slackUpdate(p.Message.Blocks, true, line))
 }
 
 // respond posts msg to the interaction's response_url. Only a hooks.slack.com

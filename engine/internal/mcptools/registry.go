@@ -621,6 +621,23 @@ func (r *Registry) Accept(_ context.Context, tenantID, server, toolName, expecte
 	return r.acceptRecordLocked(rec, expectedHash, acceptedBy)
 }
 
+// CheckAcceptByReviewID reports whether AcceptByReviewID would refuse the
+// pending pin bound to reviewID, without changing anything. A review with no
+// pending pin returns nil.
+func (r *Registry) CheckAcceptByReviewID(tenantID string, allowAnyTenant bool, reviewID string) error {
+	if reviewID == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, rec := range r.pins {
+		if recordHasReviewID(rec, reviewID) && (allowAnyTenant || rec.TenantID == tenantID) {
+			return checkAcceptable(rec, rec.PendingReviewHash)
+		}
+	}
+	return nil
+}
+
 // AcceptByReviewID finds the pending tool pin bound to reviewID for tenantID
 // (or any tenant when allowAnyTenant is true, for the static admin credential)
 // and promotes it if the pending hash still matches what was queued.
@@ -698,19 +715,27 @@ func (r *Registry) RejectByReviewID(_ context.Context, tenantID string, allowAny
 	return false, nil
 }
 
-func (r *Registry) acceptRecordLocked(rec *PinRecord, expectedHash, acceptedBy string) (AcceptResult, error) {
+// checkAcceptable says why rec's pending definition can't be accepted, if so.
+func checkAcceptable(rec *PinRecord, expectedHash string) error {
 	if rec.PendingHash == "" || rec.PendingDef == nil {
-		return AcceptResult{}, ErrNoPendingChange
+		return ErrNoPendingChange
 	}
 	if expectedHash == "" || rec.PendingHash != expectedHash {
-		return AcceptResult{}, ErrHashMismatch
+		return ErrHashMismatch
 	}
 	// Defense in depth: never accept a pending definition that triggers injection.
 	if inj := injection.DetectToolDefinition(
 		rec.PendingDef.Name, rec.PendingDef.Title, rec.PendingDef.Description,
 		rec.PendingDef.InputSchema, rec.PendingDef.OutputSchema, rec.PendingDef.Annotations,
 	); inj.Detected {
-		return AcceptResult{}, ErrPoisonedTool
+		return ErrPoisonedTool
+	}
+	return nil
+}
+
+func (r *Registry) acceptRecordLocked(rec *PinRecord, expectedHash, acceptedBy string) (AcceptResult, error) {
+	if err := checkAcceptable(rec, expectedHash); err != nil {
+		return AcceptResult{}, err
 	}
 
 	now := time.Now().UTC()

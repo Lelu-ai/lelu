@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.11](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.10...lelu-mcp-v0.1.11) (2026-12-23)
+
+
+### Bug Fixes
+
+* **mcp:** tie gateway HTTP sessions to the token, not its name ([bc6c27a](https://github.com/Lelu-ai/lelu/commit/bc6c27a5e4f5dab729f2e72c6b71d244c25adfc9))
+
 ## [0.1.10](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.9...lelu-mcp-v0.1.10) (2026-12-22)
 
 

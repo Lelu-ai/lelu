@@ -283,4 +283,42 @@ test("the /v1 catch-all exists and cannot shadow /v1/agent/authorize", () => {
   assert.ok(sorted.indexOf("/v1/agent/authorize") < sorted.indexOf("/v1/[...path]"));
 });
 
+// ── /api/v1/authorize must not drop arguments it can't check ──
+test("parseArgs takes an object or nothing, and refuses the rest", () => {
+  assert.deepEqual(m.parseArgs({ query: "DROP TABLE x" }), { ok: true, args: { query: "DROP TABLE x" } });
+  for (const v of [undefined, null]) assert.deepEqual(m.parseArgs(v), { ok: true });
+  for (const v of ["DROP TABLE users", "", ["rm -rf /"], 5, true]) {
+    const r = m.parseArgs(v);
+    assert.equal(r.ok, false, JSON.stringify(v));
+    assert.match(r.error, /'args' must be an object/);
+  }
+});
+test("/api/v1/authorize uses parseArgs", () => {
+  const src = fs.readFileSync(new URL("../app/api/v1/authorize/route.ts", import.meta.url), "utf8");
+  assert.match(src, /if \(!parsedArgs\.ok\) return NextResponse\.json\(\{ error: parsedArgs\.error \}, \{ status: 400 \}\)/);
+});
+
+// ── A review nobody can resolve must not hand out a review_id ──
+test("withoutReviewQueue drops review_id and says why while the queue is off", () => {
+  const d = { allowed: false, requires_human_review: true, review_id: "r1", reason: "needs a person" };
+  const off = m.withoutReviewQueue(d, false);
+  assert.equal("review_id" in off, false);
+  assert.equal(off.requires_human_review, true);
+  assert.equal(off.allowed, false);
+  assert.ok(off.reason.startsWith("needs a person") && off.reason.includes(m.REVIEW_UNAVAILABLE));
+  assert.equal(d.review_id, "r1");
+});
+test("withoutReviewQueue changes nothing while the queue is on, or for other decisions", () => {
+  const d = { requires_human_review: true, review_id: "r1", reason: "x" };
+  assert.equal(m.withoutReviewQueue(d, true), d);
+  const allow = { allowed: true, reason: "ok" };
+  assert.equal(m.withoutReviewQueue(allow, false), allow);
+});
+test("both cloud authorize routes use withoutReviewQueue", () => {
+  for (const f of ["../app/api/v1/authorize/route.ts", "../app/v1/agent/authorize/route.ts"]) {
+    const src = fs.readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.match(src, /withoutReviewQueue\(\w+, hostedReviewQueueEnabled\(\)\)/, f);
+  }
+});
+
 console.log(`\n${passed} passed`);

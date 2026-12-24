@@ -50,7 +50,7 @@ export default function DocsApiAuthorize() {
                                    // "consistency": {"samples": 5, "agreeing": 4}
                                    // (lower assurance, see /docs/confidence#consistency)
   "context": "optional context",   // Optional: free-form context string
-  "args": {                        // Optional: structured tool arguments
+  "args": {                        // Optional: structured tool arguments (an object; anything else is a 400)
     "to": "user@example.com"
   }
 }`}</code>

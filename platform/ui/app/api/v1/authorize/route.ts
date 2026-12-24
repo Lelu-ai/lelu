@@ -12,7 +12,10 @@ import {
   ENGINE_TIMEOUT_MS,
   engineRejection,
   namespacedSessionId,
+  parseArgs,
+  withoutReviewQueue,
 } from "@/lib/engine-proxy";
+import { hostedReviewQueueEnabled } from "@/lib/hosted-review-queue";
 import { detectInjection, hostedInjectionReason } from "@/lib/injection";
 import { reserveQuota } from "@/lib/quota";
 import { evaluateSandbox, type SandboxDecision, type SandboxResult } from "@/lib/sandbox-policy";
@@ -61,7 +64,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const { tool, context, args } = (body as Record<string, unknown>) ?? {};
+  const { tool, context, args: argsInput } = (body as Record<string, unknown>) ?? {};
 
   if (typeof tool !== "string" || !tool.trim()) {
     return NextResponse.json({ error: "'tool' is required and must be a non-empty string." }, { status: 400 });
@@ -69,6 +72,10 @@ export async function POST(req: NextRequest) {
   if (tool.length > 128) {
     return NextResponse.json({ error: "'tool' must be 128 characters or less." }, { status: 400 });
   }
+
+  const parsedArgs = parseArgs(argsInput);
+  if (!parsedArgs.ok) return NextResponse.json({ error: parsedArgs.error }, { status: 400 });
+  const args = parsedArgs.args;
 
   // confidence and confidence_signal are read from the top level, or from a
   // `context` object (the SDK's shape: context: { confidence: 0.85 }). Before,
@@ -188,7 +195,7 @@ export async function POST(req: NextRequest) {
           ...(typeof confidence === "number" ? { confidence } : {}),
           ...(confidenceSignal ? { confidence_signal: confidenceSignal } : {}),
           ...(typeof context === "string" && context ? { resource: { context } } : {}),
-          ...(args && typeof args === "object" ? { args } : {}),
+          ...(args ? { args } : {}),
           ...(session.sessionId ? { session_id: session.sessionId } : {}),
         }),
         signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
@@ -202,7 +209,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const engineData = (await engineRes.json().catch(() => null)) as {
+    const engineAnswer = (await engineRes.json().catch(() => null)) as {
       error?: string;
       allowed?: boolean;
       reason?: string;
@@ -220,12 +227,12 @@ export async function POST(req: NextRequest) {
       risk_score?: number;
     } | null;
 
-    if (!engineRes.ok || !engineData) {
+    if (!engineRes.ok || !engineAnswer) {
       await quota.release();
       // A malformed request (400) or a busy tenant (429) is the caller's to
       // see, as on /v1/agent/authorize. Before, both became a 502, so a rate
       // limit looked like an outage and clients could not back off.
-      const rejected = engineRejection(engineRes.status, engineData, engineRes.headers.get("retry-after"));
+      const rejected = engineRejection(engineRes.status, engineAnswer, engineRes.headers.get("retry-after"));
       if (rejected) {
         return NextResponse.json(rejected.body, {
           status: rejected.status,
@@ -239,6 +246,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const engineData = withoutReviewQueue(engineAnswer, hostedReviewQueueEnabled());
     const isRedirect = !!engineData.redirect || !!engineData.compute;
     const decision: SandboxDecision = isRedirect
       ? "compute"
@@ -305,7 +313,7 @@ export async function POST(req: NextRequest) {
     requestId,
     tool: tool.trim(),
     ...(typeof context === "string" && context ? { context } : {}),
-    ...(args && typeof args === "object" ? { args } : {}),
+    ...(args ? { args } : {}),
     decision: result.decision,
     reason: result.reason,
     rule: result.rule,

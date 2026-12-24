@@ -1,6 +1,12 @@
 import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
+import { connection } from "next/server";
+import { signingStatus } from "@/lib/audit-chain";
 
-export default function DocsAuditTrail() {
+export default async function DocsAuditTrail() {
+  // The hosted section says events are signed only while this deployment has a
+  // usable LELU_AUDIT_SIGNING_KEY, decided per request.
+  await connection();
+  const hostedSigned = signingStatus().signing === "enabled";
   return (
     <DocPage
       title="Audit Trail"
@@ -92,18 +98,28 @@ export default function DocsAuditTrail() {
       <Section title="Verify a hosted log" id="hosted">
         <P>
           On the hosted cloud each account has its own chain: every event gets the account&apos;s next sequence number
-          (no gaps), the hash of the event before it, and an RS256 signature with the cloud&apos;s audit key. The export
-          is in the engine&apos;s receipt format, so the same verifier checks it, against the cloud&apos;s public keys and
-          without trusting the dashboard.
+          (no gaps) and the hash of the event before it
+          {hostedSigned ? <>, and an RS256 signature with the cloud&apos;s audit key</> : null}. The export is in the
+          engine&apos;s receipt format, so the same verifier checks it
+          {hostedSigned ? <>, against the cloud&apos;s public keys and without trusting the dashboard</> : null}.
         </P>
+        {hostedSigned ? null : (
+          <Note kind="warning">
+            <p>
+              Hosted events are <strong>not signed yet</strong>. The check below finds gaps, reordering and broken
+              links, but it can&apos;t prove that the log wasn&apos;t rewritten as a whole. For signed logs today, use a
+              self-hosted engine.
+            </p>
+          </Note>
+        )}
         <CodeBlock file="terminal">{`curl -sS -D headers.txt -H "Authorization: Bearer $LELU_API_KEY" \\
   https://lelu-ai.com/api/v1/audit/export > hosted-audit.jsonl
 lelu-cli audit verify hosted-audit.jsonl \\
-  --jwks https://lelu-ai.com/api/v1/audit/jwks \\
+  ${hostedSigned ? "--jwks https://lelu-ai.com/api/v1/audit/jwks" : "--no-signatures"} \\
   --high-water "$(grep -i '^x-lelu-audit-head-seq' headers.txt | tr -dc 0-9)"`}</CodeBlock>
         <List
           items={[
-            <>An edited event fails its signature; a removed event leaves a gap in <C>seq</C> and a broken link; reordered events break links. <C>--high-water</C> (the <C>X-Lelu-Audit-Head-Seq</C> header) reports events cut from the end.</>,
+            <>{hostedSigned ? "An edited event fails its signature; a" : "A"} removed event leaves a gap in <C>seq</C> and a broken link; reordered events break links. <C>--high-water</C> (the <C>X-Lelu-Audit-Head-Seq</C> header) reports events cut from the end.</>,
             <>Events written before the chain existed are not in the export and have <C>seq: null</C> in the API. Each account&apos;s chain starts at <C>seq</C> 1.</>,
             <>Keep your exports. Pass <C>after_seq</C> to export only newer events, and verify that segment with <C>--genesis-prev-hash</C> set to the last <C>hash</C> you already hold: a later rewrite of events you exported earlier then shows up.</>,
             <>On the Free plan the export covers the plan&apos;s audit history; its first event continues from an earlier one, so pass that event&apos;s <C>prev_hash</C> as <C>--genesis-prev-hash</C>.</>,

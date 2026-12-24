@@ -8,7 +8,9 @@ import {
   ENGINE_TIMEOUT_MS,
   engineDecision,
   engineRejection,
+  withoutReviewQueue,
 } from "@/lib/engine-proxy";
+import { hostedReviewQueueEnabled } from "@/lib/hosted-review-queue";
 import { reserveQuota } from "@/lib/quota";
 
 // Engine-compatible authorize endpoint on the hosted cloud.
@@ -170,5 +172,5 @@ export async function POST(req: NextRequest) {
     ...(typeof data.confidence_source === "string" ? { confidenceSource: data.confidence_source } : {}),
   }));
 
-  return NextResponse.json(data);
+  return NextResponse.json(withoutReviewQueue(data, hostedReviewQueueEnabled()));
 }

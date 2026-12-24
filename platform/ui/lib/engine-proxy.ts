@@ -192,6 +192,23 @@ export function buildEngineAuthorizeBody(input: unknown, userId: string): BuildR
   return { ok: true, body };
 }
 
+/**
+ * The call's arguments on POST /api/v1/authorize. Anything but an object is
+ * refused, as on /v1/agent/authorize: the engine's SQL, shell and injection
+ * checks only read an object, and a string used to be dropped, so the call was
+ * decided as if it had no arguments.
+ */
+export function parseArgs(
+  v: unknown,
+): { ok: true; args?: Record<string, unknown> } | { ok: false; error: string } {
+  if (v === undefined || v === null) return { ok: true };
+  if (isPlainObject(v)) return { ok: true, args: v };
+  return {
+    ok: false,
+    error: "'args' must be an object." + (typeof v === "string" ? " Parse a JSON string of arguments before sending it." : ""),
+  };
+}
+
 export type EngineDecision = "allow" | "deny" | "human_review" | "compute";
 
 /** Same precedence the SDKs use: compute, then human review, then allow. */
@@ -234,6 +251,25 @@ export function cloudReason(reason: string | undefined | null): string {
     "with the Python SDK AgentContext(confidence_signal=LeluClient.signal_from.openai(completion)), " +
     `or send confidence_signal in the request body. See ${CONFIDENCE_DOCS_URL}`
   );
+}
+
+/** Added to a human_review reason while the hosted review queue is off. */
+export const REVIEW_UNAVAILABLE =
+  "The review queue is not available on the hosted cloud yet, so nobody can approve this call: treat it as not allowed.";
+
+/**
+ * While the hosted queue is off, a human_review answer must not hand out a
+ * review_id: every /v1/queue route answers 501, so a caller would wait on a
+ * review nobody can resolve. The decision itself is unchanged.
+ */
+export function withoutReviewQueue<T extends { requires_human_review?: boolean; review_id?: unknown; reason?: string }>(
+  data: T,
+  queueEnabled: boolean,
+): T {
+  if (queueEnabled || !data.requires_human_review) return data;
+  const out = { ...data, reason: data.reason ? `${data.reason}. ${REVIEW_UNAVAILABLE}` : REVIEW_UNAVAILABLE };
+  delete out.review_id;
+  return out;
 }
 
 export type EngineRejection = { status: 400 | 429; body: Record<string, unknown>; retryAfter?: string };

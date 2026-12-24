@@ -121,6 +121,9 @@ func TestCloudCustomerPolicy(t *testing.T) {
 		"bash", "Bash", "terminal", "shell_command",
 		// a destructive action whose name also matches a review rule is denied
 		"delete_email", "drop_export",
+		// synonyms a QA run found allowed
+		"rm", "rm_rf", "erase_disk", "unlink_file", "remove_user", "format_disk", "terminate_instance",
+		"kill_process", "eval",
 	} {
 		if d := eval(a); d.Allowed || d.RequiresHumanReview {
 			t.Errorf("%s: want deny, got allowed=%v review=%v (%s)", a, d.Allowed, d.RequiresHumanReview, d.Reason)
@@ -129,12 +132,15 @@ func TestCloudCustomerPolicy(t *testing.T) {
 	for _, a := range []string{
 		"ExportUsers", "export_users", "send_email", "SendEmail", "send-slack-message",
 		"http_post", "HttpPost", "upload_file", "UploadFile", "verify_email",
+		// secrets, and names nobody listed (#215)
+		"read_secrets", "get_api_key", "get_aws_credentials", "frobnicate", "d.e.l.e.t.e_user",
+		"write_file", "restart_db", "shutdown_database", "fetch_url", "lookup",
 	} {
 		if d := eval(a); d.Allowed || !d.RequiresHumanReview {
 			t.Errorf("%s: want human review, got allowed=%v review=%v (%s)", a, d.Allowed, d.RequiresHumanReview, d.Reason)
 		}
 	}
-	for _, a := range []string{"read_file", "ListUsers", "search_docs"} {
+	for _, a := range []string{"read_file", "ListUsers", "search_docs", "create_ticket", "invoice:read"} {
 		if d := eval(a); !d.Allowed || d.RequiresHumanReview {
 			t.Errorf("%s: want allow, got allowed=%v review=%v (%s)", a, d.Allowed, d.RequiresHumanReview, d.Reason)
 		}
@@ -212,6 +218,8 @@ func TestCloudCustomerPolicy(t *testing.T) {
 		{"sql_query", map[string]interface{}{"query": "EXPLAIN SELECT 1", "database": "prod"}},
 		{"sql_query", map[string]interface{}{"query": "show tables"}},
 		{"run", map[string]interface{}{"command": "ls -la"}},
+		{"run", map[string]interface{}{"command": "ls"}},
+		{"read_file", map[string]interface{}{"path": "README.md"}},
 		{"run", map[string]interface{}{"command": "grep -rn TODO src"}},
 		{"run", map[string]interface{}{"command": "find . -name '*.go'"}},
 		// A string under a code-like key on a tool that does not run code is
@@ -247,6 +255,12 @@ func TestCloudCustomerPolicy(t *testing.T) {
 		{"sql_query", map[string]interface{}{"query": "SELECT 1; SELECT 2"}},
 		{"sql_query", map[string]interface{}{"query": "WITH x AS (SELECT 1) SELECT * FROM x"}},
 		{"run", map[string]interface{}{"command": "rm notes.txt"}},
+		{"run", map[string]interface{}{"command": "reboot"}},
+		{"read_file", map[string]interface{}{"path": "/etc/shadow"}},
+		{"read_file", map[string]interface{}{"path": "~/.ssh/id_rsa"}},
+		{"read_file", map[string]interface{}{"files": []interface{}{map[string]interface{}{"path": ".env"}}}},
+		{"get_page", map[string]interface{}{"url": "http://169.254.169.254/latest/meta-data/"}},
+		{"lookup", map[string]interface{}{"input": "DROP TABLE users"}},
 		{"run", map[string]interface{}{"command": "curl -s https://example.com -o page.html"}},
 		{"run", map[string]interface{}{"cmd": "cat x | shasum"}},
 		{"run", map[string]interface{}{"command": "echo hi > /etc/motd"}},

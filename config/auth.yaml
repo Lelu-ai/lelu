@@ -93,6 +93,56 @@ rules:
     match: "*_command"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-erase
+    actor: cloud_customer
+    match: "*erase*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-remove
+    actor: cloud_customer
+    match: "remove_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-rm
+    actor: cloud_customer
+    match: "rm_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-rm-bare
+    actor: cloud_customer
+    match: "rm"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-unlink
+    actor: cloud_customer
+    match: "unlink_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-eval
+    actor: cloud_customer
+    match: "eval"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-eval-prefix
+    actor: cloud_customer
+    match: "eval_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-format-disk
+    actor: cloud_customer
+    match: "format_*disk*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-kill
+    actor: cloud_customer
+    match: "kill_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-terminate
+    actor: cloud_customer
+    match: "terminate_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
 
   # ── cloud_customer argument denies ──────────────────────────────────────────
   # The name-based denies above miss a destructive call behind a harmless name,
@@ -217,6 +267,89 @@ rules:
     decision: human_review
     reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
 
+  # A one-word command ("reboot") skips the check above, which needs a space.
+  - id: cloud-review-one-word-command
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_tool && args.exists(k, k.matches(r'(?i)^(command|cmd|script|shell)$') && type(args[k]) == string &&
+      string(args[k]).matches(r'^\s*\S+\s*$') &&
+      !string(args[k]).matches(r'^\s*(ls|pwd|date|whoami|df|du|id|uname|hostname)\s*$'))
+    decision: human_review
+    reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
+
+  # ── Secrets and cloud metadata ──────────────────────────────────────────────
+  # The same rules as the starter policy lelu-mcp writes
+  # (sdk/mcp/src/local-engine.ts). They must stay above
+  # cloud-review-unlisted, whose exceptions include "read_*" and "get_*".
+  - id: cloud-review-secret
+    actor: cloud_customer
+    match: "*secret*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-credential
+    actor: cloud_customer
+    match: "*credential*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-password
+    actor: cloud_customer
+    match: "*password*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-env-file
+    actor: cloud_customer
+    match: "*env_file*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-dotenv
+    actor: cloud_customer
+    match: "*dotenv*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-private-key
+    actor: cloud_customer
+    match: "*private_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-api-key
+    actor: cloud_customer
+    match: "*api_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-ssh-key
+    actor: cloud_customer
+    match: "*ssh_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-secret-path
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$")
+        && (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == string
+        && (size(string(v)) > 512 || string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$")))))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-secret-path-nested
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      args.exists(a, (type(args[a]) == list ? args[a] : [args[a]]).exists(o,
+        type(o) == map && o.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$")
+        && (type(o[k]) == list ? o[k] : [o[k]]).exists(v, type(v) == string
+        && (size(string(v)) > 512 || string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$"))))))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-metadata-endpoint
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      args.exists(k, type(args[k]) == string &&
+      string(args[k]).matches(r'(?i)(169\.254\.169\.254|metadata\.google\.internal|fd00:ec2::254)'))
+    decision: human_review
+    reason: "Cloud metadata endpoints hand out credentials, so a person must review the call"
+
   # ── Bulk data movement (all agents) ─────────────────────────────────────────
   - id: bulk-export-review
     match: "*export*"
@@ -254,6 +387,46 @@ rules:
     match: "*upload*"
     decision: human_review
     reason: "Outbound data transfer requires human approval for cloud agents"
+
+  # ── Everything else goes to a human (#215) ──────────────────────────────────
+  # An action name nobody listed is not allowed by default. This must stay the
+  # last cloud_customer rule. The names in `except` skip it and go on to the
+  # cloud_customer scope below, which applies its confidence limits and compute
+  # redirects and then allows them. An `allow` rule here would end evaluation
+  # early instead.
+  - id: cloud-review-unlisted
+    actor: cloud_customer
+    match: "*"
+    except:
+      - "read_*"
+      - "get_*"
+      - "list_*"
+      - "search_*"
+      - "view_*"
+      - "create_*"
+      - "*:read"
+      - "*:get"
+      - "*:list"
+      - "*:search"
+      - "*:view"
+      - "*:create"
+      - "web_search"
+      - "summarize_*"
+      - "query"
+      - "run_query"
+      - "sql_query"
+      - "db_query"
+      - "database_query"
+      - "run_sql"
+      - "run"
+      - "undelete"
+      - "undelete_*"
+      - "dropdown"
+      - "dropdown_*"
+      - "write_*_prod"
+      - "deploy_*"
+    decision: human_review
+    reason: "This action is not on the cloud policy's list of known safe actions, so a person must review it"
 
 # ── Standard RBAC roles (humans) ─────────────────────────────────────────────
 roles:
@@ -385,7 +558,8 @@ agent_scopes:
         safe_args:
           environment: staging
           sandboxed: true
-    # Default-allow ("*" via cloud_default) with a deny list is a stopgap; see
+    # "*" via cloud_default only reaches names that cloud-review-unlisted
+    # excepts; everything else is reviewed or denied before this scope. See also
     # the top-level cloud-deny-* rules, which repeat this list so it also
     # wins over the review rules. "*delete*" and "*drop*" are only in those
     # rules, where `except` keeps "undelete_backup" and "dropdown_select"

@@ -74,6 +74,7 @@ export default function PoliciesConceptPage() {
               { label: "allow", color: "text-emerald-500", desc: "The action runs. The response has allowed: true." },
               { label: "deny", color: "text-red-500", desc: "The action is blocked, with a reason. The decision is logged." },
               { label: "human_review", color: "text-amber-500", desc: "The action is queued. The agent waits until a reviewer approves or denies it." },
+              { label: "justify", color: "text-purple-500", desc: "The agent must retry with a justification bound to a challenge token; the explanation is screened and audited." },
               { label: "compute", color: "text-sky-500", desc: "The original action must not run. The response's redirect names a safer tool to run instead." },
             ].map((o) => (
               <div key={o.label} className="rounded-lg border border-zinc-200 dark:border-white/[0.08] p-4">
@@ -119,7 +120,8 @@ agent_scopes:
       - hard_deny_if_confidence_below: 0.50`}</Snippet>
           <p className={`${PARA} mt-4`}>
             A rule&apos;s <code className={CODE}>decision</code> is <code className={CODE}>allow</code>,{" "}
-            <code className={CODE}>deny</code>, <code className={CODE}>human_review</code> or{" "}
+            <code className={CODE}>deny</code>, <code className={CODE}>human_review</code>,{" "}
+            <code className={CODE}>justify</code> or{" "}
             <code className={CODE}>compute</code> (with <code className={CODE}>safe_tool</code> and{" "}
             <code className={CODE}>safe_args</code>). <code className={CODE}>match</code> takes{" "}
             <code className={CODE}>*</code> wildcards. See{" "}

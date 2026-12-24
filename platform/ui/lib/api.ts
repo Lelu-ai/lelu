@@ -38,8 +38,9 @@ export interface AuditEvent {
    * log-probs, #378), "self_reported" or "none". Absent when not recorded.
    */
   confidence_source?: string | null;
-  decision: "allowed" | "denied" | "human_review" | "compute";
+  decision: "allowed" | "denied" | "human_review" | "compute" | "requires_justification";
   reason?: string;
+  justification?: string;
   downgraded_scope?: string;
   latency_ms: number;
   engine_version?: string;

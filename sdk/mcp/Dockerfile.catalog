@@ -17,7 +17,7 @@
 # ── Engine ────────────────────────────────────────────────────────────────────
 # Same build as engine/Dockerfile: cgo for go-sqlite3, linked statically
 # against musl. See that file for why a no-cgo engine is not an option.
-FROM golang:1.26-alpine AS engine
+FROM golang:1.27-alpine AS engine
 RUN apk add --no-cache gcc musl-dev
 ENV GOTOOLCHAIN=auto
 WORKDIR /build

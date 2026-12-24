@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineUrlError, optionError, parseArgs, type Command } from "./options.js";
+import { engineUrlError, hostedCloudError, isHostedCloud, optionError, parseArgs, type Command } from "./options.js";
 
 const check = (command: Command, ...argv: string[]) => optionError(command, parseArgs(argv));
 
@@ -53,5 +53,18 @@ describe("engineUrlError", () => {
     for (const bad of ["true", "notaurl", "localhost:8082", "file:///x"]) {
       expect(engineUrlError(bad, "LELU_ENGINE_URL")).toMatch(/^LELU_ENGINE_URL must be an http/);
     }
+  });
+});
+
+describe("the hosted cloud", () => {
+  it("is recognised by host only", () => {
+    for (const u of ["https://lelu-ai.com", "https://LELU-AI.com/", "https://www.lelu-ai.com"]) expect(isHostedCloud(u)).toBe(true);
+    for (const u of ["http://localhost:8082", "https://lelu-ai.com.evil.example", "https://engine.lelu-ai.com", "nope"]) expect(isHostedCloud(u)).toBe(false);
+  });
+
+  it("is refused by proxy and gateway, which have no confidence signal to send", () => {
+    for (const c of ["proxy", "gateway"]) expect(hostedCloudError(c, "https://lelu-ai.com")).toMatch(/does not work with the hosted cloud/);
+    expect(hostedCloudError("start", "https://lelu-ai.com")).toBeUndefined();
+    expect(hostedCloudError("proxy", "http://localhost:8082")).toBeUndefined();
   });
 });

@@ -7,7 +7,8 @@ import { createRequire } from "module";
 import type { Readable, Writable } from "stream";
 import { z } from "zod";
 import { describeFetchError } from "./local-engine.js";
-import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
+import { EngineHttpError, engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
+import { isHostedCloud } from "./options.js";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -99,6 +100,21 @@ export function consistencySignal(c: ConsistencyParam): Record<string, unknown> 
     return { consistency: { method: "verifier", score: c.verifier_score } };
   }
   return { consistency: { method: "self_consistency", samples: c.samples, agreeing: c.agreeing } };
+}
+
+/**
+ * An engine older than 0.4.10 doesn't know the consistency signal and answers
+ * 400 `unsupported confidence provider ""`, which tells the agent nothing.
+ */
+export function consistencyUnsupported(err: unknown, hosted: boolean): Error | undefined {
+  if (!(err instanceof EngineHttpError) || err.status !== 400) return undefined;
+  if (!err.message.includes('unsupported confidence provider ""')) return undefined;
+  return new Error(
+    `This Lelu engine does not support the consistency signal (added in engine 0.4.10). ${NO_DECISION} ` +
+    (hosted
+      ? "The hosted cloud has not been updated yet; until then only a caller with provider log-probs can be allowed there."
+      : "Update the engine, or call again without consistency."),
+  );
 }
 
 // ─── Agent decision formatting ────────────────────────────────────────────────
@@ -214,6 +230,9 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
     const engine = cfg.resolveEngine ? await cfg.resolveEngine() : { engineUrl: baseUrl, apiKey };
     return call<T>(method, engine.engineUrl, engine.apiKey, timeout, path, body);
   };
+  // The hosted cloud serves authorize and reviews, not the rest of the engine
+  // API, so the other tools would only ever fail there.
+  const hosted = !cfg.resolveEngine && isHostedCloud(baseUrl);
   const post = <T>(path: string, body: unknown) => request<T>("POST", path, body);
   const get = <T>(path: string) => request<T>("GET", path);
   const del = <T>(path: string) => request<T>("DELETE", path);
@@ -234,7 +253,10 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
     "Returns status ALLOWED | DENIED | REQUIRES_HUMAN_REVIEW | COMPUTE. On REQUIRES_HUMAN_REVIEW the result " +
     "carries review_id: check it with lelu_get_review, and do not ask again here for the same action, because every call " +
     "that needs review opens a new one, even after an approval. On COMPUTE, do not run the original action: run safe_tool " +
-    "with safe_args instead (a sandboxed alternative chosen by policy).",
+    "with safe_args instead (a sandboxed alternative chosen by policy)." +
+    (hosted
+      ? " This engine is the hosted cloud: it denies a call without a confidence signal and ignores `confidence`, so send `consistency`."
+      : ""),
     {
       actor:     z.string().describe("The agent or bot performing the action, e.g. 'invoice_bot'"),
       action:    z.string().describe("The action being requested, e.g. 'delete_records'"),
@@ -263,7 +285,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
       ),
     },
     async ({ actor, action, resource, actingFor, scope, confidence, consistency }) => {
-      const data = await post<EngineAgentDecision>("/v1/agent/authorize", {
+      const decide = () => post<EngineAgentDecision>("/v1/agent/authorize", {
         actor,
         action,
         // Engine expects resource as a string map, not a bare string.
@@ -272,6 +294,9 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
         scope,
         ...(confidence !== undefined ? { confidence } : {}),
         ...(consistency ? { confidence_signal: consistencySignal(consistency) } : {}),
+      });
+      const data = await decide().catch((err: unknown) => {
+        throw (consistency && consistencyUnsupported(err, hosted)) || err;
       });
 
       return {
@@ -347,6 +372,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
     }
   );
 
+  if (!hosted) {
   // ── Tool: authorize (human) ────────────────────────────────────────────────
   server.tool(
     "lelu_authorize",
@@ -453,6 +479,8 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
       };
     }
   );
+
+  }
 
   // ── Tool: health ───────────────────────────────────────────────────────────
   server.tool(

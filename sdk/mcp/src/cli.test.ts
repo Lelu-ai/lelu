@@ -617,3 +617,12 @@ describe("lelu-mcp add", () => {
     expect(res.stderr).toMatch(/--mode must be 'stdio' or 'sse'/);
   }, 60_000);
 });
+
+describe("lelu-mcp proxy against the hosted cloud", () => {
+  it("exits with the reason, before contacting it or starting the server", async () => {
+    const res = await runCli(["proxy", "--url", "https://mcp.example.com/mcp"], { LELU_HOME: dir, LELU_ENGINE_URL: "https://lelu-ai.com" });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toMatch(/"lelu-mcp proxy" does not work with the hosted cloud/);
+    expect(res.stderr).not.toMatch(/Starting enforcing proxy/);
+  }, 20_000);
+});

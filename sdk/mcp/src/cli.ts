@@ -44,7 +44,7 @@
 
 import { runAdd } from "./add.js";
 import { LELU_MCP_VERSION, NO_DECISION, runStdio, runHttp } from "./server.js";
-import { COMMANDS, engineUrlError, optionError, parseArgs, type Command } from "./options.js";
+import { COMMANDS, engineUrlError, hostedCloudError, isHostedCloud, optionError, parseArgs, type Command } from "./options.js";
 import { chatReviewerKey } from "./chat-approval.js";
 import { describeUpstream, httpEngine, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { httpReviewApi } from "./chat-approval.js";
@@ -275,6 +275,12 @@ function printServerBanner(i: { engineUrl: string; apiKey?: string; timeoutMs: n
   console.error(`[lelu-mcp]   API key    : ${i.apiKey ? "***" + i.apiKey.slice(-4) : "(none)"}`);
   console.error(`[lelu-mcp]   Timeout    : ${i.timeoutMs}ms`);
   console.error(`[lelu-mcp]   Transport  : ${i.transport}`);
+  if (isHostedCloud(i.engineUrl)) {
+    console.error(
+      `[lelu-mcp] The hosted cloud denies calls without a confidence signal and ignores a self-reported "confidence". ` +
+      `The agent has to send "consistency". Token tools and lelu_authorize are not offered: the cloud does not serve them.`,
+    );
+  }
 }
 
 // No fallback to whatever happens to answer on localhost:8082: that would send
@@ -542,6 +548,11 @@ async function main() {
     const badUrl = engineUrlError(explicitUrl, flags["engine-url"] ? "--engine-url" : "LELU_ENGINE_URL");
     if (badUrl) {
       console.error(badUrl);
+      process.exit(1);
+    }
+    const hosted = hostedCloudError(command, explicitUrl);
+    if (hosted) {
+      console.error(`[lelu-mcp] ${hosted}`);
       process.exit(1);
     }
   }

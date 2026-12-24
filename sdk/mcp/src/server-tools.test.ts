@@ -185,3 +185,42 @@ describe("runStdio", () => {
     await runStdio({ engineUrl: "http://127.0.0.1:9" }, { stdin, stdout: new PassThrough() });
   });
 });
+
+describe("against the hosted cloud", () => {
+  it("offers only the tools the cloud serves, and says which signal it needs", async () => {
+    const client = await connect("https://lelu-ai.com");
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(["lelu_agent_authorize", "lelu_get_review", "lelu_health"]);
+    expect(tools.find((t) => t.name === "lelu_agent_authorize")!.description).toMatch(/send `consistency`/);
+  });
+
+  it("keeps every tool for other engines", async () => {
+    const client = await connect((await fakeEngine()).url);
+    expect((await client.listTools()).tools).toHaveLength(6);
+  });
+});
+
+describe("a consistency signal on an engine that predates it", () => {
+  async function oldEngine(error: string) {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error }));
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return connect(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  }
+  const args = { actor: "a", action: "read_file", consistency: { samples: 5, agreeing: 5 } };
+
+  it("names the engine version instead of an empty provider", async () => {
+    const client = await oldEngine('confidence: unsupported confidence provider ""');
+    const r = await client.callTool({ name: "lelu_agent_authorize", arguments: args });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/added in engine 0\.4\.10.*No decision was made/);
+  });
+
+  it("leaves other errors alone", async () => {
+    const client = await oldEngine("bad action");
+    expect(text(await client.callTool({ name: "lelu_agent_authorize", arguments: args }))).toMatch(/error 400: bad action/);
+  });
+});

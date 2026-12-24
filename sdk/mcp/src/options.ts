@@ -110,3 +110,27 @@ export function engineUrlError(url: string, source: string): string | undefined 
   if (parsed?.protocol === "http:" || parsed?.protocol === "https:") return undefined;
   return `${source} must be an http:// or https:// URL, e.g. http://localhost:8082`;
 }
+
+/** True for the hosted cloud, which serves only part of the engine's API. */
+export function isHostedCloud(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+    return host === "lelu-ai.com" || host === "www.lelu-ai.com";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why proxy and gateway don't start against the hosted cloud. It denies every
+ * call without a confidence signal from the model, and they sit outside the
+ * model, so they have none to send: every call would be blocked.
+ */
+export function hostedCloudError(command: string, url: string): string | undefined {
+  if ((command !== "proxy" && command !== "gateway") || !isHostedCloud(url)) return undefined;
+  return (
+    `"lelu-mcp ${command}" does not work with the hosted cloud (${new URL(url).hostname}) yet. The cloud denies calls without a ` +
+    `confidence signal from the model, and ${command} has none to send, so every tool call would be blocked. ` +
+    `Leave out --engine-url and LELU_ENGINE_URL to use a local engine, or point it at an engine you host.`
+  );
+}

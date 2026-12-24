@@ -663,6 +663,17 @@ npx lelu-mcp start --engine-url http://lelu.internal:8082 --api-key <key>
 
 For the engine started by the repo's `docker compose up`, that's `--engine-url http://localhost:8083 --api-key lelu-dev-key` (Compose publishes the engine on host port `8083`; use your `API_KEY` if you set one).
 
+### The hosted cloud (lelu-ai.com)
+
+`lelu-mcp start --engine-url https://lelu-ai.com` with a dashboard key in `LELU_API_KEY` works with limits:
+
+- The cloud denies every call without a confidence signal, and it ignores the self-reported `confidence`. The agent
+  has to send `consistency` (see the tool's description). This needs engine 0.4.10 or newer on the cloud; until it
+  is updated, the tool says so and no call is allowed.
+- Only `lelu_agent_authorize`, `lelu_get_review` and `lelu_health` are offered. The cloud does not serve the others.
+- `lelu-mcp proxy` and `lelu-mcp gateway` refuse to start against it. They have no confidence signal from the model,
+  so every call would be blocked. Use a local or self-hosted engine for them.
+
 ## HTTP transport (Docker Compose)
 
 `--transport http` serves MCP over HTTP/SSE (`GET /sse`, `POST /messages`). Because that port fronts the engine's API key, it refuses to start without `MCP_AUTH_TOKEN` (16+ characters), and every request except `GET /healthz` must carry `Authorization: Bearer <MCP_AUTH_TOKEN>`.

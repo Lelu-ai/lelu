@@ -668,8 +668,7 @@ For the engine started by the repo's `docker compose up`, that's `--engine-url h
 `lelu-mcp start --engine-url https://lelu-ai.com` with a dashboard key in `LELU_API_KEY` works with limits:
 
 - The cloud denies every call without a confidence signal, and it ignores the self-reported `confidence`. The agent
-  has to send `consistency` (see the tool's description). This needs engine 0.4.10 or newer on the cloud; until it
-  is updated, the tool says so and no call is allowed.
+  has to send `consistency` (see the tool's description).
 - Only `lelu_agent_authorize`, `lelu_get_review` and `lelu_health` are offered. The cloud does not serve the others.
 - `lelu-mcp proxy` and `lelu-mcp gateway` refuse to start against it. They have no confidence signal from the model,
   so every call would be blocked. Use a local or self-hosted engine for them.

@@ -61,8 +61,7 @@ export default function DocsMCP() {
           <p className="text-zinc-600 dark:text-zinc-400 mt-4">
             The hosted cloud (<code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--engine-url https://lelu-ai.com</code>) works with{" "}
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">lelu-mcp start</code> only, and only for calls that carry the tool&apos;s{" "}
-            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">consistency</code> signal: the cloud denies calls without a confidence signal. That needs engine
-            0.4.10 or newer on the cloud; until it is updated, the tool says so and allows nothing.{" "}
+            <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">consistency</code> signal: the cloud denies calls without a confidence signal.{" "}
             <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">proxy</code> and <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">gateway</code> need a local or self-hosted engine.
           </p>
         </section>

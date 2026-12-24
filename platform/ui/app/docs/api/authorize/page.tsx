@@ -26,7 +26,8 @@ export default function DocsApiAuthorize() {
           the engine-shaped <code className="font-mono text-base">POST /v1/agent/authorize</code> instead, which the
           hosted cloud and every engine serve; see <a href="/docs/concepts/api" className="underline">API</a>. Hosted
           calls are evaluated against Lelu&apos;s default cloud policy: custom policies from the dashboard are not
-          enforced on them yet.
+          enforced on them yet. That policy allows common read and create actions, denies destructive ones, and
+          answers <code className="font-mono text-base">human_review</code> for any action name it does not know.
         </p>
       </div>
 

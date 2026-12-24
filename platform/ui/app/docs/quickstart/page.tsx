@@ -319,7 +319,8 @@ if (result.decision === "allow") {
                   <li>
                     Custom policies from the <a href="/policies" className="text-zinc-950 dark:text-white underline underline-offset-2 hover:opacity-70 transition-opacity">Policies</a> page are{" "}
                     <strong>not yet enforced on hosted calls</strong>. Hosted calls are evaluated against Lelu&apos;s default
-                    cloud policy; to enforce your own rules today, self-host the engine.
+                    cloud policy, which sends action names it does not know to human review; to enforce your own rules
+                    today, self-host the engine.
                   </li>
                   <li>
                     A hosted <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">human_review</code> decision waits on the{" "}

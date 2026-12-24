@@ -99,33 +99,56 @@ func newHTTPDetector(getenv func(string) string) (Detector, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("%s must be an http(s) URL", EnvHTTPURL)
 	}
-	timeout := defaultHTTPTimeout
-	if t := strings.TrimSpace(getenv(EnvHTTPTimeout)); t != "" {
-		d, err := time.ParseDuration(t)
-		if err != nil || d <= 0 {
-			return nil, fmt.Errorf("%s: want a positive duration such as 2s", EnvHTTPTimeout)
-		}
-		timeout = d
+	timeout, err := timeoutSetting(getenv, EnvHTTPTimeout, defaultHTTPTimeout)
+	if err != nil {
+		return nil, err
 	}
-	maxScore := reviewCeiling
-	if raw := strings.TrimSpace(getenv(EnvHTTPMaxScore)); raw != "" {
-		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || math.IsNaN(v) || v <= 0 || v > 1 {
-			return nil, fmt.Errorf("%s: want a number above 0 and at most 1", EnvHTTPMaxScore)
-		}
-		maxScore = v
+	maxScore, err := maxScoreSetting(getenv, EnvHTTPMaxScore)
+	if err != nil {
+		return nil, err
 	}
 	return &httpDetector{
 		url:      u.String(),
 		token:    strings.TrimSpace(getenv(EnvHTTPToken)),
 		maxScore: maxScore,
-		client: &http.Client{
-			Timeout: timeout,
-			// A classifier has no reason to redirect; following one could
-			// send the text somewhere else.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		client:   newClassifierClient(timeout),
 	}, nil
+}
+
+// timeoutSetting reads a positive duration from key, or returns def.
+func timeoutSetting(getenv func(string) string, key string, def time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%s: want a positive duration such as 2s", key)
+	}
+	return d, nil
+}
+
+// maxScoreSetting reads a backend's score cap from key. The default is just
+// under the default deny score.
+func maxScoreSetting(getenv func(string) string, key string) (float64, error) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return reviewCeiling, nil
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(v) || v <= 0 || v > 1 {
+		return 0, fmt.Errorf("%s: want a number above 0 and at most 1", key)
+	}
+	return v, nil
+}
+
+func newClassifierClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		// A classifier has no reason to redirect; following one could
+		// send the text somewhere else.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func (d *httpDetector) Name() string { return HTTPBackend }

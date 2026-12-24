@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -443,6 +444,11 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("review %q not found", id))
 		return
 	}
+	if !res.Allowed && res.Reason == "payload does not match what was approved" {
+		if diff := redeemMismatchFields(item, req); len(diff) > 0 {
+			res.Reason = res.Reason + " (differing field(s): " + strings.Join(diff, ", ") + ")"
+		}
+	}
 
 	traceID := audit.NewTraceID()
 	decision := "denied"
@@ -541,3 +547,32 @@ func (h *Handler) handleQueueWait(w http.ResponseWriter, r *http.Request) {
 }
 
 func errorBody(msg string) map[string]any { return map[string]any{"error": msg} }
+
+func redeemMismatchFields(item *queue.Item, req agentAuthorizeRequest) []string {
+	if item == nil {
+		return nil
+	}
+	var diff []string
+	if item.Actor != req.Actor {
+		diff = append(diff, "actor")
+	}
+	if item.TenantID != req.TenantID {
+		diff = append(diff, "tenant_id")
+	}
+	if item.Action != req.Action {
+		diff = append(diff, "action")
+	}
+	if item.ActingFor != req.ActingFor {
+		diff = append(diff, "acting_for")
+	}
+	if item.Scope != req.Scope {
+		diff = append(diff, "scope")
+	}
+	if !reflect.DeepEqual(item.Resource, req.Resource) && !(len(item.Resource) == 0 && len(req.Resource) == 0) {
+		diff = append(diff, "resource")
+	}
+	if !reflect.DeepEqual(item.Args, req.Args) && !(len(item.Args) == 0 && len(req.Args) == 0) {
+		diff = append(diff, "args")
+	}
+	return diff
+}

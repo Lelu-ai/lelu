@@ -7,7 +7,7 @@
 
 import { LeluClient } from "./client.js";
 import { AuthEngineError } from "./types.js";
-import type { AuthDecision, AuthorizeRequest, ClientConfig } from "./types.js";
+import type { AuthDecision, AuthorizeRequest, ClientConfig, RedeemResult } from "./types.js";
 
 /** The caller of `auth.handler`, as your app's own authentication sees it. */
 export interface HandlerCaller {
@@ -52,6 +52,14 @@ export interface LeluInstance {
    * the request doesn't name one.
    */
   authorize(req: AuthorizeRequest): Promise<AuthDecision>;
+  /** Redeems an approved review, filling in the instance's default `actor`. */
+  redeemReview(review: string | AuthDecision, req: AuthorizeRequest): Promise<RedeemResult>;
+  /** Waits for a review decision and redeems it, filling in the instance's default `actor`. */
+  waitAndRedeem(
+    review: string | AuthDecision,
+    req: AuthorizeRequest,
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<RedeemResult>;
   /**
    * Fetch-style handler (`Request → Response`) exposing the engine's
    * authorize / review-queue / health endpoints under `basePath`, so browser
@@ -190,11 +198,23 @@ export function lelu(options: LeluOptions = {}): LeluInstance {
   const api = new LeluClient(clientConfig);
   const basePath = trimSlashes(rawBasePath ?? "/api/lelu");
 
+  const withActor = (req: AuthorizeRequest): AuthorizeRequest => ({
+    ...req,
+    ...(req.actor === undefined && actor !== undefined ? { actor } : {}),
+  });
+
   const authorize = (req: AuthorizeRequest): Promise<AuthDecision> =>
-    api.authorize({
-      ...req,
-      ...(req.actor === undefined && actor !== undefined ? { actor } : {}),
-    });
+    api.authorize(withActor(req));
+
+  const redeemReview = (review: string | AuthDecision, req: AuthorizeRequest): Promise<RedeemResult> =>
+    api.redeemReview(review, withActor(req));
+
+  const waitAndRedeem = (
+    review: string | AuthDecision,
+    req: AuthorizeRequest,
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<RedeemResult> =>
+    api.waitAndRedeem(review, withActor(req), opts);
 
   const handler = async (request: Request): Promise<Response> => {
     try {
@@ -211,5 +231,5 @@ export function lelu(options: LeluOptions = {}): LeluInstance {
     }
   };
 
-  return { options, api, authorize, handler };
+  return { options, api, authorize, redeemReview, waitAndRedeem, handler };
 }

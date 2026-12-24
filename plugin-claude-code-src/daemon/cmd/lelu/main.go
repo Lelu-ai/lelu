@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon/internal/daemonmain"
 	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon/internal/hook"
 )
@@ -25,8 +26,12 @@ func main() {
 		hook.Main()
 	case "daemon":
 		daemonmain.Main()
+	case "version":
+		fmt.Println("lelu", daemon.Version)
+	case "help":
+		fmt.Fprintln(os.Stderr, "usage: lelu hook [--codex] | lelu daemon | lelu --version | lelu --help (or run as lelu-hook / lelu-daemon)")
 	default:
-		fmt.Fprintln(os.Stderr, "usage: lelu hook [--codex] | lelu daemon (or run it as lelu-hook / lelu-daemon)")
+		fmt.Fprintln(os.Stderr, "usage: lelu hook [--codex] | lelu daemon | lelu --version | lelu --help (or run as lelu-hook / lelu-daemon)")
 		os.Exit(2)
 	}
 }
@@ -40,8 +45,15 @@ func role(args []string) string {
 	case "lelu-daemon":
 		return "daemon"
 	}
-	if len(args) > 1 && (args[1] == "hook" || args[1] == "daemon") {
-		return args[1]
+	if len(args) > 1 {
+		switch args[1] {
+		case "hook", "daemon":
+			return args[1]
+		case "--version", "-v":
+			return "version"
+		case "--help", "-h":
+			return "help"
+		}
 	}
 	return ""
 }

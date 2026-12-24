@@ -97,3 +97,39 @@ func TestLoopKey_UnknownToolEmpty(t *testing.T) {
 		t.Errorf("LoopKey for an untracked tool should be empty, got %q", got)
 	}
 }
+
+func TestLoopKey_DifferentEditsDoNotCollide(t *testing.T) {
+	lt := NewLoopTracker()
+	cfg := LoopConfig{Enabled: true, RepeatThreshold: 3, WindowSeconds: 300}
+	now := time.Now()
+
+	for i := 0; i < 6; i++ {
+		key := LoopKey(Request{
+			Tool:      "Edit",
+			FilePath:  "/tmp/app.ts",
+			OldString: "val_" + string(rune('a'+i)),
+			NewString: "val_" + string(rune('b'+i)),
+		})
+		if isLoop, _ := lt.Check(cfg, "s1", key, now); isLoop {
+			t.Fatalf("distinct edit %d on same file should not trigger loop detection", i)
+		}
+	}
+}
+
+func TestLoopTracker_AsksOncePerLoop(t *testing.T) {
+	lt := NewLoopTracker()
+	cfg := LoopConfig{Enabled: true, RepeatThreshold: 3, WindowSeconds: 60}
+	now := time.Now()
+
+	for i := 0; i < 2; i++ {
+		if isLoop, _ := lt.Check(cfg, "s1", "Bash:npm test", now); isLoop {
+			t.Fatalf("call %d should not trigger loop", i+1)
+		}
+	}
+	if isLoop, _ := lt.Check(cfg, "s1", "Bash:npm test", now); !isLoop {
+		t.Fatalf("3rd call should trigger loop")
+	}
+	if isLoop, _ := lt.Check(cfg, "s1", "Bash:npm test", now); isLoop {
+		t.Fatalf("4th call in same loop should not ask again")
+	}
+}

@@ -20,6 +20,12 @@ describe("agentDecisionStatus", () => {
     expect(agentDecisionStatus({ ...base, requires_human_review: true })).toBe("REQUIRES_HUMAN_REVIEW");
     expect(agentDecisionStatus(base)).toBe("DENIED");
   });
+
+  it("allows only on the boolean true", () => {
+    for (const v of ["true", "false", 1, {}, null, undefined]) {
+      expect(agentDecisionStatus({ ...base, allowed: v as unknown as boolean }), String(v)).toBe("DENIED");
+    }
+  });
 });
 
 describe("formatAgentDecision", () => {

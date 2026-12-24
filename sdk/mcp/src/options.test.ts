@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineUrlError, hostedCloudError, isHostedCloud, optionError, parseArgs, type Command } from "./options.js";
+import { engineUrlError, hostedCloudError, insecureEngineError, isHostedCloud, optionError, parseArgs, type Command } from "./options.js";
 
 const check = (command: Command, ...argv: string[]) => optionError(command, parseArgs(argv));
 
@@ -53,6 +53,29 @@ describe("engineUrlError", () => {
     for (const bad of ["true", "notaurl", "localhost:8082", "file:///x"]) {
       expect(engineUrlError(bad, "LELU_ENGINE_URL")).toMatch(/^LELU_ENGINE_URL must be an http/);
     }
+  });
+});
+
+describe("insecureEngineError", () => {
+  const check = (url: string, allow = false) => insecureEngineError(url, "--engine-url", allow);
+  it("accepts https, this machine and private names", () => {
+    for (const ok of [
+      "https://lelu.example.com", "http://localhost:8082", "http://127.0.0.1:8082", "http://[::1]:8082", "http://engine:8080",
+      "http://lelu-engine:8082", "http://lelu.internal:8082", "http://host.docker.internal:8082", "http://lelu.default.svc:8080",
+      "http://lelu.default.svc.cluster.local:8080",
+    ]) expect(check(ok), ok).toBeUndefined();
+  });
+  it("refuses plain http elsewhere unless allowed", () => {
+    for (const bad of [
+      "http://lelu.example.com", "http://192.168.1.20:8082", "http://10.0.0.5", "http://127.0.0.1.example.com",
+      "http://localhost.example.com", "http://[fd00::1]:8082", "http://3232235796:8082",
+    ]) {
+      expect(check(bad), bad).toMatch(/must use https.*--allow-insecure-engine/);
+      expect(check(bad, true), bad).toBeUndefined();
+    }
+  });
+  it("never allows plain http to the hosted cloud", () => {
+    expect(check("http://lelu-ai.com", true)).toMatch(/https:\/\/lelu-ai\.com/);
   });
 });
 

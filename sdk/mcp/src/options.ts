@@ -6,7 +6,7 @@
 
 /** Options that take no value. */
 const BOOLEAN = {
-  engine: ["no-local"],
+  engine: ["no-local", "allow-insecure-engine"],
   proxy: ["allow-insecure-http", "no-scan-output", "approve-in-chat"],
   add: ["cursor", "claude", "open-code", "vscode", "manual", "write"],
   "reviewer-key": ["stdin", "allow-pipe"],
@@ -109,6 +109,31 @@ export function engineUrlError(url: string, source: string): string | undefined 
   try { parsed = new URL(url); } catch { /* reported below */ }
   if (parsed?.protocol === "http:" || parsed?.protocol === "https:") return undefined;
   return `${source} must be an http:// or https:// URL, e.g. http://localhost:8082`;
+}
+
+// Names that only resolve inside a private network: a Compose or Kubernetes
+// service ("engine", "lelu.default.svc"), and the suffixes reserved for private
+// use. Plain http to these is the normal setup, as in our docker-compose.yml.
+const PRIVATE_NAME = /^[a-z0-9_-]+$|\.(internal|local|localhost|svc|cluster\.local)$/;
+
+/**
+ * Why a plain http:// engine URL is refused, or undefined. The engine key
+ * would cross the network in clear text, and anyone on the path could answer
+ * "allowed". Loopback and private names are fine; anything else, IP addresses
+ * included, needs --allow-insecure-engine.
+ */
+export function insecureEngineError(url: string, source: string, allow: boolean): string | undefined {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return undefined; /* engineUrlError reports it */ }
+  if (parsed.protocol !== "http:") return undefined;
+  if (isHostedCloud(url)) return `${source} must use https:// for the hosted cloud: https://lelu-ai.com`;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const loopback = host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+  if (allow || loopback || PRIVATE_NAME.test(host)) return undefined;
+  return (
+    `${source} must use https:// for ${host}: over plain http the engine key can be read, and an "allowed" forged, by anyone ` +
+    `on the network path. If you trust that network, add --allow-insecure-engine or set LELU_ALLOW_INSECURE_ENGINE=true.`
+  );
 }
 
 /** True for the hosted cloud, which serves only part of the engine's API. */

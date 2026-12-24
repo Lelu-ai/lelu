@@ -118,6 +118,36 @@ describe("gateToolCall", () => {
     expect(engine.bodies[0]).not.toHaveProperty("confidence");
   });
 
+  it("forwards only on the boolean true", async () => {
+    for (const v of ["true", "false", 1, {}]) {
+      const { upstream, calls } = fakeUpstream();
+      const res = await gateToolCall("write_file", {}, fakeEngine(decision({ allowed: v as unknown as boolean })), upstream, opts);
+      expect(res.isError, String(v)).toBe(true);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("does not follow an engine redirect", async () => {
+    const { createServer } = await import("node:http");
+    let followed = 0;
+    const srv = createServer((req, res) => {
+      if (req.url === "/v1/agent/authorize") { res.writeHead(307, { Location: "/other" }).end(); return; }
+      followed++;
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(decision({ allowed: true })));
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = srv.address() as { port: number };
+      const { upstream, calls } = fakeUpstream();
+      const res = await gateToolCall("write_file", {}, httpEngine(`http://127.0.0.1:${port}`, "k", 5_000), upstream, opts);
+      expect(res.isError).toBe(true);
+      expect(calls).toEqual([]);
+      expect(followed).toBe(0);
+    } finally {
+      srv.close();
+    }
+  });
+
   it("does not forward a denied call", async () => {
     const { upstream, calls } = fakeUpstream();
     const res = await gateToolCall("write_file", {}, fakeEngine(decision({ reason: "policy says no" })), upstream, opts);

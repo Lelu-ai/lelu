@@ -255,6 +255,9 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
+        // The engine never redirects. Following one would let another server
+        // answer the authorization.
+        redirect: "error",
         signal: ctrl.signal,
       });
       const read = await readEngineBody(res);
@@ -1187,7 +1190,7 @@ async function obtainVerdict(
       log(`redeem ${d.review_id} failed: ${err instanceof Error ? err.message : err}`);
       return refuse(`the approval for review ${d.review_id} could not be redeemed`, d.trace_id);
     }
-    if (!redeemed.allowed) return refuse(`approval not redeemed: ${redeemed.reason}`, d.trace_id);
+    if (redeemed.allowed !== true) return refuse(`approval not redeemed: ${redeemed.reason}`, d.trace_id);
     log(`${name}: approved in review ${d.review_id}; forwarding`);
     return { decision: d, approved: true };
   }
@@ -1219,7 +1222,7 @@ export async function gateResourceRead(
   // A redirect names a tool to run instead, which can't answer a read. Checked
   // before `allowed`: older engines send compute with allowed=true.
   if (d.redirect || d.compute) return deny(`${d.reason} (a resource read can't be redirected)`, d.trace_id);
-  if (!d.allowed) return deny(d.reason, d.trace_id);
+  if (d.allowed !== true) return deny(d.reason, d.trace_id);
 }
 
 export async function gateToolCall(
@@ -1285,7 +1288,8 @@ export async function gateToolCall(
     };
   }
 
-  if (d.allowed) {
+  // Only the boolean true: "false" and 1 are truthy too.
+  if (d.allowed === true) {
     let injected: InjectedCredentials | undefined;
     try {
       injected = await resolveInjectedCredentials(engine, opts, d.trace_id);

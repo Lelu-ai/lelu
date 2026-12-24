@@ -661,6 +661,8 @@ If you already run the engine (Docker, Kubernetes, or a remote host), point at i
 npx lelu-mcp start --engine-url http://lelu.internal:8082 --api-key <key>
 ```
 
+Plain `http://` works only for this machine and for private names: one word (`engine`, `lelu-engine`), or ending in `.internal`, `.local`, `.svc` or `.cluster.local`. Any other host, including an IP address on your network, needs `https://`, because the engine key would cross the network in clear text and an "allowed" could be forged. To accept that risk, add `--allow-insecure-engine` or set `LELU_ALLOW_INSECURE_ENGINE=true`.
+
 For the engine started by the repo's `docker compose up`, that's `--engine-url http://localhost:8083 --api-key lelu-dev-key` (Compose publishes the engine on host port `8083`; use your `API_KEY` if you set one).
 
 ### The hosted cloud (lelu-ai.com)
@@ -694,6 +696,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 |---|---|---|
 | `LELU_ENGINE_URL` | Use this engine instead of spawning one | *(local mode)* |
 | `LELU_API_KEY` | Bearer key sent to the engine | *(none)* |
+| `LELU_ALLOW_INSECURE_ENGINE` | `true` allows a plain `http://` engine URL to any host, same as `--allow-insecure-engine` | *(refused)* |
 | `LELU_HOME` | Local data dir (binary cache, policy, SQLite) | `~/.lelu` |
 | `LELU_REVIEWER_KEYS` | Reviewer secrets, `name:secret,...` (secrets 16+ chars). Replaces the generated `~/.lelu/engine.reviewer.key` | `human:<generated>` |
 | `LELU_REVIEWER_KEY_HASHES` | Reviewers by digest, `name:<sha256 hex of the secret>,...`; the engine keeps only the digest. Replaces the generated key | *(set by `lelu-mcp reviewer-key`)* |
@@ -709,7 +712,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_GATEWAY_CONFIG` | Config file for `gateway`, same as `--config` | *(none)* |
 | `LELU_GATEWAY_TOKENS` | Client bearer tokens for `gateway --transport http`, comma-separated, each `token` or `actor:token` (16+ chars) | *(none: loopback only)* |
 
-Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
+Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--allow-insecure-engine`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
 
 ## License
 

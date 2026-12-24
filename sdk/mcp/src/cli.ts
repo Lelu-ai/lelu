@@ -34,6 +34,7 @@
  *   LELU_HOME            Local data dir (default ~/.lelu)
  *   LELU_ENGINE_BINARY   Use a locally built engine binary (skips download)
  *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
+ *   LELU_ALLOW_INSECURE_ENGINE  "true": same as --allow-insecure-engine
  *   LELU_POLICY_PATH     Policy file for the local engine (default ~/.lelu/policy.yaml)
  *   LELU_POLICY_PRESET   Starter policy preset: general | coding-agent
  *   LELU_AUDIT_LOG_PATH  Same as --audit-file; the flag wins if both are set
@@ -44,7 +45,7 @@
 
 import { runAdd } from "./add.js";
 import { LELU_MCP_VERSION, NO_DECISION, runStdio, runHttp } from "./server.js";
-import { COMMANDS, engineUrlError, hostedCloudError, isHostedCloud, optionError, parseArgs, type Command } from "./options.js";
+import { COMMANDS, engineUrlError, hostedCloudError, insecureEngineError, isHostedCloud, optionError, parseArgs, type Command } from "./options.js";
 import { chatReviewerKey } from "./chat-approval.js";
 import { describeUpstream, httpEngine, parseInjectCredentialSpec, runProxy, type InjectCredentialSpec } from "./proxy.js";
 import { httpReviewApi } from "./chat-approval.js";
@@ -116,6 +117,10 @@ Options:
                         0.4.4 or newer; lelu-mcp exits if the engine is older.
                         LELU_AUDIT_LOG_PATH does the same; the flag wins. Not valid with --engine-url,
                         LELU_ENGINE_URL or --no-local: set it on that engine instead
+  --allow-insecure-engine
+                        Allow a plain http:// engine URL to a host that isn't
+                        this machine or a private name such as "engine" or
+                        "lelu.internal" (or LELU_ALLOW_INSECURE_ENGINE=true)
 
 If the local engine can't be started, lelu-mcp exits with the reason. It only
 talks to an engine elsewhere when you ask for one (--engine-url, LELU_ENGINE_URL
@@ -545,7 +550,9 @@ async function main() {
   // The key for an engine the user chose. The local engine replaces it below.
   let apiKey       = chooseEngineApiKey({ flagKey: flags["api-key"], envKey: process.env["LELU_API_KEY"] }).apiKey;
   if (explicitUrl) {
-    const badUrl = engineUrlError(explicitUrl, flags["engine-url"] ? "--engine-url" : "LELU_ENGINE_URL");
+    const source = flags["engine-url"] ? "--engine-url" : "LELU_ENGINE_URL";
+    const allowInsecure = (flags["allow-insecure-engine"] ?? process.env["LELU_ALLOW_INSECURE_ENGINE"]) === "true";
+    const badUrl = engineUrlError(explicitUrl, source) ?? insecureEngineError(explicitUrl, source, allowInsecure);
     if (badUrl) {
       console.error(badUrl);
       process.exit(1);

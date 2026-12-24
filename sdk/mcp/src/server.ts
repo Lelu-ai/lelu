@@ -55,6 +55,9 @@ async function call<T>(
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        // The engine never redirects. Following one would let another server
+        // answer the authorization.
+        redirect: "error",
         signal: ctrl.signal,
       });
     } catch (err) {
@@ -147,7 +150,8 @@ export function agentDecisionStatus(d: EngineAgentDecision): AgentDecisionStatus
   // allowed=true, and an agent that only reads the status must not run the
   // original action when policy asked for the safe alternative.
   if (d.redirect || d.compute) return "COMPUTE";
-  return d.allowed ? "ALLOWED" : "DENIED";
+  // Only the boolean true: "false" and 1 are truthy too.
+  return d.allowed === true ? "ALLOWED" : "DENIED";
 }
 
 /** Shapes the engine response for the agent, keeping every field it can act on. */
@@ -400,7 +404,7 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
             type: "text" as const,
             text: JSON.stringify(
               {
-                allowed:  data.allowed,
+                allowed:  data.allowed === true,
                 reason:   data.reason,
                 trace_id: data.trace_id,
               },

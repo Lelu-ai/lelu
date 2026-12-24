@@ -2,7 +2,7 @@
   "name": "lelu",
   "displayName": "Lelu",
   "description": "Authorization for AI agents: allow, deny, or wait for human approval before an action runs, with a signed, hash-chained audit log. Runs locally, no account needed.",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "author": {
     "name": "Lelu",
     "url": "https://lelu-ai.com"

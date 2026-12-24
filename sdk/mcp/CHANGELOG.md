@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.12](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.11...lelu-mcp-v0.1.12) (2026-12-24)
+
+
+### Bug Fixes
+
+* **mcp:** say what works against the hosted cloud, and refuse what can't ([8475fdb](https://github.com/Lelu-ai/lelu/commit/8475fdb6565f3c1face610e3146fcc8425b507c0))
+
 ## [0.1.11](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.10...lelu-mcp-v0.1.11) (2026-12-23)
 
 

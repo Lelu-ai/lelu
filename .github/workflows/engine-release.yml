@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   build:
-    name: build ${{ matrix.goos }} (${{ matrix.goarch }})
+    name: build ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -43,14 +43,6 @@ jobs:
           - runner: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
-            cgo: "1"
-          # Both macOS binaries come from one arm64 runner, the amd64 one via
-          # Apple clang's -arch flag (Intel runners are retired). Two jobs
-          # needed two of GitHub's scarce macOS runners: the second was never
-          # assigned for 0.4.10 and 0.4.11, and neither release got binaries.
-          - runner: macos-latest
-            goos: darwin
-            goarch: arm64 amd64
             cgo: "1"
           - runner: windows-latest
             goos: windows
@@ -66,32 +58,52 @@ jobs:
 
       - name: Build
         shell: bash
-        working-directory: engine
         env:
           CGO_ENABLED: ${{ matrix.cgo }}
           GOOS: ${{ matrix.goos }}
-          GOARCHES: ${{ matrix.goarch }}
         run: |
-          EXT=""
-          [ "$GOOS" = "windows" ] && EXT=".exe"
           VERSION="${GITHUB_REF_NAME#engine-v}"
           case "$GITHUB_REF_NAME" in engine-v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
-          for GOARCH in $GOARCHES; do
-            export GOARCH
-            if [ "$GOOS" = "darwin" ]; then
-              case "$GOARCH" in amd64) export CC="clang -arch x86_64" ;; arm64) export CC="clang -arch arm64" ;; esac
-            fi
-            go build -trimpath \
-              -ldflags "-s -w -X github.com/lelu-ai/lelu/engine/internal/server.Version=${VERSION}" \
-              -o "lelu-engine-${GOOS}-${GOARCH}${EXT}" ./cmd/engine
-            # lelu-cli has no SQLite, so it needs no C compiler.
-            CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
-              -o "lelu-cli-${GOOS}-${GOARCH}${EXT}" ./cmd/cli
-          done
+          scripts/build-engine-release.sh "$VERSION" ${{ matrix.goarch }}
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: lelu-engine-${{ matrix.goos }}-${{ strategy.job-index }}
+          name: lelu-engine-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            engine/lelu-engine-*
+            engine/lelu-cli-*
+          if-no-files-found: error
+
+  # macOS is built and published on its own. GitHub cancels a job that waits 15
+  # minutes for a runner, macOS runners are often that scarce, and when all
+  # platforms were published together that left engine 0.4.10 to 0.4.12 with
+  # no binaries at all. If this job is cancelled, re-run it with
+  # "gh run rerun <run id> --failed"; the files join the same release. Until
+  # then lelu-mcp and install.sh give Macs the newest release that has them.
+  build-macos:
+    name: build darwin (arm64 and amd64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+        run: |
+          VERSION="${GITHUB_REF_NAME#engine-v}"
+          case "$GITHUB_REF_NAME" in engine-v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
+          scripts/build-engine-release.sh "$VERSION" arm64 amd64
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lelu-engine-darwin
           path: |
             engine/lelu-engine-*
             engine/lelu-cli-*
@@ -108,23 +120,20 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          # linux and windows; build-macos may or may not be done by now
+          pattern: lelu-engine-*-*
           path: binaries
           merge-multiple: true
 
-      # A gzipped copy of each binary, beside the uncompressed one. lelu-mcp
-      # downloads the .gz when SHA256SUMS.txt lists it (much less to fetch on a
-      # slow link); install.sh and older lelu-mcp versions keep using the
-      # uncompressed files. -n leaves the name and timestamp out of the
-      # header, so the same binary always gzips to the same bytes.
-      - name: Compress
-        working-directory: binaries
-        run: for f in lelu-engine-*; do gzip -9 -k -n "$f"; done
-
-      - name: Checksums
-        working-directory: binaries
-        run: sha256sum lelu-engine-* lelu-cli-* > SHA256SUMS.txt
+      - name: Compress and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/engine-checksums.sh binaries "$GITHUB_REF_NAME"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
@@ -139,6 +148,49 @@ jobs:
           generate_release_notes: true
           # workflow_dispatch runs (no tag) publish a draft you can name yourself
           draft: ${{ github.ref_type != 'tag' }}
+
+  release-macos:
+    name: publish macOS binaries
+    # After release, so the two never write SHA256SUMS.txt at the same time.
+    needs: [build-macos, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Build provenance: signs an attestation with this run's OIDC identity.
+      # Verify with: gh attestation verify <binary> -R Lelu-ai/lelu
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: lelu-engine-darwin
+          path: binaries
+          merge-multiple: true
+
+      - name: Compress and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/engine-checksums.sh binaries "$GITHUB_REF_NAME"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            binaries/lelu-engine-*
+            binaries/lelu-cli-*
+
+      # The checksums go last: nothing is installed without its line in them.
+      - name: Add to the release
+        working-directory: binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" lelu-engine-* lelu-cli-* --clobber
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.txt --clobber
 
   docker:
     name: image

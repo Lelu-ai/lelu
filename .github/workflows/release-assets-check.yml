@@ -58,7 +58,7 @@ jobs:
           done
 
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::$tag is missing: ${missing[*]}. New 'npx lelu-mcp start' installs skip this release. Fix: gh workflow run engine-release.yml --ref $tag"
+            echo "::error::$tag is missing: ${missing[*]}. New 'npx lelu-mcp start' installs on those platforms skip this release. Fix: re-run the failed jobs of its engine-release run (gh run rerun <run id> --failed)"
             exit 1
           fi
           echo "$tag has all ${REQUIRED// /, }."

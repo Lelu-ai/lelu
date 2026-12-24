@@ -36,6 +36,8 @@
 
 ## [0.4.12](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.11...engine-v0.4.12) (2026-12-24)
 
+This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.13 or later.
+
 
 ### Bug Fixes
 
@@ -43,7 +45,7 @@
 
 ## [0.4.11](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.10...engine-v0.4.11) (2026-12-23)
 
-This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.12 or later.
+This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.13 or later.
 
 
 ### Bug Fixes
@@ -52,7 +54,7 @@ This release went out without downloadable binaries, because GitHub had no macOS
 
 ## [0.4.10](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.9...engine-v0.4.10) (2026-12-22)
 
-This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.12 or later.
+This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.13 or later.
 
 
 ### Features

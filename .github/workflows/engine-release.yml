@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   build:
-    name: build ${{ matrix.goos }}/${{ matrix.goarch }}
+    name: build ${{ matrix.goos }} (${{ matrix.goarch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -44,16 +44,13 @@ jobs:
             goos: linux
             goarch: arm64
             cgo: "1"
-          # Intel macOS runners (macos-13) are retired; cross-compile the
-          # amd64 binary on the arm64 runner via Apple clang's -arch flag.
+          # Both macOS binaries come from one arm64 runner, the amd64 one via
+          # Apple clang's -arch flag (Intel runners are retired). Two jobs
+          # needed two of GitHub's scarce macOS runners: the second was never
+          # assigned for 0.4.10 and 0.4.11, and neither release got binaries.
           - runner: macos-latest
             goos: darwin
-            goarch: amd64
-            cgo: "1"
-            cc: "clang -arch x86_64"
-          - runner: macos-latest
-            goos: darwin
-            goarch: arm64
+            goarch: arm64 amd64
             cgo: "1"
           - runner: windows-latest
             goos: windows
@@ -73,23 +70,28 @@ jobs:
         env:
           CGO_ENABLED: ${{ matrix.cgo }}
           GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CC: ${{ matrix.cc || '' }}
+          GOARCHES: ${{ matrix.goarch }}
         run: |
           EXT=""
           [ "$GOOS" = "windows" ] && EXT=".exe"
           VERSION="${GITHUB_REF_NAME#engine-v}"
           case "$GITHUB_REF_NAME" in engine-v*) ;; *) VERSION="dev-${GITHUB_SHA::7}" ;; esac
-          go build -trimpath \
-            -ldflags "-s -w -X github.com/lelu-ai/lelu/engine/internal/server.Version=${VERSION}" \
-            -o "lelu-engine-${GOOS}-${GOARCH}${EXT}" ./cmd/engine
-          # lelu-cli has no SQLite, so it needs no C compiler.
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
-            -o "lelu-cli-${GOOS}-${GOARCH}${EXT}" ./cmd/cli
+          for GOARCH in $GOARCHES; do
+            export GOARCH
+            if [ "$GOOS" = "darwin" ]; then
+              case "$GOARCH" in amd64) export CC="clang -arch x86_64" ;; arm64) export CC="clang -arch arm64" ;; esac
+            fi
+            go build -trimpath \
+              -ldflags "-s -w -X github.com/lelu-ai/lelu/engine/internal/server.Version=${VERSION}" \
+              -o "lelu-engine-${GOOS}-${GOARCH}${EXT}" ./cmd/engine
+            # lelu-cli has no SQLite, so it needs no C compiler.
+            CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+              -o "lelu-cli-${GOOS}-${GOARCH}${EXT}" ./cmd/cli
+          done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: lelu-engine-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: lelu-engine-${{ matrix.goos }}-${{ strategy.job-index }}
           path: |
             engine/lelu-engine-*
             engine/lelu-cli-*

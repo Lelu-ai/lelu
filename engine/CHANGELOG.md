@@ -36,12 +36,16 @@
 
 ## [0.4.11](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.10...engine-v0.4.11) (2026-12-23)
 
+This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.12 or later.
+
 
 ### Bug Fixes
 
 * **engine:** agree on the verified actor for taints, scan tool schema keys, and report pin failures ([25e33cd](https://github.com/Lelu-ai/lelu/commit/25e33cd804bf97ae9c5c77aa93ad79edc614d1ce))
 
 ## [0.4.10](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.9...engine-v0.4.10) (2026-12-22)
+
+This release went out without downloadable binaries, because GitHub had no macOS runner to build them. Use 0.4.12 or later.
 
 
 ### Features

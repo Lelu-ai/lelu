@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.13](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.12...lelu-mcp-v0.1.13) (2026-12-24)
+
+
+### Bug Fixes
+
+* **mcp:** require https for a remote engine, and only the boolean true allows ([92e79f6](https://github.com/Lelu-ai/lelu/commit/92e79f6fe86e748eb3374d168b19c3542e146129))
+
+
+### Documentation
+
+* describe the hosted cloud's updated engine and policy ([2d8f7a0](https://github.com/Lelu-ai/lelu/commit/2d8f7a01e267b929581d002e02e5ee73dfe9e150))
+
 ## [0.1.12](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.11...lelu-mcp-v0.1.12) (2026-12-24)
 
 

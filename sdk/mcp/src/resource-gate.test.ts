@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ListResourcesRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { EngineHttpError } from "./engine-http.js";
 import { createProxyServer, resourceArgs, type ProxyEngine, type ProxyEngineDecision, type ReviewState } from "./proxy.js";
 
 // GHSA-vwwr-g87q-xhcv: resources/read was forwarded with no policy check.
@@ -66,6 +67,9 @@ describe("resources/read", () => {
   it.each<[string, Partial<ProxyEngineDecision> | Error, { review?: ReviewState; redeem?: boolean }, RegExp]>([
     ["denied", {}, {}, /blocked reading.*policy says no.*t-1/],
     ["the engine is unreachable", new Error("down"), {}, /could not be reached/],
+    ["the engine rate limits authorization", new EngineHttpError("engine returned 429: rate limit exceeded", {
+      status: 429, method: "POST", path: "/v1/agent/authorize",
+    }), {}, /blocked reading.*engine returned 429: rate limit exceeded/],
     ["a review times out", { requires_human_review: true, review_id: "r1" }, {}, /not resolved within/],
     ["a reviewer denies it", { requires_human_review: true, review_id: "r1" }, { review: { status: "denied" } }, /was denied/],
     ["the approval can't be redeemed", { requires_human_review: true, review_id: "r1" }, { review: { status: "approved" }, redeem: false }, /not redeemed/],

@@ -137,6 +137,10 @@ Approving or denying a review then needs the secret in the `X-Lelu-Reviewer-Key`
 ```bash
 LELU=~/.lelu
 ENGINE_URL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$LELU/engine.json")"
+# List pending reviews (reviewer key alone — no Bearer engine.key needed)
+curl -sS "$ENGINE_URL/v1/queue/pending" \
+  -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")"
+# Approve a pending review
 curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
   -H "Authorization: Bearer $(cat "$LELU/engine.key")" \
   -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")" \

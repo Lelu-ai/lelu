@@ -316,13 +316,17 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 	if approve {
 		verb, past = "approve", "approved"
 	}
+	revRes := map[string]string{
+		"review_id":              id,
+		"reviewed_actor":         item.Actor,
+		"reviewed_action":        item.Action,
+		"reviewer_authenticated": strconv.FormatBool(reviewerAuthenticated),
+	}
+	if item.PayloadFingerprint != "" {
+		revRes["payload_fingerprint"] = item.PayloadFingerprint
+	}
 	h.audit.LogEngineDecision(ctx, item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
-		map[string]string{
-			"review_id":              id,
-			"reviewed_actor":         item.Actor,
-			"reviewed_action":        item.Action,
-			"reviewer_authenticated": strconv.FormatBool(reviewerAuthenticated),
-		},
+		revRes,
 		approve, fmt.Sprintf("human_review %s %s by %s: %s", id, past, resolvedBy, req.Note), rawConfidence, 0, req.Note)
 
 	// The verdict is the outcome signal for the agent's reputation (#74), but

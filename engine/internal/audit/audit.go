@@ -114,6 +114,8 @@ type Event struct {
 	// no user, as before.
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
 	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
+	ShadowMode      bool             `json:"shadow_mode,omitempty"`
+	ReviewID        string           `json:"review_id,omitempty"`
 	Reason          string           `json:"reason,omitempty"`
 	DowngradedScope string           `json:"downgraded_scope,omitempty"`
 	LatencyMS       float64          `json:"latency_ms"`

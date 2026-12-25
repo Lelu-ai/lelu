@@ -455,6 +455,10 @@ export class Gateway {
         }
         return def;
       },
+      refreshDefinition: async (tool) => {
+        u.tools = undefined;
+        return (await this.listTools(u)).find((t) => t.name === tool);
+      },
       callTool: async (tool, toolArgs, sig) => {
         try {
           return (await conn.client.callTool({ name: tool, arguments: toolArgs }, undefined, {

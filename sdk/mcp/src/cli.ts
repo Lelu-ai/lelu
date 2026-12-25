@@ -798,7 +798,8 @@ async function main() {
       process.exit(0);
     }
   } catch (err) {
-    console.error("[lelu-mcp] Fatal error:", err);
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(message.startsWith("[lelu-mcp]") ? message : `[lelu-mcp] Fatal error: ${message}`);
     process.exit(1);
   }
 }

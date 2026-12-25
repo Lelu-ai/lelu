@@ -358,11 +358,36 @@ rules:
     match: "*ssh_key*"
     decision: human_review
     reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-access-key
+    actor: cloud_customer
+    match: "*access_key*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-token
+    actor: cloud_customer
+    match: "*_token"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-tokens
+    actor: cloud_customer
+    match: "*_tokens"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-env
+    actor: cloud_customer
+    match: "*_env"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-env-vars
+    actor: cloud_customer
+    match: "*_env_var*"
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
   - id: cloud-review-secret-path
     actor: cloud_customer
     match: "*"
     when: >-
-      [args, context.resource].exists(m, m.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$")
+      [args, context.resource].exists(m, m.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|(path|file|dir|folder)[_-]?name|path|file|dir|directory|folder|uri|url)s?$")
         && (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == string
         && (size(string(v)) > 512 || string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$")))))
     decision: human_review
@@ -372,17 +397,58 @@ rules:
     match: "*"
     when: >-
       args.exists(a, (type(args[a]) == list ? args[a] : [args[a]]).exists(o,
-        type(o) == map && o.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$")
+        type(o) == map && o.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|(path|file|dir|folder)[_-]?name|path|file|dir|directory|folder|uri|url)s?$")
         && (type(o[k]) == list ? o[k] : [o[k]]).exists(v, type(v) == string
         && (size(string(v)) > 512 || string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$"))))))
     decision: human_review
     reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-secret-path-input
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      args.exists(k, k.matches("(?i)^(input|args?)$")
+        && (type(args[k]) == list ? args[k] : [args[k]]).exists(v, type(v) == string
+        && size(string(v)) <= 512 && string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$")))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  - id: cloud-review-credential-store
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k, k.matches("(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|(path|file|dir|folder)[_-]?name|path|file|dir|directory|folder|uri|url)s?$")
+        && (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == string
+        && string(v).matches("(?is)(^|[/\\\\~\\s\"'=:])(\\.env\\S*[*?~]|proc[/\\\\]+[^/\\\\]+[/\\\\]+environ|\\w+_credentials\\.json|serviceaccount[/\\\\]+token|[^/\\\\]+\\.tfstate(\\.backup)?|\\.\\w+_history|gh[/\\\\]+hosts\\.yml|\\.config[/\\\\]+gcloud[/\\\\].*)[\\s\"'/\\\\.]*$"))))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  # The address anywhere in a text argument, such as a command. Plain contains()
+  # and a size limit: a pattern here went over the CEL cost limit on any text
+  # over about 6 KB and sent it to review.
   - id: cloud-review-metadata-endpoint
     actor: cloud_customer
     match: "*"
     when: >-
-      args.exists(k, type(args[k]) == string &&
-      string(args[k]).matches(r'(?i)(169\.254\.169\.254|metadata\.google\.internal|fd00:ec2::254)'))
+      args.exists(k, type(args[k]) == string && size(args[k]) <= 8192 &&
+      ["169.254.169.254", "metadata.google.internal", "fd00:ec2::254"].exists(h, args[k].contains(h)))
+    decision: human_review
+    reason: "Cloud metadata endpoints hand out credentials, so a person must review the call"
+  - id: cloud-review-metadata-url
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k,
+        (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == map
+        ? v.exists(j, (type(v[j]) == list ? v[j] : [v[j]]).exists(w, type(w) == string && ((size(w) <= 256 && ["169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200"].exists(h, w.contains(h))) || (["http", "HTTP", "Http"].exists(p, w.startsWith(p)) && (size(w) > 2048 || w.matches("(?i)(169\\.254\\.169\\.254|169\\.254\\.170\\.2|metadata\\.google\\.internal|fd00:ec2::254|a9fe:a9fe|100\\.100\\.100\\.200)"))))))
+        : type(v) == string && ((size(v) <= 256 && ["169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200"].exists(h, v.contains(h))) || (["http", "HTTP", "Http"].exists(p, v.startsWith(p)) && (size(v) > 2048 || v.matches("(?i)(169\\.254\\.169\\.254|169\\.254\\.170\\.2|metadata\\.google\\.internal|fd00:ec2::254|a9fe:a9fe|100\\.100\\.100\\.200)")))))))
+    decision: human_review
+    reason: "Cloud metadata endpoints hand out credentials, so a person must review the call"
+  - id: cloud-review-odd-ip-url
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k,
+        (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == map
+        ? v.exists(j, (type(v[j]) == list ? v[j] : [v[j]]).exists(w, type(w) == string && ["http", "HTTP", "Http"].exists(p, w.startsWith(p)) && w.matches("(?i)^\\s*[a-z]+:[/\\\\]+([^/?#@\\s]*@)?([\\d.]*0x[\\da-fx.]+|0\\d[\\d.]*|(\\d+\\.){3}0\\d+|\\d+\\.0\\d[\\d.]*|\\d+(\\.\\d+){0,2})\\.?([:/?#\\\\]|\\s*$)")))
+        : type(v) == string && ["http", "HTTP", "Http"].exists(p, v.startsWith(p)) && v.matches("(?i)^\\s*[a-z]+:[/\\\\]+([^/?#@\\s]*@)?([\\d.]*0x[\\da-fx.]+|0\\d[\\d.]*|(\\d+\\.){3}0\\d+|\\d+\\.0\\d[\\d.]*|\\d+(\\.\\d+){0,2})\\.?([:/?#\\\\]|\\s*$)"))))
     decision: human_review
     reason: "Cloud metadata endpoints hand out credentials, so a person must review the call"
 

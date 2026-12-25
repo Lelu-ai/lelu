@@ -54,6 +54,14 @@ describe("engineUrlError", () => {
       expect(engineUrlError(bad, "LELU_ENGINE_URL")).toMatch(/^LELU_ENGINE_URL must be an http/);
     }
   });
+
+  it("refuses credentials in the URL, without repeating them", () => {
+    for (const bad of ["http://user:hunter2@127.0.0.1:8082", "https://hunter2@lelu.internal"]) {
+      const msg = engineUrlError(bad, "--engine-url");
+      expect(msg).toMatch(/must not contain a user name or password/);
+      expect(msg).not.toContain("hunter2");
+    }
+  });
 });
 
 describe("insecureEngineError", () => {

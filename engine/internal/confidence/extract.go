@@ -112,6 +112,9 @@ func extractTokenScore(sig *Signal) (float64, error) {
 	}
 }
 
+// maxLogProb is the largest token log-prob accepted.
+const maxLogProb = 1e-3
+
 func scoreFromLogProbs(values []float64) (float64, error) {
 	if len(values) == 0 {
 		return 0, fmt.Errorf("token_logprobs cannot be empty")
@@ -120,6 +123,12 @@ func scoreFromLogProbs(values []float64) (float64, error) {
 	for _, lp := range values {
 		if math.IsNaN(lp) || math.IsInf(lp, 0) {
 			return 0, fmt.Errorf("token_logprobs contain non-finite values")
+		}
+		// The log of a probability is never above 0. A larger value is a
+		// probability or a percentage sent by mistake, and used to count as
+		// full confidence. The tolerance is for providers' rounding.
+		if lp > maxLogProb {
+			return 0, fmt.Errorf("token_logprobs must be 0 or less (natural-log probabilities)")
 		}
 		p := math.Exp(lp)
 		if p < 0 {

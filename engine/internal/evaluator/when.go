@@ -138,7 +138,7 @@ type whenInput struct {
 // reuses it, since gathering code_args walks every argument.
 func agentWhenInput(req AgentAuthRequest) whenInput {
 	codeTool := isCodeTool(req.Action)
-	code, size := codeArgs(codeTool, req.Args)
+	code, size := codeArgs(codeTool, req.Args, req.Resource)
 	return whenInput{
 		action:       req.Action,
 		actor:        req.Actor,

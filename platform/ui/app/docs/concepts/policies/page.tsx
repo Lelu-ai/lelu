@@ -169,7 +169,8 @@ agent_scopes:
             <li>The condition sees <code className={CODE}>action</code>, <code className={CODE}>actor</code>, <code className={CODE}>args</code> and <code className={CODE}>context</code> (tenant_id, acting_for, scope, confidence, resource, provider_signal_present, confidence_source), plus{" "}
               <code className={CODE}>code_tool</code>, <code className={CODE}>code_args</code> and{" "}
               <code className={CODE}>code_args_size</code>: every string argument that may hold SQL or shell, at any depth,
-              with SQL comments removed and whitespace collapsed.</li>
+              listed with SQL comments removed and whitespace collapsed, and also as sent (newlines kept) when that
+              differs. A list such as <code className={CODE}>[&quot;rm&quot;, &quot;-rf&quot;]</code> is also joined into one command.</li>
             <li><code className={CODE}>context.provider_signal_present</code> is true when the confidence came from a{" "}
               <code className={CODE}>confidence_signal</code> (provider log-probs) rather than a self-reported number. Use{" "}
               <code className={CODE}>when: &quot;!context.provider_signal_present&quot;</code> with{" "}

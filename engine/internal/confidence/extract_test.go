@@ -101,3 +101,12 @@ func TestExtractScore_NonFinite(t *testing.T) {
 	})
 	assert.Error(t, err)
 }
+
+func TestExtractScore_PositiveLogProb(t *testing.T) {
+	for _, p := range []confidence.Provider{confidence.ProviderOpenAI, confidence.ProviderBedrock} {
+		_, err := confidence.ExtractScore(&confidence.Signal{Provider: p, TokenLogProbs: []float64{5}})
+		assert.ErrorContains(t, err, "0 or less")
+		_, err = confidence.ExtractScore(&confidence.Signal{Provider: p, TokenLogProbs: []float64{0, 1e-7}})
+		assert.NoError(t, err, "rounding just above 0 is accepted")
+	}
+}

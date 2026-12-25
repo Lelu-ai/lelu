@@ -1,392 +1,191 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Bot, Plus, Trash2, PauseCircle, MoreHorizontal, Shield } from "lucide-react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { DropdownMenu } from "radix-ui";
+import { MoreHorizontal, Plus, Search } from "lucide-react";
+import { fmt, Mix, percent } from "@/components/app/charts";
+import { api, btnSm, ConfirmDialog, EmptyState, ErrorState, errorMessage, Field, FormError, iconBtn, Modal, Page, PageHeader, Panel, SkeletonRows, TimeAgo, useApi, useToast } from "@/components/app/kit";
+import type { ActivityResponse, ActorActivity } from "@/lib/activity";
+import type { AgentRow, AgentStatus, AgentType } from "@/lib/agents";
 import { DECISION_COLOR, ui } from "@/lib/ui";
+import { cn } from "@/lib/utils";
 
-const MODAL =
-  "relative w-full rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.08] dark:bg-[#0E0F14]";
-
-type AgentType = "autonomous" | "assistant" | "workflow";
-type AgentStatus = "active" | "suspended" | "revoked";
-
-interface Agent {
-  id: string;
-  name: string;
-  description: string;
-  agentType: AgentType;
-  ownerEmail: string;
-  status: AgentStatus;
-  scopes: string[];
-  lastSeenAt: string | null;
-  createdAt: string;
-}
-
-const TYPE_LABELS: Record<AgentType, string> = {
-  autonomous: "Autonomous",
-  assistant: "Assistant",
-  workflow: "Workflow",
-};
-
-const STATUS_CONFIG: Record<AgentStatus, { label: string; color: string }> = {
+const TYPES: Record<AgentType, string> = { autonomous: "Autonomous", assistant: "Assistant", workflow: "Workflow" };
+const STATUS: Record<AgentStatus, { label: string; color: string }> = {
   active: { label: "Active", color: DECISION_COLOR.allow },
   suspended: { label: "Suspended", color: DECISION_COLOR.human_review },
   revoked: { label: "Revoked", color: DECISION_COLOR.deny },
 };
+type Action = "suspend" | "revoke";
 
-function StatusBadge({ status }: { status: AgentStatus }) {
-  const cfg = STATUS_CONFIG[status];
+function RegisterDialog({ name, onClose, onCreated }: { name: string | null; onClose: () => void; onCreated: (a: AgentRow) => void }) {
+  const empty = { name: "", description: "", ownerEmail: "", scopes: "", agentType: "autonomous" as AgentType };
+  const [form, setForm] = useState(empty);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (name !== null) { setForm({ ...empty, name }); setError(""); } }, [name]);
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!form.name.trim()) return setError("Give the agent a name.");
+    setBusy(true);
+    setError("");
+    try {
+      const { agent } = await api<{ agent: AgentRow }>("/api/agents", {
+        method: "POST",
+        body: { ...form, name: form.name.trim(), description: form.description.trim(), ownerEmail: form.ownerEmail.trim(), scopes: form.scopes.split(",").map((s) => s.trim()).filter(Boolean) },
+      });
+      onCreated(agent);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <span className="inline-flex items-center gap-1.5 text-[13px] text-zinc-700 dark:text-zinc-300">
-      <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.color }} />
-      {cfg.label}
-    </span>
+    <Modal open={name !== null} onClose={onClose} title="Register an agent" description="Records who owns the agent and what it's for."
+      footer={<><button type="button" onClick={onClose} className={ui.btnSecondary}>Cancel</button><button type="submit" form="register-agent" disabled={busy} className={ui.btnPrimary}>{busy ? "Registering…" : "Register agent"}</button></>}>
+      <form id="register-agent" onSubmit={submit} className="space-y-4">
+        {error && <FormError>{error}</FormError>}
+        <Field label="Name" hint="Use the same name your code sends as the actor, so its calls are matched to it.">{(p) => <input {...p} value={form.name} onChange={set("name")} maxLength={80} autoFocus placeholder="billing-agent" className={cn(ui.input, "font-mono text-[13px]")} />}</Field>
+        <Field label="Owner email" hint="Who to ask when this agent does something odd.">{(p) => <input {...p} type="email" value={form.ownerEmail} onChange={set("ownerEmail")} placeholder="team@company.com" className={ui.input} />}</Field>
+        <Field label="Description">{(p) => <input {...p} value={form.description} onChange={set("description")} placeholder="Issues refunds under $500" className={ui.input} />}</Field>
+        <Field label="Scopes" hint="Separate with commas. Used to score risk on the Security page.">{(p) => <input {...p} value={form.scopes} onChange={set("scopes")} placeholder="invoices:read, refunds:create" className={cn(ui.input, "font-mono text-[13px]")} />}</Field>
+        <Field label="Type">{(p) => <select {...p} value={form.agentType} onChange={set("agentType")} className={cn(ui.input, "dark:bg-[#0E0F14]")}>{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</Field>
+      </form>
+    </Modal>
   );
 }
 
-function formatAgo(ts: string | null): string {
-  if (!ts) return "Never";
-  const delta = Math.floor((Date.now() - new Date(ts).getTime()) / 1000);
-  if (delta < 60) return `${delta}s ago`;
-  if (delta < 3600) return `${Math.floor(delta / 60)}m ago`;
-  if (delta < 86400) return `${Math.floor(delta / 3600)}h ago`;
-  return `${Math.floor(delta / 86400)}d ago`;
+function CallStats({ actor }: { actor: ActorActivity | undefined }) {
+  if (!actor) return <span className="text-[12.5px] text-zinc-500">No calls</span>;
+  return (
+    <Link href={`/audit?actor=${encodeURIComponent(actor.name)}`} className="block max-w-[180px]">
+      <span className="mb-1.5 flex justify-between gap-3 text-[12.5px] tabular-nums"><span className="text-zinc-800 dark:text-zinc-200">{fmt(actor.total)} {actor.total === 1 ? "call" : "calls"}</span><span className="text-zinc-500">{percent(actor.allowed, actor.total)} allowed</span></span>
+      <Mix counts={actor} />
+    </Link>
+  );
+}
+
+function AgentsView() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const toast = useToast();
+  const agents = useApi<{ agents: AgentRow[] }>("/api/agents");
+  const activity = useApi<ActivityResponse>("/api/dashboard/activity?range=30d", 30_000);
+  const [register, setRegister] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ agent: AgentRow; action: Action } | null>(null);
+  const [q, setQ] = useState("");
+
+  useEffect(() => {
+    if (params.get("new")) { setRegister(""); router.replace("/agents", { scroll: false }); }
+  }, [params, router]);
+
+  const setStatus = (id: string, status: AgentStatus) => agents.setData((d) => ({ agents: d.agents.map((a) => (a.id === id ? { ...a, status } : a)) }));
+  async function reactivate(a: AgentRow) {
+    try {
+      await api(`/api/agents/${a.id}/activate`, { method: "POST" });
+      setStatus(a.id, "active");
+      toast(`${a.name} is active`);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  }
+  async function act() {
+    if (!confirm) return;
+    const { agent, action } = confirm;
+    await api(action === "revoke" ? `/api/agents/${agent.id}` : `/api/agents/${agent.id}/suspend`, { method: action === "revoke" ? "DELETE" : "POST" });
+    setStatus(agent.id, action === "revoke" ? "revoked" : "suspended");
+    toast(`${agent.name} is ${action === "revoke" ? "revoked" : "suspended"}`);
+  }
+
+  const list = agents.data?.agents ?? [];
+  const byName = new Map(activity.data?.actors.map((a) => [a.name, a]));
+  const registered = new Set(list.map((a) => a.name));
+  const unregistered = agents.data ? (activity.data?.actors ?? []).filter((a) => !registered.has(a.name)) : [];
+  const term = q.trim().toLowerCase();
+  const shown = list.filter((a) => !term || `${a.name} ${a.description} ${a.ownerEmail} ${a.scopes.join(" ")}`.toLowerCase().includes(term));
+  const item = "flex h-9 cursor-pointer items-center rounded-lg px-2.5 text-[13.5px] text-zinc-700 outline-none data-[highlighted]:bg-zinc-100 dark:text-zinc-300 dark:data-[highlighted]:bg-white/[0.06]";
+
+  return (
+    <Page>
+      <PageHeader title="Agents" sub="Who is calling Lelu, who owns each agent, and how its calls went over the last 30 days.">
+        <button type="button" onClick={() => setRegister("")} className={cn(ui.btnPrimary, btnSm)}><Plus className="h-3.5 w-3.5" /> Register agent</button>
+      </PageHeader>
+
+      {unregistered.length > 0 && (
+        <Panel flush className="mb-4" title="Seen but not registered" sub="These names appear in your calls but have no owner on record.">
+          <ul className={cn("divide-y", ui.divide)}>
+            {unregistered.slice(0, 10).map((a) => (
+              <li key={a.name} className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 sm:px-5">
+                <span className="min-w-0 basis-full truncate font-mono text-[13px] text-zinc-950 dark:text-white sm:flex-1 sm:basis-0">{a.name}</span>
+                <div className="w-[180px]"><CallStats actor={a} /></div>
+                <TimeAgo at={a.lastSeen} className="w-16 text-[12px] text-zinc-500" />
+                <button type="button" onClick={() => setRegister(a.name)} className={cn(ui.btnSecondary, btnSm)}>Register</button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <Panel flush title="Registered agents" right={list.length > 5 && (
+        <div className="relative"><Search aria-hidden className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" /><input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search agents" placeholder="Search" className={cn(ui.input, "h-8 w-40 pl-8 text-[13px] sm:w-56")} /></div>
+      )}>
+        {agents.loading ? <SkeletonRows /> : agents.error && !agents.data ? <ErrorState message={agents.error} onRetry={agents.reload} /> : list.length === 0 ? (
+          <EmptyState title="No agents registered" body="Register an agent to record its owner and purpose."><button type="button" onClick={() => setRegister("")} className={cn(ui.btnPrimary, btnSm)}>Register agent</button></EmptyState>
+        ) : shown.length === 0 ? <EmptyState title={`No agents match “${q.trim()}”`} /> : (
+          <ul className={cn("divide-y", ui.divide)}>
+            {shown.map((a) => {
+              const seen = byName.get(a.name);
+              return (
+                <li key={a.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-3 px-4 py-3.5 sm:px-5 md:grid-cols-[minmax(0,1fr)_180px_110px_72px_32px]">
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-baseline gap-x-2.5"><span className="truncate font-mono text-[13.5px] font-medium text-zinc-950 dark:text-white">{a.name}</span><span className="text-[12px] text-zinc-500">{TYPES[a.agentType] ?? a.agentType}</span></p>
+                    <p className="mt-0.5 truncate text-[12.5px] text-zinc-600 dark:text-zinc-400">{[a.description, a.ownerEmail || "No owner"].filter(Boolean).join(" · ")}</p>
+                    {a.scopes.length > 0 && <p className="mt-1 truncate font-mono text-[12px] text-zinc-500" title={a.scopes.join(", ")}>{a.scopes.join(", ")}</p>}
+                  </div>
+                  <div className="order-last col-span-2 md:order-none md:col-span-1">{activity.error && !activity.data ? <span className="text-[12.5px] text-zinc-500">Calls unavailable</span> : <CallStats actor={seen} />}</div>
+                  <span className="hidden items-center gap-2 text-[13px] text-zinc-700 md:flex dark:text-zinc-300"><span aria-hidden className="h-2 w-2 rounded-full" style={{ background: STATUS[a.status].color }} />{STATUS[a.status].label}</span>
+                  <TimeAgo at={seen?.lastSeen} className="hidden text-[12px] text-zinc-500 md:block" />
+                  {a.status === "revoked" ? <span className="text-[12px] text-zinc-500 md:invisible">Revoked</span> : (
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger aria-label={`Actions for ${a.name}`} className={iconBtn}><MoreHorizontal className="h-4 w-4" /></DropdownMenu.Trigger>
+                      <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} className="z-[6000] w-44 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl dark:border-white/[0.1] dark:bg-[#111218]">
+                        <DropdownMenu.Item asChild><Link href={`/audit?actor=${encodeURIComponent(a.name)}`} className={item}>View calls</Link></DropdownMenu.Item>
+                        {a.status === "active"
+                          ? <DropdownMenu.Item onSelect={() => setConfirm({ agent: a, action: "suspend" })} className={item}>Suspend</DropdownMenu.Item>
+                          : <DropdownMenu.Item onSelect={() => reactivate(a)} className={item}>Reactivate</DropdownMenu.Item>}
+                        <DropdownMenu.Item onSelect={() => setConfirm({ agent: a, action: "revoke" })} className={cn(item, "text-red-600 dark:text-red-400")}>Revoke</DropdownMenu.Item>
+                      </DropdownMenu.Content></DropdownMenu.Portal>
+                    </DropdownMenu.Root>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+
+      <p className="mt-4 max-w-[76ch] text-[13px] leading-relaxed text-zinc-500">Status is a record for your team. It doesn&apos;t block calls. To cut an agent off, <Link href="/api-key" className="underline underline-offset-4 hover:text-zinc-950 dark:hover:text-white">revoke the API key</Link> it uses.</p>
+
+      <RegisterDialog name={register} onClose={() => setRegister(null)} onCreated={(agent) => { agents.setData((d) => ({ agents: [agent, ...d.agents] })); setRegister(null); toast(`${agent.name} registered`); }} />
+      <ConfirmDialog
+        open={!!confirm}
+        onClose={() => setConfirm(null)}
+        onConfirm={act}
+        danger={confirm?.action === "revoke"}
+        title={confirm ? `${confirm.action === "revoke" ? "Revoke" : "Suspend"} ${confirm.agent.name}?` : ""}
+        confirm={confirm?.action === "revoke" ? "Revoke agent" : "Suspend agent"}
+        body={confirm?.action === "revoke" ? "This marks the agent as revoked for good. Its calls keep working until you revoke the API key it uses." : "This marks the agent as suspended. Its calls keep working until you revoke the API key it uses. You can reactivate it later."}
+      />
+    </Page>
+  );
 }
 
 export default function AgentsPage() {
-  const [agents, setAgents] = useState<Agent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  // Create modal
-  const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: "", description: "", agentType: "autonomous" as AgentType, ownerEmail: "", scopes: "" });
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState("");
-
-  // Action states
-  const [actionId, setActionId] = useState<string | null>(null);
-  const [actionType, setActionType] = useState<"revoke" | "suspend" | null>(null);
-  const [actioning, setActioning] = useState(false);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-
-  useEffect(() => { fetchAgents(); }, []);
-
-  async function fetchAgents() {
-    try {
-      const res = await fetch("/api/agents");
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      setAgents(data.agents ?? []);
-    } catch {
-      setError("Failed to load agents. Please refresh.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleCreate() {
-    if (!form.name.trim()) return;
-    setCreating(true);
-    setCreateError("");
-    try {
-      const res = await fetch("/api/agents", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: form.name.trim(),
-          description: form.description.trim(),
-          agentType: form.agentType,
-          ownerEmail: form.ownerEmail.trim(),
-          scopes: form.scopes.split(",").map(s => s.trim()).filter(Boolean),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setCreateError(data.error || "Failed to create agent"); return; }
-      setAgents(prev => [data.agent, ...prev]);
-      setShowCreate(false);
-      setForm({ name: "", description: "", agentType: "autonomous", ownerEmail: "", scopes: "" });
-    } catch {
-      setCreateError("Something went wrong. Please try again.");
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function handleAction() {
-    if (!actionId || !actionType) return;
-    setActioning(true);
-    try {
-      const url = actionType === "revoke"
-        ? `/api/agents/${actionId}`
-        : `/api/agents/${actionId}/suspend`;
-      const method = actionType === "revoke" ? "DELETE" : "POST";
-      const res = await fetch(url, { method });
-      if (!res.ok) throw new Error();
-      const newStatus: AgentStatus = actionType === "revoke" ? "revoked" : "suspended";
-      setAgents(prev => prev.map(a => a.id === actionId ? { ...a, status: newStatus } : a));
-    } catch {
-      // silently fail — stale state is acceptable
-    } finally {
-      setActioning(false);
-      setActionId(null);
-      setActionType(null);
-    }
-  }
-
-  const activeCount = agents.filter(a => a.status === "active").length;
-  const suspendedCount = agents.filter(a => a.status === "suspended").length;
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-950 dark:border-white/15 dark:border-t-white" />
-          <p className="text-[13px] text-zinc-500">Loading…</p>
-        </div>
-      </div>
-    );
-  }
-
-  const stats = [
-    { label: "Total agents", value: agents.length, sub: "Registered in this account", icon: Bot },
-    { label: "Active", value: activeCount, sub: "Allowed to request actions", icon: Shield },
-    { label: "Suspended", value: suspendedCount, sub: "Blocked until reactivated", icon: PauseCircle },
-  ];
-
-  return (
-    <div className="relative">
-      <main className="mx-auto max-w-6xl px-5 py-10">
-        {/* Header */}
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Agents</h1>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-              Register and govern the AI agents operating in your environment.
-            </p>
-          </div>
-          <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} self-start sm:self-auto`}>
-            <Plus className="h-4 w-4" />
-            Register agent
-          </button>
-        </div>
-
-        {/* Stats */}
-        <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
-          {stats.map((stat) => (
-            <div key={stat.label} className={`${ui.card} p-5`}>
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] text-zinc-600 dark:text-zinc-400">{stat.label}</span>
-                <stat.icon className="h-4 w-4 text-zinc-400 dark:text-zinc-500" />
-              </div>
-              <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">
-                {stat.value}
-              </p>
-              <p className="mt-1 text-[12px] text-zinc-500">{stat.sub}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Agents table */}
-        <div className={`${ui.card} overflow-hidden`}>
-          <div className="border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.06]">
-            <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Registered agents</h2>
-          </div>
-
-          {error && <div className="px-5 py-3 text-[14px] text-red-600 dark:text-red-400">{error}</div>}
-
-          {agents.length === 0 && !error ? (
-            <div className="px-6 py-14 text-center">
-              <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No agents registered yet</p>
-              <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
-                Register an agent to give it an identity, an owner and the scopes it may act within.
-              </p>
-              <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} mt-5`}>
-                <Plus className="h-4 w-4" />
-                Register your first agent
-              </button>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-[14px]">
-                <thead>
-                  <tr className="border-b border-zinc-200 bg-zinc-50 text-[12px] text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.02]">
-                    <th className="px-5 py-2.5 font-medium">Name</th>
-                    <th className="px-5 py-2.5 font-medium">Type</th>
-                    <th className="px-5 py-2.5 font-medium">Status</th>
-                    <th className="px-5 py-2.5 font-medium">Scopes</th>
-                    <th className="px-5 py-2.5 font-medium">Last seen</th>
-                    <th className="px-5 py-2.5 text-right font-medium">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className={`divide-y ${ui.divide}`}>
-                  {agents.map((agent) => (
-                    <tr key={agent.id} className="group transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.02]">
-                      <td className="px-5 py-3">
-                        <p className="font-mono text-[13px] font-medium text-zinc-950 dark:text-white">{agent.name}</p>
-                        {agent.description && (
-                          <p className="mt-0.5 max-w-[220px] truncate text-[12px] text-zinc-500">{agent.description}</p>
-                        )}
-                      </td>
-                      <td className="px-5 py-3 text-[13px] text-zinc-600 dark:text-zinc-400">
-                        {TYPE_LABELS[agent.agentType] ?? agent.agentType}
-                      </td>
-                      <td className="px-5 py-3">
-                        <StatusBadge status={agent.status} />
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          {agent.scopes.length === 0 ? (
-                            <span className="text-[13px] text-zinc-400">—</span>
-                          ) : (
-                            agent.scopes.slice(0, 3).map((sc) => (
-                              <span
-                                key={sc}
-                                className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-300"
-                              >
-                                {sc}
-                              </span>
-                            ))
-                          )}
-                          {agent.scopes.length > 3 && (
-                            <span className="px-1 font-mono text-[11px] text-zinc-500">+{agent.scopes.length - 3}</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3 font-mono text-[12px] text-zinc-500">
-                        {formatAgo(agent.lastSeenAt ?? agent.createdAt)}
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        {agent.status === "active" && (
-                          <div className="relative inline-block">
-                            <button
-                              onClick={() => setOpenMenuId(openMenuId === agent.id ? null : agent.id)}
-                              className="flex items-center rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:hover:bg-white/[0.08] dark:hover:text-white"
-                              aria-label="Agent actions"
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </button>
-                            {openMenuId === agent.id && (
-                              <div className="absolute right-0 top-full z-20 mt-1 w-40 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1 shadow-lg dark:border-white/[0.08] dark:bg-[#0E0F14]">
-                                <button
-                                  onClick={() => { setOpenMenuId(null); setActionId(agent.id); setActionType("suspend"); }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/[0.06]"
-                                >
-                                  <PauseCircle className="h-4 w-4" /> Suspend
-                                </button>
-                                <button
-                                  onClick={() => { setOpenMenuId(null); setActionId(agent.id); setActionType("revoke"); }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[14px] text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400"
-                                >
-                                  <Trash2 className="h-4 w-4" /> Revoke
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </main>
-
-      {/* Create modal */}
-      {showCreate && (
-        <div className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-6">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setShowCreate(false)} />
-          <div className={`${MODAL} max-h-[90vh] overflow-y-auto rounded-b-none sm:max-w-lg sm:rounded-b-2xl`}>
-            <h3 className="mb-5 text-[18px] font-semibold text-zinc-950 dark:text-white">Register agent</h3>
-            {createError && <p className="mb-4 text-[14px] text-red-600 dark:text-red-400">{createError}</p>}
-            <div className="space-y-4">
-              {[
-                { label: "Name *", key: "name", placeholder: "e.g. billing-agent-prod", type: "text" },
-                { label: "Description", key: "description", placeholder: "What does this agent do?", type: "text" },
-                { label: "Owner Email", key: "ownerEmail", placeholder: "team@company.com", type: "email" },
-                { label: "Scopes (comma-separated)", key: "scopes", placeholder: "payments:read, reports:write", type: "text" },
-              ].map(field => (
-                <div key={field.key}>
-                  <label className={ui.label}>{field.label}</label>
-                  <input
-                    type={field.type}
-                    value={form[field.key as keyof typeof form]}
-                    onChange={e => setForm(f => ({ ...f, [field.key]: e.target.value }))}
-                    placeholder={field.placeholder}
-                    className={ui.input}
-                  />
-                </div>
-              ))}
-              <div>
-                <label className={ui.label}>Agent type</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["autonomous", "assistant", "workflow"] as AgentType[]).map(t => (
-                    <button
-                      key={t}
-                      onClick={() => setForm(f => ({ ...f, agentType: t }))}
-                      className={`h-10 rounded-lg border text-[14px] font-medium transition-colors ${
-                        form.agentType === t
-                          ? "border-zinc-950 bg-zinc-950 text-white dark:border-white dark:bg-white dark:text-zinc-950"
-                          : "border-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.14] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
-                      }`}
-                    >
-                      {TYPE_LABELS[t]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button onClick={() => setShowCreate(false)} className={ui.btnSecondary}>
-                Cancel
-              </button>
-              <button onClick={handleCreate} disabled={!form.name.trim() || creating} className={ui.btnPrimary}>
-                {creating ? "Registering…" : "Register"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Confirm action modal */}
-      {actionId && actionType && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/50" onClick={() => { setActionId(null); setActionType(null); }} />
-          <div className={`${MODAL} max-w-sm`}>
-            <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white">
-              {actionType === "revoke" ? "Revoke agent?" : "Suspend agent?"}
-            </h3>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-              {actionType === "revoke"
-                ? "This agent will be permanently revoked. All associated tokens will stop working immediately."
-                : "This agent will be suspended and cannot take actions until reactivated."}
-            </p>
-            <div className="mt-6 flex justify-end gap-2">
-              <button onClick={() => { setActionId(null); setActionType(null); }} className={ui.btnSecondary}>
-                Cancel
-              </button>
-              <button
-                onClick={handleAction}
-                disabled={actioning}
-                className={
-                  actionType === "revoke"
-                    ? "inline-flex h-10 items-center justify-center rounded-lg bg-red-600 px-4 text-[14px] font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
-                    : ui.btnPrimary
-                }
-              >
-                {actioning ? "…" : actionType === "revoke" ? "Revoke" : "Suspend"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Close menus on outside click */}
-      {openMenuId && <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />}
-    </div>
-  );
+  return <Suspense><AgentsView /></Suspense>;
 }

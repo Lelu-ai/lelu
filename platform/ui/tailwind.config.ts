@@ -13,6 +13,8 @@ const config = {
     "./app/**/*.{ts,tsx}",
     "./src/**/*.{ts,tsx}",
     "./data/**/*.{ts,tsx}",
+    // Shared class strings live here; without it, classes used nowhere else are never generated.
+    "./lib/ui.ts",
   ],
   prefix: "",
   theme: {

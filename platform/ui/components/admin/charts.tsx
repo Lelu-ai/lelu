@@ -5,11 +5,12 @@ import { DECISION_COLOR } from "@/lib/ui";
 
 /* Small dependency-free charts for the admin dashboard. */
 
+// Order keeps red and green apart: side by side they are hard to tell apart when colour-blind.
 export const SERIES = [
   { key: "allowed", label: "Allowed", color: DECISION_COLOR.allow },
-  { key: "denied", label: "Denied", color: DECISION_COLOR.deny },
-  { key: "humanReview", label: "Human review", color: DECISION_COLOR.human_review },
   { key: "compute", label: "Compute", color: DECISION_COLOR.compute },
+  { key: "humanReview", label: "Human review", color: DECISION_COLOR.human_review },
+  { key: "denied", label: "Denied", color: DECISION_COLOR.deny },
 ] as const;
 
 export type DecisionDay = { day: string; allowed: number; denied: number; humanReview: number; compute: number };
@@ -177,9 +178,9 @@ export function MixBar({ allowed, denied, review, compute }: { allowed: number; 
   const total = allowed + denied + review + compute || 1;
   const parts = [
     [allowed, DECISION_COLOR.allow],
-    [denied, DECISION_COLOR.deny],
-    [review, DECISION_COLOR.human_review],
     [compute, DECISION_COLOR.compute],
+    [review, DECISION_COLOR.human_review],
+    [denied, DECISION_COLOR.deny],
   ] as const;
   return (
     <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.06]">

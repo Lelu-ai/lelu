@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
 
-  const { name } = (body as Record<string, unknown>) ?? {};
+  const { name, expiresInDays } = (body as Record<string, unknown>) ?? {};
   if (typeof name !== "string" || !name.trim()) {
     return NextResponse.json({ error: "Key name is required" }, { status: 400 });
   }
@@ -38,8 +38,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Key name must be 64 characters or less" }, { status: 400 });
   }
 
+  // Optional; a key created without it never expires.
+  if (
+    expiresInDays !== undefined &&
+    expiresInDays !== null &&
+    (typeof expiresInDays !== "number" || !Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 365)
+  ) {
+    return NextResponse.json({ error: "Expiry must be between 1 and 365 days" }, { status: 400 });
+  }
+
   try {
-    const result = await createApiKey(session.userId, name.trim());
+    const result = await createApiKey(
+      session.userId,
+      name.trim(),
+      typeof expiresInDays === "number" ? expiresInDays : undefined,
+    );
     return NextResponse.json(
       { key: result.key, fullKey: result.fullKey },
       { status: 201 }

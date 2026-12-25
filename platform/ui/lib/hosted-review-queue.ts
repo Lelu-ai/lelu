@@ -30,7 +30,7 @@
 // Kept free of Next.js and database imports so it can be unit tested
 // (scripts/hosted-review-queue.test.mjs).
 
-import { buildEngineAuthorizeBody } from "./engine-proxy";
+import { bearerToken, buildEngineAuthorizeBody } from "./engine-proxy";
 
 export interface HostedQueueConfig {
   /** True when the hosted queue is served; otherwise /v1/queue/... answers 501. */
@@ -199,8 +199,7 @@ export type CallerResult = { ok: true; caller: QueueCaller } | { ok: false; repl
  */
 export async function authenticateQueueCaller(headers: Headers, route: QueueRoute, keys: KeyLookup): Promise<CallerResult> {
   const allowed = ROUTE_CALLERS[route];
-  const auth = headers.get("authorization") ?? "";
-  const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const bearer = bearerToken(headers.get("authorization"));
   const headerReviewer = (headers.get("x-lelu-reviewer-key") ?? "").trim();
   const reviewerSecret = headerReviewer || (bearer.startsWith(REVIEWER_KEY_PREFIX) ? bearer : "");
   const apiSecret = bearer && !bearer.startsWith(REVIEWER_KEY_PREFIX) ? bearer : "";

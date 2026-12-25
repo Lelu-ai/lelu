@@ -730,6 +730,8 @@ type ChainReport struct {
 	// Gaps are the runs of sequence numbers that are missing from the
 	// supplied events.
 	Gaps []SeqGap `json:"gaps,omitempty"`
+	// PreSigning counts unsigned events accepted by VerifyOptions.UnsignedBefore.
+	PreSigning int `json:"pre_signing,omitempty"`
 	// Missing is the total count of absent sequence numbers.
 	Missing uint64 `json:"missing"`
 	// Unnumbered counts events with no Seq — records written before
@@ -780,6 +782,7 @@ func (r ChainReport) Complete() bool {
 		r.HeadMissing == 0 &&
 		len(r.OutOfOrder) == 0 &&
 		r.Unnumbered == 0 &&
+		r.PreSigning == 0 &&
 		r.HighWaterKnown && r.Truncated == 0 && !r.StateMismatch
 }
 

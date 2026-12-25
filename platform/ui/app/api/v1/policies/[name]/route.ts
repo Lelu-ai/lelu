@@ -21,6 +21,22 @@ type Resolved = { ok: true; userId: string; name: string } | { ok: false; res: N
 async function authorize(req: NextRequest, params: Promise<{ name: string }>): Promise<Resolved> {
   const userId = await resolveUserId(req);
   if (!userId) return { ok: false, res: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
+  // The hosted cloud (Vercel) has no policy store behind this route, and its
+  // engine evaluates every call with one shared policy (#215), so a policy
+  // saved here would not apply.
+  if (process.env.VERCEL) {
+    return {
+      ok: false,
+      res: NextResponse.json(
+        {
+          error:
+            "The policy API is not available on the hosted cloud yet: hosted calls are decided by Lelu's shared cloud policy. Self-host the engine to use your own.",
+          docs: "https://lelu-ai.com/docs/installation",
+        },
+        { status: 501 },
+      ),
+    };
+  }
   const { name } = await params;
   if (!isValidPolicyName(name)) {
     return {

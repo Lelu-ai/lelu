@@ -107,6 +107,10 @@ export function optionError(command: Command, flags: Record<string, string>): st
 export function engineUrlError(url: string, source: string): string | undefined {
   let parsed: URL | undefined;
   try { parsed = new URL(url); } catch { /* reported below */ }
+  if (parsed?.username || parsed?.password) {
+    // Not shown back: this message, the startup log and tool errors are all read by others.
+    return `${source} must not contain a user name or password; pass the engine key with --api-key or LELU_API_KEY instead`;
+  }
   if (parsed?.protocol === "http:" || parsed?.protocol === "https:") return undefined;
   return `${source} must be an http:// or https:// URL, e.g. http://localhost:8082`;
 }

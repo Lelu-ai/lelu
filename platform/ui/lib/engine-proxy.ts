@@ -46,6 +46,39 @@ function numberArray(v: unknown): number[] | null {
   return v.every(isFiniteNumber) ? (v as number[]) : null;
 }
 
+/** The token of an Authorization header, or "". The scheme is case-insensitive (RFC 9110). */
+export function bearerToken(header: string | null | undefined): string {
+  return /^bearer +(.*)$/i.exec(header ?? "")?.[1].trim() ?? "";
+}
+
+/** The engine's default limit on a request body (LELU_MAX_BODY_BYTES). */
+export const MAX_ENGINE_BODY_BYTES = 256 * 1024;
+
+export const TOO_LARGE_ERROR = `The request is too large: at most ${MAX_ENGINE_BODY_BYTES / 1024} KB, including 'args'. Nothing was authorized.`;
+
+/**
+ * The body to send to the engine, or null when the engine would refuse its
+ * size. Checked before the quota, so an oversized call costs nothing.
+ */
+export function engineRequestBody(body: unknown): string | null {
+  const json = JSON.stringify(body);
+  return Buffer.byteLength(json, "utf8") > MAX_ENGINE_BODY_BYTES ? null : json;
+}
+
+/** Keys of a `context` object the authorize route reads itself. */
+const CONTEXT_SETTINGS = new Set(["confidence", "confidence_signal", "signal", "actor", "sessionId", "session_id"]);
+
+/**
+ * The text of a `context` object that is not a setting, for the injection
+ * screen. It used to be dropped, so an injection was caught in a string
+ * context and not in an object.
+ */
+export function contextText(context: unknown): string {
+  if (!isPlainObject(context)) return "";
+  const rest = Object.entries(context).filter(([k]) => !CONTEXT_SETTINGS.has(k));
+  return rest.length ? JSON.stringify(Object.fromEntries(rest)) : "";
+}
+
 /**
  * How long the cloud waits for the engine. It answers in well under a second
  * when healthy; keeping this below the SDKs' 5-second default means an
@@ -272,15 +305,16 @@ export function withoutReviewQueue<T extends { requires_human_review?: boolean; 
   return out;
 }
 
-export type EngineRejection = { status: 400 | 429; body: Record<string, unknown>; retryAfter?: string };
+export type EngineRejection = { status: 400 | 413 | 429; body: Record<string, unknown>; retryAfter?: string };
 
 /**
- * The engine answers a malformed request with 400 and a busy tenant with 429.
- * Both are the caller's to see, so the cloud passes them through with the
+ * The engine answers a malformed request with 400, an oversized one with 413
+ * and a busy tenant with 429. All are the caller's to see, so the cloud passes them through with the
  * engine's JSON body (and Retry-After, if the engine sent one). Returns null
  * for anything else, which the routes report as a 502: a real upstream fault.
  */
 export function engineRejection(status: number, data: unknown, retryAfter?: string | null): EngineRejection | null {
+  if (status === 413) return { status, body: { error: TOO_LARGE_ERROR } };
   if (status !== 400 && status !== 429) return null;
   if (!isPlainObject(data)) return null;
   const error =

@@ -67,6 +67,11 @@ func TestStarterPolicy_SecretPaths(t *testing.T) {
 	for i := range many {
 		many[i] = "/home/user/projects/example/src/components/button.tsx"
 	}
+	edits := make([]interface{}, 40)
+	for i := range edits {
+		text := strings.Repeat("const link = 'https://example.com' // see docs\n", 40)
+		edits[i] = m{"old_string": text, "new_string": text}
+	}
 	cases := []struct {
 		name     string
 		args     m
@@ -91,12 +96,50 @@ func TestStarterPolicy_SecretPaths(t *testing.T) {
 		{"ordinary objects", m{"files": l(m{"path": "a.txt", "line": 3}, m{"path": "b.txt"})}, nil, "allow"},
 		{"long content", m{"path": "a.txt", "content": strings.Repeat("see /app/.env ", 500)}, nil, "allow"},
 		{"mixed types", m{"path": 7, "id": true, "name": nil, "target": m{"x": 1}}, nil, "allow"},
+		{"file_name key", m{"file_name": "/app/.env"}, nil, "human_review"},
+		{"pathname key", m{"pathname": "/app/.env"}, nil, "human_review"},
+		{"input key", m{"input": "/app/.env"}, nil, "human_review"},
+		{"args list", m{"args": l("/app/.env")}, nil, "human_review"},
+		{"wildcard", m{"path": "/app/.env*"}, nil, "human_review"},
+		{"process environment", m{"path": "/proc/self/environ"}, nil, "human_review"},
+		{"gcloud credentials", m{"path": "/home/a/.config/gcloud/application_default_credentials.json"}, nil, "human_review"},
+		{"kubernetes token", m{"path": "/var/run/secrets/kubernetes.io/serviceaccount/token"}, nil, "human_review"},
+		{"terraform state", m{"path": "infra/terraform.tfstate"}, nil, "human_review"},
+		{"shell history", m{"path": "~/.bash_history"}, nil, "human_review"},
+		{"metadata url", m{"url": "http://169.254.169.254/latest/"}, nil, "human_review"},
+		{"metadata url, padded", m{"url": "http://169.254.169.254/?" + strings.Repeat("a", 3000)}, nil, "human_review"},
+		{"metadata decimal", m{"url": "http://2852039166/"}, nil, "human_review"},
+		{"metadata hex", m{"url": "http://0xa9fea9fe/"}, nil, "human_review"},
+		{"metadata octal", m{"url": "http://0251.0376.0251.0376/"}, nil, "human_review"},
+		{"metadata user info", m{"url": "http://x@2852039166"}, nil, "human_review"},
+		{"metadata mapped", m{"url": "http://[::ffff:a9fe:a9fe]/"}, nil, "human_review"},
+		{"metadata alibaba", m{"url": "http://100.100.100.200/"}, nil, "human_review"},
+		{"metadata in list", m{"urls": l("https://example.com", "http://169.254.169.254/")}, nil, "human_review"},
+		{"metadata in object", m{"req": m{"url": "http://169.254.169.254/"}}, nil, "human_review"},
+		{"metadata host", m{"host": "metadata.google.internal"}, nil, "human_review"},
+		{"metadata in resource", nil, m{"url": "http://169.254.169.254/"}, "human_review"},
+
+		{"long input", m{"input": strings.Repeat("some text ", 2000)}, nil, "allow"},
+		{"ordinary url", m{"url": "https://example.com/2852039166?ip=0x10"}, nil, "allow"},
+		{"loopback url", m{"url": "http://127.0.0.1:3000/"}, nil, "allow"},
+		{"numeric subdomain", m{"url": "https://365.example.com/a"}, nil, "allow"},
+		{"many long edits", m{"path": "a.ts", "edits": edits}, nil, "allow"},
 	}
-	for _, preset := range []string{"general", "coding-agent"} {
-		h := newShippedPolicyHandler(t, "../../../sdk/mcp/testdata/starter-policy."+preset+".yaml")
+	// The hosted policy also finds the address inside a longer text.
+	hosted := newShippedPolicyHandler(t, "../../../config/auth.yaml")
+	got, reason := decide(t, hosted, m{"actor": "cloud_customer", "action": "read_file", "confidence": 0.99,
+		"args": m{"note": strings.Repeat("text ", 1000) + "curl http://169.254.169.254/"}})
+	assert.Equal(t, "human_review", got, reason)
+
+	for _, preset := range []string{"general", "coding-agent", "hosted"} {
+		file, actor := "../../../sdk/mcp/testdata/starter-policy."+preset+".yaml", "bot"
+		if preset == "hosted" {
+			file, actor = "../../../config/auth.yaml", "cloud_customer"
+		}
+		h := newShippedPolicyHandler(t, file)
 		for _, c := range cases {
 			t.Run(preset+"/"+c.name, func(t *testing.T) {
-				body := m{"actor": "bot", "action": "read_file", "confidence": 0.99}
+				body := m{"actor": actor, "action": "read_file", "confidence": 0.99}
 				if c.args != nil {
 					body["args"] = c.args
 				}

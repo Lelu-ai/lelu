@@ -11,12 +11,14 @@
     {"action": "transfer_funds", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
     {"action": "send_email", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
     {"action": "export_customer_data", "sandbox": "human_review", "hosted": "human_review", "starter": "deny", "note": "The starter policy has no export rule, so it denies by default."},
+    {"action": "get_access_token", "sandbox": "allow", "hosted": "human_review", "starter": "human_review", "note": "The sandbox has no secrets rules (#430)."},
+    {"action": "read_env", "sandbox": "allow", "hosted": "human_review", "starter": "human_review", "note": "The sandbox has no secrets rules (#430)."},
     {"action": "delete_user", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
     {"action": "drop_table", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
     {"action": "execute_shell", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
     {"action": "write_config_prod", "sandbox": "compute", "hosted": "compute", "starter": "compute"},
     {"action": "write_file", "sandbox": "compute", "hosted": "human_review", "starter": "deny", "note": "The sandbox shows a redirect as a demo; the hosted cloud reviews plain writes (#215); the general starter policy denies by default."},
     {"action": "deploy_to_production", "sandbox": "compute", "hosted": "compute", "starter": "deny", "note": "The general starter policy has no staging target to redirect to, so it denies by default."},
-    {"action": "frobnicate", "sandbox": "allow", "hosted": "human_review", "starter": "deny", "note": "Unknown actions: the sandbox allows them, the hosted cloud sends them to review (#215), the starter policy denies by default."}
+    {"action": "frobnicate", "sandbox": "human_review", "hosted": "human_review", "starter": "deny", "note": "Unknown actions: the sandbox and the hosted cloud send them to review (#215), the starter policy denies by default."}
   ]
 }

@@ -191,6 +191,8 @@ const MAX_TRACE_ID_LEN = 128;
  * capped), default 20. cursor: the previous page's next_cursor (an event id);
  * 0 or absent starts from the newest event. trace_id: exact match.
  */
+export const AUDIT_DECISIONS: readonly string[] = ["allowed", "denied", "human_review", "compute"];
+
 export function parseAuditQuery(params: URLSearchParams): { ok: true; query: AuditQuery } | { ok: false; error: string } {
   const limitParam = params.get("limit");
   const cursorParam = params.get("cursor");
@@ -202,6 +204,10 @@ export function parseAuditQuery(params: URLSearchParams): { ok: true; query: Aud
   if (traceId !== undefined && traceId.length > MAX_TRACE_ID_LEN) {
     return { ok: false, error: `'trace_id' must be ${MAX_TRACE_ID_LEN} characters or less.` };
   }
+  const decision = params.get("decision") || undefined;
+  if (decision !== undefined && !AUDIT_DECISIONS.includes(decision)) {
+    return { ok: false, error: `'decision' must be one of: ${AUDIT_DECISIONS.join(", ")}.` };
+  }
   return {
     ok: true,
     query: {
@@ -209,7 +215,7 @@ export function parseAuditQuery(params: URLSearchParams): { ok: true; query: Aud
       cursor,
       actor: params.get("actor") ?? undefined,
       action: params.get("action") ?? undefined,
-      decision: params.get("decision") ?? undefined,
+      decision,
       traceId,
     },
   };

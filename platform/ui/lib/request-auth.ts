@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { getCurrentUser } from "./auth";
 import { validateApiKey } from "./apikeys";
+import { bearerToken } from "./engine-proxy";
 
 /**
  * Resolves the acting user for an API route from either auth mechanism:
@@ -8,9 +9,9 @@ import { validateApiKey } from "./apikeys";
  * dashboard session cookie. Returns null when neither is valid.
  */
 export async function resolveUserId(req: NextRequest): Promise<string | null> {
-  const auth = req.headers.get("authorization");
-  if (auth?.startsWith("Bearer ")) {
-    const result = await validateApiKey(auth.slice(7).trim());
+  const key = bearerToken(req.headers.get("authorization"));
+  if (key) {
+    const result = await validateApiKey(key);
     return result?.userId ?? null;
   }
   const session = await getCurrentUser();

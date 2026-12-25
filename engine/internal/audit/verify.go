@@ -133,6 +133,13 @@ type VerifyOptions struct {
 	// that never signed its log. Links and signatures are not checked, so
 	// the result says nothing about edits.
 	SkipSignatures bool
+	// UnsignedBefore, when above 0, accepts events with a sequence number
+	// below it that carry no signature: a log whose signing was turned on
+	// later. Their links are still checked, and the first signed event's
+	// prev_hash covers them all, so an edit made since then shows. The value
+	// must come from whoever runs the check: taken from the log, it would let
+	// anyone who strips the signatures pass.
+	UnsignedBefore uint64
 }
 
 // VerifyLog is the complete check an auditor runs over a log file: every
@@ -208,6 +215,8 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 			continue
 		}
 		switch {
+		case e.Signature == "" && e.Seq > 0 && e.Seq < opts.UnsignedBefore:
+			rep.PreSigning++
 		case e.Signature == "":
 			reasons = append(reasons, ReasonUnsigned)
 		case pub == nil:
@@ -227,6 +236,21 @@ func VerifyLog(events []Event, keys KeySet, opts VerifyOptions) ChainReport {
 	// already reported as what they are.
 	rep.StateMismatch = !stateSeen && rep.Truncated == 0 && rep.FailureCount == 0
 	return rep
+}
+
+// SigningStart returns the sequence number of the first signed event when every
+// event before it is unsigned, as in a log whose signing was turned on later,
+// and 0 otherwise.
+func SigningStart(events []Event) uint64 {
+	for i, e := range events {
+		if e.Signature != "" {
+			if i == 0 {
+				return 0
+			}
+			return e.Seq
+		}
+	}
+	return 0
 }
 
 func (r *ChainReport) addFailure(i int, e Event, reasons []string) {

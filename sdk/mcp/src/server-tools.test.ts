@@ -224,3 +224,28 @@ describe("a consistency signal on an engine that predates it", () => {
     expect(text(await client.callTool({ name: "lelu_agent_authorize", arguments: args }))).toMatch(/error 400: bad action/);
   });
 });
+
+describe("lelu_health", () => {
+  // /healthz is open, so only another route can tell whether the key works.
+  for (const [name, status, body, want] of [
+    ["a working key", 404, '{"error":"not found"}', { authenticated: true }],
+    ["a rejected key", 401, '{"error":"unauthorized"}', { authenticated: false }],
+    ["a server without the queue", 404, "not found", {}],
+    ["an engine that can't tell", 503, '{"error":"queue not configured"}', {}],
+  ] as const) {
+    it(`reports ${name}`, async () => {
+      const server = http.createServer((req, res) => {
+        const health = req.url === "/healthz";
+        res.writeHead(health ? 200 : status, { "Content-Type": body.startsWith("{") ? "application/json" : "text/plain" });
+        res.end(health ? '{"status":"ok"}' : body);
+      });
+      servers.push(server);
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      const client = await connect(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+      const got = JSON.parse(text(await client.callTool({ name: "lelu_health", arguments: {} })));
+      expect(got.healthy).toBe(true);
+      expect(got.authenticated).toBe((want as { authenticated?: boolean }).authenticated);
+      expect("problem" in got).toBe(status === 401);
+    });
+  }
+});

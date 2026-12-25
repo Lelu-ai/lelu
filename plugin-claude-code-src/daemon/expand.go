@@ -49,6 +49,10 @@ type CommandCall struct {
 	// space. The command then acts on paths nobody wrote.
 	SplitArgs []string
 
+	// Stdin is the text of a here-document or here-string, unexpanded.
+	Stdin string
+
+	cwd string
 	// dynArg marks the indexes of Args that hold unexpanded source text
 	// because their word could not be resolved.
 	dynArg map[int]bool
@@ -398,8 +402,18 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 			cc.Dynamic = true
 		}
 		for _, r := range redirs {
+			if r.Hdoc != nil {
+				cc.Stdin += wordSource(r.Hdoc)
+			}
 			if r.Word == nil {
 				continue
+			}
+			if r.Op == syntax.WordHdoc {
+				if lit, err := expand.Literal(cfg, r.Word); err == nil {
+					cc.Stdin += lit
+				} else {
+					cc.Stdin += wordSource(r.Word)
+				}
 			}
 			fields, err := expand.Fields(cfg, r.Word)
 			if err != nil {
@@ -414,6 +428,7 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 		}
 		a.out.Calls = append(a.out.Calls, cc)
 		a.unwrap(s, c, cc, cfg, v, definite && len(vs) == 1, depth)
+		a.started(cc, v, depth)
 	}
 
 	// `unset name` and `source file` change the shell's variables.
@@ -476,6 +491,71 @@ func (a *analyzer) unwrap(s *scope, c *syntax.CallExpr, cc CommandCall, cfg *exp
 		}
 	}
 	a.run(in.text, newScope(env), true, depth+1)
+}
+
+// started analyzes the commands that `find -exec` and `xargs` run. `{}` is
+// read as the folder find starts from, or as something inside it when find
+// filters by name. What xargs appends from its input isn't known, so only
+// the arguments written in the line are checked.
+func (a *analyzer) started(cc CommandCall, v variant, depth int) {
+	name, args := effectiveCommand(cc)
+	var lines []string
+	offset := len(cc.Args) - len(args)
+	quote := func(from, to int, braces string) {
+		var out []string
+		for i := from; i < to; i++ {
+			w := strings.ReplaceAll(args[i], "{}", braces)
+			// An unresolved word stays as written, so it is unresolved again.
+			if !cc.dynArg[offset+i] {
+				if q, err := syntax.Quote(w, syntax.LangBash); err == nil {
+					w = q
+				}
+			}
+			out = append(out, w)
+		}
+		if len(out) > 0 {
+			lines = append(lines, strings.Join(out, " "))
+		}
+	}
+	switch name {
+	case "find":
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "-exec", "-execdir", "-ok", "-okdir":
+			default:
+				continue
+			}
+			end := i + 1
+			for end < len(args) && args[end] != ";" && args[end] != "+" {
+				end++
+			}
+			for _, root := range findRoots(args) {
+				if findIsFiltered(args) {
+					root = strings.TrimSuffix(root, "/") + "/_found_"
+				}
+				quote(i+1, end, root)
+			}
+			i = end
+		}
+	case "xargs":
+		i := 0
+		for i < len(args) && strings.HasPrefix(args[i], "-") {
+			if len(args[i]) == 2 && strings.ContainsRune("IndPLsEa", rune(args[i][1])) {
+				i++
+			}
+			i++
+		}
+		if i < len(args) {
+			quote(i, len(args), "_input_")
+		}
+	}
+	if len(lines) > 0 && depth+1 > maxUnwrapDepth {
+		a.opaque("this command nests " + name + " too deeply for Lelu to read what it will do")
+		return
+	}
+	for _, l := range lines {
+		a.run(l, newScope(copyEnv(v.env)), true, depth+1)
+	}
 }
 
 type innerArg struct {
@@ -721,7 +801,7 @@ func buildExpandConfig(cwd string, env map[string]string) *expand.Config {
 // configuration with field splitting turned off; a word that gives fewer
 // fields under it was split.
 func resolveCall(cfg, noSplit *expand.Config, cwd string, call *syntax.CallExpr) CommandCall {
-	cc := CommandCall{}
+	cc := CommandCall{cwd: cwd}
 
 	for _, word := range call.Args {
 		raw := wordSource(word)

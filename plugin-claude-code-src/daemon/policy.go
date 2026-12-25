@@ -42,6 +42,9 @@ type PolicySet struct {
 	// review. Reading them is not.
 	GuardedPaths     []protectedPathRule `json:"guarded_paths,omitempty"`
 	RemoteScriptPipe remoteScriptRule    `json:"remote_script_pipe"`
+	// Irreversible routes actions that can't be undone to human review. See
+	// irreversible.go.
+	Irreversible IrreversiblePolicy `json:"irreversible"`
 	// Tools covers every tool other than Bash, the file-editing tools and
 	// MCP tools: which need no check of their own, and where WebFetch may go.
 	Tools         ToolPolicy          `json:"tools"`
@@ -144,6 +147,8 @@ func (ps *PolicySet) Merge(other *PolicySet) {
 	ps.ProtectedPaths = append(ps.ProtectedPaths, other.ProtectedPaths...)
 	ps.SensitivePaths = append(ps.SensitivePaths, other.SensitivePaths...)
 	ps.GuardedPaths = append(ps.GuardedPaths, other.GuardedPaths...)
+	// A local file can add rules, never switch the check off.
+	ps.Irreversible.Rules = append(ps.Irreversible.Rules, other.Irreversible.Rules...)
 	ps.Tools.Allow = append(ps.Tools.Allow, other.Tools.Allow...)
 	ps.Tools.WebFetchAllowedHosts = append(ps.Tools.WebFetchAllowedHosts, other.Tools.WebFetchAllowedHosts...)
 	// A local file can add egress, never remove it or switch taint off.
@@ -201,8 +206,12 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 	}
 
 	selfProtect := false
+	passesOn := passesNamesOn(a)
 	for _, call := range a.Calls {
 		if d, matched := ps.evaluateCall(call, home, a.Cwd); matched {
+			consider(d)
+		}
+		if d, matched := ps.irreversibleIn(call, home, a.Cwd); matched {
 			consider(d)
 		}
 		if p, ok := ps.guardedPathIn(call, home); ok {
@@ -210,10 +219,14 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 			consider(Decision{Outcome: OutcomeAsk, Rule: "self-protection",
 				Reason: "this command may change Lelu's own files or the agent's plugin, hook or settings files (" + p + "), which could switch Lelu off — routed to human review"})
 		}
-		if p, ok := ps.sensitivePathIn(call, home); ok {
+		if p, ok := ps.sensitivePathIn(call, home, passesOn); ok {
 			consider(Decision{Outcome: OutcomeAsk, Rule: "sensitive-path",
 				Reason: "this command touches a credential, key or env file (" + p + ") — routed to human review"})
 		}
+	}
+	if what, ok := ps.sqlPipedToClient(a); ok {
+		consider(Decision{Outcome: OutcomeAsk, Rule: "irreversible-sql",
+			Reason: "this " + what + ", which is hard or impossible to undo — routed to human review"})
 	}
 	if ps.pipesRemoteScript(a) {
 		consider(Decision{Outcome: OutcomeAsk, Rule: "remote-script-pipe",
@@ -224,9 +237,18 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 	return best
 }
 
-func (ps *PolicySet) sensitivePathIn(call CommandCall, home string) (string, bool) {
-	for _, list := range [][]string{call.ResolvedPaths, call.RedirectPaths} {
+func (ps *PolicySet) sensitivePathIn(call CommandCall, home string, passesOn bool) (string, bool) {
+	// A search pattern or printed text is not a file, even if it looks like
+	// one: `grep '/v1/[^"]*' x` and `echo '{"path":"~/.ssh/id_rsa"}'`.
+	text := map[string]bool{}
+	for a := range notPaths(call, passesOn) {
+		text[absPath(call.cwd, a)] = true
+	}
+	for i, list := range [][]string{call.ResolvedPaths, call.RedirectPaths} {
 		for _, p := range list {
+			if i == 0 && text[p] {
+				continue
+			}
 			for _, rule := range ps.SensitivePaths {
 				if rule.matches(p, home) {
 					return p, true

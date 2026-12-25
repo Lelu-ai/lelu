@@ -4,6 +4,13 @@ Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks ev
 
 - **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. It follows variables the command sets itself (`d=$HOME; rm -rf "$d"`), including assignments that might not run, and reads the command inside `bash -c '…'`, `sh -c`, `eval` and `wsl.exe -- …`. A delete aimed at a variable that isn't set, or at one set by `$(…)`, goes to review. A recursive delete is denied when an unquoted variable splits into several paths (`rm -rf $R` with a space in `R`), and when it targets the working directory or a folder above it. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
 - **Risky git**: force-pushes ask you first.
+- **Actions you can't take back** (plugin versions after 0.4.1): these ask you first.
+  - *git work*: `reset --hard`, `clean -f`, `checkout -- file`, `restore`, `stash drop`, `branch -D`, deleting a remote branch
+  - *databases*: `DROP`, `TRUNCATE`, and `DELETE` or `UPDATE` without `WHERE`, passed to `psql`, `mysql`, `sqlite3` and others, including through `docker exec`, a pipe or a here-document; `prisma migrate reset`, `rails db:drop`, `redis-cli flushall`
+  - *infrastructure*: `terraform destroy`, `kubectl delete` (except a pod), `helm uninstall`, `docker volume rm`, `docker compose down -v`, deletes in `aws`, `gcloud`, `az`, Railway, Fly, Heroku and others, `gh repo delete`, `curl -X DELETE` to another machine
+  - *publishing and disks*: `npm publish`, `cargo publish`, `mkfs`, `dd` or a redirect onto a disk
+
+  `--dry-run` forms are left alone. `find -delete` follows the same rule as `rm -rf`. To add a tool, add an entry to `irreversible.rules` in `policy.local.json`: `{"irreversible": {"rules": [{"name": "acme", "what": "deletes an Acme site", "commands": ["acme"], "args": ["site delete"]}]}}`. Lelu does not see inside script files, `npm run` scripts, `ssh host '…'`, or SQL loaded with `psql -f`.
 - **Your secrets**: reading, searching or copying `~/.ssh`, `~/.aws/credentials`, `.env` and similar files asks you first, and editing protected files is blocked. Rules match whole file and folder names, so `app.environment.ts`, `docs/setup.ssh.md` and `.env.example` are left alone ([details](#which-paths-are-checked)).
 - **Data leaving your machine**: `WebFetch` to a site you haven't approved asks you first, and so does piping a download straight into a shell (`curl … | sh`).
 - **Runaway sessions**: the same action repeated in a loop, or a session running for hours, gets a check-in.
@@ -110,7 +117,9 @@ that gap:
 
 1. A call that reads a `sensitive_paths` file taints its session: `Read` of
    one, a `Grep` or `Glob` that searches one, or a `Bash` command that names
-   one. A call Lelu denied didn't run, so it doesn't taint. A call Lelu
+   one. In versions after 0.4.1, only listing names (`ls ~/.ssh`) doesn't count, nor does a search
+   pattern or printed text that looks like such a path. A call Lelu denied
+   didn't run, so it doesn't taint. A call Lelu
    asked about does, because the daemon doesn't learn whether you approved.
 2. For the rest of the session, every egress call asks, and the reason names
    the earlier read: the tool, the path and the time.
@@ -123,6 +132,10 @@ Egress, set under `session_taint` in `policies/defaults.json`:
 | `egress_git_subcommands` | `push` |
 | `egress_tools` | `WebFetch` (even to an allowed host) and every MCP tool (`mcp__*`). `prefix*` matches a prefix |
 | `ttl_seconds` | `86400`: a read keeps its session tainted for 24 hours |
+
+Versions after 0.4.1 make two exceptions: `gh` subcommands that only fetch from github.com
+(`gh pr view`, `gh run list`, a plain `gh api` GET), and `curl` when every
+request goes to this machine.
 
 You can add egress in `policy.local.json`, for example
 `{"session_taint": {"egress_commands": ["aws"]}}`, but not remove it or switch

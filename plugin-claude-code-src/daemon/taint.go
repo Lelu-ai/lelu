@@ -109,7 +109,7 @@ func (t *TaintTracker) Get(sessionID string, ttl time.Duration, now time.Time) (
 }
 
 // sensitiveReadOf reports the sensitive path a call reads, if any. A shell
-// command that names a sensitive path counts whatever it does with it.
+// command that names a sensitive path counts, unless it only lists names.
 func (e *Engine) sensitiveReadOf(req Request) (string, bool) {
 	home := e.effectiveHome(req)
 	switch req.Tool {
@@ -119,8 +119,13 @@ func (e *Engine) sensitiveReadOf(req Request) (string, bool) {
 		return e.Policy.searchTouchesSensitive(req.Path, req.Glob, req.Cwd, home)
 	case "Bash":
 		a := AnalyzeCommand(req.Command, req.Cwd, req.Env)
+		passesOn := passesNamesOn(a)
 		for _, call := range a.Calls {
-			if p, ok := e.Policy.sensitivePathIn(call, home); ok {
+			// `ls ~/.ssh` shows names, not keys.
+			if !passesOn && len(call.RedirectPaths) == 0 && readsNoContents(call) {
+				continue
+			}
+			if p, ok := e.Policy.sensitivePathIn(call, home, passesOn); ok {
 				return p, true
 			}
 		}
@@ -136,6 +141,9 @@ func (e *Engine) egressOf(req Request) (string, bool) {
 		for _, call := range a.Calls {
 			name, args := effectiveCommand(call)
 			name = baseName(name)
+			if (name == "gh" && ghOnlyReads(call, args)) || (name == "curl" && !call.Dynamic && curlStaysLocal(args)) {
+				continue
+			}
 			if containsString(cfg.EgressCommands, name) {
 				return "`" + name + "`", true
 			}

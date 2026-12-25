@@ -281,17 +281,35 @@ const userPlugin = async (sh: Exec) =>
 const hasMarketplace = async (sh: Exec) =>
   (await listed(sh, ["plugin", "marketplace", "list", "--json"])).some((m) => m["name"] === MARKETPLACE);
 
+// Only the plugin's folders: the whole repository takes minutes to clone on a slow connection.
+const addMarketplace = (sh: Exec) =>
+  sh("claude", ["plugin", "marketplace", "add", REPO, "--sparse", ".claude-plugin", "plugin-claude-code"]);
+
+/**
+ * Updates an installed plugin and says what happened. A failure here, such as
+ * no network, is reported but isn't an error: the installed version still works.
+ */
+async function updateClaude(sh: Exec, before: unknown): Promise<string> {
+  try {
+    // `plugin update` compares with Claude Code's copy of the marketplace, so refresh that first.
+    if (await hasMarketplace(sh)) await sh("claude", ["plugin", "marketplace", "update", MARKETPLACE]);
+    else await addMarketplace(sh);
+    await sh("claude", ["plugin", "update", PLUGIN, "--scope", "user"]);
+    const after = (await userPlugin(sh))?.["version"];
+    return after === before ? `already up to date (${String(after)})` : `plugin updated from ${String(before)} to ${String(after)}`;
+  } catch (err) {
+    return `${String(before)} is installed, but checking for an update failed: ${(err as Error).message}`;
+  }
+}
+
 async function installClaude(sh: Exec): Promise<string> {
   const plugin = await userPlugin(sh);
-  if (plugin && plugin["enabled"] !== false) return "already installed";
   if (plugin) {
-    await sh("claude", ["plugin", "enable", PLUGIN, "--scope", "user"]);
-    return "plugin turned back on";
+    const off = plugin["enabled"] === false;
+    if (off) await sh("claude", ["plugin", "enable", PLUGIN, "--scope", "user"]); // first, so it is on even if the update fails
+    return (off ? "plugin turned back on; " : "") + (await updateClaude(sh, plugin["version"]));
   }
-  if (!(await hasMarketplace(sh))) {
-    // Only the plugin's folders: the whole repository takes minutes to clone on a slow connection.
-    await sh("claude", ["plugin", "marketplace", "add", REPO, "--sparse", ".claude-plugin", "plugin-claude-code"]);
-  }
+  if (!(await hasMarketplace(sh))) await addMarketplace(sh);
   await sh("claude", ["plugin", "install", PLUGIN, "--scope", "user"]);
   return "plugin installed";
 }
@@ -357,7 +375,7 @@ function plan(agent: Agent, uninstall: boolean, env: NodeJS.ProcessEnv): string 
   if (agent === "claude") {
     return uninstall
       ? `remove the ${PLUGIN} plugin and its marketplace`
-      : `install the ${PLUGIN} plugin for your user, from github.com/${REPO}`;
+      : `install the ${PLUGIN} plugin for your user, or update it, from github.com/${REPO}`;
   }
   const file = codexHooksFile(env);
   return uninstall

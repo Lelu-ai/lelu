@@ -239,14 +239,56 @@ describe.skipIf(process.platform === "win32")("runSetup", () => {
       ]);
     });
 
-    it("leaves an installed plugin alone, and turns a disabled one back on", async () => {
+    const update = ["claude plugin marketplace update lelu", "claude plugin update lelu@lelu --scope user"];
+    const installed = (version: string, enabled = true) => [
+      { id: "lelu@lelu", scope: "project", version: "0.1.0", enabled: true }, // not ours to change
+      { id: "lelu@lelu", scope: "user", version, enabled },
+    ];
+    /** Claude Code with 0.5.0 in its marketplace. */
+    const updating: Exec = async (cmd, args) => {
+      if (args[1] === "update") plugins = installed("0.5.0");
+      return claude(cmd, args);
+    };
+
+    it("updates an outdated plugin, refreshing the marketplace first", async () => {
       markets = [{ name: "lelu" }];
-      plugins = [{ id: "lelu@lelu", scope: "user", enabled: true }];
-      await go();
+      plugins = installed("0.4.1");
+      expect(await go({}, updating)).toBe(0);
+      expect(calls).toEqual(update);
+      expect(out.join("\n")).toMatch(/✓ Claude Code: plugin updated from 0\.4\.1 to 0\.5\.0/);
+    });
+
+    it("says when the plugin is already up to date", async () => {
+      markets = [{ name: "lelu" }];
+      plugins = installed("0.5.0");
+      expect(await go({}, updating)).toBe(0);
+      expect(out.join("\n")).toMatch(/✓ Claude Code: already up to date \(0\.5\.0\)/);
+    });
+
+    it("turns a disabled plugin back on before updating it", async () => {
+      markets = [{ name: "lelu" }];
+      plugins = installed("0.4.1", false);
+      expect(await go({}, updating)).toBe(0);
+      expect(calls).toEqual(["claude plugin enable lelu@lelu --scope user", ...update]);
+      expect(out.join("\n")).toMatch(/turned back on; plugin updated from 0\.4\.1 to 0\.5\.0/);
+    });
+
+    it("adds the marketplace again if it was removed", async () => {
+      plugins = installed("0.4.1");
+      expect(await go({}, updating)).toBe(0);
+      expect(calls).toEqual(["claude plugin marketplace add Lelu-ai/lelu --sparse .claude-plugin plugin-claude-code", update[1]]);
+    });
+
+    it("keeps the installed plugin, and says so, when the update check fails", async () => {
+      markets = [{ name: "lelu" }];
+      plugins = installed("0.4.1");
+      const offline: Exec = async (cmd, args) => {
+        if (args.includes("update")) throw new Error("no network");
+        return claude(cmd, args);
+      };
+      expect(await go({}, offline)).toBe(0);
       expect(calls).toEqual([]);
-      plugins = [{ id: "lelu@lelu", scope: "user", enabled: false }];
-      await go();
-      expect(calls).toEqual(["claude plugin enable lelu@lelu --scope user"]);
+      expect(out.join("\n")).toMatch(/0\.4\.1 is installed, but checking for an update failed: no network/);
     });
 
     it("uninstalls the plugin and its marketplace", async () => {

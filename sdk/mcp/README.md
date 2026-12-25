@@ -72,7 +72,7 @@ npx -y lelu-mcp setup --uninstall  # take it out again
 
 - **Claude Code:** installs the [`lelu` plugin](https://github.com/Lelu-ai/lelu/tree/main/plugin-claude-code) for your user, through `claude plugin`.
 - **Codex CLI:** downloads the checker to `~/.lelu/claude-plugin/codex`, verifies it against the release's checksums, and adds one entry to `~/.codex/hooks.json` (or `$CODEX_HOME`). Codex asks you to trust the hook when it next starts.
-- Your own hooks stay. Running it again changes nothing, or updates Codex's checker if this `lelu-mcp` has a newer one. A `hooks.json` it can't parse is left alone.
+- Your own hooks stay. Running it again updates the Claude Code plugin to the latest version, and Codex's checker to the one this `lelu-mcp` comes with (`npx -y lelu-mcp@latest setup` gets the newest). A session that is already open keeps the old plugin until you restart it. A `hooks.json` it can't parse is left alone.
 - It starts in shadow mode, which records and blocks nothing. Setup never changes the mode; it tells you how to turn blocking on.
 - `--uninstall` leaves your ledger, mode and rules in `~/.lelu/claude-plugin`.
 - `--yes` skips the question, for scripts. Without a terminal and without `--yes`, nothing changes.

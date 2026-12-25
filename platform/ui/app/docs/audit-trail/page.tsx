@@ -123,6 +123,7 @@ lelu-cli audit verify hosted-audit.jsonl \\
             <>Events written before the chain existed are not in the export and have <C>seq: null</C> in the API. Each account&apos;s chain starts at <C>seq</C> 1.</>,
             <>Keep your exports. Pass <C>after_seq</C> to export only newer events, and verify that segment with <C>--genesis-prev-hash</C> set to the last <C>hash</C> you already hold: a later rewrite of events you exported earlier then shows up.</>,
             <>On the Free plan the export covers the plan&apos;s audit history; its first event continues from an earlier one, so pass that event&apos;s <C>prev_hash</C> as <C>--genesis-prev-hash</C>.</>,
+            <>Hosted signing was turned on on 24 December 2026. If your account is older, the check fails on the unsigned events and names the <C>seq</C> where signing begins. If those events are all from before that date, add <C>--unsigned-before</C> with that number: their links are still checked, and the first signed event covers them.</>,
             <>If the <C>X-Lelu-Audit-Signing</C> header says <C>disabled</C>, the deployment has no signing key: events are chained but unsigned, and only <C>--no-signatures</C> (gaps and order) applies.</>,
           ]}
         />

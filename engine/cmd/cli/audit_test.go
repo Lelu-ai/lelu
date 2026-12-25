@@ -195,3 +195,39 @@ func TestAuditVerify_UsageErrors(t *testing.T) {
 		t.Fatalf("unknown subcommand: exit %d", code)
 	}
 }
+
+func TestAuditVerify_UnsignedBefore(t *testing.T) {
+	// Without its first signature the valid log looks like one whose signing
+	// began at event 2, so the check fails, names that number, and passes only
+	// when the caller states it.
+	raw, err := os.ReadFile(fixture("valid.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, rest, _ := strings.Cut(string(raw), "\n")
+	var e map[string]any
+	if err := json.Unmarshal([]byte(first), &e); err != nil {
+		t.Fatal(err)
+	}
+	delete(e, "signature")
+	line, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "late.jsonl")
+	if err := os.WriteFile(log, []byte(string(line)+"\n"+rest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := runVerify(t, log, "--jwks", fixture("jwks.json"))
+	if code != exitFailed || !strings.Contains(out, "--unsigned-before 2") {
+		t.Fatalf("exit %d, want %d and a hint\n%s", code, exitFailed, out)
+	}
+	code, out, _ = runVerify(t, log, "--jwks", fixture("jwks.json"), "--unsigned-before", "2")
+	if code != exitVerified || !strings.Contains(out, "1 event(s) from before signing began") {
+		t.Fatalf("exit %d, want %d\n%s", code, exitVerified, out)
+	}
+	if code, _, _ = runVerify(t, log, "--no-signatures", "--unsigned-before", "2"); code != exitUsage {
+		t.Fatalf("exit %d for both options, want %d", code, exitUsage)
+	}
+}

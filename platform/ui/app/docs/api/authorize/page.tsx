@@ -71,7 +71,8 @@ export default function DocsApiAuthorize() {
             decision carries tamper-evident <span className="font-mono">inputHash</span> /{" "}
             <span className="font-mono">outputHash</span>. Errors return a JSON{" "}
             <span className="font-mono">error</span> and no <span className="font-mono">decision</span>: 400 for a bad
-            request (including one the engine rejects), 401 for a missing or revoked key, 429 when the plan&apos;s quota is
+            request (including one the engine rejects), 401 for a missing or revoked key, 413 for a request over
+            256 KB, 429 when the plan&apos;s quota is
             used up or the engine is rate-limiting your account, and 502 or 503 when the engine can&apos;t answer. Treat any response without <span className="font-mono">decision: &quot;allow&quot;</span>{" "}
             as not allowed. A 429 also carries <span className="font-mono">allowed: false</span> and{" "}
             <span className="font-mono">decision: &quot;deny&quot;</span>, so a client that reads only{" "}

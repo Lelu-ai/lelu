@@ -3,11 +3,14 @@ import { createHash, randomBytes } from "crypto";
 import { validateApiKey } from "@/lib/apikeys";
 import { logAuditEvent } from "@/lib/audit";
 import {
+  bearerToken,
   buildEngineAuthorizeBody,
   cloudReason,
   ENGINE_TIMEOUT_MS,
   engineDecision,
   engineRejection,
+  engineRequestBody,
+  TOO_LARGE_ERROR,
   withoutReviewQueue,
 } from "@/lib/engine-proxy";
 import { hostedReviewQueueEnabled } from "@/lib/hosted-review-queue";
@@ -42,11 +45,10 @@ function error(status: number, message: string, extra?: Record<string, unknown>)
 
 export async function POST(req: NextRequest) {
   // --- Auth ---
-  const authHeader = req.headers.get("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  const apiKey = bearerToken(req.headers.get("authorization"));
+  if (!apiKey) {
     return error(401, "Missing or invalid Authorization header. Use: Bearer <api_key>");
   }
-  const apiKey = authHeader.slice(7).trim();
   if (apiKey.startsWith(SANDBOX_KEY_PREFIX)) {
     return error(
       403,
@@ -67,6 +69,8 @@ export async function POST(req: NextRequest) {
   const built = buildEngineAuthorizeBody(input, userId);
   if (!built.ok) return error(400, built.error);
   const engineBody = built.body;
+  const payload = engineRequestBody(engineBody);
+  if (payload === null) return error(413, TOO_LARGE_ERROR);
 
   // --- Quota (before any engine load) ---
   // Reserved atomically on Free, so parallel bursts can't pass the limit;
@@ -91,7 +95,7 @@ export async function POST(req: NextRequest) {
         "Content-Type": "application/json",
         ...(ENGINE_API_KEY ? { Authorization: `Bearer ${ENGINE_API_KEY}` } : {}),
       },
-      body: JSON.stringify(engineBody),
+      body: payload,
       signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
     });
   } catch (err) {

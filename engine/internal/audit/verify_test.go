@@ -200,3 +200,59 @@ func TestParseJWKS(t *testing.T) {
 		}
 	}
 }
+
+// A log whose signing was turned on after its first events.
+func lateSignedEvents(t *testing.T) ([]Event, KeySet) {
+	t.Helper()
+	key := testKey(t)
+	var events []Event
+	prev := ""
+	for i := uint64(1); i <= 6; i++ {
+		e := Event{Actor: "bot", Action: "act", Decision: "allowed", Seq: i, PrevHash: prev}
+		if i > 3 {
+			var err error
+			if e, prev, err = signEvent(key, "kid-1", e, prev); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			digest, _, err := receiptDigest(e, signedBy(nil, ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prev = base64.RawURLEncoding.EncodeToString(digest[:])
+		}
+		events = append(events, e)
+	}
+	return events, KeySet{"kid-1": &key.PublicKey}
+}
+
+func TestVerifyLog_UnsignedBefore(t *testing.T) {
+	events, keys := lateSignedEvents(t)
+	if s := SigningStart(events); s != 4 {
+		t.Fatalf("SigningStart = %d, want 4", s)
+	}
+	if rep := VerifyLog(events, keys, VerifyOptions{}); rep.FailureCount != 3 {
+		t.Fatalf("without the option every unsigned event fails: %+v", rep)
+	}
+	whole := VerifyOptions{UnsignedBefore: 4, HighWater: 6, HighWaterKnown: true}
+	rep := VerifyLog(events, keys, whole)
+	if rep.FailureCount != 0 || rep.PreSigning != 3 {
+		t.Fatalf("want 3 accepted, 0 failures: %+v", rep)
+	}
+	if rep.Complete() {
+		t.Fatal("a log with unsigned events must not be certified complete")
+	}
+
+	// An edit to an unsigned event breaks the next link.
+	edited := append([]Event{}, events...)
+	edited[2].Reason = "rewritten"
+	if rep := VerifyLog(edited, keys, whole); !hasReason(reasonsAt(rep, 3), ReasonBrokenLink) {
+		t.Fatalf("edit before signing began not found: %+v", rep.Failures)
+	}
+	// A signature stripped from a later event still fails.
+	stripped := append([]Event{}, events...)
+	stripped[4].Signature = ""
+	if rep := VerifyLog(stripped, keys, whole); !hasReason(reasonsAt(rep, 4), ReasonUnsigned) {
+		t.Fatalf("stripped signature accepted: %+v", rep.Failures)
+	}
+}

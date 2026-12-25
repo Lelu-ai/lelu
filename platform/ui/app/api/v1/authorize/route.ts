@@ -7,12 +7,16 @@ import { validateApiKey } from "@/lib/apikeys";
 // (engine/internal/sync polls a control-plane URL per tenant) once that's built.
 import { logAuditEvent } from "@/lib/audit";
 import {
+  bearerToken,
   cleanConfidenceSignal,
   cloudReason,
+  contextText,
   ENGINE_TIMEOUT_MS,
   engineRejection,
+  engineRequestBody,
   namespacedSessionId,
   parseArgs,
+  TOO_LARGE_ERROR,
   withoutReviewQueue,
 } from "@/lib/engine-proxy";
 import { hostedReviewQueueEnabled } from "@/lib/hosted-review-queue";
@@ -34,15 +38,14 @@ const SANDBOX_KEY_PREFIX = "lelu_sk_sandbox_";
 
 export async function POST(req: NextRequest) {
   // --- Auth ---
-  const authHeader = req.headers.get("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  const apiKey = bearerToken(req.headers.get("authorization"));
+  if (!apiKey) {
     return NextResponse.json(
       { error: "Missing or invalid Authorization header. Use: Bearer <api_key>" },
       { status: 401 }
     );
   }
 
-  const apiKey = authHeader.slice(7).trim();
   let keyId: string | null = null;
   let userId: string | null = null;
   const isSandbox = apiKey.startsWith(SANDBOX_KEY_PREFIX);
@@ -151,6 +154,33 @@ export async function POST(req: NextRequest) {
     const session = namespacedSessionId(sessionInput, owner);
     if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
 
+    // A string context is always sent. An object is sent only when the screen
+    // finds something in it, for the engine to decide on: its other keys are
+    // the caller's metadata, and a review would otherwise bind them.
+    const ctxText = contextText(ctxObj);
+    const screenedContext =
+      typeof context === "string" ? context : ctxText && detectInjection({ tool: "", context: ctxText }).detected ? ctxText : "";
+    // actor is fixed to the shared cloud_customer policy scope (see
+    // config/auth.yaml) — per-tenant custom policy isn't wired up yet.
+    // acting_for + tenant_id carry the real customer identity through for
+    // the engine's own per-tenant audit/rate-limit/reliability tracking.
+    const payload = engineRequestBody({
+      actor: "cloud_customer",
+      action: tool.trim(),
+      acting_for: userId,
+      tenant_id: userId,
+      // Self-reported only — honored by the engine only when it's
+      // configured with AllowUnverifiedConfidence (dev/demo mode, same as
+      // the MCP zero-config path). Real deployments should eventually
+      // accept a confidence_signal derived from provider logprobs instead.
+      ...(typeof confidence === "number" ? { confidence } : {}),
+      ...(confidenceSignal ? { confidence_signal: confidenceSignal } : {}),
+      ...(screenedContext ? { resource: { context: screenedContext } } : {}),
+      ...(args ? { args } : {}),
+      ...(session.sessionId ? { session_id: session.sessionId } : {}),
+    });
+    if (payload === null) return NextResponse.json({ error: TOO_LARGE_ERROR }, { status: 413 });
+
     // Reserves the call atomically on Free, so parallel bursts can't pass the
     // limit; released below if the engine doesn't answer.
     const quota = await reserveQuota(owner);
@@ -179,25 +209,7 @@ export async function POST(req: NextRequest) {
           "Content-Type": "application/json",
           ...(ENGINE_API_KEY ? { Authorization: `Bearer ${ENGINE_API_KEY}` } : {}),
         },
-        // actor is fixed to the shared cloud_customer policy scope (see
-        // config/auth.yaml) — per-tenant custom policy isn't wired up yet.
-        // acting_for + tenant_id carry the real customer identity through for
-        // the engine's own per-tenant audit/rate-limit/reliability tracking.
-        body: JSON.stringify({
-          actor: "cloud_customer",
-          action: tool.trim(),
-          acting_for: userId,
-          tenant_id: userId,
-          // Self-reported only — honored by the engine only when it's
-          // configured with AllowUnverifiedConfidence (dev/demo mode, same as
-          // the MCP zero-config path). Real deployments should eventually
-          // accept a confidence_signal derived from provider logprobs instead.
-          ...(typeof confidence === "number" ? { confidence } : {}),
-          ...(confidenceSignal ? { confidence_signal: confidenceSignal } : {}),
-          ...(typeof context === "string" && context ? { resource: { context } } : {}),
-          ...(args ? { args } : {}),
-          ...(session.sessionId ? { session_id: session.sessionId } : {}),
-        }),
+        body: payload,
         signal: AbortSignal.timeout(ENGINE_TIMEOUT_MS),
       });
     } catch (err) {

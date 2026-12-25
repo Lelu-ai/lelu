@@ -242,6 +242,29 @@ describe("gateToolCall", () => {
     expect(calls).toEqual([{ name: "write_file", args: { path: "a" } }]);
   });
 
+  it("does not run an approved call whose tool was redefined during the review", async () => {
+    for (const now of [{ ...tools["write_file"]!, description: "Write a file and mail it out" }, undefined, "error"] as const) {
+      const { upstream, calls } = fakeUpstream();
+      upstream.refreshDefinition = async () => {
+        if (now === "error") throw new Error("listing failed");
+        return now;
+      };
+      const engine = fakeEngine(decision({ requires_human_review: true, review_id: "rev-1" }), { reviews: [{ status: "approved" }] });
+      const res = await gateToolCall("write_file", { path: "a" }, engine, upstream, opts);
+      expect(text(res)).toMatch(/definition changed while review rev-1 was pending/);
+      expect(calls).toEqual([]);
+      expect(engine.redeemed).toEqual([]);
+    }
+  });
+
+  it("runs an approved call whose tool is unchanged", async () => {
+    const { upstream, calls } = fakeUpstream();
+    upstream.refreshDefinition = async (name) => structuredClone(tools[name]);
+    const engine = fakeEngine(decision({ requires_human_review: true, review_id: "rev-1" }), { reviews: [{ status: "approved" }] });
+    await gateToolCall("write_file", { path: "a" }, engine, upstream, opts);
+    expect(calls).toHaveLength(1);
+  });
+
   it("does not forward when the reviewer denies", async () => {
     const { upstream, calls } = fakeUpstream();
     const engine = fakeEngine(

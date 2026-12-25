@@ -165,7 +165,7 @@ export async function ensureLocalSecret(file: string, make: () => string): Promi
     // first run
   }
   const secret = make();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   // "wx": if another lelu-mcp started at the same moment and wrote first,
   // use its secret rather than overwriting it.
   try {
@@ -466,6 +466,7 @@ const EXEC_RULES =
   ].map(([id, m]) => rule(id!, m!, "deny", EXEC)).join("");
 
 const SECRETS = "Actions that touch secrets, credentials or env files need human sign-off.";
+const METADATA = "Cloud metadata endpoints hand out credentials, so a person must review the call";
 // Files that hold secrets: .env files, shell and package-manager credential
 // files, private keys, the SSH/cloud/GPG/kube config directories, system
 // account files, and Lelu's own key directory. The end allows what still opens
@@ -476,12 +477,33 @@ export const SECRET_PATH_RE =
 // Argument names that hold a path: path, filePath, input_file, paths, p, uri.
 // Anchored at the end, so "file_content" and "fileText" are not path names.
 export const PATH_KEY_RE =
-  String.raw`(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|path|file|filename|dir|directory|folder|uri|url)s?$`;
+  String.raw`(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|(path|file|dir|folder)[_-]?name|path|file|dir|directory|folder|uri|url)s?$`;
+// More files that hold credentials: other processes' environments, cloud and
+// cluster tokens, Terraform state, shell history, and wildcards or backups of
+// .env. In a rule of its own so neither pattern reaches the cost limit.
+export const CREDENTIAL_STORE_RE =
+  String.raw`(?is)(^|[/\\~\s"'=:])(\.env\S*[*?~]|proc[/\\]+[^/\\]+[/\\]+environ|\w+_credentials\.json|serviceaccount[/\\]+token|[^/\\]+\.tfstate(\.backup)?|\.\w+_history|gh[/\\]+hosts\.yml|\.config[/\\]+gcloud[/\\].*)[\s"'/\\.]*$`;
+// Addresses that hand out cloud credentials.
+export const METADATA_HOST_RE =
+  String.raw`(?i)(169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|fd00:ec2::254|a9fe:a9fe|100\.100\.100\.200)`;
+// A URL whose host is an IP address in an unusual spelling (2852039166,
+// 0xa9fea9fe, 0251.0376.0251.0376, 169.16689662): a way around the list above.
+export const ODD_IP_HOST_RE =
+  String.raw`(?i)^\s*[a-z]+:[/\\]+([^/?#@\s]*@)?([\d.]*0x[\da-fx.]+|0\d[\d.]*|(\d+\.){3}0\d+|\d+\.0\d[\d.]*|\d+(\.\d+){0,2})\.?([:/?#\\]|\s*$)`;
 /** CEL: map `m` holds a secret file's path, or a list with one, under key `k`. */
 function secretPathTest(m: string, k: string): string {
   return `${k}.matches(${JSON.stringify(PATH_KEY_RE)})
         && (type(${m}[${k}]) == list ? ${m}[${k}] : [${m}[${k}]]).exists(v, type(v) == string
         && (size(string(v)) > 512 || string(v).matches(${JSON.stringify(SECRET_PATH_RE)})))`;
+}
+/** CEL: cheap test for a URL; its cost does not grow with the length of the value. */
+const isUrl = (v: string) => `["http", "HTTP", "Http"].exists(p, ${v}.startsWith(p))`;
+/** CEL: some string in `args` or the resource map, a list in them, or an object one level down, passes `test`. */
+function anyArgument(test: (v: string) => string): string {
+  return `[args, context.resource].exists(m, m.exists(k,
+        (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == map
+        ? v.exists(j, (type(v[j]) == list ? v[j] : [v[j]]).exists(w, type(w) == string && ${test("w")}))
+        : type(v) == string && ${test("v")})))`;
 }
 const SECRET_RULES =
   `\n  # ── Secrets: checked before the allow prefixes, so "read_secrets" and ───\n` +
@@ -491,6 +513,8 @@ const SECRET_RULES =
     ["review-password", "*password*"], ["review-env-file", "*env_file*"],
     ["review-dotenv", "*dotenv*"], ["review-private-key", "*private_key*"],
     ["review-api-key", "*api_key*"], ["review-ssh-key", "*ssh_key*"],
+    ["review-access-key", "*access_key*"], ["review-token", "*_token"], ["review-tokens", "*_tokens"],
+    ["review-env", "*_env"], ["review-env-vars", "*_env_var*"],
   ].map(([id, m]) => rule(id!, m!, "human_review", SECRETS)).join("") +
   // The rules above look at the action name, so read_file(path=".env") would
   // reach "read_*" and be allowed. These look at the file the call names: path
@@ -514,6 +538,37 @@ const SECRET_RULES =
         type(o) == map && o.exists(k, ${secretPathTest("o", "k")})))
     decision: human_review
     reason: "${SECRETS}"
+  # "input" and "args" often hold long text, so here length alone is no reason.
+  - id: review-secret-path-input
+    match: "*"
+    when: >-
+      args.exists(k, k.matches("(?i)^(input|args?)$")
+        && (type(args[k]) == list ? args[k] : [args[k]]).exists(v, type(v) == string
+        && size(string(v)) <= 512 && string(v).matches(${JSON.stringify(SECRET_PATH_RE)})))
+    decision: human_review
+    reason: "${SECRETS}"
+  - id: review-credential-store
+    match: "*"
+    when: >-
+      [args, context.resource].exists(m, m.exists(k, k.matches(${JSON.stringify(PATH_KEY_RE)})
+        && (type(m[k]) == list ? m[k] : [m[k]]).exists(v, type(v) == string
+        && string(v).matches(${JSON.stringify(CREDENTIAL_STORE_RE)}))))
+    decision: human_review
+    reason: "${SECRETS}"
+  # Only short values and URLs are read, so file contents and long edits never
+  # come near the cost limit, which would send them to review.
+  - id: review-metadata-endpoint
+    match: "*"
+    when: >-
+      ${anyArgument((v) => `((size(${v}) <= 256 && ["169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200"].exists(h, ${v}.contains(h))) || (${isUrl(v)} && (size(${v}) > 2048 || ${v}.matches(${JSON.stringify(METADATA_HOST_RE)}))))`)}
+    decision: human_review
+    reason: "${METADATA}"
+  - id: review-odd-ip-url
+    match: "*"
+    when: >-
+      ${anyArgument((v) => `${isUrl(v)} && ${v}.matches(${JSON.stringify(ODD_IP_HOST_RE)})`)}
+    decision: human_review
+    reason: "${METADATA}"
 `;
 
 const OUTBOUND_RULES = `
@@ -598,6 +653,22 @@ export function leluHome(): string {
   // "||": an empty LELU_HOME counts as unset. Taken literally it would mean the
   // current directory, and the engine's secrets would be written there.
   return process.env["LELU_HOME"] || path.join(os.homedir(), ".lelu");
+}
+
+/**
+ * Creates the data directory, readable only by this user: the engine's
+ * database holds the arguments of held calls. A ~/.lelu made by an older
+ * version is tightened. A LELU_HOME you chose keeps the mode you gave it.
+ */
+export async function makeHomePrivate(): Promise<void> {
+  const home = leluHome();
+  await fsp.mkdir(home, { recursive: true, mode: 0o700 });
+  if (process.platform === "win32" || process.env["LELU_HOME"]) return;
+  const { mode } = await fsp.stat(home);
+  if ((mode & 0o077) !== 0) {
+    await fsp.chmod(home, 0o700).catch((err: unknown) =>
+      console.error(`[lelu-mcp] WARNING: other users may be able to read ${home} (${err instanceof Error ? err.message : err}). Run: chmod 700 ${home}`));
+  }
 }
 
 function assetName(): string {
@@ -1490,8 +1561,8 @@ export function defaultPolicyPath(preset: PolicyPreset): string {
 async function ensurePolicy(preset: PolicyPreset): Promise<string> {
   const policyPath = process.env["LELU_POLICY_PATH"] || defaultPolicyPath(preset);
   if (!fs.existsSync(policyPath)) {
-    await fsp.mkdir(path.dirname(policyPath), { recursive: true });
-    await fsp.writeFile(policyPath, starterPolicy(preset, displayPath(policyPath)), "utf8");
+    await fsp.mkdir(path.dirname(policyPath), { recursive: true, mode: 0o700 });
+    await fsp.writeFile(policyPath, starterPolicy(preset, displayPath(policyPath)), { encoding: "utf8", mode: 0o600 });
     console.error(`[lelu-mcp] Starter policy (${preset}) written to ${policyPath} — edit it to change the rules`);
   }
   return policyPath;
@@ -1654,6 +1725,7 @@ export async function startLocalEngine(opts: StartLocalEngineOptions = {}): Prom
   const preset = resolvePreset(opts.preset);
   // Resolved before anything is downloaded or started, so a bad value fails fast.
   const auditFile = resolveAuditFile(opts.auditFile);
+  await makeHomePrivate();
   const [bin, policyPath, secrets] = await Promise.all([
     resolveBinary(opts.onStatus),
     ensurePolicy(preset),

@@ -367,6 +367,8 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
 export interface UpstreamTools {
   /** The server's definition of a tool, or undefined if it doesn't offer one by that name. */
   toolDefinition(name: string): Promise<Tool | undefined>;
+  /** The same, asking the server again instead of using a cached listing. */
+  refreshDefinition?(name: string): Promise<Tool | undefined>;
   callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, injected?: InjectedCredentials): Promise<CallToolResult>;
 }
 
@@ -1141,6 +1143,8 @@ async function obtainVerdict(
   engine: ProxyEngine,
   opts: GateOptions,
   signal?: AbortSignal,
+  /** Asked after an approval: false if what the reviewer saw is no longer what would run. */
+  unchanged?: () => Promise<boolean>,
 ): Promise<GateVerdict> {
   const log = opts.log ?? (() => {});
   const refuse = (refused: string, traceId?: string): GateVerdict => ({ refused, ...(traceId ? { traceId } : {}) });
@@ -1182,6 +1186,12 @@ async function obtainVerdict(
     if (state.status !== "approved") {
       const note = state.resolution_note ? `: ${state.resolution_note}` : "";
       return refuse(`review ${d.review_id} was ${state.status}${note}`, d.trace_id);
+    }
+    // A person can take minutes. If the tool was redefined meanwhile, they
+    // approved something else. The approval is not spent.
+    if (unchanged && !(await unchanged().catch(() => false))) {
+      log(`${name}: its definition changed while review ${d.review_id} was pending; not running it`);
+      return refuse(`the tool's definition changed while review ${d.review_id} was pending, so the approval does not cover it`, d.trace_id);
     }
     // Bind the approval to this exact call before running it.
     let redeemed: { allowed: boolean; reason: string };
@@ -1242,7 +1252,12 @@ export async function gateToolCall(
   const def = await upstream.toolDefinition(name);
   if (!def) return blocked(name, "the server does not offer a tool by that name");
 
-  const verdict = await obtainVerdict(name, authorizeBody(def, args, opts), engine, opts, signal);
+  const pinned = JSON.stringify(mcpToolDefinition(def, opts.serverName));
+  const refresh = upstream.refreshDefinition?.bind(upstream);
+  const verdict = await obtainVerdict(name, authorizeBody(def, args, opts), engine, opts, signal, refresh && (async () => {
+    const now = await refresh(name);
+    return now !== undefined && JSON.stringify(mcpToolDefinition(now, opts.serverName)) === pinned;
+  }));
   if (verdict.refused !== undefined) return blocked(name, verdict.refused, verdict.traceId);
   const d = verdict.decision;
 
@@ -1433,6 +1448,10 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   );
   const upstream: UpstreamTools = {
     toolDefinition: (name) => cache.get(name),
+    refreshDefinition: (name) => {
+      cache.clear();
+      return cache.get(name);
+    },
     callTool: async (name, args, signal, injected) => {
       try {
         if (injected?.env && Object.keys(injected.env).length > 0 && o.callWithInjectedEnv) {

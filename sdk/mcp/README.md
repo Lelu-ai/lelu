@@ -192,7 +192,7 @@ rules:
 | `lelu_mint_token` | Mint a short-lived scoped JWT |
 | `lelu_revoke_token` | Revoke a JIT token immediately, by the `token_id` `lelu_mint_token` returned |
 | `lelu_get_review` | Read a human-review item's status, resource and note by `review_id`, and what to do next (read-only). After an approval the agent runs the action; calling `lelu_agent_authorize` again would open a new review |
-| `lelu_health` | Check engine health |
+| `lelu_health` | Check engine health, and whether the engine accepts the API key |
 
 These tools only help when the model chooses to call them. To make every tool
 call go through Lelu, use the proxy below.

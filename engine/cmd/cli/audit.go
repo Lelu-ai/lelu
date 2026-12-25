@@ -52,6 +52,9 @@ Options:
                             on its own (default "": the log starts at the beginning)
   --checkpoints file|url    signed checkpoints held outside the engine (LELU_AUDIT_CHECKPOINT_PATH);
                             reports truncation and rewrites against them, and the last proven event
+  --unsigned-before N       accept unsigned events with a sequence number below N, for a log whose
+                            signing was turned on later. Links are still checked. Use the number you
+                            know, not one read from the log: a stripped signature looks the same
   --no-signatures           count gaps and reordering only, for a log that was never signed
   --json                    print the full report as JSON
 
@@ -98,6 +101,7 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 	statePath := fs.String("state", "", "")
 	genesis := fs.String("genesis-prev-hash", "", "")
 	noSigs := fs.Bool("no-signatures", false, "")
+	unsignedBefore := fs.Uint64("unsigned-before", 0, "")
 	asJSON := fs.Bool("json", false, "")
 	checkpointsSrc := fs.String("checkpoints", "", "")
 
@@ -145,7 +149,12 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	opts := audit.VerifyOptions{GenesisPrevHash: *genesis, SkipSignatures: *noSigs}
+	if *unsignedBefore > 0 && *noSigs {
+		fmt.Fprintln(stderr, "audit verify: --unsigned-before and --no-signatures are mutually exclusive")
+		return exitUsage
+	}
+
+	opts := audit.VerifyOptions{GenesisPrevHash: *genesis, SkipSignatures: *noSigs, UnsignedBefore: *unsignedBefore}
 	switch {
 	case highWaterSet:
 		opts.HighWater, opts.HighWaterKnown = *highWater, true
@@ -211,6 +220,10 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		printReport(stdout, positional[0], rep, parsed, *noSigs, cpRep)
+		if start := audit.SigningStart(parsed.events); !*noSigs && rep.FailureCount > 0 && start > *unsignedBefore {
+			fmt.Fprintf(stdout, "\nNote: no event before seq %d is signed, as in a log whose signing was turned on later. If you know signing began there, "+
+				"add --unsigned-before %d. If those events should be signed, their signatures were removed.\n", start, start)
+		}
 	}
 	if failed {
 		return exitFailed
@@ -346,6 +359,9 @@ func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, n
 		fmt.Fprintln(w, "Signatures: NOT CHECKED (--no-signatures): edits cannot be detected")
 	} else if rep.FailureCount == 0 {
 		fmt.Fprintln(w, "Signatures and links: OK")
+		if rep.PreSigning > 0 {
+			fmt.Fprintf(w, "  %d event(s) from before signing began have no signature: an edit made since then would show, an earlier one would not\n", rep.PreSigning)
+		}
 	} else {
 		fmt.Fprintf(w, "Signatures and links: FAILED at %d event(s)\n", rep.FailureCount)
 		for i, f := range rep.Failures {

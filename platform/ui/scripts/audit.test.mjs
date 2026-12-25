@@ -161,6 +161,10 @@ await test("parseAuditQuery validates and caps", async () => {
   assert.equal(p("limit=2.5").ok, false);
   assert.equal(p("cursor=-1").ok, false);
   assert.equal(p("cursor=abc").ok, false);
+  assert.equal(p("decision=bogus").ok, false);
+  assert.match(p("decision=deny").error, /allowed, denied, human_review, compute/);
+  assert.equal(p("decision=denied").query.decision, "denied");
+  assert.equal(p("decision=").query.decision, undefined);
   assert.equal(p("trace_id=").query.traceId, undefined);
   assert.equal(p(`trace_id=${"x".repeat(129)}`).ok, false);
   assert.equal(p("trace_id=req_1&cursor=17").query.traceId, "req_1");

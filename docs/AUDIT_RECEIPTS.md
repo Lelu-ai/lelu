@@ -398,6 +398,13 @@ lelu-cli audit verify hosted-audit.jsonl \
   --high-water "$(grep -i '^x-lelu-audit-head-seq' headers.txt | tr -dc 0-9)"
 ```
 
+An account older than hosted signing starts with unsigned events, and the check
+reports each one and then the sequence number where signing begins. Hosted
+signing was turned on on 24 December 2026. If the unsigned events are all from
+before that, add `--unsigned-before N` with that number. Their links are still
+checked, and the first signed event covers them, so an edit made since signing
+began shows.
+
 How a hosted event maps onto a receipt:
 
 - **One chain per account.** `tenant_id` is the account's user id (`sandbox`

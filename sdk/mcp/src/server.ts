@@ -255,8 +255,8 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
     "Lelu evaluates the action against your policy using behavioral signals. " +
     "In production, confidence comes from a submitted provider signal (logprobs/entropy), never agent self-reports. " +
     "Returns status ALLOWED | DENIED | REQUIRES_HUMAN_REVIEW | COMPUTE. On REQUIRES_HUMAN_REVIEW the result " +
-    "carries review_id: check it with lelu_get_review, and do not ask again here for the same action, because every call " +
-    "that needs review opens a new one, even after an approval. On COMPUTE, do not run the original action: run safe_tool " +
+    "carries review_id: check it with lelu_get_review, and do not ask again here for the same action: " +
+    "while it is pending you get the same review back, and after a decision a new one is opened. On COMPUTE, do not run the original action: run safe_tool " +
     "with safe_args instead (a sandboxed alternative chosen by policy)." +
     (hosted
       ? " This engine is the hosted cloud: it denies a call without a confidence signal and ignores `confidence`, so send `consistency`."
@@ -489,17 +489,36 @@ export function createLeluMcpServer(cfg: LeluMcpConfig = {}): McpServer {
   // ── Tool: health ───────────────────────────────────────────────────────────
   server.tool(
     "lelu_health",
-    "Check whether the Lelu Engine is reachable and healthy. Returns the engine status and version.",
+    "Check whether the Lelu Engine is reachable and healthy. Returns the engine status and version, and whether it accepts the configured API key.",
     {},
     async () => {
       const data = await get<{ status: string; version?: string }>("/healthz");
+      // /healthz is open, so it says nothing about the key. Looking up a review
+      // that can't exist does: the engine checks the key first, then answers 404.
+      const authenticated = await get("/v1/queue/lelu-health-check").then(
+        () => true,
+        (err: unknown) => {
+          if (!(err instanceof EngineHttpError)) return undefined;
+          // A 404 that isn't JSON comes from a server without this route.
+          if (err.status === 404) return err.contentType === undefined ? true : undefined;
+          return err.status === 401 ? false : undefined;
+        },
+      );
 
       return {
         content: [
           {
             type: "text" as const,
             text: JSON.stringify(
-              { healthy: data.status === "ok", status: data.status, version: data.version },
+              {
+                healthy: data.status === "ok",
+                status: data.status,
+                version: data.version,
+                ...(authenticated !== undefined ? { authenticated } : {}),
+                ...(authenticated === false
+                  ? { problem: "The engine is running but rejects this API key, so every authorization will fail. Check LELU_API_KEY." }
+                  : {}),
+              },
               null,
               2
             ),

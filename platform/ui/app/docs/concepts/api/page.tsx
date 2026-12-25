@@ -375,7 +375,7 @@ HTTP/1.1 200 OK
                   <td className="px-4 py-3 font-mono text-blue-600 dark:text-blue-400">
                     /api/v1/policies/{"{name}"}
                   </td>
-                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">Get one policy.</td>
+                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">Get one policy. Self-hosted only: 501 on the hosted cloud.</td>
                 </tr>
                 <tr>
                   <td className="px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">PUT</td>
@@ -383,7 +383,7 @@ HTTP/1.1 200 OK
                     /api/v1/policies/{"{name}"}
                   </td>
                   <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">
-                    Create or update policy.
+                    Create or update policy. Self-hosted only: 501 on the hosted cloud.
                   </td>
                 </tr>
                 <tr>

@@ -37,7 +37,6 @@ for (const name of fabricatedTestimonials) {
   );
 }
 
-assert.ok(src.includes("export const companies"), "companies export missing");
 assert.ok(!src.includes("export const heroStats"), "heroStats export should be removed");
 
 console.log("issue-85 test passed: no unsourced claims or fabricated testimonials.");

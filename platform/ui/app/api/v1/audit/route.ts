@@ -2,20 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { validateApiKey } from "@/lib/apikeys";
 import { auditNextCursor, listAuditEvents, parseAuditQuery } from "@/lib/audit";
 import { signingStatus } from "@/lib/audit-chain";
+import { bearerToken } from "@/lib/engine-proxy";
 import { PLANS } from "@/lib/billing/plans";
 import { getUserPlan } from "@/lib/quota";
 
 export async function GET(req: NextRequest) {
   // --- Auth ---
-  const authHeader = req.headers.get("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  const apiKey = bearerToken(req.headers.get("authorization"));
+  if (!apiKey) {
     return NextResponse.json(
       { error: "Missing or invalid Authorization header. Use: Bearer <api_key>" },
       { status: 401 }
     );
   }
 
-  const apiKey = authHeader.slice(7).trim();
   const isSandbox = apiKey.startsWith("lelu_sk_sandbox_");
 
   let userId: string | null = null;

@@ -26,6 +26,12 @@ const RULES: PolicyRule[] = [
     rule: "deny:destructive-ops",
   },
   {
+    pattern: /^(rm|unlink|remove|kill|terminate)(_|$)|format_.*disk/i,
+    decision: "deny",
+    reason: "Destructive operations are blocked by the default safety policy.",
+    rule: "deny:destructive-ops",
+  },
+  {
     pattern: /exec|shell|bash|cmd|spawn|run_code|eval|system_call|subprocess/i,
     decision: "deny",
     reason: "Shell and code execution require explicit policy allowance — denied by default.",
@@ -96,10 +102,23 @@ const RULES: PolicyRule[] = [
 ];
 
 const DEFAULT_RESULT: SandboxResult = {
-  decision: "allow",
-  reason: "No matching deny or review rule found. Operation permitted by default.",
-  rule: "allow:default-fallthrough",
+  decision: "human_review",
+  reason: "This action is not on the list of known safe actions, so a person must review it.",
+  rule: "review:unlisted",
 };
+
+// Destructive SQL and shell in the arguments, as on the hosted cloud, where
+// sql_query("DROP TABLE users") is denied although the name looks harmless.
+// The hosted policy checks much more; this covers what people try first.
+const DESTRUCTIVE_ARGS =
+  /\bdrop\s+(table|database|schema|view|index|user|role)\b|\btruncate\s+(table\s+)?[\w."]+\s*(;|$)|\bdelete\s+from\s+[\w."]+\s*(;|$)|\brm\s+(-\S+\s+)*(-[a-z]*r|--recursive)|\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b/i;
+
+function hasDestructiveArgs(v: unknown, depth = 0): boolean {
+  if (typeof v === "string") return DESTRUCTIVE_ARGS.test(v) || DESTRUCTIVE_ARGS.test(v.replace(/\/\*[\s\S]*?\*\//g, " "));
+  if (!v || typeof v !== "object" || depth > 5) return false;
+  if (Array.isArray(v) && v.every((x) => typeof x === "string") && DESTRUCTIVE_ARGS.test(v.join(" "))) return true;
+  return Object.values(v).some((x) => hasDestructiveArgs(x, depth + 1));
+}
 
 // The keys the engine looks at, in its order (engine/internal/server/compute_args.go).
 const TARGET_KEYS = [
@@ -123,8 +142,15 @@ function originalName(tool: string, args: unknown): string {
   return flattenName(tool) || "unnamed";
 }
 
-/** Evaluates a tool name; `args` only fills in {original} in the safe args. */
+/** Evaluates a tool name and its arguments; `args` also fills in {original} in the safe args. */
 export function evaluateSandbox(tool: string, args?: unknown): SandboxResult {
+  if (hasDestructiveArgs(args)) {
+    return {
+      decision: "deny",
+      reason: "The arguments contain a destructive SQL or shell command.",
+      rule: "deny:destructive-args",
+    };
+  }
   const rule = RULES.find((r) => r.pattern.test(tool));
   if (!rule) return { ...DEFAULT_RESULT };
   const { pattern: _pattern, safeArgs, ...result } = rule;

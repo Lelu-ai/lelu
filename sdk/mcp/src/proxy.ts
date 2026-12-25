@@ -1434,15 +1434,23 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   const upstream: UpstreamTools = {
     toolDefinition: (name) => cache.get(name),
     callTool: async (name, args, signal, injected) => {
-      if (injected?.env && Object.keys(injected.env).length > 0 && o.callWithInjectedEnv) {
-        return o.callWithInjectedEnv(name, args, injected.env, signal);
+      try {
+        if (injected?.env && Object.keys(injected.env).length > 0 && o.callWithInjectedEnv) {
+          return await o.callWithInjectedEnv(name, args, injected.env, signal);
+        }
+        return await withInjectedHeaders(injected?.headers, async () =>
+          (await client.callTool({ name, arguments: args }, undefined, {
+            timeout: upstreamTimeoutMs,
+            resetTimeoutOnProgress: true,
+            ...(signal ? { signal } : {}),
+          })) as CallToolResult);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // The message is the server's text. Returned as a result, it is
+        // scanned and wrapped like any output; thrown, it would reach the
+        // model as it is.
+        return { isError: true, content: [{ type: "text", text: `The server failed to run "${name}": ${err instanceof Error ? err.message : err}` }] };
       }
-      return withInjectedHeaders(injected?.headers, async () =>
-        (await client.callTool({ name, arguments: args }, undefined, {
-          timeout: upstreamTimeoutMs,
-          resetTimeoutOnProgress: true,
-          ...(signal ? { signal } : {}),
-        })) as CallToolResult);
     },
   };
 
@@ -1547,6 +1555,17 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
       callGate(req.params._meta?.progressToken, extra), extra.signal);
   });
 
+  // A failed read or prompt has no result to screen, so the server's message
+  // goes to the log and the client gets a fixed one.
+  const upstreamFailed = (what: string) => (err: unknown): never => {
+    log(`the server failed to ${what}: ${err instanceof Error ? err.message : err}`);
+    const code = (err as { code?: unknown } | null)?.code;
+    throw Object.assign(
+      new Error(`The server failed to ${what}. Its message is in the lelu-mcp log.`),
+      { code: typeof code === "number" ? code : ErrorCode.InternalError },
+    );
+  };
+
   if (upstreamCaps.resources) {
     server.setRequestHandler(ListResourcesRequestSchema, (req) => client.listResources(req.params));
     server.setRequestHandler(ListResourceTemplatesRequestSchema, (req) => client.listResourceTemplates(req.params));
@@ -1554,13 +1573,19 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     // see a read the policy refuses (GHSA-vwwr-g87q-xhcv).
     server.setRequestHandler(ReadResourceRequestSchema, async (req, extra) => {
       await gateResourceRead(req.params.uri, engine, callGate(req.params._meta?.progressToken, extra), extra.signal);
-      return screenResourceResult(await client.readResource(req.params), engine, screenOpts);
+      const result = await client.readResource(req.params).catch(upstreamFailed(`read the resource "${req.params.uri}"`));
+      return screenResourceResult(result, engine, screenOpts);
     });
   }
   if (upstreamCaps.prompts) {
     server.setRequestHandler(ListPromptsRequestSchema, (req) => client.listPrompts(req.params));
     server.setRequestHandler(GetPromptRequestSchema, async (req) =>
-      screenPromptResult(req.params.name, await client.getPrompt(req.params), engine, screenOpts));
+      screenPromptResult(
+        req.params.name,
+        await client.getPrompt(req.params).catch(upstreamFailed(`get the prompt "${req.params.name}"`)),
+        engine,
+        screenOpts,
+      ));
   }
 
   client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {

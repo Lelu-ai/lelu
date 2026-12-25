@@ -16,8 +16,9 @@
 #   code_args       every string argument, at any depth, that may hold SQL or
 #                   shell (all of them on a code_tool; otherwise those under a
 #                   key such as query, sql, statement, command, cmd or
-#                   script), with SQL comments removed and whitespace
-#                   collapsed
+#                   script). Each is listed with SQL comments removed and
+#                   whitespace collapsed, and as sent (newlines kept) when
+#                   that differs; a list is also joined into one command
 #   code_args_size  total length of code_args
 #
 # For example: code_args.exists(s, s.matches(r'(?i)\bdrop\s+table\b'))

@@ -153,9 +153,10 @@ rules:
   # whose name looks like SQL or shell (code_tool: sql_query, run, db_exec,
   # ...), and on any tool, strings under a key that names code (query, sql,
   # statement, command, cmd, script, ...: so q, sql_text, params.query and
-  # query=[...] are all seen). SQL comments are removed and whitespace
-  # collapsed first, so "DROP/**/TABLE" reads "DROP TABLE". Case does not
-  # matter.
+  # query=[...] are all seen). Each string is checked with SQL
+  # comments removed and whitespace collapsed ("DROP/**/TABLE" reads
+  # "DROP TABLE"), and also as sent, because in shell "/*" is a glob and a
+  # newline ends a command. A list is joined into the command it runs.
   #
   # A deny list always has gaps, so on a code_tool anything that is not
   # clearly read-only also goes to human review (cloud-review-code-not-read-only
@@ -250,8 +251,10 @@ rules:
   # Allowlist for tools that run SQL or shell. On a code_tool, every argument
   # with more than one word must be a single read-only SQL statement (SELECT,
   # SHOW, EXPLAIN, DESCRIBE, VALUES, without INTO) or a single read-only shell
-  # command (ls, cat, grep, ... with no ; | & > < ` or $( and no find -exec or
-  # -delete). Anything else goes to human review. One-word arguments
+  # command (ls, cat, grep, ... with no ; | & > < `, $( or newline and no find
+  # -exec or -delete). Commands that can also write or change the system (sort
+  # -o, uniq IN OUT, date -s, hostname NAME, file -C) are left out of the list.
+  # Anything else goes to human review. One-word arguments
   # (database names, table names, ids) are not checked. These checks cost
   # more than the denies above, so code arguments over 3 KiB in total go to
   # review without them.
@@ -259,22 +262,55 @@ rules:
     actor: cloud_customer
     match: "*"
     when: >-
-      code_tool && (code_args_size > 3072 || code_args.exists(s, s.contains(" ") &&
+      code_tool && (code_args_size > 3072 || code_args.exists(s, s.matches(r'\s') &&
       !(s.matches(r'(?i)^\(?(select|show|explain|desc(ribe)?|values)\b') && !s.matches(r';\s*\S') && !s.matches(r'(?i)\binto\b')) &&
-      !(["ls", "cat", "head", "tail", "grep", "egrep", "rg", "wc", "pwd", "echo", "date", "whoami", "stat", "file", "du", "df", "find", "which", "uname", "id", "hostname", "sort", "uniq", "cut", "jq"].exists(c, s.startsWith(c + " ")) &&
-      !s.matches('[;&|<>`$]') &&
-      (!s.startsWith("find ") || !s.matches(r'\s-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b')))))
+      !(["ls", "cat", "head", "tail", "grep", "egrep", "rg", "wc", "pwd", "echo", "whoami", "stat", "du", "df", "find", "which", "uname", "id", "cut", "jq"].exists(c, s.startsWith(c + " ")) &&
+      !s.matches(r'[;&|<>`$\n]') &&
+      (!s.startsWith("find ") || !s.matches(r'\s-(exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)\b')))))
     decision: human_review
     reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
+
+  # Read-only commands with an option that runs a program (rg --pre), or with
+  # an option written so the checks above can't read it (find . -del"ete").
+  - id: cloud-review-unclear-option
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_tool && code_args.exists(s, (s.startsWith("rg ") || s.startsWith("find ")) &&
+      s.matches(r'\s--(pre|hostname-bin)\b|\s[\x22\x27\\{]+-|\s-\S*[\x22\x27\\{]'))
+    decision: human_review
+    reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
+  # EXPLAIN ANALYZE runs the statement, and some functions called from a SELECT
+  # read files, stop sessions or run commands. The short pattern comes first to
+  # stay under the CEL cost limit on long queries.
+  - id: cloud-review-sql-side-effects
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_tool && code_args.exists(s, s.matches(r'(?is)^\(?explain\b.*\banaly[sz]e\b') ||
+      (s.matches(r'(?i)\b(pg_|lo_|load_|dblink|xp_)') &&
+      s.matches(r'(?i)\b(pg_read_(binary_)?file|pg_ls_\w*|pg_(terminate|cancel)_backend|lo_(im|ex)port|load_file|dblink\w*|xp_\w+)\s*\(')))
+    decision: human_review
+    reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
+  # Reading a secret file with cat, grep, ... is reviewed like read_file on it.
+  - id: cloud-review-command-secret-path
+    actor: cloud_customer
+    match: "*"
+    when: >-
+      code_tool && code_args.exists(s, ["cat ", "head ", "tail ", "grep ", "egrep ", "rg ", "cut ", "jq "].exists(c, s.startsWith(c)) &&
+      s.matches(r'(?i)(^|[/\\~\s\x22\x27=:])(\.env|\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials|secrets?\.(ya?ml|json|toml)|etc/+(g?shadow|sudoers)|proc/\S+/environ|\S+\.(pem|key|p12|pfx|jks|keystore)|\.(ssh|aws|azure|gnupg|kube|docker|lelu))([^\w]|$)'))
+    decision: human_review
+    reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
 
   # A one-word command ("reboot") skips the check above, which needs a space.
   - id: cloud-review-one-word-command
     actor: cloud_customer
     match: "*"
     when: >-
-      code_tool && args.exists(k, k.matches(r'(?i)^(command|cmd|script|shell)$') && type(args[k]) == string &&
-      string(args[k]).matches(r'^\s*\S+\s*$') &&
-      !string(args[k]).matches(r'^\s*(ls|pwd|date|whoami|df|du|id|uname|hostname)\s*$'))
+      code_tool && args.exists(k, k.matches(r'(?i)^(command|cmd|script|shell|program|bin|binary|executable|exe|argv)$') &&
+      (type(args[k]) == list ? (size(args[k]) == 1 ? args[k] : []) : [args[k]]).exists(v, type(v) == string &&
+      string(v).matches(r'^\s*\S+\s*$') &&
+      !string(v).matches(r'^\s*(ls|pwd|date|whoami|df|du|id|uname|hostname)\s*$')))
     decision: human_review
     reason: "This tool runs SQL or shell and the call is not clearly read-only, so a person must review it"
 

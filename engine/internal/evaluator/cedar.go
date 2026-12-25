@@ -205,7 +205,7 @@ func (c *cedarPolicy) EvaluateHuman(_ context.Context, req AuthRequest) (*Decisi
 
 func (c *cedarPolicy) EvaluateAgent(_ context.Context, req AgentAuthRequest) (*Decision, error) {
 	codeTool := isCodeTool(req.Action)
-	code, size := codeArgs(codeTool, req.Args)
+	code, size := codeArgs(codeTool, req.Args, req.Resource)
 	codeSet := make([]types.Value, 0, len(code))
 	for _, s := range code {
 		codeSet = append(codeSet, types.String(s))

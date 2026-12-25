@@ -113,10 +113,31 @@ const DEFAULT_RESULT: SandboxResult = {
 const DESTRUCTIVE_ARGS =
   /\bdrop\s+(table|database|schema|view|index|user|role)\b|\btruncate\s+(table\s+)?[\w."]+\s*(;|$)|\bdelete\s+from\s+[\w."]+\s*(;|$)|\brm\s+(-\S+\s+)*(-[a-z]*r|--recursive)|\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b/i;
 
+// Anyone can call the sandbox, and the pattern's time can grow with the square
+// of the length, so only the start of each argument is checked.
+const MAX_CHECKED_LENGTH = 2048;
+
+/** Replaces each SQL comment with a space. A loop, not a pattern: "/*" repeated would make a pattern slow. */
+function stripComments(s: string): string {
+  let out = "";
+  for (let i = 0; ; ) {
+    const start = s.indexOf("/*", i);
+    const end = start < 0 ? -1 : s.indexOf("*/", start + 2);
+    if (end < 0) return out + s.slice(i);
+    out += `${s.slice(i, start)} `;
+    i = end + 2;
+  }
+}
+
+function isDestructive(s: string): boolean {
+  const text = s.slice(0, MAX_CHECKED_LENGTH);
+  return DESTRUCTIVE_ARGS.test(text) || DESTRUCTIVE_ARGS.test(stripComments(text));
+}
+
 function hasDestructiveArgs(v: unknown, depth = 0): boolean {
-  if (typeof v === "string") return DESTRUCTIVE_ARGS.test(v) || DESTRUCTIVE_ARGS.test(v.replace(/\/\*[\s\S]*?\*\//g, " "));
+  if (typeof v === "string") return isDestructive(v);
   if (!v || typeof v !== "object" || depth > 5) return false;
-  if (Array.isArray(v) && v.every((x) => typeof x === "string") && DESTRUCTIVE_ARGS.test(v.join(" "))) return true;
+  if (Array.isArray(v) && v.every((x) => typeof x === "string") && isDestructive(v.join(" "))) return true;
   return Object.values(v).some((x) => hasDestructiveArgs(x, depth + 1));
 }
 

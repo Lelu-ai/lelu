@@ -1,396 +1,206 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
 import Link from "next/link";
-import { Plus, Key, Trash2, Copy, Check, Shield, Activity, ArrowUpRight, Bot, AlertTriangle } from "lucide-react";
+import { ArrowRight, Check, Plus } from "lucide-react";
 import PlanCard from "@/components/billing/PlanCard";
+import { Badge } from "@/components/Badge";
+import { ALERT_COLOR } from "@/components/app/AppShell";
+import { DecisionTimeline, fmt, Mix, percent, SERIES } from "@/components/app/charts";
+import { EventDetail } from "@/components/app/EventDetail";
+import { cardCls, Drawer, EmptyState, ErrorState, linkCls, Page, PageHeader, Panel, Segmented, Skeleton, SkeletonRows, TimeAgo, useApi } from "@/components/app/kit";
+import type { ActivityResponse, DashboardEvent } from "@/lib/activity";
+import type { RangeId } from "@/lib/activity-query";
+import { type Alert, KIND_INFO } from "@/lib/decision-explain";
 import { ui } from "@/lib/ui";
+import { cn } from "@/lib/utils";
 
-const MODAL =
-  "relative w-full rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.08] dark:bg-[#0E0F14]";
+const RANGE_OPTIONS = [
+  { value: "1h", label: "1h" },
+  { value: "24h", label: "24h" },
+  { value: "7d", label: "7d" },
+  { value: "30d", label: "30d" },
+] as const;
 
-interface ApiKey {
-  id: string;
-  name: string;
-  keyPrefix: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-  revoked: boolean;
+function Change({ now, prev, unit = "" }: { now: number; prev: number | null; unit?: string }) {
+  if (prev === null) return null;
+  const diff = now - prev;
+  return <span className="text-[12px] tabular-nums text-zinc-500">{diff === 0 ? "No change" : `${diff > 0 ? "+" : "−"}${fmt(Math.abs(diff))}${unit} vs previous`}</span>;
+}
+
+function Stat({ label, value, note, href, color }: { label: string; value: string; note: React.ReactNode; href?: string; color?: string }) {
+  const body = (
+    <>
+      <p className="flex items-center gap-2 text-[13px] text-zinc-600 dark:text-zinc-400">
+        {color && <span aria-hidden className="h-2 w-2 rounded-[2px]" style={{ background: color }} />}
+        {label}
+      </p>
+      <p className="mt-1.5 text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-zinc-950 dark:text-white">{value}</p>
+      <div className="mt-2 min-h-[18px] text-[12px] text-zinc-500">{note}</div>
+    </>
+  );
+  const cls = "block px-4 py-4 sm:px-5";
+  return href ? <Link href={href} className={cn(cls, "transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.02]")}>{body}</Link> : <div className={cls}>{body}</div>;
+}
+
+/** Shown until the account has made its first call. Each step ticks itself off. */
+function GettingStarted({ hasKey }: { hasKey: boolean }) {
+  const steps = [
+    { done: hasKey, title: "Create an API key", body: "Your agents use it to call Lelu.", href: "/api-key?new=1", cta: "Create key" },
+    { done: false, title: "Connect an agent", body: "Add one call before each tool runs, in TypeScript, Python or plain HTTP.", href: "/connect", cta: "Connect" },
+    { done: false, title: "See the first decision", body: "It shows up here seconds after your agent makes it.", href: "/audit", cta: "Open activity" },
+  ];
+  const current = steps.findIndex((s) => !s.done);
+  return (
+    <Panel title="Get your first decision" className="mb-4">
+      <ol className="space-y-1">
+        {steps.map((s, i) => (
+          <li key={s.title} className={cn("flex items-center gap-3.5 rounded-lg px-3 py-3", i === current && "bg-zinc-100 dark:bg-white/[0.04]")}>
+            <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[12px]", s.done ? "border-transparent bg-[#30A46C] text-white" : "border-zinc-300 text-zinc-500 dark:border-white/[0.16]")}>
+              {s.done ? <Check className="h-3.5 w-3.5" aria-label="Done" /> : i + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className={cn("text-[14px] font-medium", s.done ? "text-zinc-500" : "text-zinc-950 dark:text-white")}>{s.title}</p>
+              <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{s.body}</p>
+            </div>
+            {!s.done && <Link href={s.href} className={cn(i === current ? ui.btnPrimary : ui.btnSecondary, "h-8 shrink-0 px-3 text-[13px]")}>{s.cta}</Link>}
+          </li>
+        ))}
+      </ol>
+    </Panel>
+  );
 }
 
 export default function DashboardPage() {
-  const router = useRouter();
-  const [apiKeys, setApiKeys] = useState<ApiKey[]>([]);
-  const [agentCount, setAgentCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [range, setRange] = useState<RangeId>("7d");
+  const [selected, setSelected] = useState<DashboardEvent | null>(null);
+  const activity = useApi<ActivityResponse>(`/api/dashboard/activity?range=${range}`, 30_000);
+  const live = useApi<{ events: DashboardEvent[] }>("/api/dashboard/events?calls=1&limit=8", 5_000);
+  const alerts = useApi<{ alerts: Alert[] }>("/api/dashboard/alerts", 60_000);
+  const keys = useApi<{ keys: { revoked: boolean }[] }>("/api/dashboard/keys");
 
-  // Create modal state
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newKeyName, setNewKeyName] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState("");
-  const [revealedKey, setRevealedKey] = useState<string | null>(null);
-
-  // Revoke state
-  const [revokeId, setRevokeId] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState(false);
-
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  async function fetchData() {
-    try {
-      const [keysRes, agentsRes] = await Promise.all([
-        fetch("/api/dashboard/keys"),
-        fetch("/api/agents"),
-      ]);
-      // The dashboard requires an account — send anonymous visitors to sign in.
-      if (keysRes.status === 401) {
-        router.replace("/login?next=/dashboard");
-        return;
-      }
-      if (!keysRes.ok) throw new Error("Failed to load keys");
-      const keysData = await keysRes.json();
-      setApiKeys((keysData.keys as ApiKey[]).filter((k) => !k.revoked));
-      if (agentsRes.ok) {
-        const agentsData = await agentsRes.json();
-        setAgentCount((agentsData.agents ?? []).filter((a: { status: string }) => a.status === "active").length);
-      }
-    } catch {
-      setError("Failed to load data. Please refresh.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function fetchKeys() {
-    const res = await fetch("/api/dashboard/keys");
-    if (!res.ok) return;
-    const data = await res.json();
-    setApiKeys((data.keys as ApiKey[]).filter((k) => !k.revoked));
-  }
-
-  async function handleCreate() {
-    if (!newKeyName.trim()) return;
-    setCreating(true);
-    setCreateError("");
-    try {
-      const res = await fetch("/api/dashboard/keys", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setCreateError(data.error || "Failed to create key");
-        return;
-      }
-      setRevealedKey(data.fullKey);
-      await fetchKeys();
-    } catch {
-      setCreateError("Something went wrong. Please try again.");
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function handleRevoke(id: string) {
-    setRevoking(true);
-    try {
-      const res = await fetch(`/api/dashboard/keys/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("Revoke failed");
-      setApiKeys((prev) => prev.filter((k) => k.id !== id));
-    } catch {
-      // silently handled — key list will be stale but user can refresh
-    } finally {
-      setRevoking(false);
-      setRevokeId(null);
-    }
-  }
-
-  function copyToClipboard(text: string) {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(text);
-    setTimeout(() => setCopiedKey(null), 2000);
-  }
-
-  function closeCreateModal() {
-    setShowCreateModal(false);
-    setNewKeyName("");
-    setCreateError("");
-    setRevealedKey(null);
-  }
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-950 dark:border-white/15 dark:border-t-white" />
-          <p className="text-[13px] text-zinc-500">Loading…</p>
-        </div>
-      </div>
-    );
-  }
-
-  const stats = [
-    { label: "API keys", value: apiKeys.length, sub: "Active credentials", icon: Key, href: "/api-key" },
-    { label: "Active agents", value: agentCount, sub: "Registered and active", icon: Bot, href: "/agents" },
-    { label: "Policies", value: null, sub: "Not yet enforced on hosted calls", icon: Shield, href: "/policies" },
-    { label: "Security", value: null, sub: "Non-human identity risk", icon: AlertTriangle, href: "/nhi" },
-  ];
+  const a = activity.data;
+  const t = a?.totals;
+  const prev = a?.previous ?? null;
+  const neverCalled = live.data?.events.length === 0;
+  const urgent = (alerts.data?.alerts ?? []).filter((x) => x.severity !== "info");
+  const topKind = Math.max(1, ...(a?.kinds.map((k) => k.count) ?? []));
 
   return (
-    <div className="relative">
-      <main className="mx-auto max-w-6xl px-5 py-10">
-        {/* Header */}
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Overview</h1>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-              Monitor your agent usage and manage security credentials.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link href="/docs" className={ui.btnSecondary}>
-              Docs
-            </Link>
-            <button onClick={() => setShowCreateModal(true)} className={ui.btnPrimary}>
-              <Plus className="h-4 w-4" />
-              New API key
-            </button>
-          </div>
-        </div>
+    <Page>
+      <PageHeader title="Overview" sub="What your agents asked to do, and what Lelu decided.">
+        <Segmented label="Time range" value={range} options={RANGE_OPTIONS} onChange={setRange} />
+        <Link href="/api-key?new=1" className={cn(ui.btnPrimary, "h-8 px-3 text-[13px]")}><Plus className="h-3.5 w-3.5" /> New API key</Link>
+      </PageHeader>
 
-        <PlanCard />
+      {neverCalled && keys.data && <GettingStarted hasKey={keys.data.keys.some((k) => !k.revoked)} />}
 
-        {/* Stat tiles */}
-        <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          {stats.map((stat) => (
-            <Link
-              key={stat.label}
-              href={stat.href}
-              className={`${ui.card} group p-5 transition-colors hover:border-zinc-300 dark:hover:border-white/[0.16]`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[13px] text-zinc-600 dark:text-zinc-400">{stat.label}</span>
-                <stat.icon className="h-4 w-4 text-zinc-400 dark:text-zinc-500" />
-              </div>
-              {stat.value !== null ? (
-                <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">
-                  {stat.value}
-                </p>
-              ) : (
-                <p className="mt-2 flex h-[45px] items-center gap-1 text-[15px] font-medium text-zinc-950 dark:text-white">
-                  Open
-                  <ArrowUpRight className="h-4 w-4 text-zinc-400 transition-colors group-hover:text-zinc-950 dark:group-hover:text-white" />
-                </p>
-              )}
-              <p className="mt-1 text-[12px] text-zinc-500">{stat.sub}</p>
-            </Link>
+      {urgent.length > 0 && (
+        <ul className={cn(cardCls, "mb-4 divide-y overflow-hidden", ui.divide)}>
+          {urgent.map((x) => (
+            <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
+              <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: ALERT_COLOR[x.severity] }} />
+              <p className="min-w-0 flex-1 text-[13.5px] text-zinc-600 dark:text-zinc-400"><span className="font-medium text-zinc-950 dark:text-white">{x.title}.</span> {x.body}</p>
+              <Link href={x.href} className={cn(linkCls, "inline-flex items-center gap-1 font-medium")}>{x.action} <ArrowRight className="h-3 w-3" /></Link>
+            </li>
           ))}
-        </div>
+        </ul>
+      )}
 
-        {/* Audit log callout */}
-        <div className={`${ui.card} mb-6 flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between`}>
-          <div className="flex items-start gap-3">
-            <Activity className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
-            <div>
-              <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Live audit log</h2>
-              <p className="mt-0.5 text-[14px] text-zinc-600 dark:text-zinc-400">
-                Every authorization decision your agents make, in real time, enforced by Lelu&apos;s policy engine.
-              </p>
-            </div>
-          </div>
-          <Link href="/audit" className={`${ui.btnSecondary} shrink-0`}>
-            View audit log
-            <ArrowUpRight className="h-4 w-4" />
-          </Link>
-        </div>
-
-        {/* API keys */}
-        <div className={`${ui.card} overflow-hidden`}>
-          <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.06]">
-            <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">API keys</h2>
-            <Link
-              href="/api-key"
-              className="text-[13px] text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
-            >
-              Manage
-            </Link>
-          </div>
-
-          {error && <div className="px-5 py-3 text-[14px] text-red-600 dark:text-red-400">{error}</div>}
-
-          {apiKeys.length === 0 && !error ? (
-            <div className="px-6 py-14 text-center">
-              <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No API keys yet</p>
-              <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
-                Create a key so your agents can call Lelu to authorize their actions.
-              </p>
-              <button onClick={() => setShowCreateModal(true)} className={`${ui.btnPrimary} mt-5`}>
-                <Plus className="h-4 w-4" />
-                Create your first key
-              </button>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[480px] border-collapse text-left text-[14px]">
-                <thead>
-                  <tr className="border-b border-zinc-200 bg-zinc-50 text-[12px] text-zinc-500 dark:border-white/[0.06] dark:bg-white/[0.02]">
-                    <th className="px-5 py-2.5 font-medium">Name</th>
-                    <th className="px-5 py-2.5 font-medium">Key</th>
-                    <th className="hidden px-5 py-2.5 font-medium sm:table-cell">Created</th>
-                    <th className="hidden px-5 py-2.5 font-medium sm:table-cell">Last used</th>
-                    <th className="px-5 py-2.5 text-right font-medium">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className={`divide-y ${ui.divide}`}>
-                  {apiKeys.map((key) => (
-                    <tr key={key.id} className="group transition-colors hover:bg-zinc-50 dark:hover:bg-white/[0.02]">
-                      <td className="px-5 py-3 font-medium text-zinc-950 dark:text-white">{key.name}</td>
-                      <td className="px-5 py-3">
-                        <span className="font-mono text-[13px] text-zinc-500" title="The full key is shown once, when you create it">
-                          lelu_sk_{key.keyPrefix}••••••••
-                        </span>
-                      </td>
-                      <td className="hidden px-5 py-3 text-[13px] text-zinc-500 sm:table-cell">
-                        {new Date(key.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="hidden px-5 py-3 text-[13px] text-zinc-500 sm:table-cell">
-                        {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleDateString() : "Never"}
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        <button
-                          onClick={() => setRevokeId(key.id)}
-                          className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
-                          title="Revoke key"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {/* Quick start */}
-        <div className={`${ui.card} mt-6 p-5`}>
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h3 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Connect in production</h3>
-              <p className="mt-0.5 text-[14px] text-zinc-600 dark:text-zinc-400">
-                Use your API key to enforce Lelu policies across your agents.
-              </p>
-            </div>
-            <Link
-              href="/docs/quickstart"
-              className="text-[13px] text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
-            >
-              Quickstart →
-            </Link>
-          </div>
-          <div className={`${ui.code} mt-4 overflow-x-auto whitespace-nowrap`}>
-            <span className="text-zinc-500">const</span> lelu = createClient({"{"} baseUrl:{" "}
-            <span className="text-zinc-950 dark:text-white">&quot;https://lelu-ai.com&quot;</span>, apiKey:{" "}
-            <span className="text-zinc-950 dark:text-white">process.env.LELU_API_KEY</span> {"}"});
-          </div>
-        </div>
-      </main>
-
-      {/* Create Key Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
-          <div className="absolute inset-0 bg-black/50" onClick={closeCreateModal} />
-          <div className={`${MODAL} max-w-md`}>
-            {revealedKey ? (
-              <div className="flex flex-col gap-5">
-                <div>
-                  <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white">Key created</h3>
-                  <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-                    Copy this key now. It will never be shown again.
-                  </p>
-                </div>
-                <div className={`${ui.code} relative break-all pr-12`}>
-                  {revealedKey}
-                  <button
-                    onClick={() => copyToClipboard(revealedKey)}
-                    className="absolute right-2 top-2 rounded-md p-2 text-zinc-500 transition-colors hover:bg-zinc-200 hover:text-zinc-950 dark:hover:bg-white/[0.08] dark:hover:text-white"
-                  >
-                    {copiedKey === revealedKey ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  </button>
-                </div>
-                <button onClick={closeCreateModal} className={`${ui.btnPrimary} w-full`}>
-                  Done
-                </button>
+      {activity.error && !a ? (
+        <Panel className="mb-4"><ErrorState message={activity.error} onRetry={activity.reload} /></Panel>
+      ) : (
+        <div className={cn("transition-opacity", activity.stale && "opacity-60")} aria-busy={activity.stale || activity.loading}>
+          <section aria-label="Summary" className={cn(cardCls, "mb-4 overflow-hidden")}>
+            {t && a ? (
+              <div className="-mb-px -mr-px grid grid-cols-2 lg:grid-cols-5 [&>*]:border-b [&>*]:border-r [&>*]:border-zinc-200 dark:[&>*]:border-white/[0.06] [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
+                <Stat label="Decisions" value={fmt(t.total)} href={`/audit?range=${range}`} note={<Change now={t.total} prev={prev && prev.total} />} />
+                {[SERIES[0], SERIES[3], SERIES[2]].map((s) => (
+                  <Stat key={s.key} label={s.label} color={s.color} value={percent(t[s.key], t.total)} href={`/audit?range=${range}&decision=${s.filter}`} note={`${fmt(t[s.key])} ${t[s.key] === 1 ? "call" : "calls"}`} />
+                ))}
+                <Stat label="Decision time" value={a.latency.p50 === null ? "No data" : `${Math.round(a.latency.p50)} ms`} note={a.latency.p95 === null ? "Median" : `Median. 95% within ${Math.round(a.latency.p95)} ms`} />
               </div>
             ) : (
-              <div className="flex flex-col gap-5">
-                <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white">New API key</h3>
-                {createError && <p className="text-[14px] text-red-600 dark:text-red-400">{createError}</p>}
-                <div>
-                  <label className={ui.label}>Name</label>
-                  <input
-                    type="text"
-                    value={newKeyName}
-                    onChange={(e) => setNewKeyName(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && handleCreate()}
-                    placeholder="e.g. Production Server"
-                    className={ui.input}
-                    autoFocus
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button onClick={closeCreateModal} className={ui.btnSecondary}>
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleCreate}
-                    disabled={!newKeyName.trim() || creating}
-                    className={`${ui.btnPrimary} disabled:cursor-not-allowed`}
-                  >
-                    {creating ? "Creating…" : "Create key"}
-                  </button>
-                </div>
-              </div>
+              <div className="grid grid-cols-2 gap-6 p-5 lg:grid-cols-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-[72px]" />)}</div>
             )}
+          </section>
+
+          <div className="mb-4 grid gap-4 lg:grid-cols-3">
+            <Panel title="Decisions over time" className="lg:col-span-2" right={activity.error ? <span className="text-[12px] text-zinc-500">Update failed, showing older data</span> : null}>
+              {a && t ? (
+                <>
+                  <DecisionTimeline buckets={a.buckets} bucketMs={a.bucketMs} />
+                  <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1.5 text-[12.5px] text-zinc-600 dark:text-zinc-400">
+                    {SERIES.map((s) => (
+                      <li key={s.key} className="flex items-center gap-2"><span aria-hidden className="h-2 w-2 rounded-[2px]" style={{ background: s.color }} />{s.label} <span className="tabular-nums text-zinc-950 dark:text-white">{fmt(t[s.key])}</span></li>
+                    ))}
+                  </ul>
+                </>
+              ) : <Skeleton className="h-[240px]" />}
+            </Panel>
+            <Panel title="Why calls were stopped">
+              {!a ? <Skeleton className="h-[240px]" /> : a.kinds.length === 0 ? (
+                <p className="py-10 text-center text-[13px] text-zinc-600 dark:text-zinc-400">{t?.total ? "Every call in this period was allowed." : "No calls in this period."}</p>
+              ) : (
+                <ul className="space-y-3.5">
+                  {a.kinds.slice(0, 7).map((k) => (
+                    <li key={k.kind}>
+                      <div className="mb-1 flex justify-between gap-3 text-[13px]"><span className="text-zinc-700 dark:text-zinc-300">{KIND_INFO[k.kind].label}</span><span className="tabular-nums text-zinc-950 dark:text-white">{fmt(k.count)}</span></div>
+                      <div className="h-1.5 rounded-full bg-zinc-100 dark:bg-white/[0.05]"><div className="h-full rounded-full bg-zinc-500 dark:bg-zinc-400" style={{ width: `${(k.count / topKind) * 100}%` }} /></div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
           </div>
         </div>
       )}
 
-      {/* Revoke Confirm Modal */}
-      {revokeId && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setRevokeId(null)} />
-          <div className={`${MODAL} max-w-sm`}>
-            <h3 className="text-[18px] font-semibold text-zinc-950 dark:text-white">Revoke API key?</h3>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-              This key will stop working immediately. This action cannot be undone.
-            </p>
-            <div className="mt-6 flex justify-end gap-2">
-              <button onClick={() => setRevokeId(null)} className={ui.btnSecondary}>
-                Cancel
-              </button>
-              <button
-                onClick={() => handleRevoke(revokeId)}
-                disabled={revoking}
-                className="inline-flex h-10 items-center justify-center rounded-lg bg-red-600 px-4 text-[14px] font-medium text-white transition hover:bg-red-700 disabled:opacity-50"
-              >
-                {revoking ? "Revoking…" : "Revoke"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+      <div className="mb-4 grid gap-4 lg:grid-cols-3">
+        <Panel
+          flush
+          className="lg:col-span-2"
+          title="Latest decisions"
+          right={<Link href="/audit" className={linkCls}>View all</Link>}
+        >
+          {live.loading ? <SkeletonRows /> : live.error && !live.data ? <ErrorState message={live.error} onRetry={live.reload} /> : neverCalled ? (
+            <EmptyState title="No calls yet" body="Decisions appear here as your agents make calls." />
+          ) : (
+            <ul className={cn("divide-y", ui.divide)}>
+              {live.data?.events.map((e) => (
+                <li key={e.id}>
+                  <button type="button" onClick={() => setSelected(e)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-zinc-50 sm:px-5 dark:hover:bg-white/[0.02]">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-mono text-[13px] text-zinc-950 dark:text-white">{e.action}</span>
+                      <span className="block truncate text-[12px] text-zinc-500">{e.actor}</span>
+                    </span>
+                    <Badge decision={e.decision} />
+                    <TimeAgo at={e.createdAt} className="w-14 text-right text-[12px] text-zinc-500" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+        <Panel title="Busiest tools" flush>
+          {!a ? <SkeletonRows /> : a.actions.length === 0 ? <EmptyState title="No tools yet" /> : (
+            <ul className={cn("divide-y", ui.divide)}>
+              {a.actions.slice(0, 7).map((x) => (
+                <li key={x.action}>
+                  <Link href={`/audit?action=${encodeURIComponent(x.action)}&range=${range}`} className="block px-4 py-2.5 transition-colors hover:bg-zinc-50 sm:px-5 dark:hover:bg-white/[0.02]">
+                    <span className="mb-2 flex justify-between gap-3 text-[13px]"><span className="truncate font-mono text-zinc-800 dark:text-zinc-200">{x.action}</span><span className="tabular-nums text-zinc-500">{fmt(x.total)}</span></span>
+                    <Mix counts={x} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      <PlanCard />
+
+      <Drawer open={!!selected} onClose={() => setSelected(null)} title="Decision">{selected && <EventDetail event={selected} />}</Drawer>
+    </Page>
   );
 }

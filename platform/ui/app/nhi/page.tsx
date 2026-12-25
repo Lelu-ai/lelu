@@ -1,9 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Shield, RefreshCw, CheckCircle, Info, ChevronDown, ChevronUp, Bot, Key } from "lucide-react";
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { CheckCircle, Info, ChevronDown, ChevronUp, Bot, Key } from "lucide-react";
+import { Badge } from "@/components/Badge";
+import { fmt } from "@/components/app/charts";
+import { EventDetail } from "@/components/app/EventDetail";
+import { btnSm, Drawer, EmptyState, ErrorState, linkCls, Page, PageHeader, Panel, Segmented, SkeletonRows, TimeAgo, useApi } from "@/components/app/kit";
+import type { ActivityResponse, DashboardEvent } from "@/lib/activity";
+import { classifyDecision, KIND_INFO } from "@/lib/decision-explain";
 import { type NHIEntry, type RiskLevel, scoreNHI } from "@/lib/nhi-scoring";
 import { DECISION_COLOR, ui } from "@/lib/ui";
+import { cn } from "@/lib/utils";
 
 type AgentStatus = "active" | "suspended" | "revoked";
 interface ApiKey { id: string; name: string; keyPrefix: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; revoked: boolean; }
@@ -59,6 +67,8 @@ function NHICard({ entry }: { entry: NHIEntry }) {
   return (
     <div className="overflow-hidden">
       <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded(v => !v)}
         className="flex w-full items-start gap-3 px-5 py-4 text-left transition-colors hover:bg-zinc-50 sm:gap-4 dark:hover:bg-white/[0.02]"
       >
@@ -122,199 +132,130 @@ function NHICard({ entry }: { entry: NHIEntry }) {
   );
 }
 
-export default function NHIPage() {
-  const [nhis, setNhis] = useState<NHIEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [scanning, setScanning] = useState(false);
+const lastEvents = (q: string) => `/api/dashboard/events?calls=1&decision=denied&range=30d&limit=25&q=${encodeURIComponent(q)}`;
+
+function buildEntries(agents: Agent[], keys: ApiKey[], seen: Map<string, string>): NHIEntry[] {
+  const agentEntries = agents.map((a) => ({
+    id: a.id,
+    type: "registered_agent" as const,
+    name: a.name,
+    status: a.status,
+    scopes: a.scopes ?? [],
+    lastSeen: seen.get(a.name) ?? a.lastSeenAt ?? a.createdAt,
+    createdAt: a.createdAt,
+    agentType: a.agentType,
+    ownerEmail: a.ownerEmail,
+  }));
+  const keyEntries = keys.filter((k) => !k.revoked).map((k) => ({
+    id: k.id,
+    type: "api_key" as const,
+    name: k.name,
+    status: "active",
+    scopes: [],
+    lastSeen: k.lastUsedAt,
+    createdAt: k.createdAt,
+    keyPrefix: k.keyPrefix,
+    expiresAt: k.expiresAt,
+  }));
+  return [...agentEntries, ...keyEntries].map((e) => ({ ...e, ...scoreNHI(e) })).sort((a, b) => b.riskScore - a.riskScore);
+}
+
+export default function SecurityPage() {
+  const agents = useApi<{ agents: Agent[] }>("/api/agents");
+  const keys = useApi<{ keys: ApiKey[] }>("/api/dashboard/keys");
+  const activity = useApi<ActivityResponse>("/api/dashboard/activity?range=30d", 30_000);
+  const injections = useApi<{ events: DashboardEvent[] }>(lastEvents("prompt injection"), 15_000);
+  const destructive = useApi<{ events: DashboardEvent[] }>(lastEvents("destructive"), 15_000);
   const [filter, setFilter] = useState<RiskLevel | "all">("all");
+  const [selected, setSelected] = useState<DashboardEvent | null>(null);
 
-  const buildNHIs = useCallback(async () => {
-    const [agentsRes, keysRes] = await Promise.all([
-      fetch("/api/agents"),
-      fetch("/api/dashboard/keys"),
-    ]);
-
-    const agentData = agentsRes.ok ? await agentsRes.json() : { agents: [] };
-    const keyData = keysRes.ok ? await keysRes.json() : { keys: [] };
-
-    const entries: NHIEntry[] = [];
-
-    // Registered agents
-    for (const a of (agentData.agents as Agent[]) ?? []) {
-      const base = {
-        id: a.id,
-        type: "registered_agent" as const,
-        name: a.name,
-        status: a.status,
-        scopes: a.scopes ?? [],
-        lastSeen: a.lastSeenAt ?? a.createdAt,
-        createdAt: a.createdAt,
-        agentType: a.agentType,
-        ownerEmail: a.ownerEmail,
-      };
-      const { riskScore, riskLevel, findings } = scoreNHI(base);
-      entries.push({ ...base, riskScore, riskLevel, findings });
-    }
-
-    // API keys
-    for (const k of (keyData.keys as ApiKey[]) ?? []) {
-      if (k.revoked) continue;
-      const base = {
-        id: k.id,
-        type: "api_key" as const,
-        name: k.name,
-        status: "active",
-        scopes: [],
-        lastSeen: k.lastUsedAt,
-        createdAt: k.createdAt,
-        keyPrefix: k.keyPrefix,
-        expiresAt: k.expiresAt,
-      };
-      const { riskScore, riskLevel, findings } = scoreNHI(base);
-      entries.push({ ...base, riskScore, riskLevel, findings });
-    }
-
-    // Sort by risk score descending
-    entries.sort((a, b) => b.riskScore - a.riskScore);
-    return entries;
-  }, []);
-
-  useEffect(() => {
-    buildNHIs().then(setNhis).finally(() => setLoading(false));
-  }, [buildNHIs]);
-
-  async function handleScan() {
-    setScanning(true);
-    const fresh = await buildNHIs();
-    setNhis(fresh);
-    setScanning(false);
-  }
-
-  const filtered = filter === "all" ? nhis : nhis.filter(n => n.riskLevel === filter);
-
-  const counts = nhis.reduce((acc, n) => {
-    acc[n.riskLevel] = (acc[n.riskLevel] ?? 0) + 1;
-    return acc;
-  }, {} as Record<string, number>);
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-950 dark:border-white/15 dark:border-t-white" />
-          <p className="text-[13px] text-zinc-500">Loading…</p>
-        </div>
-      </div>
-    );
-  }
+  const entries = useMemo(
+    () => agents.data && keys.data ? buildEntries(agents.data.agents, keys.data.keys, new Map(activity.data?.actors.map((a) => [a.name, a.lastSeen]))) : null,
+    [agents.data, keys.data, activity.data],
+  );
+  const events = useMemo(() => {
+    if (!injections.data || !destructive.data) return null;
+    const all = new Map([...injections.data.events, ...destructive.data.events].map((e) => [e.id, e]));
+    return [...all.values()]
+      .filter((e) => KIND_INFO[classifyDecision(e.decision, e.reason)].security)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 12);
+  }, [injections.data, destructive.data]);
+  const eventsError = injections.error || destructive.error;
+  const identityError = agents.error || keys.error;
+  const count = (k: string) => activity.data?.kinds.find((x) => x.kind === k)?.count ?? 0;
+  const shown = entries?.filter((e) => filter === "all" || e.riskLevel === filter) ?? [];
+  const levels = (["critical", "high", "medium", "low", "none"] as RiskLevel[]).map((l) => ({ level: l, n: entries?.filter((e) => e.riskLevel === l).length ?? 0 }));
 
   return (
-    <div className="relative">
-      <main className="mx-auto max-w-6xl px-5 py-10">
-        {/* Header */}
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Security</h1>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-              Non-human identity posture — agents and API keys scored against the OWASP NHI top 10.
-            </p>
-          </div>
-          <button onClick={handleScan} disabled={scanning} className={`${ui.btnSecondary} self-start sm:self-auto`}>
-            <RefreshCw className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} />
-            {scanning ? "Scanning…" : "Rescan"}
-          </button>
-        </div>
+    <Page>
+      <PageHeader title="Security" sub="Attacks and dangerous actions Lelu stopped, and the agents and keys that carry the most risk." />
 
-        {/* Risk summary cards */}
-        <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          {(["critical", "high", "medium", "low"] as RiskLevel[]).map(level => {
-            const cfg = RISK_CONFIG[level];
-            const count = counts[level] ?? 0;
-            const selected = filter === level;
-            return (
-              <button
-                key={level}
-                onClick={() => setFilter(f => f === level ? "all" : level)}
-                aria-pressed={selected}
-                className={`rounded-2xl border bg-white p-5 text-left transition-colors dark:bg-white/[0.02] ${
-                  selected
-                    ? "border-zinc-950 dark:border-white/60"
-                    : "border-zinc-200 hover:border-zinc-300 dark:border-white/[0.08] dark:hover:border-white/[0.16]"
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: cfg.color }} />
-                  <span className="text-[13px] text-zinc-600 dark:text-zinc-400">{cfg.label}</span>
-                </div>
-                <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">{count}</p>
-                <p className="mt-1 text-[12px] text-zinc-500">{selected ? "Filtering — click to clear" : count === 1 ? "identity" : "identities"}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Filter chips */}
-        <div className="mb-4 flex flex-wrap items-center gap-1.5">
-          {([["all", "All"], ["critical", "Critical"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["none", "Clean"]] as [string, string][]).map(([val, label]) => (
-            <button
-              key={val}
-              onClick={() => setFilter(val as RiskLevel | "all")}
-              className={`h-8 rounded-lg px-3 text-[13px] font-medium transition-colors ${
-                filter === val
-                  ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
-                  : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* NHI list */}
-        {nhis.length === 0 ? (
-          <div className={`${ui.card} px-6 py-14 text-center`}>
-            <Shield className="mx-auto mb-3 h-5 w-5 text-zinc-400" />
-            <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No identities found</p>
-            <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
-              Register an agent or create an API key to get started.
-            </p>
-            <div className="mt-5 flex justify-center gap-2">
-              <a href="/agents" className={ui.btnPrimary}>Register an agent</a>
-              <a href="/api-key" className={ui.btnSecondary}>Create an API key</a>
-            </div>
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className={`${ui.card} px-6 py-14 text-center`}>
-            <p className="text-[15px] font-medium text-zinc-950 dark:text-white">Nothing here</p>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">No identities in this risk category.</p>
-            <button onClick={() => setFilter("all")} className={`${ui.btnSecondary} mt-5`}>
-              Show all
-            </button>
-          </div>
-        ) : (
-          <div className={`${ui.card} divide-y overflow-hidden ${ui.divide}`}>
-            {filtered.map(entry => <NHICard key={entry.id} entry={entry} />)}
-          </div>
+      <Panel
+        flush
+        className="mb-4"
+        title="Blocked threats"
+        sub={activity.data ? `Last 30 days: ${fmt(count("injection"))} prompt ${count("injection") === 1 ? "injection" : "injections"}, ${fmt(count("destructive"))} destructive ${count("destructive") === 1 ? "action" : "actions"}` : "Last 30 days"}
+        right={<Link href="/audit?decision=denied&range=30d" className={linkCls}>All denied calls</Link>}
+      >
+        {events === null ? (eventsError
+          ? <ErrorState message={eventsError} onRetry={() => { injections.reload(); destructive.reload(); }} />
+          : <SkeletonRows rows={4} />
+        ) : events.length === 0 ? <EmptyState title="No threats in the last 30 days" body="Prompt injections and attempts to delete data or run commands show up here." /> : (
+          <ol className="px-4 py-3 sm:px-5">
+            {events.map((e, i) => {
+              const kind = classifyDecision(e.decision, e.reason);
+              return (
+                <li key={e.id} className="relative">
+                  {i < events.length - 1 && <span aria-hidden className="absolute bottom-[-12px] left-[4px] top-[26px] w-px bg-zinc-200 dark:bg-white/[0.1]" />}
+                  <button type="button" onClick={() => setSelected(e)} className="flex w-full items-start gap-3.5 rounded-lg py-2 text-left">
+                    <span aria-hidden className="mt-[7px] h-[9px] w-[9px] shrink-0 rounded-full" style={{ background: kind === "injection" ? DECISION_COLOR.deny : DECISION_COLOR.human_review }} />
+                    <span className="min-w-0 flex-1 text-[13.5px] text-zinc-600 dark:text-zinc-400">
+                      <span className="font-medium text-zinc-950 dark:text-white">{KIND_INFO[kind].label}</span> from {e.actor}, calling <code className="break-all font-mono text-[12.5px] text-zinc-800 dark:text-zinc-200">{e.action}</code>
+                    </span>
+                    <span className="hidden sm:block"><Badge decision={e.decision} /></span>
+                    <TimeAgo at={e.createdAt} className="w-14 pt-0.5 text-right text-[12px] text-zinc-500" />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
         )}
+      </Panel>
 
-        {/* OWASP legend */}
-        <div className={`${ui.inset} mt-6 p-5`}>
-          <h3 className="mb-3 text-[14px] font-semibold text-zinc-950 dark:text-white">OWASP NHI checks active</h3>
-          <div className="grid grid-cols-1 gap-2 text-[13px] text-zinc-600 sm:grid-cols-2 dark:text-zinc-400">
-            {[
-              ["NHI-01", "Improper offboarding — revoked/stale identities still active"],
-              ["NHI-05", "Overprivileged — wildcard or admin-level scopes"],
-              ["NHI-07", "Long-lived secrets — no expiry on API keys"],
-              ["NHI-10", "No accountable owner assigned"],
-            ].map(([id, desc]) => (
-              <div key={id} className="flex items-start gap-2">
-                <span className="shrink-0 font-mono text-[12px] font-medium text-zinc-950 dark:text-white">{id}</span>
-                <span>{desc}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </main>
-    </div>
+      <Panel flush title="Agents and keys by risk" sub="Scored against four checks from the OWASP non-human identity top 10">
+        {entries === null ? (identityError
+          ? <ErrorState message={identityError} onRetry={() => { agents.reload(); keys.reload(); }} />
+          : <SkeletonRows />
+        ) : entries.length === 0 ? (
+          <EmptyState title="Nothing to score yet" body="Register an agent or create an API key and its risk shows up here.">
+            <Link href="/agents?new=1" className={cn(ui.btnPrimary, btnSm)}>Register an agent</Link>
+            <Link href="/api-key?new=1" className={cn(ui.btnSecondary, btnSm)}>Create an API key</Link>
+          </EmptyState>
+        ) : (
+          <>
+            <div className="no-scrollbar overflow-x-auto border-b border-zinc-200 px-4 py-3 sm:px-5 dark:border-white/[0.06]">
+              <Segmented label="Risk level" value={filter} onChange={setFilter} options={[{ value: "all" as const, label: `All ${entries.length}` }, ...levels.map((l) => ({ value: l.level, label: `${l.level === "none" ? "Clean" : RISK_CONFIG[l.level].label} ${l.n}` }))]} />
+            </div>
+            {shown.length === 0
+              ? <EmptyState title="None at this level" />
+              : <div className={`divide-y ${ui.divide}`}>{shown.map((e) => <NHICard key={e.id} entry={e} />)}</div>}
+          </>
+        )}
+      </Panel>
+
+      <dl className="mt-5 grid gap-x-8 gap-y-2 text-[13px] text-zinc-600 sm:grid-cols-2 dark:text-zinc-400">
+        {[
+          ["NHI-01", "Suspended, revoked or unused for 30 days"],
+          ["NHI-05", "Wildcard, admin or too many scopes"],
+          ["NHI-07", "API keys that never expire"],
+          ["NHI-10", "Agents with no owner"],
+        ].map(([id, text]) => (
+          <div key={id} className="flex gap-3"><dt className="shrink-0 font-mono text-[12px] leading-5 text-zinc-950 dark:text-white">{id}</dt><dd>{text}</dd></div>
+        ))}
+      </dl>
+
+      <Drawer open={!!selected} onClose={() => setSelected(null)} title="Blocked threat">{selected && <EventDetail event={selected} />}</Drawer>
+    </Page>
   );
 }

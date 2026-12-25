@@ -22,18 +22,20 @@ const SITE_LINKS = [
   { name: "About", href: "/about" },
 ];
 
-/* Product (signed-in) pages: shown as a tab row under the top bar. */
+/* Product (signed-in) pages, linked from the account menu. On those pages
+   themselves components/app/AppShell.tsx replaces this bar. */
 const APP_LINKS = [
   { name: "Overview", href: "/dashboard" },
+  { name: "Reviews", href: "/reviews" },
+  { name: "Activity", href: "/audit" },
+  { name: "Security", href: "/nhi" },
+  { name: "Connect", href: "/connect" },
   { name: "Agents", href: "/agents" },
   { name: "Policies", href: "/policies" },
-  { name: "Reviews", href: "/reviews" },
-  { name: "Audit Log", href: "/audit" },
-  { name: "API Keys", href: "/api-key" },
-  { name: "Security", href: "/nhi" },
+  { name: "API keys", href: "/api-key" },
 ];
 
-const APP_PREFIXES = ["/dashboard", "/agents", "/policies", "/audit", "/api-key", "/nhi", "/admin", "/traces", "/reviews"];
+const APP_PREFIXES = ["/dashboard", "/agents", "/policies", "/audit", "/api-key", "/nhi", "/admin", "/traces", "/connect", "/reviews"];
 const HIDDEN_ON = ["/demo", "/login", "/register", "/forgot-password", "/reset-password"];
 
 export function isAppRoute(pathname: string) {
@@ -90,7 +92,6 @@ export function SiteNav() {
   if (HIDDEN_ON.includes(pathname)) return null;
 
   const signedIn = user !== null && user !== "loading";
-  const showAppTabs = signedIn && isAppRoute(pathname);
   const appLinks = signedIn && user.isAdmin ? [...APP_LINKS, { name: "Admin", href: "/admin" }] : APP_LINKS;
   const initials = signedIn
     ? (user.name || user.email).split(/[\s@]/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase()
@@ -141,14 +142,12 @@ export function SiteNav() {
 
           {signedIn && (
             <>
-              {!isAppRoute(pathname) && (
-                <Link
-                  href="/dashboard"
-                  className="hidden h-9 items-center rounded-lg border border-zinc-300 px-3.5 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100 sm:inline-flex dark:border-white/[0.14] dark:text-white dark:hover:bg-white/[0.06]"
-                >
-                  Dashboard
-                </Link>
-              )}
+              <Link
+                href="/dashboard"
+                className="hidden h-9 items-center rounded-lg border border-zinc-300 px-3.5 text-[14px] font-medium text-zinc-950 transition hover:bg-zinc-100 sm:inline-flex dark:border-white/[0.14] dark:text-white dark:hover:bg-white/[0.06]"
+              >
+                Dashboard
+              </Link>
               <div className="relative" ref={menuRef}>
                 <button
                   onClick={() => setMenuOpen((v) => !v)}
@@ -235,28 +234,6 @@ export function SiteNav() {
           </div>
         )}
       </nav>
-
-      {showAppTabs && (
-        <div className="mx-auto max-w-6xl px-5">
-          <div className="no-scrollbar -mb-px flex gap-1 overflow-x-auto">
-            {appLinks.map((l) => {
-              const active = isActive(pathname, l.href) || (l.href === "/audit" && pathname.startsWith("/traces"));
-              return (
-                <Link
-                  key={l.href}
-                  href={l.href}
-                  className={`relative whitespace-nowrap px-3 pb-3 pt-1 text-[14px] transition-colors ${
-                    active ? "text-zinc-950 dark:text-white" : "text-zinc-500 hover:text-zinc-950 dark:hover:text-white"
-                  }`}
-                >
-                  {l.name}
-                  {active && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-zinc-950 dark:bg-white" />}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </header>
   );
 }

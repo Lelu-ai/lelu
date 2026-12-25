@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { SiteNav } from "@/components/SiteNav";
-import { ConditionalFooter } from "@/components/ConditionalFooter";
+import { SiteChrome } from "@/components/SiteChrome";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { cn } from "@/lib/utils";
 
@@ -37,9 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           enableSystem={false}
           disableTransitionOnChange
         >
-          <SiteNav />
-          <main className="flex-1">{children}</main>
-          <ConditionalFooter />
+          <SiteChrome>{children}</SiteChrome>
         </ThemeProvider>
       </body>
     </html>

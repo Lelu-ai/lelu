@@ -1,97 +1,73 @@
+import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
-import { getTrace } from "@/lib/api";
+import { getNearbyEvents, getTraceEvents, type DashboardEvent } from "@/lib/activity";
+import { getTrace, type AuditEvent } from "@/lib/api";
 import { getCurrentUser } from "@/lib/auth";
-import { AuditTable } from "@/components/AuditTable";
-import { Badge } from "@/components/Badge";
-import { ui } from "@/lib/ui";
+import { TraceView } from "@/components/app/TraceView";
+import { ErrorState, Page, PageHeader } from "@/components/app/kit";
 
 export const dynamic = "force-dynamic";
 
 // Trace ids are generated ids (UUIDs, req_<hex>); anything else is not one.
 const TRACE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
-export default async function TracePage({
-  params,
-}: {
-  params: Promise<{ traceId: string }>;
-}) {
+function fromPlatform(e: AuditEvent): DashboardEvent {
+  return {
+    id: String(e.id), traceId: e.trace_id, actor: e.actor, action: e.action, decision: e.decision,
+    reason: e.reason ?? "", rule: "", policyName: null, confidence: e.confidence_score, latencyMs: e.latency_ms,
+    keyId: null, keyName: null, inputHash: null, outputHash: null, policyDigest: null,
+    trustTier: e.trust_tier ?? null, confidenceSource: e.confidence_source ?? null,
+    providerSignalPresent: e.provider_signal_present ?? null, seq: null, kid: null, isCall: true,
+    createdAt: new Date(e.created_at || e.timestamp).toISOString(),
+  };
+}
+
+export default async function TracePage({ params }: { params: Promise<{ traceId: string }> }) {
   const { traceId } = await params;
 
   // The middleware only checks that a session cookie is present; this checks
   // the session itself (signature, expiry, not logged out).
   const user = await getCurrentUser();
   if (!user) redirect(`/login?next=${encodeURIComponent(`/traces/${traceId}`)}`);
-
   if (!TRACE_ID_RE.test(traceId)) notFound();
-  // Only this user's tenant: another tenant's trace looks the same as a
-  // missing one. In the cloud the tenant is the user's id. A single-tenant
-  // self-hosted install, whose engine logs under one tenant ("default"), sets
-  // LELU_DASHBOARD_TENANT so every signed-in user sees that tenant.
-  const tenantId = process.env.LELU_DASHBOARD_TENANT?.trim() || user.userId;
-  const trace = await getTrace(traceId, tenantId);
-  if (!trace) notFound();
 
-  const avgConf =
-    trace.events.length > 0
-      ? trace.events.reduce((s, e) => s + e.confidence_score, 0) / trace.events.length
-      : 0;
+  // Calls made with an API key are logged in this app's own database, which is
+  // what Activity lists. A self-hosted engine logs to the platform service
+  // instead, under its tenant: LELU_DASHBOARD_TENANT for a single-tenant
+  // install, otherwise the user's id. Either way only this user's tenant is
+  // read, and another tenant's trace looks the same as a missing one.
+  let events: DashboardEvent[] = [];
+  let failed = false;
+  try {
+    events = await getTraceEvents(user.userId, traceId);
+  } catch (err) {
+    console.error("[traces]", err);
+    failed = true;
+  }
+  if (events.length === 0 && process.env.PLATFORM_URL) {
+    try {
+      const trace = await getTrace(traceId, process.env.LELU_DASHBOARD_TENANT?.trim() || user.userId);
+      if (trace) events = trace.events.map(fromPlatform);
+    } catch (err) {
+      console.error("[traces] platform", err);
+      failed = true;
+    }
+  }
+  if (events.length === 0 && !failed) notFound();
 
-  const decisions = Array.from(new Set(trace.events.map((e) => e.decision)));
+  const local = events.length > 0 && events[0].inputHash !== null;
+  const nearby = local ? await getNearbyEvents(user.userId, events[0]).catch(() => []) : [];
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-10">
-      <a
-        href="/audit"
-        className="mb-6 inline-flex items-center gap-1.5 text-[13px] text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Audit log
-      </a>
-
-      <header className="mb-8">
-        <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">Trace</h1>
-        <p className="mt-1 break-all font-mono text-[13px] text-zinc-500">{traceId}</p>
-      </header>
-
-      <div className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
-        <div className={`${ui.card} p-5`}>
-          <p className="text-[13px] text-zinc-600 dark:text-zinc-400">Events</p>
-          <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">
-            {trace.events.length}
-          </p>
-        </div>
-        <div className={`${ui.card} p-5`}>
-          <p className="text-[13px] text-zinc-600 dark:text-zinc-400">Avg confidence</p>
-          <p className="mt-2 text-[30px] font-semibold tabular-nums tracking-tight text-zinc-950 dark:text-white">
-            {(avgConf * 100).toFixed(0)}%
-          </p>
-        </div>
-        <div className={`${ui.card} p-5`}>
-          <p className="text-[13px] text-zinc-600 dark:text-zinc-400">Decisions</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {decisions.length === 0 ? (
-              <span className="text-[14px] text-zinc-500">None</span>
-            ) : (
-              decisions.map((d) => <Badge key={d} decision={d} size="md" />)
-            )}
-          </div>
-        </div>
-      </div>
-
-      {trace.events.length > 0 && (
-        <div className={`${ui.card} mb-8 p-5`}>
-          <p className="text-[13px] text-zinc-600 dark:text-zinc-400">Actors involved</p>
-          <p className="mt-2 font-mono text-[14px] text-zinc-950 dark:text-white">
-            {Array.from(new Set(trace.events.map((e) => e.actor))).join(", ")}
-          </p>
-        </div>
-      )}
-
-      <h2 className="mb-3 text-[15px] font-semibold text-zinc-950 dark:text-white">Events</h2>
-      <div className={`${ui.card} overflow-hidden`}>
-        <AuditTable events={trace.events} />
-      </div>
-    </div>
+    <Page>
+      <Link href="/audit" className="mb-4 inline-flex items-center gap-1.5 text-[13px] text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white">
+        <ArrowLeft className="h-3.5 w-3.5" /> Activity
+      </Link>
+      <PageHeader title="Trace" sub={<span className="break-all font-mono text-[13px]">{traceId}</span>} />
+      {events.length === 0
+        ? <ErrorState message="This trace couldn't be loaded. Reload the page to try again." />
+        : <TraceView events={events} nearby={nearby} />}
+    </Page>
   );
 }

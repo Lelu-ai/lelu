@@ -1,522 +1,130 @@
 "use client";
 
-import { useState, useEffect, FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { AlertTriangle, ChevronDown, Plus } from "lucide-react";
+import { fmt } from "@/components/app/charts";
+import { api, btnSm, ConfirmDialog, CopyButton, EmptyState, ErrorState, errorMessage, Field, FormError, Modal, Page, PageHeader, Panel, SkeletonRows, TimeAgo, useApi, useToast } from "@/components/app/kit";
+import type { ActivityResponse } from "@/lib/activity";
+import type { ApiKey } from "@/lib/apikeys";
 import { DECISION_COLOR, ui } from "@/lib/ui";
+import { cn } from "@/lib/utils";
 
-const MODAL =
-  "relative w-full rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.08] dark:bg-[#0E0F14]";
-const DANGER_BTN =
-  "inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 text-[14px] font-medium text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50";
+const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+const EXPIRY = [{ value: "30", label: "30 days" }, { value: "90", label: "90 days" }, { value: "365", label: "1 year" }, { value: "", label: "Never" }];
 
-interface ApiKey {
-  id: string;
-  name: string;
-  keyPrefix: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-  revoked: boolean;
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function formatDate(iso: string | null): string {
-  if (!iso) return "Never";
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function KeyRow({
-  k,
-  onRevoke,
-}: {
-  k: ApiKey;
-  onRevoke: (id: string, name: string) => void;
-}) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-3.5">
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 mb-1">
-          <span className="text-[14px] font-medium text-zinc-950 dark:text-white truncate">
-            {k.name}
-          </span>
-          {k.revoked && (
-            <span className={`${ui.badge} shrink-0 py-0 text-[11px]`}>
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: DECISION_COLOR.deny }} />
-              Revoked
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
-          <code className="text-[13px] font-mono text-zinc-600 dark:text-zinc-400">
-            lelu_sk_{k.keyPrefix}••••••••••••••
-          </code>
-          <span className="text-[12px] text-zinc-500">
-            Created {formatDate(k.createdAt)}
-          </span>
-          <span className="text-[12px] text-zinc-500">
-            Last used {formatDate(k.lastUsedAt)}
-          </span>
-        </div>
-      </div>
-      {!k.revoked && (
-        <button
-          onClick={() => onRevoke(k.id, k.name)}
-          className="shrink-0 rounded-md px-2.5 py-1.5 text-[13px] text-zinc-600 transition-colors hover:bg-red-500/10 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
-        >
-          Revoke
-        </button>
-      )}
-    </div>
-  );
-}
-
-// ── Create Modal ──────────────────────────────────────────────────────────────
-
-function CreateModal({
-  onClose,
-  onCreated,
-}: {
-  onClose: () => void;
-  onCreated: (key: ApiKey, fullKey: string) => void;
-}) {
+function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (k: ApiKey, full: string) => void }) {
   const [name, setName] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [days, setDays] = useState("90");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
+  useEffect(() => { if (open) { setName(""); setDays("90"); setError(""); } }, [open]);
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!name.trim()) return setError("Give the key a name.");
+    setBusy(true);
     setError("");
-    setLoading(true);
     try {
-      const res = await fetch("/api/dashboard/keys", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to create key");
-        return;
-      }
-      onCreated(data.key, data.fullKey);
-    } catch {
-      setError("Something went wrong. Please try again.");
+      const d = await api<{ key: ApiKey; fullKey: string }>("/api/dashboard/keys", { method: "POST", body: { name: name.trim(), ...(days ? { expiresInDays: Number(days) } : {}) } });
+      onCreated(d.key, d.fullKey);
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className={`${MODAL} max-w-[420px]`}>
-        <h2 className="mb-1 text-[18px] font-semibold text-zinc-950 dark:text-white">
-          Create API key
-        </h2>
-        <p className="mb-5 text-[14px] text-zinc-600 dark:text-zinc-400">
-          Give your key a name so you can identify it later.
-        </p>
-
-        <form onSubmit={submit} className="space-y-4">
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="key-name" className={ui.label}>
-              Key name
-            </label>
-            <input
-              id="key-name"
-              type="text"
-              autoFocus
-              required
-              maxLength={64}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Production, Local dev, CI"
-              className={ui.input}
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={onClose} className={ui.btnSecondary}>
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading || !name.trim()}
-              className={`${ui.btnPrimary} disabled:cursor-not-allowed`}
-            >
-              {loading ? "Creating…" : "Create key"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <Modal open={open} onClose={onClose} title="Create an API key" size="sm"
+      footer={<><button type="button" onClick={onClose} className={ui.btnSecondary}>Cancel</button><button type="submit" form="create-key" disabled={busy} className={ui.btnPrimary}>{busy ? "Creating…" : "Create key"}</button></>}>
+      <form id="create-key" onSubmit={submit} className="space-y-4">
+        {error && <FormError>{error}</FormError>}
+        <Field label="Name" hint="One key per agent or environment makes it easy to cut off just one.">{(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus placeholder="billing-agent, production" className={ui.input} />}</Field>
+        <Field label="Expires after" hint={days ? "Calls with the key are refused once it expires." : "A leaked key that never expires works until someone revokes it."}>{(p) => <select {...p} value={days} onChange={(e) => setDays(e.target.value)} className={cn(ui.input, "dark:bg-[#0E0F14]")}>{EXPIRY.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>}</Field>
+      </form>
+    </Modal>
   );
 }
 
-// ── Reveal Modal ──────────────────────────────────────────────────────────────
-
-function RevealModal({
-  keyName,
-  fullKey,
-  onClose,
-}: {
-  keyName: string;
-  fullKey: string;
-  onClose: () => void;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  function copy() {
-    navigator.clipboard.writeText(fullKey);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50" />
-      <div className={`${MODAL} max-w-[480px]`}>
-        {/* Header */}
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-zinc-200 dark:border-white/[0.08]">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={DECISION_COLOR.allow} strokeWidth="2">
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
-          </div>
-          <div>
-            <h2 className="text-[18px] font-semibold text-zinc-950 dark:text-white">
-              Key created
-            </h2>
-            <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{keyName}</p>
-          </div>
-        </div>
-
-        {/* Warning */}
-        <div className={`${ui.inset} mb-4 flex items-start gap-2.5 px-3.5 py-3 text-[13px] text-zinc-700 dark:text-zinc-300`}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={DECISION_COLOR.human_review} strokeWidth="2" className="shrink-0 mt-0.5">
-            <path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
-          <span>
-            <strong>Copy this key now.</strong> It won&apos;t be shown again — we only store a hash.
-          </span>
-        </div>
-
-        {/* Key block */}
-        <div className={`${ui.code} mb-4`}>
-          <code className="block break-all text-zinc-950 dark:text-white">
-            {fullKey}
-          </code>
-        </div>
-
-        <div className="flex gap-2">
-          <button onClick={copy} className={`${ui.btnPrimary} flex-1`}>
-            {copied ? (
-              <>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path d="M20 6 9 17l-5-5" />
-                </svg>
-                Copied
-              </>
-            ) : (
-              <>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="9" y="9" width="13" height="13" rx="2" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
-                Copy key
-              </>
-            )}
-          </button>
-          <button onClick={onClose} className={`${ui.btnSecondary} flex-1`}>
-            Done
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+function expiryState(k: ApiKey): { text: string; color?: string } {
+  if (!k.expiresAt) return { text: "Never expires" };
+  const left = new Date(k.expiresAt).getTime() - Date.now();
+  if (left <= 0) return { text: `Expired ${date(k.expiresAt)}`, color: DECISION_COLOR.deny };
+  if (left < 7 * 86_400_000) return { text: `Expires in ${Math.ceil(left / 86_400_000)}d`, color: DECISION_COLOR.human_review };
+  return { text: `Expires ${date(k.expiresAt)}` };
 }
 
-// ── Revoke Confirm Modal ──────────────────────────────────────────────────────
+function KeysView() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const toast = useToast();
+  const keys = useApi<{ keys: ApiKey[] }>("/api/dashboard/keys");
+  const activity = useApi<ActivityResponse>("/api/dashboard/activity?range=30d");
+  const [create, setCreate] = useState(false);
+  const [reveal, setReveal] = useState<{ name: string; full: string } | null>(null);
+  const [revoke, setRevoke] = useState<ApiKey | null>(null);
+  useEffect(() => {
+    if (params.get("new")) { setCreate(true); router.replace("/api-key", { scroll: false }); }
+  }, [params, router]);
 
-function RevokeModal({
-  keyName,
-  onConfirm,
-  onClose,
-  loading,
-}: {
-  keyName: string;
-  onConfirm: () => void;
-  onClose: () => void;
-  loading: boolean;
-}) {
+  const all = keys.data?.keys ?? [];
+  const active = all.filter((k) => !k.revoked);
+  const revoked = all.filter((k) => k.revoked);
+  const usage = new Map(activity.data?.keys.map((k) => [k.id, k.total]));
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className={`${MODAL} max-w-[400px]`}>
-        <h2 className="mb-1 text-[18px] font-semibold text-zinc-950 dark:text-white">
-          Revoke key?
-        </h2>
-        <p className="text-[14px] text-zinc-600 dark:text-zinc-400 mb-6 leading-relaxed">
-          <strong className="text-zinc-950 dark:text-white">{keyName}</strong> will
-          stop working immediately. Any application using it will lose access.
-          This cannot be undone.
-        </p>
-        <div className="flex justify-end gap-2">
-          <button onClick={onClose} className={ui.btnSecondary}>
-            Cancel
-          </button>
-          <button onClick={onConfirm} disabled={loading} className={DANGER_BTN}>
-            {loading ? "Revoking…" : "Yes, revoke"}
-          </button>
-        </div>
-      </div>
-    </div>
+    <Page>
+      <PageHeader title="API keys" sub="Your agents sign in with these. Lelu stores only a hash, so a key can be seen once, when you create it.">
+        <button type="button" onClick={() => setCreate(true)} className={cn(ui.btnPrimary, btnSm)}><Plus className="h-3.5 w-3.5" /> New API key</button>
+      </PageHeader>
+
+      <Panel flush title="Active keys">
+        {keys.loading ? <SkeletonRows rows={3} /> : keys.error && !keys.data ? <ErrorState message={keys.error} onRetry={keys.reload} /> : active.length === 0 ? (
+          <EmptyState title="No active keys" body="Create one so your agents can call Lelu."><button type="button" onClick={() => setCreate(true)} className={cn(ui.btnPrimary, btnSm)}>Create an API key</button></EmptyState>
+        ) : (
+          <ul className={cn("divide-y", ui.divide)}>
+            {active.map((k) => {
+              const exp = expiryState(k);
+              return (
+                <li key={k.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1.5 px-4 py-3.5 sm:px-5 md:grid-cols-[minmax(0,1fr)_120px_120px_140px_auto]">
+                  <div className="min-w-0"><p className="truncate text-[14px] font-medium text-zinc-950 dark:text-white">{k.name}</p><p className="mt-0.5 truncate font-mono text-[12.5px] text-zinc-500">lelu_sk_{k.keyPrefix}_••••</p></div>
+                  <Link href={`/audit?key=${k.id}`} className="hidden text-[13px] tabular-nums text-zinc-600 underline-offset-4 hover:underline md:block dark:text-zinc-400" title="Calls in the last 30 days">{activity.data ? `${fmt(usage.get(k.id) ?? 0)} calls` : ""}</Link>
+                  <span className="hidden text-[13px] text-zinc-600 md:block dark:text-zinc-400">{k.lastUsedAt ? <>Used <TimeAgo at={k.lastUsedAt} /></> : "Never used"}</span>
+                  <span className="order-last col-span-2 flex items-center gap-2 text-[13px] text-zinc-600 md:order-none md:col-span-1 dark:text-zinc-400">{exp.color && <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: exp.color }} />}{exp.text}</span>
+                  <button type="button" onClick={() => setRevoke(k)} className="rounded-md px-2.5 py-1.5 text-[13px] text-zinc-600 transition-colors hover:bg-red-500/10 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400" aria-label={`Revoke ${k.name}`}>Revoke</button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+
+      {revoked.length > 0 && (
+        <details className="group mt-4">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-[13px] text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"><ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" /> {revoked.length} revoked</summary>
+          <ul className="mt-2 space-y-1.5 pl-5 text-[13px] text-zinc-500">{revoked.map((k) => <li key={k.id}><span className="text-zinc-700 dark:text-zinc-300">{k.name}</span> <span className="font-mono text-[12px]">lelu_sk_{k.keyPrefix}</span>{k.revokedAt && `, revoked ${date(k.revokedAt)}`}</li>)}</ul>
+        </details>
+      )}
+
+      <CreateDialog open={create} onClose={() => setCreate(false)} onCreated={(key, full) => { keys.setData((d) => ({ keys: [key, ...d.keys] })); setCreate(false); setReveal({ name: key.name, full }); }} />
+      <Modal open={!!reveal} onClose={() => setReveal(null)} dismissable={false} title="Copy your key" description={reveal ? `This is the only time you'll see the key for ${reveal.name}.` : ""}
+        footer={<><Link href="/connect" className={ui.btnSecondary}>How to use it</Link><button type="button" onClick={() => setReveal(null)} className={ui.btnPrimary}>I&apos;ve saved it</button></>}>
+        {reveal && <>
+          <div className={cn(ui.inset, "flex items-start gap-2 p-3")}><code className="min-w-0 flex-1 select-all break-all font-mono text-[13px] leading-relaxed text-zinc-950 dark:text-white">{reveal.full}</code><CopyButton text={reveal.full} label="Copy key" /></div>
+          <p className="mt-3 flex gap-2 text-[13px] text-zinc-600 dark:text-zinc-400"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: DECISION_COLOR.human_review }} /> Keep it in a secret store or environment variable, never in code or a prompt.</p>
+        </>}
+      </Modal>
+      <ConfirmDialog open={!!revoke} onClose={() => setRevoke(null)} title={`Revoke ${revoke?.name ?? "key"}?`} confirm="Revoke key" body="Every agent using this key stops working right away. This can't be undone."
+        onConfirm={async () => {
+          if (!revoke) return;
+          await api(`/api/dashboard/keys/${revoke.id}`, { method: "DELETE" });
+          keys.setData((d) => ({ keys: d.keys.map((k) => (k.id === revoke.id ? { ...k, revoked: true, revokedAt: new Date().toISOString() } : k)) }));
+          toast(`${revoke.name} revoked`);
+        }} />
+    </Page>
   );
 }
-
-// ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function ApiKeyPage() {
-  const router = useRouter();
-  const [keys, setKeys] = useState<ApiKey[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showCreate, setShowCreate] = useState(false);
-  const [revealData, setRevealData] = useState<{ key: ApiKey; fullKey: string } | null>(null);
-  const [revokeTarget, setRevokeTarget] = useState<{ id: string; name: string } | null>(null);
-  const [revoking, setRevoking] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/dashboard/keys")
-      .then((r) => {
-        // API keys require an account — send anonymous visitors to sign in.
-        if (r.status === 401) {
-          router.replace("/login?next=/api-key");
-          return null;
-        }
-        return r.json();
-      })
-      .then((d) => {
-        if (d) setKeys(d.keys ?? []);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [router]);
-
-  function handleCreated(key: ApiKey, fullKey: string) {
-    setShowCreate(false);
-    setKeys((prev) => [key, ...prev]);
-    setRevealData({ key, fullKey });
-  }
-
-  async function handleRevoke() {
-    if (!revokeTarget) return;
-    setRevoking(true);
-    try {
-      await fetch(`/api/dashboard/keys/${revokeTarget.id}`, { method: "DELETE" });
-      setKeys((prev) =>
-        prev.map((k) =>
-          k.id === revokeTarget.id ? { ...k, revoked: true } : k
-        )
-      );
-    } finally {
-      setRevoking(false);
-      setRevokeTarget(null);
-    }
-  }
-
-  const activeKeys = keys.filter((k) => !k.revoked);
-  const revokedKeys = keys.filter((k) => k.revoked);
-
-  return (
-    <>
-      {showCreate && (
-        <CreateModal
-          onClose={() => setShowCreate(false)}
-          onCreated={handleCreated}
-        />
-      )}
-      {revealData && (
-        <RevealModal
-          keyName={revealData.key.name}
-          fullKey={revealData.fullKey}
-          onClose={() => setRevealData(null)}
-        />
-      )}
-      {revokeTarget && (
-        <RevokeModal
-          keyName={revokeTarget.name}
-          onConfirm={handleRevoke}
-          onClose={() => setRevokeTarget(null)}
-          loading={revoking}
-        />
-      )}
-
-      <main className="mx-auto max-w-6xl px-5 py-10">
-        {/* Header */}
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950 dark:text-white">API keys</h1>
-            <p className="mt-1 text-[14px] text-zinc-600 dark:text-zinc-400">
-              Keys authenticate your application with the Lelu engine. Each key is shown only once at creation.
-            </p>
-          </div>
-          <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} shrink-0 self-start sm:self-auto`}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            New key
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-          <div className="space-y-6 lg:col-span-3">
-            {/* Active Keys */}
-            <div className={`${ui.card} overflow-hidden`}>
-              <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-white/[0.06]">
-                <h2 className="text-[15px] font-semibold text-zinc-950 dark:text-white">Active keys</h2>
-                <span className="font-mono text-[12px] tabular-nums text-zinc-500">
-                  {activeKeys.length} {activeKeys.length === 1 ? "key" : "keys"}
-                </span>
-              </div>
-
-              {loading ? (
-                <div className="py-12 text-center text-[14px] text-zinc-500">Loading…</div>
-              ) : activeKeys.length === 0 ? (
-                <div className="px-6 py-14 text-center">
-                  <p className="text-[15px] font-medium text-zinc-950 dark:text-white">No active keys</p>
-                  <p className="mx-auto mt-1 max-w-sm text-[14px] text-zinc-600 dark:text-zinc-400">
-                    Create your first key to start making API requests.
-                  </p>
-                  <button onClick={() => setShowCreate(true)} className={`${ui.btnPrimary} mt-5`}>
-                    Create key
-                  </button>
-                </div>
-              ) : (
-                <div className={`divide-y ${ui.divide}`}>
-                  {activeKeys.map((k) => (
-                    <KeyRow key={k.id} k={k} onRevoke={(id, name) => setRevokeTarget({ id, name })} />
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Revoked Keys (collapsed section) */}
-            {revokedKeys.length > 0 && (
-              <details className={`${ui.card} group overflow-hidden`}>
-                <summary className="flex cursor-pointer select-none list-none items-center justify-between px-5 py-3.5">
-                  <span className="text-[14px] font-medium text-zinc-600 dark:text-zinc-400">
-                    Revoked keys ({revokedKeys.length})
-                  </span>
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    className="text-zinc-400 transition-transform group-open:rotate-180"
-                  >
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
-                </summary>
-                <div className={`divide-y border-t border-zinc-200 dark:border-white/[0.06] ${ui.divide}`}>
-                  {revokedKeys.map((k) => (
-                    <KeyRow key={k.id} k={k} onRevoke={() => {}} />
-                  ))}
-                </div>
-              </details>
-            )}
-          </div>
-
-          {/* Quick Start (visible only when there are active keys) */}
-          {activeKeys.length > 0 && (
-            <div className={`${ui.card} self-start p-5 lg:col-span-2`}>
-              <h3 className="mb-4 text-[15px] font-semibold text-zinc-950 dark:text-white">Quick start</h3>
-              <div className="space-y-4">
-                {[
-                  { label: "1. Install the SDK", code: "npm install lelu-agent-auth openai" },
-                  { label: "2. Add to your .env", code: "LELU_API_KEY=lelu_sk_••••••••••••••\nOPENAI_API_KEY=sk-••••••••" },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <p className="mb-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">{item.label}</p>
-                    <div className={`${ui.code} overflow-x-auto px-3 py-2.5`}>
-                      <pre>{item.code}</pre>
-                    </div>
-                  </div>
-                ))}
-                <div>
-                  <p className="mb-1.5 text-[13px] text-zinc-600 dark:text-zinc-400">3. Authorize an agent action</p>
-                  <p className="mb-1.5 text-[12px] leading-relaxed text-zinc-500">
-                    The hosted engine requires a confidence signal from your model&apos;s response; a call without one is
-                    denied. Custom policies and human review are not available on hosted calls yet.
-                  </p>
-                  <div className={`${ui.code} overflow-x-auto px-3 py-2.5`}>
-                    <pre>{`import OpenAI from "openai";
-import { LeluClient } from "lelu-agent-auth";
-
-// baseUrl is required for the hosted cloud: the SDK
-// never picks it from an API key alone.
-const lelu = new LeluClient({
-  baseUrl: "https://lelu-ai.com",
-  apiKey: process.env.LELU_API_KEY,
-});
-
-// The model response that proposed the action, with logprobs.
-const completion = await new OpenAI().chat.completions.create({
-  model: "gpt-4o-mini",
-  messages: [{ role: "user", content: "Refund invoice INV-1042 ($500)?" }],
-  logprobs: true,
-});
-const signal = LeluClient.signalFrom.openai(completion);
-
-const decision = await lelu.authorize({
-  tool: "approve_refund",
-  actor: "invoice_bot",
-  args: { invoice: "INV-1042", amount: 500 },
-  context: signal ? { signal } : {}, // no signal: denied
-});
-
-switch (decision.decision) {
-  case "allow":
-    // run the action
-    break;
-  case "compute":
-    // run decision.safeTool with decision.safeArgs instead
-    break;
-  case "human_review":
-    // waits on the Reviews page: don't run it until approved and redeemed
-    break;
-  case "deny":
-    console.log("Denied:", decision.reason);
-}`}</pre>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-5 flex gap-2">
-                <Link href="/docs/quickstart" className={`${ui.btnPrimary} flex-1`}>
-                  Full documentation
-                </Link>
-                <Link href="/docs" className={`${ui.btnSecondary} flex-1`}>
-                  View examples
-                </Link>
-              </div>
-            </div>
-          )}
-        </div>
-      </main>
-    </>
-  );
+  return <Suspense><KeysView /></Suspense>;
 }

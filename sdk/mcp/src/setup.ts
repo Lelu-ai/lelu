@@ -34,8 +34,8 @@ const gunzipAsync = promisify(gunzip);
  * plugin release is published:
  *   git show plugin-claude-code-v<version>:plugin-claude-code/policies/defaults.json | sha256sum
  */
-export const CHECKER_VERSION = "0.4.1";
-export const POLICY_SHA256 = "85effbb7a079f4b9117f8074226baa4ec4a30216e70b1a7f400795f11b1bca4d";
+export const CHECKER_VERSION = "0.5.0";
+export const POLICY_SHA256 = "ccb44141480072e644d3e66d3b673a1506389d7f5b35d2d03299ea659dc9a8ee";
 
 const REPO = "Lelu-ai/lelu";
 const PLUGIN = "lelu@lelu";

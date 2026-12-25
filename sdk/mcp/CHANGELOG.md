@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.14](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.13...lelu-mcp-v0.1.14) (2026-12-25)
+
+
+### Bug Fixes
+
+* **mcp:** report engine errors in the proxy ([#513](https://github.com/Lelu-ai/lelu/issues/513)) ([bbca248](https://github.com/Lelu-ai/lelu/commit/bbca248c07f96ae37472498ed15d85cda33cc2e9))
+
 ## [0.1.13](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.12...lelu-mcp-v0.1.13) (2026-12-24)
 
 

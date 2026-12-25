@@ -60,7 +60,7 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { askInChat, httpReviewApi, type ReviewApi } from "./chat-approval.js";
-import { engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
+import { EngineHttpError, engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
 import { stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
 import { connectUpstream, normalizeServerUrl, withInjectedHeaders, type UpstreamSpec } from "./upstream.js";
 
@@ -1149,6 +1149,7 @@ async function obtainVerdict(
     d = await engine.authorize(body);
   } catch (err) {
     log(`authorize ${name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
+    if (err instanceof EngineHttpError) return refuse(err.message);
     return refuse("the Lelu engine could not be reached, so the call was not made");
   }
   if (d.policy_digest) {

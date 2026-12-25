@@ -165,6 +165,60 @@ describe("gateToolCall", () => {
     expect(calls).toEqual([]);
   });
 
+  async function callWithEngineResponse(handler: http.RequestListener, timeoutMs = 5_000) {
+    const seen: string[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push(req.url!);
+      handler(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const { upstream, calls } = fakeUpstream();
+      const result = await gateToolCall("write_file", {}, httpEngine(`http://127.0.0.1:${port}`, "k", timeoutMs), upstream, opts);
+      expect(result.isError).toBe(true);
+      expect(calls).toEqual([]);
+      expect(seen).toEqual(["/v1/agent/authorize"]);
+      return text(result);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    }
+  }
+
+  it.each([
+    [403, "key rejected"],
+    [429, "rate limit exceeded"],
+    [500, "internal engine error"],
+  ] as const)("reports the engine's HTTP %i error without forwarding", async (status, error) => {
+    const message = await callWithEngineResponse((_req, res) => {
+      res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify({ error }));
+    });
+    expect(message).toContain(`engine returned ${status}: ${error}`);
+    expect(message).not.toContain("could not be reached");
+  });
+
+  it("reports a non-JSON error without revealing the response body", async () => {
+    const message = await callWithEngineResponse((_req, res) => {
+      res.writeHead(502, { "Content-Type": "text/html" }).end("<html>private engine diagnostics</html>");
+    });
+    expect(message).toContain("returned HTTP 502 with a non-JSON body");
+    expect(message).not.toContain("private engine diagnostics");
+  });
+
+  it("keeps the generic message when the engine connection fails", async () => {
+    const message = await callWithEngineResponse((req) => { req.socket.destroy(); });
+    expect(message).toContain("the Lelu engine could not be reached, so the call was not made");
+  });
+
+  it("keeps the generic message when authorization times out", async () => {
+    // The server accepts the request but never sends a response.
+    const message = await callWithEngineResponse(() => {}, 500);
+    expect(message).toContain("the Lelu engine could not be reached, so the call was not made");
+  });
+
   it("fails closed when the engine can't be reached", async () => {
     const { upstream, calls } = fakeUpstream();
     const engine = fakeEngine(decision({ allowed: true }));
@@ -172,6 +226,7 @@ describe("gateToolCall", () => {
     const res = await gateToolCall("write_file", {}, engine, upstream, opts);
     expect(res.isError).toBe(true);
     expect(calls).toEqual([]);
+    expect(text(res)).toContain("the Lelu engine could not be reached, so the call was not made");
   });
 
   it("holds a review, redeems the approval against the same call, then forwards", async () => {

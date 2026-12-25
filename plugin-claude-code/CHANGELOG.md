@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.0](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.4.1...plugin-claude-code-v0.5.0) (2026-12-25)
+
+
+### Features
+
+* **plugin:** ask before actions that can't be undone ([f292d4b](https://github.com/Lelu-ai/lelu/commit/f292d4b0))
+  * Covers git (`reset --hard`, `clean -f`, `branch -D`), databases (`DROP`, `TRUNCATE`, `DELETE` or `UPDATE` without `WHERE`), infrastructure (`terraform destroy`, `kubectl delete`, `docker volume rm`, cloud CLI deletes), publishing (`npm publish`, `cargo publish`) and disks (`mkfs`, `dd`).
+  * The rules are under `irreversible` in `policies/defaults.json`. Add your own in `policy.local.json`.
+  * Commands run by `find -exec` and `xargs` are checked too, and `find -delete` follows the same rule as `rm -rf`.
+
+
+### Bug Fixes
+
+* **plugin:** fewer false alarms after a secret read ([f292d4b](https://github.com/Lelu-ai/lelu/commit/f292d4b0))
+  * A search pattern, printed text or a file listing (`ls ~/.ssh`) no longer counts as reading a secret.
+  * `gh` commands that only fetch from github.com, and `curl` to this machine, no longer count as sending data out.
+
+
+### Behavior changes
+
+* In enforce mode, the commands above now ask in Claude Code and are blocked in Codex, whose hooks can't ask.
+
 ## [0.4.1](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.4.0...plugin-claude-code-v0.4.1) (2026-12-21)
 
 

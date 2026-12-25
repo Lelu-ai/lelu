@@ -7,7 +7,7 @@
       "name": "lelu",
       "source": "./plugin-claude-code",
       "description": "Guardrails for Claude Code: catches destructive commands, protected-file edits and secret reads before they run. Starts in shadow mode. Local, no account.",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "author": { "name": "Lelu" },
       "homepage": "https://lelu-ai.com",
       "license": "MIT",

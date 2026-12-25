@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.16](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.15...lelu-mcp-v0.1.16) (2026-12-25)
+
+
+### Bug Fixes
+
+* **mcp:** update an outdated Claude Code plugin when setup runs again ([7b968d3](https://github.com/Lelu-ai/lelu/commit/7b968d34455077636f4748b0074baac80b294fcd))
+
 ## [0.1.15](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.14...lelu-mcp-v0.1.15) (2026-12-25)
 
 

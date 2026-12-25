@@ -35,6 +35,15 @@ test("denies destructive SQL and shell in the arguments", () => {
   for (const a of ["rm_rf", "kill_process", "terminate_instance", "format_disk"]) assert.equal(evaluateSandbox(a).decision, "deny", a);
 });
 
+test("stays fast on arguments built to make the patterns slow", () => {
+  const start = performance.now();
+  for (const unit of ["/*a", "curl ", "rm -a ", "delete from ", "drop ", "truncate "]) {
+    assert.equal(evaluateSandbox("sql_query", { query: unit.repeat(200_000) }).decision, "allow", unit);
+  }
+  const ms = performance.now() - start;
+  assert.ok(ms < 1000, `took ${Math.round(ms)} ms`);
+});
+
 test("expands {original} in the safe args, inside the sandbox directory", () => {
   const path = (tool, args) => evaluateSandbox(tool, args).safeArgs.path;
   assert.equal(path("write_file", { path: "src/a.ts" }), "/tmp/sandbox/src_a.ts");

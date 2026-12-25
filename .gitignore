@@ -67,3 +67,6 @@ DEPLOY_*.md
 test-*.ps1
 test-*.sh
 .env.local
+
+# Built by infrastructure/aws/deploy-ec2.sh
+/dist/

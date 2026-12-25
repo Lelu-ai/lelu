@@ -9,6 +9,16 @@
 #   export PLATFORM_API_KEY=...
 #   bash infrastructure/aws/deploy-ec2.sh
 #
+# If a "lelu-server" instance is already running, this updates the software on
+# it and stops: ec2-update.sh backs up, replaces and health-checks each
+# service, and rolls back one that doesn't come up. That needs only the AWS
+# login, none of the secrets above, and changes no other AWS resource.
+#
+# Options (environment variables):
+#   LELU_ENGINE_VERSION=0.4.15  engine release to install (default: this checkout's)
+#   LELU_PROVISION=1            also run the provisioning steps on an existing server
+#   LELU_DEPLOY_ANY_COMMIT=1    deploy a checkout that is behind origin/main or has local changes
+#
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,18 +53,95 @@ step() {
 ok()   { echo -e "  ${GREEN}✔${RESET}  $*"; }
 info() { echo -e "  ${YELLOW}▸${RESET}  $*"; }
 done_() { echo -e "\n${BOLD}${GREEN}✔ Done: $*${RESET}"; }
+fail() { echo -e "\n${RED}✘ $*${RESET}" >&2; exit 1; }
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+
+# The running lelu-server instance, or nothing.
+find_server() {
+  local id
+  id=$(aws ec2 describe-instances \
+    --filters "Name=tag:Name,Values=lelu-server" \
+              "Name=instance-state-name,Values=running,pending" \
+    --query "Reservations[0].Instances[0].InstanceId" \
+    --output text --region "$REGION") || return 1
+  [ "$id" = "None" ] || echo "$id"
+}
+
+# Runs a script file on the instance through SSM and prints its output.
+# Succeeds only if the script did.
+run_on_server() {
+  local instance=$1 script=$2 cmd status=Pending
+  node -e 'const fs=require("fs");process.stdout.write(JSON.stringify({commands:fs.readFileSync(process.argv[1],"utf8").split("\n")}))' \
+    "$script" > "$script.json"
+  cmd=$(aws ssm send-command --instance-ids "$instance" \
+    --document-name "AWS-RunShellScript" --parameters "file://$script.json" \
+    --query "Command.CommandId" --output text --region "$REGION") || return 1
+  for _ in $(seq 1 120); do
+    sleep "${POLL_SECONDS:-5}"
+    # Right after sending, the invocation may not exist yet.
+    status=$(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$instance" \
+      --query "Status" --output text --region "$REGION" 2>/dev/null || echo Pending)
+    case "$status" in Pending|InProgress|Delayed) ;; *) break ;; esac
+  done
+  aws ssm get-command-invocation --command-id "$cmd" --instance-id "$instance" \
+    --query "[StandardOutputContent,StandardErrorContent]" --output text --region "$REGION" || true
+  if [ "$status" != "Success" ]; then
+    echo "  SSM command $cmd ended as: $status"
+    return 1
+  fi
+}
+
+# Updates the services on a running server. User data runs only on the first
+# boot, so uploading new bundles does nothing for a server that already exists.
+update_server() {
+  local instance=$1 script="dist/ec2-update-run.sh" name var url
+  echo "RELEASE='$RELEASE'" > "$script"
+  for name in engine platform mcp; do
+    var=$(echo "$name" | tr '[:lower:]' '[:upper:]')
+    # Signed links: the server's own role may not be allowed to read the bucket.
+    url=$(aws s3 presign "s3://$S3_BUCKET/$name.tar.gz" --expires-in 3600 --region "$REGION") || return 1
+    echo "${var}_URL='$url'" >> "$script"
+    echo "${var}_SHA='$(sha256 "dist/$name.tar.gz")'" >> "$script"
+  done
+  cat "$SCRIPT_DIR/ec2-update.sh" >> "$script"
+  info "Updating services on $instance (this can take a few minutes)..."
+  run_on_server "$instance" "$script"
+}
 
 banner
 
-# ─── Step 1: Build Go engine ──────────────────────────────────────────────────
-step 1 "Build Go engine binary"
-info "Compiling engine (Go, static binary)..."
-cd engine
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor \
-  -ldflags="-s -w -extldflags '-static'" \
-  -o "$ROOT/dist/engine" ./cmd/engine
-cd "$ROOT"
-ok "engine → dist/engine  ($(du -sh dist/engine | cut -f1))"
+# The policy, platform and MCP server come from this checkout. An old one would
+# put an old policy into production.
+if [ "${LELU_DEPLOY_ANY_COMMIT:-}" != "1" ]; then
+  git fetch -q origin main || fail "Could not fetch origin/main to check that this checkout is current."
+  git merge-base --is-ancestor origin/main HEAD \
+    || fail "This checkout is behind origin/main. Update it, or set LELU_DEPLOY_ANY_COMMIT=1 to deploy it anyway."
+  [ -z "$(git status --porcelain -- config platform/cmd platform/internal sdk/mcp/src infrastructure/aws)" ] \
+    || fail "This checkout has local changes in files that get deployed. Commit or stash them, or set LELU_DEPLOY_ANY_COMMIT=1."
+fi
+
+ENGINE_VERSION="${LELU_ENGINE_VERSION:-$(node -p 'require("./.github/release-please-manifest.json").engine')}"
+[ -n "$ENGINE_VERSION" ] || fail "Could not read the engine version from .github/release-please-manifest.json."
+RELEASE="engine-$ENGINE_VERSION-$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M%S)"
+mkdir -p dist
+
+# ─── Step 1: Get the engine ───────────────────────────────────────────────────
+# The release build, not one made here: the engine's SQLite driver needs cgo.
+# Built with CGO_ENABLED=0, as this script used to, the driver is a stub and
+# the engine can't open its database, which holds the human review queue.
+step 1 "Download engine $ENGINE_VERSION"
+ENGINE_RELEASE_URL="https://github.com/Lelu-ai/lelu/releases/download/engine-v$ENGINE_VERSION"
+curl -fsSL --retry 3 -o dist/engine "$ENGINE_RELEASE_URL/lelu-engine-linux-amd64" \
+  || fail "Could not download engine $ENGINE_VERSION. If it was released minutes ago, its binaries may still be building."
+curl -fsSL --retry 3 -o dist/SHA256SUMS.txt "$ENGINE_RELEASE_URL/SHA256SUMS.txt" \
+  || fail "Could not download the checksums of engine $ENGINE_VERSION."
+WANT_SHA=$(awk '$2 == "lelu-engine-linux-amd64" || $2 == "*lelu-engine-linux-amd64" {print $1}' dist/SHA256SUMS.txt)
+if [ -z "$WANT_SHA" ] || [ "$(sha256 dist/engine)" != "$WANT_SHA" ]; then
+  fail "The downloaded engine does not match its published checksum."
+fi
+chmod +x dist/engine
+ok "engine $ENGINE_VERSION → dist/engine  (checksum verified)"
 
 # ─── Step 2: Build Go platform ────────────────────────────────────────────────
 step 2 "Build Go platform binary"
@@ -104,6 +191,15 @@ info "Packing MCP..."
 tar czf dist/mcp.tar.gz -C sdk/mcp dist package.json
 aws s3 cp dist/mcp.tar.gz "s3://$S3_BUCKET/mcp.tar.gz" --region "$REGION"
 ok "s3://$S3_BUCKET/mcp.tar.gz"
+
+EXISTING=$(find_server) || fail "Could not look up the lelu-server instance."
+if [ -n "$EXISTING" ] && [ "${LELU_PROVISION:-}" != "1" ]; then
+  update_server "$EXISTING" \
+    || fail "The update did not complete; see the output above. A service marked ROLLED BACK is on its previous version."
+  done_ "server $EXISTING updated to engine $ENGINE_VERSION, policy $(sha256 "$POLICY_FILE" | cut -c1-12)"
+  echo "  To check from outside: policy_digest in any authorize response starts with that policy value."
+  exit 0
+fi
 
 ok "UI is on Vercel — update PLATFORM_URL + LELU_ENGINE_URL there after deploy"
 
@@ -461,13 +557,7 @@ USERDATA
 )
 
 info "Launching EC2 instance ($INSTANCE_TYPE, Amazon Linux 2023)..."
-EXISTING=$(aws ec2 describe-instances \
-  --filters "Name=tag:Name,Values=lelu-server" \
-            "Name=instance-state-name,Values=running,pending" \
-  --query "Reservations[0].Instances[0].InstanceId" \
-  --output text --region "$REGION" 2>/dev/null)
-
-if [ "$EXISTING" != "None" ] && [ -n "$EXISTING" ]; then
+if [ -n "$EXISTING" ]; then
   INSTANCE_ID="$EXISTING"
   info "Reusing existing instance: $INSTANCE_ID"
 else
@@ -481,7 +571,7 @@ else
     --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=lelu-server}]" \
     --query "Instances[0].InstanceId" --output text --region "$REGION")
 fi
-ok "Instance launched: $INSTANCE_ID"
+ok "Instance: $INSTANCE_ID"
 
 info "Waiting for instance to be running..."
 aws ec2 wait instance-running \
@@ -550,27 +640,24 @@ if [ -z "$LISTENER_ARN" ] || [ "$LISTENER_ARN" = "None" ]; then
 fi
 ok "ALB listener + routing rules configured"
 
-info "Waiting for services to start on EC2 (~2 min for user-data to complete)..."
-for i in $(seq 1 24); do
-  printf "  [%02d/24] checking..." "$i"
-  STATUS=$(aws ssm send-command \
-    --instance-ids "$INSTANCE_ID" \
-    --document-name "AWS-RunShellScript" \
-    --parameters '{"commands":["systemctl is-active lelu-engine lelu-platform || echo not-ready"]}' \
-    --query "Command.CommandId" --output text --region "$REGION" 2>/dev/null || echo "")
-  if [ -n "$STATUS" ]; then
-    sleep 5
-    RESULT=$(aws ssm get-command-invocation \
-      --command-id "$STATUS" --instance-id "$INSTANCE_ID" \
-      --query "StandardOutputContent" --output text --region "$REGION" 2>/dev/null || echo "")
-    if echo "$RESULT" | grep -q "^active"; then
-      printf " services UP!\n"
-      break
-    fi
-  fi
-  printf " waiting...\n"
-  sleep 5
-done
+if [ -n "$EXISTING" ]; then
+  update_server "$INSTANCE_ID" || fail "The update did not complete; see the output above."
+else
+  info "Waiting for services to start on EC2 (~2 min for user-data to complete)..."
+  cat > dist/ec2-check.sh <<CHECK
+curl -fsS -m 3 -o /dev/null http://127.0.0.1:8080/healthz || { echo "engine: not healthy yet"; exit 1; }
+curl -fsS -m 3 -o /dev/null http://127.0.0.1:9090/healthz || { echo "platform: not healthy yet"; exit 1; }
+echo "$(sha256 "$POLICY_FILE")  /opt/lelu/engine/auth.yaml" | sha256sum -c -
+CHECK
+  UP=no
+  for i in $(seq 1 24); do
+    printf "  [%02d/24] checking...\n" "$i"
+    # Fails until the instance has registered with SSM and finished booting.
+    if run_on_server "$INSTANCE_ID" dist/ec2-check.sh 2>/dev/null; then UP=yes; break; fi
+    sleep "${POLL_SECONDS:-5}"
+  done
+  [ "$UP" = yes ] || fail "The services did not become healthy on $INSTANCE_ID. See /var/log/cloud-init-output.log there."
+fi
 
 echo
 echo -e "${BOLD}${GREEN}╔══════════════════════════════════════════════════════╗${RESET}"

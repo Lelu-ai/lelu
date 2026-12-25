@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.15](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.14...lelu-mcp-v0.1.15) (2026-12-25)
+
+
+### Features
+
+* **mcp:** install plugin 0.5.0's rules for Codex in lelu-mcp setup ([b5afeed](https://github.com/Lelu-ai/lelu/commit/b5afeedbc474bf4e3b394be58de910f5b5343508))
+
+
+### Bug Fixes
+
+* close the remaining QA findings in the policies, lelu-mcp and the hosted API ([#517](https://github.com/Lelu-ai/lelu/issues/517)) ([91749ab](https://github.com/Lelu-ai/lelu/commit/91749abac90aaf1d703d9d540e17e1034d940106))
+* **policy:** check SQL and shell arguments as they run, and screen proxy errors ([#515](https://github.com/Lelu-ai/lelu/issues/515)) ([8c1ea11](https://github.com/Lelu-ai/lelu/commit/8c1ea1155a5614ccb160e6c309dc7d7a052fa6a5))
+
+
+### Miscellaneous
+
+* merge main into the plugin 0.5.0 release ([bb7f17f](https://github.com/Lelu-ai/lelu/commit/bb7f17fd36e4271143f648682338c24fb908232b))
+
 ## [0.1.14](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.13...lelu-mcp-v0.1.14) (2026-12-25)
 
 

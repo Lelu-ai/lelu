@@ -34,6 +34,19 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.15](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.14...engine-v0.4.15) (2026-12-25)
+
+
+### Bug Fixes
+
+* close the remaining QA findings in the policies, lelu-mcp and the hosted API ([#517](https://github.com/Lelu-ai/lelu/issues/517)) ([91749ab](https://github.com/Lelu-ai/lelu/commit/91749abac90aaf1d703d9d540e17e1034d940106))
+* **policy:** check SQL and shell arguments as they run, and screen proxy errors ([#515](https://github.com/Lelu-ai/lelu/issues/515)) ([8c1ea11](https://github.com/Lelu-ai/lelu/commit/8c1ea1155a5614ccb160e6c309dc7d7a052fa6a5))
+
+
+### Miscellaneous
+
+* merge main into the plugin 0.5.0 release ([bb7f17f](https://github.com/Lelu-ai/lelu/commit/bb7f17fd36e4271143f648682338c24fb908232b))
+
 ## [0.4.14](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.13...engine-v0.4.14) (2026-12-24)
 
 

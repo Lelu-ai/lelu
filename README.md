@@ -38,6 +38,14 @@ https://github.com/user-attachments/assets/17e98ca9-93c9-4a16-9a67-fd0d7e6b4ede
 
 ## Try it in one command
 
+Audit your local agent configs first (read-only, offline, no engine or account):
+
+```bash
+npx -y lelu-mcp audit
+```
+
+It scans Claude Code, Cursor, Claude Desktop, Codex CLI, Gemini CLI, OpenCode, and VS Code configs for unenforced MCP servers, risky capability combinations (`private_read` + `untrusted_input` + `egress`), unpinned `npx`/`uvx` packages, plaintext secrets in `env` blocks (reporting only variable names), and prompt-injection markers. Export with `--json` or `--html`.
+
 Guard Claude Code and Codex:
 
 ```bash

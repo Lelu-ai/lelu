@@ -546,6 +546,9 @@ jobs:
       - name: Version table in docs/COMPATIBILITY.md is current
         run: python3 scripts/compat-table.py --check
 
+      - name: Default policies match config/default-policy-source.json
+        run: python3 scripts/generate-default-policies.py --check
+
   # ── Security scan ────────────────────────────────────────────────────────────
   security:
     name: "Security — Trivy scan"

@@ -142,7 +142,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Fallback: local rule evaluator (engine not running)
-  const result = evaluateSandbox(toolName, argsObj);
+  const result = evaluateSandbox(toolName, argsObj, resourceObj);
   const latencyMs = Date.now() - start + Math.floor(Math.random() * 8 + 2);
 
   return NextResponse.json({

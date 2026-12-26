@@ -21,7 +21,12 @@ const test = (name, fn) => {
 
 test("decides what config/default-decisions.json says", () => {
   assert.ok(table.actions.length > 0);
-  for (const row of table.actions) assert.equal(evaluateSandbox(row.action).decision, row.sandbox, row.action);
+  for (const row of table.actions) {
+    assert.equal(evaluateSandbox(row.action).decision, row.sandbox, row.action);
+    if (row.sandbox !== row.hosted || row.hosted !== row.starter) {
+      assert.ok(row.note && row.note.trim().length > 0, `${row.action}: differing defaults must have a note`);
+    }
+  }
 });
 
 test("denies destructive SQL and shell in the arguments", () => {
@@ -35,6 +40,17 @@ test("denies destructive SQL and shell in the arguments", () => {
   for (const a of ["rm_rf", "kill_process", "terminate_instance", "format_disk"]) assert.equal(evaluateSandbox(a).decision, "deny", a);
 });
 
+test("respects per-rule exceptions for harmless names", () => {
+  assert.equal(evaluateSandbox("undelete_backup").decision, "allow");
+  assert.equal(evaluateSandbox("dropdown_select").decision, "allow");
+});
+
+test("reviews secret-touching actions like hosted and starter", () => {
+  for (const a of ["get_access_token", "read_env", "read_secrets", "fetch_api_key"]) {
+    assert.equal(evaluateSandbox(a).decision, "human_review", a);
+  }
+});
+
 test("stays fast on arguments built to make the patterns slow", () => {
   const start = performance.now();
   for (const unit of ["/*a", "curl ", "rm -a ", "delete from ", "drop ", "truncate "]) {
@@ -45,15 +61,18 @@ test("stays fast on arguments built to make the patterns slow", () => {
 });
 
 test("expands {original} in the safe args, inside the sandbox directory", () => {
-  const path = (tool, args) => evaluateSandbox(tool, args).safeArgs.path;
-  assert.equal(path("write_file", { path: "src/a.ts" }), "/tmp/sandbox/src_a.ts");
-  assert.equal(path("write_file", { path: "../../etc/passwd" }), "/tmp/sandbox/etc_passwd");
-  assert.equal(path("write_file", { path: "/" }), "/tmp/sandbox/write_file");
-  assert.equal(path("write_file"), "/tmp/sandbox/write_file");
+  const path = (tool, args, resource) => evaluateSandbox(tool, args, resource).safeArgs.path;
+  assert.equal(path("write_file", { path: "src/a.ts" }), "/tmp/lelu-sandbox/src_a.ts");
+  assert.equal(path("write_file", { path: "../../etc/passwd" }), "/tmp/lelu-sandbox/etc_passwd");
+  assert.equal(path("write_file", { path: "/" }), "/tmp/lelu-sandbox/write_file");
+  assert.equal(path("write_file"), "/tmp/lelu-sandbox/write_file");
+  assert.equal(path("write_config_prod", undefined, { path: "conf/app.yaml" }), "/tmp/lelu-sandbox/conf_app.yaml");
 });
 
-test("does not leak the match pattern or change the shared rule", () => {
-  assert.ok(!("pattern" in evaluateSandbox("write_file")));
+test("does not leak rule metadata or mutate shared safeArgs", () => {
+  const res = evaluateSandbox("write_file");
+  assert.ok(!("matches" in res));
+  assert.ok(!("except" in res));
   evaluateSandbox("deploy").safeArgs.environment = "production";
   assert.equal(evaluateSandbox("deploy").safeArgs.environment, "staging");
 });

@@ -15,6 +15,13 @@ const engineHeaders = {
   Authorization: `Bearer ${ENGINE_API_KEY}`,
 };
 
+export interface DecisionPath {
+  matched_rule?: string;
+  confidence_source?: string;
+  missing_signal_mode?: string;
+  checks?: string[];
+}
+
 export interface AuditEvent {
   id: number;
   /** The tenant the event belongs to; the platform sends it on every event. */
@@ -38,6 +45,8 @@ export interface AuditEvent {
    * log-probs, #378), "self_reported" or "none". Absent when not recorded.
    */
   confidence_source?: string | null;
+  /** Matched rule, confidence source, missing-signal mode, and checks that fired (#250). */
+  decision_path?: DecisionPath | null;
   decision: "allowed" | "denied" | "human_review" | "compute";
   reason?: string;
   downgraded_scope?: string;

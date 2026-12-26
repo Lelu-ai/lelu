@@ -47,6 +47,26 @@ import (
 
 // ─── Event ────────────────────────────────────────────────────────────────────
 
+// DecisionPath confidence_source values (#250).
+const (
+	ConfidenceSourceProviderSignal = "provider_signal"
+	ConfidenceSourceConsistency    = "consistency"
+	ConfidenceSourceSelfReported   = "self_reported"
+	ConfidenceSourceMissing        = "missing"
+)
+
+// DecisionPath records how the engine arrived at an authorization decision
+// (#250): which policy rule matched, where the confidence score came from,
+// what missing-signal mode applied when no signal was supplied, and the
+// checks/overrides that fired along the way. It never carries raw call
+// arguments and is covered by the event hash and receipt signature.
+type DecisionPath struct {
+	MatchedRule       string   `json:"matched_rule,omitempty"`
+	ConfidenceSource  string   `json:"confidence_source,omitempty"`
+	MissingSignalMode string   `json:"missing_signal_mode,omitempty"`
+	Checks            []string `json:"checks,omitempty"`
+}
+
 // TaskAlignment is the audit record of a task-aligned auto-approve decision
 // (#380). Its shape is fixed because it is signed. It names fields, never
 // their values. OriginalRequest is the user's request text as the agent sent
@@ -162,6 +182,11 @@ type Event struct {
 	// engine approved the call without a reviewer, why or why not, and the
 	// inputs of that judgment. Signed; absent on every other event.
 	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
+
+	// DecisionPath records the matched rule, confidence source, missing-signal
+	// mode, and checks that produced this decision (#250). Signed; absent on
+	// non-decision events and on logs written before this field existed.
+	DecisionPath *DecisionPath `json:"decision_path,omitempty"`
 
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
@@ -616,6 +641,8 @@ type receiptCore struct {
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
 	// omitempty: events without a task alignment canonicalize as before.
 	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
+	// omitempty: events without a decision path canonicalize as before (#250).
+	DecisionPath *DecisionPath `json:"decision_path,omitempty"`
 }
 
 // DelegationLink is one principal in an audit event's delegation chain.
@@ -668,6 +695,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		ActorIssuer:                   e.ActorIssuer,
 		DelegationChain:               e.DelegationChain,
 		TaskAlignment:                 e.TaskAlignment,
+		DecisionPath:                  e.DecisionPath,
 	})
 }
 

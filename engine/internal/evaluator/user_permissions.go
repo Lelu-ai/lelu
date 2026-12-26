@@ -164,7 +164,10 @@ func intersectUser(d *Decision, o userOutcome, reason string) *Decision {
 		d.AutoApprove = ""
 		return d
 	}
-	out := &Decision{Allowed: false, Reason: reason, PolicyDigest: d.PolicyDigest}
+	out := &Decision{Allowed: false, Reason: reason, PolicyDigest: d.PolicyDigest, MatchedRule: d.MatchedRule}
+	if out.MatchedRule == "" {
+		out.MatchedRule = "default"
+	}
 	if o == userReview {
 		out.RequiresHumanReview = true
 	}

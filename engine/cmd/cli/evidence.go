@@ -226,6 +226,11 @@ type evidenceCounts struct {
 	// WithoutOrigin counts events from an engine that did not yet sign who
 	// wrote each record (see legacyEngineWritten).
 	WithoutOrigin int `json:"events_without_origin"`
+	// Decision-path breakdowns (#250), populated only when events carry
+	// decision_path.
+	ByMatchedRule      map[string]int `json:"authorize_by_matched_rule,omitempty"`
+	ByConfidenceSource map[string]int `json:"authorize_by_confidence_source,omitempty"`
+	ByDecisionCheck    map[string]int `json:"authorize_by_decision_check,omitempty"`
 }
 
 type evidenceBundle struct {
@@ -286,7 +291,8 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	var decisionsCSV bytes.Buffer
 	dw := csv.NewWriter(&decisionsCSV)
 	_ = dw.Write([]string{"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
-		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id", "origin"})
+		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id", "origin",
+		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks"})
 
 	for _, e := range p.events {
 		if !inWindow(e.Timestamp, o) {
@@ -298,16 +304,44 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 		if e.Origin == "" {
 			counts.WithoutOrigin++
 		}
+		var matchedRule, dpConfSource, missingMode, dpChecks string
+		if e.DecisionPath != nil {
+			matchedRule = e.DecisionPath.MatchedRule
+			dpConfSource = e.DecisionPath.ConfidenceSource
+			missingMode = e.DecisionPath.MissingSignalMode
+			dpChecks = strings.Join(e.DecisionPath.Checks, ";")
+		}
 		_ = dw.Write([]string{strconv.FormatUint(e.Seq, 10), ts(e.Timestamp), kind, e.TenantID, e.Actor,
 			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason,
 			strconv.FormatFloat(e.ConfidenceScore, 'f', -1, 64), strconv.FormatBool(e.ProviderSignalPresent),
-			e.PolicyDigest, e.InputHash, e.TraceID, e.Origin})
+			e.PolicyDigest, e.InputHash, e.TraceID, e.Origin,
+			matchedRule, dpConfSource, missingMode, dpChecks})
 
 		switch kind {
 		case kindAuthorize:
 			counts.ByDecision[e.Decision]++
 			counts.ByActor[e.Actor]++
 			counts.ByAction[e.Action]++
+			if e.DecisionPath != nil {
+				if e.DecisionPath.MatchedRule != "" {
+					if counts.ByMatchedRule == nil {
+						counts.ByMatchedRule = map[string]int{}
+					}
+					counts.ByMatchedRule[e.DecisionPath.MatchedRule]++
+				}
+				if e.DecisionPath.ConfidenceSource != "" {
+					if counts.ByConfidenceSource == nil {
+						counts.ByConfidenceSource = map[string]int{}
+					}
+					counts.ByConfidenceSource[e.DecisionPath.ConfidenceSource]++
+				}
+				for _, ch := range e.DecisionPath.Checks {
+					if counts.ByDecisionCheck == nil {
+						counts.ByDecisionCheck = map[string]int{}
+					}
+					counts.ByDecisionCheck[ch]++
+				}
+			}
 			if e.InputHash == "" {
 				counts.WithoutInputHash++
 			}
@@ -637,6 +671,30 @@ func evidenceSummary(o evidenceOptions, verified, complete bool, rep audit.Chain
 	}
 	fmt.Fprintf(&b, "\n%d of the authorize decisions came from a verified agent identity (workload token); the rest name a self-asserted actor. %d carried a provider confidence signal.\n\n",
 		c.ActorVerified, c.ProviderSignal)
+	if len(c.ByMatchedRule) > 0 || len(c.ByConfidenceSource) > 0 || len(c.ByDecisionCheck) > 0 {
+		b.WriteString("### Decision paths\n\n")
+		if len(c.ByConfidenceSource) > 0 {
+			b.WriteString("| Confidence source | Count |\n|---|---|\n")
+			for _, k := range sortedKeys(c.ByConfidenceSource) {
+				fmt.Fprintf(&b, "| %s | %d |\n", k, c.ByConfidenceSource[k])
+			}
+			b.WriteString("\n")
+		}
+		if len(c.ByMatchedRule) > 0 {
+			b.WriteString("| Matched rule | Count |\n|---|---|\n")
+			for _, k := range sortedKeys(c.ByMatchedRule) {
+				fmt.Fprintf(&b, "| %s | %d |\n", k, c.ByMatchedRule[k])
+			}
+			b.WriteString("\n")
+		}
+		if len(c.ByDecisionCheck) > 0 {
+			b.WriteString("| Check | Count |\n|---|---|\n")
+			for _, k := range sortedKeys(c.ByDecisionCheck) {
+				fmt.Fprintf(&b, "| %s | %d |\n", k, c.ByDecisionCheck[k])
+			}
+			b.WriteString("\n")
+		}
+	}
 
 	b.WriteString("## Human review\n\n")
 	approved, denied, pending, executed := 0, 0, 0, 0
@@ -752,6 +810,9 @@ events.csv         Every event in the window, one row each, in log order.
                    decision about a call someone requested, and empty in
                    logs from engines that did not record it. Only engine
                    records become reviews, grants or policy updates.
+                   The final four columns (matched_rule, confidence_source,
+                   missing_signal_mode, decision_checks) record the decision
+                   path when present.
 reviews.json/.csv  One row per human review that has a vote, verdict,
                    redemption or execution receipt in the window: reviewers,
                    whether they were authenticated, quorum votes, redemption

@@ -47,6 +47,12 @@ export interface ReceiptEvent {
   payload_hash?: string;
   payload_keys?: string[];
   origin?: string;
+  decision_path?: {
+    matched_rule?: string;
+    confidence_source?: string;
+    missing_signal_mode?: string;
+    checks?: string[];
+  };
   prev_hash?: string;
   signature?: string;
   kid?: string;
@@ -200,6 +206,14 @@ export function canonicalReceipt(e: ReceiptEvent): string {
   if (e.payload_hash) str("payload_hash", e.payload_hash);
   if (e.payload_keys && e.payload_keys.length > 0) f.push(`"payload_keys":[${e.payload_keys.map(goString).join(",")}]`);
   if (e.origin) str("origin", e.origin);
+  if (e.decision_path) {
+    const dp: string[] = [];
+    if (e.decision_path.matched_rule) dp.push(`"matched_rule":${goString(e.decision_path.matched_rule)}`);
+    if (e.decision_path.confidence_source) dp.push(`"confidence_source":${goString(e.decision_path.confidence_source)}`);
+    if (e.decision_path.missing_signal_mode) dp.push(`"missing_signal_mode":${goString(e.decision_path.missing_signal_mode)}`);
+    if (e.decision_path.checks && e.decision_path.checks.length > 0) dp.push(`"checks":[${e.decision_path.checks.map(goString).join(",")}]`);
+    f.push(`"decision_path":{${dp.join(",")}}`);
+  }
   return `{${f.join(",")}}`;
 }
 

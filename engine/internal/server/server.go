@@ -32,6 +32,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/identity"
 	"github.com/lelu-ai/lelu/engine/internal/incident"
 	"github.com/lelu-ai/lelu/engine/internal/injection"
+	"github.com/lelu-ai/lelu/engine/internal/llmproxy"
 	"github.com/lelu-ai/lelu/engine/internal/mcpauth"
 	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
@@ -295,11 +296,12 @@ type Handler struct {
 	baselineMgr     *observability.BaselineManager
 	alertMgr        *observability.AlertManager
 
-	shadowDetector *shadow.Detector
-	extAuditor     *confidence.ExternalAuditor
-	confScorer     *confidence.Scorer
-	confEscalator  *confidence.Escalator
-	confCalibrator *confidence.GateCalibrator // calibrate stage: raw score → calibrated confidence
+	shadowDetector   *shadow.Detector
+	extAuditor       *confidence.ExternalAuditor
+	confScorer       *confidence.Scorer
+	observedVerifier *llmproxy.ReceiptVerifier
+	confEscalator    *confidence.Escalator
+	confCalibrator   *confidence.GateCalibrator // calibrate stage: raw score → calibrated confidence
 
 	// OAuth Token Vault
 	vaultSvc *vault.Service
@@ -713,11 +715,12 @@ func New(
 		baselineMgr:     baselineMgr,
 		alertMgr:        alertMgr,
 
-		shadowDetector: shadowDet,
-		extAuditor:     extAuditor,
-		confScorer:     confScorer,
-		confEscalator:  confEscalator,
-		mcpTools:       mcpToolReg,
+		shadowDetector:   shadowDet,
+		extAuditor:       extAuditor,
+		confScorer:       confScorer,
+		confEscalator:    confEscalator,
+		observedVerifier: llmproxy.NewVerifierFromEnv(),
+		mcpTools:         mcpToolReg,
 	}
 
 	// Under LELU_AUDIT_PAYLOAD_MODE=redact or hash, the review item's copy of
@@ -779,6 +782,12 @@ func (h *Handler) SetNHIInventory(inv *nhi.Inventory) {
 func (h *Handler) SetCredentialStore(store *CredentialStore, strict bool) {
 	h.credStore = store
 	h.strictAuth = strict
+}
+
+// SetObservedConfidenceVerifier attaches a verifier for observed confidence
+// receipts (#377) minted by the Lelu LLM proxy or upstream providers.
+func (h *Handler) SetObservedConfidenceVerifier(v *llmproxy.ReceiptVerifier) {
+	h.observedVerifier = v
 }
 
 // LogAuthMode logs the effective human-review and authentication modes once,

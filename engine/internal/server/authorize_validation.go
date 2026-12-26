@@ -13,18 +13,20 @@ import (
 )
 
 var knownAgentAuthorizeFields = map[string]bool{
-	"tenant_id":         true,
-	"actor":             true,
-	"action":            true,
-	"resource":          true,
-	"confidence":        true,
-	"confidence_signal": true,
-	"acting_for":        true,
-	"scope":             true,
-	"session_id":        true,
-	"args":              true,
-	"mcp_tool":          true,
-	"original_request":  true,
+	"tenant_id":                   true,
+	"actor":                       true,
+	"action":                      true,
+	"resource":                    true,
+	"confidence":                  true,
+	"confidence_signal":           true,
+	"observed_confidence_receipt": true,
+	"confidence_receipt":          true,
+	"acting_for":                  true,
+	"scope":                       true,
+	"session_id":                  true,
+	"args":                        true,
+	"mcp_tool":                    true,
+	"original_request":            true,
 }
 
 // reservedActionError explains why a request naming an engine-only action was

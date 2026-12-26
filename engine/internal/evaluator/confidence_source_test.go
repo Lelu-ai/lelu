@@ -76,3 +76,42 @@ authz := {"allowed": false, "requires_human_review": true, "reason": "consistenc
 	require.NoError(t, err)
 	assert.True(t, d.Allowed)
 }
+
+func TestWhen_ObservedConfidenceRequired(t *testing.T) {
+	e := loadWhen(t, "human_review", `context.confidence_source != "observed"`)
+
+	d := evalAgent(t, e, AgentAuthRequest{Confidence: 0.99, ProviderSignalPresent: true, ConfidenceSource: "logprobs"})
+	assert.True(t, d.RequiresHumanReview, "caller-submitted logprobs must not satisfy observed")
+
+	d = evalAgent(t, e, AgentAuthRequest{Confidence: 0.99, ConfidenceSource: "self_reported"})
+	assert.True(t, d.RequiresHumanReview, "self_reported must not satisfy observed")
+
+	d = evalAgent(t, e, AgentAuthRequest{Confidence: 0.99, ProviderSignalPresent: true, ConfidenceSource: "observed"})
+	assert.False(t, d.RequiresHumanReview, "observed must satisfy the rule")
+	assert.Equal(t, "fallback-deny", d.Reason)
+}
+
+func TestRego_ObservedConfidenceRequired(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.rego")
+	require.NoError(t, os.WriteFile(path, []byte(`package lelu
+
+import rego.v1
+
+default authz := {"allowed": false, "requires_human_review": true, "reason": "observed confidence required"}
+
+authz := {"allowed": true, "reason": "ok"} if {
+	input.confidence_source == "observed"
+}
+`), 0o600))
+	e := New()
+	require.NoError(t, e.LoadRegoPolicy(path, "data.lelu.authz"))
+
+	d, err := e.EvaluateAgent(context.Background(), AgentAuthRequest{Actor: "a", Action: "wire_transfer", Confidence: 0.99, ProviderSignalPresent: true, ConfidenceSource: "logprobs"})
+	require.NoError(t, err)
+	assert.False(t, d.Allowed)
+	assert.True(t, d.RequiresHumanReview)
+
+	d, err = e.EvaluateAgent(context.Background(), AgentAuthRequest{Actor: "a", Action: "wire_transfer", Confidence: 0.99, ProviderSignalPresent: true, ConfidenceSource: "observed"})
+	require.NoError(t, err)
+	assert.True(t, d.Allowed)
+}

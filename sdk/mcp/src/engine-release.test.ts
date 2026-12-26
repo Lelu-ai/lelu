@@ -265,6 +265,37 @@ describe("ensureEngineBinary", () => {
     expect(source.downloads).toEqual([]);
   });
 
+  it("runs the default version without a release lookup", async () => {
+    const source = fakeSource({ latest: new Error("rate limited") });
+    const opts = { dest, asset: ASSET, defaultVersion: "0.3.1", source, log: quiet };
+    expect(await ensureEngineBinary(opts)).toBe("engine-v0.3.1");
+    expect(await ensureEngineBinary(opts)).toBe("engine-v0.3.1");
+    expect(source.lookups).toBe(0);
+    expect(source.downloads).toEqual(["engine-v0.3.1"]);
+  });
+
+  it("replaces a cached engine older than the default, and keeps a newer one", async () => {
+    const source = fakeSource();
+    seedCache("engine-v0.3.0");
+    expect(await ensureEngineBinary({ dest, asset: ASSET, defaultVersion: "0.3.1", source, log: quiet })).toBe("engine-v0.3.1");
+    seedCache("engine-v0.4.0");
+    expect(await ensureEngineBinary({ dest, asset: ASSET, defaultVersion: "0.3.1", source, log: quiet })).toBe("engine-v0.4.0");
+    expect(source.downloads).toEqual(["engine-v0.3.1"]);
+  });
+
+  it("keeps running a cached engine when the default can't be downloaded", async () => {
+    seedCache("engine-v0.3.0");
+    const logs: string[] = [];
+    const source = fakeSource({ failDownload: true });
+    expect(await ensureEngineBinary({ dest, asset: ASSET, defaultVersion: "0.3.1", source, log: (m) => logs.push(m) })).toBe("engine-v0.3.0");
+    expect(logs.join("\n")).toMatch(/Could not download engine-v0\.3\.1 .*Continuing with engine-v0\.3\.0/);
+  });
+
+  it("lets LELU_ENGINE_VERSION override the default", async () => {
+    const source = fakeSource();
+    expect(await ensureEngineBinary({ dest, asset: ASSET, pinnedVersion: "0.2.0", defaultVersion: "0.3.1", source, log: quiet })).toBe("engine-v0.2.0");
+  });
+
   it("upgrades an older cached engine when no version is pinned", async () => {
     seedCache("engine-v0.2.1");
     const logs: string[] = [];

@@ -17,6 +17,9 @@ func irrDecide(t *testing.T, ps *PolicySet, cmd string) Decision {
 func TestIrreversible_AsksOrDenies(t *testing.T) {
 	ps := loadTestPolicy(t)
 	for cmd, rule := range map[string]string{
+		"npx -y lelu-mcp approve 4c190ef3":         "review-answer",
+		"lelu-mcp deny 4c190ef3":                   "review-answer",
+		"npx lelu-mcp@latest approve 4c190ef3":     "review-answer",
 		"git reset --hard":                         "git-reset",
 		"git reset --hard HEAD~3":                  "git-reset",
 		"git -C ../other reset --hard":             "git-reset",

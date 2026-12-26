@@ -253,7 +253,8 @@ jobs:
         if: ${{ !cancelled() && steps.want.outputs.mcp == 'true' }}
         working-directory: sdk/mcp
         env:
-          # For check-starter-policy.mjs: raises the release lookup's rate limit.
+          # Raises the rate limit of the release lookups in check-engine-pin.mjs
+          # and check-starter-policy.mjs.
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -264,8 +265,10 @@ jobs:
           fi
           npm ci
           npm test
+          # The engine release this version downloads must have its files.
+          node scripts/check-engine-pin.mjs
           # The starter policy this version writes, in the oldest engine it
-          # supports and in the newest release.
+          # supports, the one it runs by default, and the newest release.
           npm run build
           node scripts/check-starter-policy.mjs
           # prepublishOnly builds and checks server.json matches package.json.

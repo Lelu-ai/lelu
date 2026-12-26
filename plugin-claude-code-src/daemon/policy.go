@@ -290,6 +290,9 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 	}
 
 	flags, longFlags, positional := splitArgs(args)
+	if name == "rm" && flags['R'] {
+		flags['r'] = true // the same option
+	}
 
 	for _, rule := range ps.DestructiveCommands {
 		if name != rule.Command {
@@ -300,6 +303,28 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 		}
 		if !flagsSatisfy(rule, flags, longFlags) {
 			continue
+		}
+
+		targets := call.ResolvedPaths
+		if rule.Severity == "deny_if_protected" {
+			targets = append(append([]string(nil), targets...), call.Emptied...)
+			if call.cwdUnknown {
+				// Relative names were resolved against a stand-in; only the
+				// absolute ones are real.
+				targets = nil
+				relative := false
+				for _, p := range positional {
+					if strings.HasPrefix(p, "/") {
+						targets = append(targets, absPath("", p))
+					} else {
+						relative = true
+					}
+				}
+				_, above := cwdOrAbove(targets, cwd)
+				if relative && !above && !ps.anyPathProtected(targets, home) {
+					return Decision{Outcome: OutcomeAsk, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ", and the folder it runs in is only known when the earlier `cd` runs, so Lelu can't tell what it would delete — routing to human review"}, true
+				}
+			}
 		}
 
 		if call.Dynamic {
@@ -313,10 +338,10 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 			if len(call.SplitArgs) > 0 {
 				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable"}, true
 			}
-			if p, ok := cwdOrAbove(call.ResolvedPaths, cwd); ok {
-				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + p + " is the working directory or a folder above it"}, true
+			if p, ok := cwdOrAbove(targets, cwd); ok {
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + p + " (or everything in it) would be deleted, and it is the working directory or a folder above it"}, true
 			}
-			if ps.anyPathProtected(call.ResolvedPaths, home) {
+			if ps.anyPathProtected(targets, home) {
 				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " against a protected path"}, true
 			}
 			return Decision{Outcome: OutcomeAllow}, true

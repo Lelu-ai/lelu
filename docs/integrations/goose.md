@@ -128,17 +128,11 @@ to `~/.lelu/engine.reviewer.key`. From your own terminal, replacing `REVIEW_ID`
 with the ID goose shows you:
 
 ```bash
-LELU=~/.lelu
-ENGINE_URL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$LELU/engine.json")"
-curl -X POST "$ENGINE_URL/v1/queue/REVIEW_ID/approve" \
-  -H "Authorization: Bearer $(cat "$LELU/engine.key")" \
-  -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")" \
-  -H "Content-Type: application/json" \
-  -d '{"note":"Checked the target branch."}'
+npx -y lelu-mcp approve REVIEW_ID --note "Checked the target branch."
 ```
 
-Use `/deny` in place of `/approve` to deny. Without the reviewer secret the
-engine answers `403`.
+Use `deny` in place of `approve` to deny, or leave out the ID to list the
+reviews waiting. Without the reviewer secret the engine answers `403`.
 
 > **Keep the reviewer secret out of goose's reach.** goose's Developer
 > extension runs shell commands as you, so it can read

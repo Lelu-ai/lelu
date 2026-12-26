@@ -12,9 +12,9 @@
  * The digest is a SHA-256 by default. That is enough for the random secret
  * this command generates, but a guessable secret given with --stdin can be
  * recovered from its SHA-256 offline. --format scrypt writes a salted, slow
- * scrypt digest instead. It is not the default yet because lelu-mcp starts the
- * newest engine release (or the one LELU_ENGINE_VERSION pins), and engines up
- * to 0.4.4 accept only SHA-256: with a scrypt digest they refuse to start.
+ * scrypt digest instead. It is not the default because LELU_ENGINE_VERSION can
+ * ask for an engine up to 0.4.4, and those accept only SHA-256: with a scrypt
+ * digest they refuse to start.
  *
  * Run it in your own terminal, not through the agent: whoever sees the output
  * holds the secret. It refuses to print the secret when stdout is not a
@@ -123,8 +123,8 @@ export async function runReviewerKey(flags: Record<string, string>, home: string
     console.error(`[lelu-mcp] Deleted the old plaintext ${reviewerKeyPath(home)}.`);
   }
   console.error(
-    `[lelu-mcp] Restart your MCP client (or lelu-mcp start) to apply it. Approve or deny a review with the secret in the ` +
-      `X-Lelu-Reviewer-Key header; the engine records the reviewer as "${LOCAL_REVIEWER_NAME}". ` +
+    `[lelu-mcp] Restart your MCP client (or lelu-mcp start) to apply it. "lelu-mcp approve" and "deny" ask for the secret; ` +
+      `the engine records the reviewer as "${LOCAL_REVIEWER_NAME}". ` +
       `The engine must support LELU_REVIEWER_KEY_HASHES (newer than 0.4.2)` +
       (format === "scrypt" ? ` and scrypt digests in it (newer than 0.4.4)` : ``) +
       `. To go back, delete ${result.hashPath}.`,

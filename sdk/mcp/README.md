@@ -20,7 +20,7 @@ The MCP server answers your client right away, while the engine downloads and st
 
 If the engine dies while `start` is running, it is started again on the same address. What it kept only in memory, such as session taint, is lost. `proxy` does not restart it: calls stay blocked until you restart the proxy, so that a crash can't clear a session that is being held for review.
 
-The download comes from the newest engine release that has a binary for your platform and a `SHA256SUMS.txt`; it is checksum-verified before it is written to disk, and resumes if the connection drops. If the local engine can't be started, `lelu-mcp` exits with the reason instead of serving tools with nothing behind them. It never quietly switches to some other engine (such as whatever answers on `localhost:8082`); it only uses an engine you name with `--engine-url` / `LELU_ENGINE_URL` (or `--no-local` for `localhost:8082`).
+Each `lelu-mcp` version downloads the engine release it was tested with. The download is checksum-verified before it is written to disk, and resumes if the connection drops. If the local engine can't be started, `lelu-mcp` exits with the reason instead of serving tools with nothing behind them. It never quietly switches to some other engine (such as whatever answers on `localhost:8082`); it only uses an engine you name with `--engine-url` / `LELU_ENGINE_URL` (or `--no-local` for `localhost:8082`).
 
 **Cursor and VS Code**, one click, with the coding-agent preset:
 
@@ -82,15 +82,16 @@ It needs Linux or macOS, and doesn't use the engine: the hook makes its decision
 
 ### Engine version and updates
 
-At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Without `LELU_ENGINE_VERSION`, it looks up the newest engine release and replaces the cached binary when a newer one exists (the release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`; a binary cached by an older `lelu-mcp` has no record and is replaced). If GitHub can't be reached, the cached engine keeps running and a notice says why. With `LELU_ENGINE_VERSION` set, that release is used, downloaded if the cached binary is a different one, with no release lookup. Every download is checksum-verified before it replaces the cached binary.
+At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Each `lelu-mcp` version runs the engine release it was tested with, so a start that finds it cached makes no network request, and a new engine reaches you with a new `lelu-mcp`. An older cached binary is replaced; a newer one is kept. (The release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`.) If the download fails, the cached engine keeps running and a notice says why.
+
+To choose the engine yourself, set `LELU_ENGINE_VERSION` to a release, such as `0.4.15`, or to `latest` to look up the newest release at each start. Every download is checksum-verified before it replaces the cached binary.
 
 #### If the engine download fails or hangs
 
 A download that receives no data for 30 seconds is retried with backoff (up to 8 attempts, resuming where it stopped), and each retry is logged. Releases that ship a gzipped copy of the binary are downloaded compressed. If that isn't enough:
 
 - **Behind a proxy**: set `HTTPS_PROXY` (and `NO_PROXY` for hosts to reach directly). lelu-mcp routes its GitHub requests through it; Node's own `fetch` ignores these variables.
-- **"GitHub's API rate limit … is used up"**: without a token GitHub allows 60 API requests an hour per IP address, which a shared office or CI network can use up. Set `GITHUB_TOKEN` to any GitHub token, or pin a version with `LELU_ENGINE_VERSION`.
-- **`api.github.com` unreachable** (proxies or firewalls often block the API but not release downloads): pin a release so no API lookup is made, e.g. `LELU_ENGINE_VERSION=0.3.3 npx -y lelu-mcp start`.
+- **"GitHub's API rate limit … is used up"**, or **`api.github.com` unreachable**: only `LELU_ENGINE_VERSION=latest` uses GitHub's API. Unset it, set it to a version, or set `GITHUB_TOKEN` to any GitHub token to raise the limit of 60 requests an hour.
 - **No release downloads at all**: download `lelu-engine-<os>-<arch>` from the [engine releases](https://github.com/Lelu-ai/lelu/releases?q=engine-v) yourself, or build it (`go build ./cmd/engine` in `engine/`), then run with `LELU_ENGINE_BINARY=/path/to/lelu-engine`.
 - **Engine already running elsewhere**: set `LELU_ENGINE_URL` to it and nothing is downloaded.
 
@@ -132,19 +133,17 @@ The agent talks to the engine with the API key. If that key alone could approve 
 
 So `lelu-mcp start` also generates a reviewer secret, stores it in `~/.lelu/engine.reviewer.key` (mode 0600), and starts the engine with `LELU_REVIEWER_KEYS=human:<secret>`. At startup it prints the file's path to stderr, never the secret. No MCP tool returns the secret, and no MCP tool can approve or deny a review.
 
-Approving or denying a review then needs the secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine records the reviewer as `human` and ignores any `resolved_by` in the body. Without the header it answers `403`.
+To answer a review, run this in your own terminal:
 
 ```bash
-LELU=~/.lelu
-ENGINE_URL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$LELU/engine.json")"
-curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
-  -H "Authorization: Bearer $(cat "$LELU/engine.key")" \
-  -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")" \
-  -H "Content-Type: application/json" \
-  -d '{"note":"Checked the target branch."}'
+npx -y lelu-mcp approve                 # list what is waiting
+npx -y lelu-mcp approve <review-id> --note "Checked the target branch."
+npx -y lelu-mcp deny <review-id>
 ```
 
-`REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
+The review ID is the `review_id` from `lelu_agent_authorize`, or the one `proxy` logs when it holds a call. Each MCP server entry runs its own engine, and the command finds the one holding the call. It refuses to run without a terminal, so an agent's shell doesn't answer a review by accident.
+
+Over HTTP, `POST /v1/queue/<review-id>/approve` (or `/deny`) takes the API key as a Bearer token and the reviewer secret in the `X-Lelu-Reviewer-Key` header. Without that header the engine answers `403`. It records the reviewer as `human` and ignores any `resolved_by` in the body. Send it to the engine holding the call: each running engine's address is in `~/.lelu/engines/<pid>.json`.
 
 To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters (the engine refuses to start if any is shorter). Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
 
@@ -158,10 +157,10 @@ To keep the secret off the machine, run this once **in your own terminal**, not 
 npx -y lelu-mcp reviewer-key
 ```
 
-It prints a new reviewer secret once, keeps only its SHA-256 in `~/.lelu/engine.reviewer.sha256`, and deletes `engine.reviewer.key`. Save the secret where the agent can't read it, such as a password manager, then restart your MCP client. From then on `lelu-mcp start` gives the engine `LELU_REVIEWER_KEY_HASHES=human:<sha256>` instead of the secret, so neither the files in `~/.lelu` nor the engine's environment hold anything that approves a review. Approve as before, with the saved secret in `X-Lelu-Reviewer-Key` in place of `$(cat "$LELU/engine.reviewer.key")`.
+It prints a new reviewer secret once, keeps only its SHA-256 in `~/.lelu/engine.reviewer.sha256`, and deletes `engine.reviewer.key`. Save the secret where the agent can't read it, such as a password manager, then restart your MCP client. From then on `lelu-mcp start` gives the engine `LELU_REVIEWER_KEY_HASHES=human:<sha256>` instead of the secret, so neither the files in `~/.lelu` nor the engine's environment hold anything that approves a review. `lelu-mcp approve` and `deny` then ask for the secret, without showing what you type.
 
 - `--stdin` hashes a secret you pipe in (16+ characters) instead of generating one, for example `pass show lelu/reviewer | npx -y lelu-mcp reviewer-key --stdin`. Make it a random secret, such as one your password manager generates: the agent can read the digest, and a SHA-256 is fast enough to brute-force offline if the secret could be guessed.
-- `--format scrypt` stores a salted scrypt digest (`scrypt$131072$8$1$<salt hex>$<key hex>`, N=2^17, r=8, p=1) instead of the SHA-256, which makes guessing the secret from it slow. It needs an engine newer than 0.4.4; older engines refuse to start with it, and `lelu-mcp` says why. It is not the default yet because `lelu-mcp` starts the newest engine release, which may not read it. Each approval or denial then costs the engine one scrypt (about 128 MiB and a few hundred milliseconds).
+- `--format scrypt` stores a salted scrypt digest (`scrypt$131072$8$1$<salt hex>$<key hex>`, N=2^17, r=8, p=1) instead of the SHA-256, which makes guessing the secret from it slow. It needs an engine newer than 0.4.4; older engines refuse to start with it, and `lelu-mcp` says why. It is not the default because an older engine set with `LELU_ENGINE_VERSION` may not read it. Each approval or denial then costs the engine one scrypt (about 128 MiB and a few hundred milliseconds).
 - The command refuses to print the secret when stdout is not a terminal, so it does not end up in a log or an agent's context; `--allow-pipe` overrides that.
 - Running it again replaces the secret. To go back to a key file, delete `engine.reviewer.sha256`.
 - It needs an engine that supports `LELU_REVIEWER_KEY_HASHES` (newer than 0.4.2). An older engine refuses to start, and `lelu-mcp` says why.
@@ -704,15 +703,15 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_POLICY_PRESET` | Starter policy written on first run: `general` or `coding-agent` | `general` |
 | `LELU_AUDIT_LOG_PATH` | File the local engine writes audit events to, same as `--audit-file` (engine 0.4.4+) | *(relayed on stderr)* |
 | `LELU_ENGINE_BINARY` | Use a locally built engine binary (skips download) | *(download)* |
-| `GITHUB_TOKEN` / `GH_TOKEN` | Sent to `api.github.com` for the engine release lookup only, raising GitHub's limit of 60 anonymous requests an hour | none |
+| `GITHUB_TOKEN` / `GH_TOKEN` | Sent to `api.github.com` for the `LELU_ENGINE_VERSION=latest` lookup only, raising GitHub's limit of 60 anonymous requests an hour | none |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Proxy for the engine release lookup and download | none |
-| `LELU_ENGINE_VERSION` | Pin an engine release, e.g. `0.1.0`; a cached binary of another release is replaced | newest, checked at each start |
+| `LELU_ENGINE_VERSION` | Engine release to run, e.g. `0.4.15`, replacing a cached binary of another release; or `latest` to look up the newest at each start | the release this `lelu-mcp` was tested with |
 | `MCP_AUTH_TOKEN` | Bearer token HTTP clients must send; required for `--transport http` (16+ chars) | *(none — HTTP won't start)* |
 | `MCP_BIND_ADDR` | Address the HTTP transport (and `gateway --transport http`) listens on | `127.0.0.1` |
 | `LELU_GATEWAY_CONFIG` | Config file for `gateway`, same as `--config` | *(none)* |
 | `LELU_GATEWAY_TOKENS` | Client bearer tokens for `gateway --transport http`, comma-separated, each `token` or `actor:token` (16+ chars) | *(none: loopback only)* |
 
-Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--allow-insecure-engine`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
+Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--allow-insecure-engine`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `approve`, `deny`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
 
 ## License
 

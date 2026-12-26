@@ -136,7 +136,7 @@ func (ps *PolicySet) irreversibleIn(call CommandCall, home, cwd string) (Decisio
 
 	switch name {
 	case "find":
-		if d, ok := ps.findDelete(args, home, cwd); ok {
+		if d, ok := ps.findDelete(call, args, home, cwd); ok {
 			return d, true
 		}
 	case "chmod", "chown", "chgrp":
@@ -473,23 +473,49 @@ func findIsFiltered(args []string) bool {
 	return false
 }
 
+// findDeletes reports a find that deletes what it finds.
+func findDeletes(args []string) bool {
+	for i, a := range args {
+		switch a {
+		case "-delete":
+			return true
+		case "-exec", "-execdir", "-ok", "-okdir":
+			rest := args[i+1:]
+			if n := commandStart(rest); n < len(rest) {
+				switch baseName(rest[n]) {
+				case "rm", "unlink", "shred":
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // findDelete judges `find … -delete` by the same rule as `rm -rf`: it is
 // denied when it would empty a protected folder, the working directory or a
 // folder above it. With a filter it deletes only some files, so
 // `find . -name '*.pyc' -delete` is fine, but across a whole home or system
-// folder it still asks. `-exec rm` is checked by the analyzer, which reads
-// the command find runs.
-func (ps *PolicySet) findDelete(args []string, home, cwd string) (Decision, bool) {
-	if !containsString(args, "-delete") {
+// folder it still asks. `-exec rm` counts too: without -r it empties a tree
+// file by file. cwd is where the line started, call.cwd where find runs.
+func (ps *PolicySet) findDelete(call CommandCall, args []string, home, cwd string) (Decision, bool) {
+	if !findDeletes(args) {
 		return Decision{}, false
 	}
 	for _, r := range findRoots(args) {
-		p := absPath(cwd, r)
+		p := absPath(call.cwd, r)
+		if call.cwdUnknown && !strings.HasPrefix(r, "/") {
+			if findIsFiltered(args) {
+				continue
+			}
+			return Decision{Outcome: OutcomeAsk, Rule: "irreversible-find-delete",
+				Reason: "this find deletes files, and the folder it runs in is only known when the earlier `cd` runs — routed to human review"}, true
+		}
 		if !findIsFiltered(args) {
 			_, above := cwdOrAbove([]string{p}, cwd)
 			if above || ps.anyPathProtected([]string{p}, home) {
 				return Decision{Outcome: OutcomeDeny, Rule: "irreversible-find-delete",
-					Reason: "find -delete with no filter would delete everything under " + p}, true
+					Reason: "this find has no filter, so it would delete everything under " + p}, true
 			}
 		}
 		if isSystemRoot(p, home) {

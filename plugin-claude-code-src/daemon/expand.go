@@ -2,6 +2,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -52,7 +53,14 @@ type CommandCall struct {
 	// Stdin is the text of a here-document or here-string, unexpanded.
 	Stdin string
 
-	cwd string
+	// Emptied lists the folders a wildcard argument (`*`, `~/*`) names the
+	// whole contents of, made absolute.
+	Emptied []string
+
+	cwd string // where the call runs
+	// cwdUnknown is set after a `cd` whose target could not be resolved. cwd
+	// is then the line's own starting directory, as a stand-in.
+	cwdUnknown bool
 	// dynArg marks the indexes of Args that hold unexpanded source text
 	// because their word could not be resolved.
 	dynArg map[int]bool
@@ -67,7 +75,7 @@ type CommandCall struct {
 // that point, so policy sees every target it might delete.
 type Analysis struct {
 	Raw      string
-	Cwd      string // the directory the command runs in
+	Cwd      string // the directory the line starts in
 	Calls    []CommandCall
 	Dynamic  bool // true if ANY call in the line has unresolvable dynamic content
 	ParseErr bool // true if the shell syntax itself failed to parse
@@ -105,7 +113,7 @@ func AnalyzeCommand(command string, cwd string, env map[string]string) (result A
 	}
 
 	a := &analyzer{cwd: cwd, out: &result, budget: maxCalls}
-	a.run(command, newScope(base), true, 0)
+	a.run(command, newScope(base, []candidate{{value: cwd}}), true, 0)
 
 	for _, c := range result.Calls {
 		if c.Dynamic {
@@ -129,10 +137,18 @@ type candidate struct {
 type scope struct {
 	env     map[string]string
 	tracked map[string][]candidate
+
+	// dirs are the directories the shell may be in now (see cwd.go), oldDirs
+	// what `cd -` returns to, and stack what `popd` returns to.
+	dirs    []candidate
+	oldDirs []candidate
+	stack   [][]candidate
+	// loopDirs are where `break` and `continue` left the current loop's body.
+	loopDirs []candidate
 }
 
-func newScope(env map[string]string) *scope {
-	return &scope{env: env, tracked: map[string][]candidate{}}
+func newScope(env map[string]string, dirs []candidate) *scope {
+	return &scope{env: env, tracked: map[string][]candidate{}, dirs: dirs}
 }
 
 // current returns the values name may hold now.
@@ -174,10 +190,55 @@ func (s *scope) taintAll() {
 }
 
 // variant is one combination of values for the tracked variables a command
-// uses.
+// uses, and of the directory it runs in.
 type variant struct {
 	env     map[string]string
 	dynamic bool
+
+	dir        string
+	dirUnknown bool
+}
+
+// at returns the variant's directory in the form scope.dirs holds.
+func (v variant) at() []candidate {
+	if v.dirUnknown {
+		return []candidate{{dynamic: true}}
+	}
+	return []candidate{{value: v.dir}}
+}
+
+// variants returns the ways to resolve words here: every combination of the
+// variables they use with every directory the shell may be in.
+func (a *analyzer) variants(s *scope, words []*syntax.Word) []variant {
+	moved := len(s.dirs) != 1 || s.dirs[0] != candidate{value: a.cwd}
+	var out []variant
+	for _, v := range s.variants(words) {
+		for _, d := range s.dirs {
+			w := v
+			w.dir, w.dirUnknown = d.value, d.dynamic
+			if d.dynamic {
+				w.dir = a.cwd
+			}
+			if moved {
+				// The inherited PWD and OLDPWD are out of date.
+				w.env = copyEnv(v.env)
+				if _, ok := s.tracked["PWD"]; !ok {
+					delete(w.env, "PWD")
+					if !d.dynamic {
+						w.env["PWD"] = d.value
+					}
+				}
+				if _, ok := s.tracked["OLDPWD"]; !ok {
+					delete(w.env, "OLDPWD")
+					if len(s.oldDirs) == 1 && !s.oldDirs[0].dynamic {
+						w.env["OLDPWD"] = s.oldDirs[0].value
+					}
+				}
+			}
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // variants returns the environments to resolve words in: one per
@@ -271,56 +332,14 @@ func (a *analyzer) opaque(reason string) {
 // run analyzes one shell program in scope s. definite says whether the
 // program as a whole is sure to run (false for an `eval` behind && and the
 // like), which decides whether its top-level assignments replace old values.
-func (a *analyzer) run(command string, s *scope, definite bool, depth int) {
+func (a *analyzer) run(command string, s *scope, definite bool, depth int) flow {
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
 	file, err := parser.Parse(strings.NewReader(command), "")
 	if err != nil {
 		a.out.ParseErr = true
-		return
+		return flow{ok: s.dirs, fail: s.dirs}
 	}
-
-	top := map[*syntax.Stmt]bool{}
-	for _, st := range file.Stmts {
-		top[st] = true
-	}
-
-	// Redirections hang off the statement, not the call, so a statement's
-	// call is resolved here together with its redirect targets — otherwise
-	// `echo x >> ~/.aws/credentials` never shows the credentials path.
-	seen := map[*syntax.CallExpr]bool{}
-	syntax.Walk(file, func(node syntax.Node) bool {
-		switch n := node.(type) {
-		case *syntax.Stmt:
-			sure := definite && top[n] && !n.Background && !n.Coprocess
-			switch c := n.Cmd.(type) {
-			case *syntax.CallExpr:
-				seen[c] = true
-				if len(c.Args) == 0 {
-					for _, as := range c.Assigns {
-						a.assign(s, as, sure)
-					}
-					return true
-				}
-				a.call(s, c, n.Redirs, sure, depth)
-			case *syntax.DeclClause:
-				for _, as := range c.Args {
-					if !as.Naked {
-						a.assign(s, as, sure)
-					}
-				}
-			case *syntax.ForClause:
-				if wi, ok := c.Loop.(*syntax.WordIter); ok && wi.Name != nil {
-					a.loopVar(s, wi)
-				}
-			}
-		case *syntax.CallExpr:
-			if len(n.Args) > 0 && !seen[n] {
-				seen[n] = true
-				a.call(s, n, nil, false, depth)
-			}
-		}
-		return true
-	})
+	return a.stmts(s, file.Stmts, definite, depth)
 }
 
 // assign records `name=value`, `export name=value` and the like.
@@ -335,12 +354,12 @@ func (a *analyzer) assign(s *scope, as *syntax.Assign, definite bool) {
 	case as.Value == nil:
 		vals = []candidate{{}}
 	default:
-		for _, v := range s.variants([]*syntax.Word{as.Value}) {
+		for _, v := range a.variants(s, []*syntax.Word{as.Value}) {
 			if v.dynamic {
 				vals = append(vals, candidate{dynamic: true})
 				continue
 			}
-			lit, err := expand.Literal(buildExpandConfig(a.cwd, v.env), as.Value)
+			lit, err := expand.Literal(buildExpandConfig(v.dir, v.env), as.Value)
 			if err != nil {
 				vals = append(vals, candidate{dynamic: true})
 				continue
@@ -351,15 +370,15 @@ func (a *analyzer) assign(s *scope, as *syntax.Assign, definite bool) {
 	s.set(as.Name.Value, vals, definite)
 }
 
-// loopVar records the values `for name in items` gives name. The loop may
-// not run, so the old values stay possible.
+// loopVar records the values `for name in items` gives name in the loop's
+// body. The loop may not run, so the caller adds the old values back after.
 func (a *analyzer) loopVar(s *scope, wi *syntax.WordIter) {
 	var vals []candidate
 	if len(wi.Items) == 0 {
 		vals = []candidate{{dynamic: true}} // iterates "$@"
 	}
-	for _, v := range s.variants(wi.Items) {
-		fields, err := expand.Fields(buildExpandConfig(a.cwd, v.env), wi.Items...)
+	for _, v := range a.variants(s, wi.Items) {
+		fields, err := expandFields(buildExpandConfig(v.dir, v.env), wi.Items...)
 		if err != nil || v.dynamic {
 			vals = append(vals, candidate{dynamic: true})
 			continue
@@ -368,12 +387,16 @@ func (a *analyzer) loopVar(s *scope, wi *syntax.WordIter) {
 			vals = append(vals, candidate{value: f})
 		}
 	}
-	s.set(wi.Name.Value, vals, false)
+	if len(vals) == 0 {
+		vals = []candidate{{dynamic: true}}
+	}
+	s.set(wi.Name.Value, vals, true)
 }
 
 // call resolves one simple command once per variant, records it, and opens
-// any script it hands to another shell.
-func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect, definite bool, depth int) {
+// any script it hands to another shell. It returns where the call leaves the
+// shell; s.dirs itself is the caller's to move.
+func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect, definite bool, depth int) flow {
 	words := append([]*syntax.Word(nil), c.Args...)
 	for _, r := range redirs {
 		if r.Word != nil {
@@ -386,18 +409,22 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 		}
 	}
 
-	vs := s.variants(words)
+	in, old, stack := s.dirs, s.oldDirs, s.stack
+	var after flow
+	moved, pushed := false, false
+	vs := a.variants(s, words)
 	for _, v := range vs {
 		if a.budget <= 0 {
 			a.opaque("this command is too large to check")
-			return
+			return flow{ok: in, fail: in}
 		}
 		a.budget--
 
-		cfg := buildExpandConfig(a.cwd, v.env)
+		cfg := buildExpandConfig(v.dir, v.env)
 		noSplit := copyEnv(v.env)
 		noSplit["IFS"] = ""
-		cc := resolveCall(cfg, buildExpandConfig(a.cwd, noSplit), a.cwd, c)
+		cc := resolveCall(cfg, buildExpandConfig(v.dir, noSplit), v.dir, c)
+		cc.cwdUnknown = v.dirUnknown
 		if v.dynamic {
 			cc.Dynamic = true
 		}
@@ -415,20 +442,50 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 					cc.Stdin += wordSource(r.Word)
 				}
 			}
-			fields, err := expand.Fields(cfg, r.Word)
+			fields, err := expandFields(cfg, r.Word)
 			if err != nil {
 				cc.Dynamic = true
 				continue
 			}
 			for _, f := range fields {
 				if looksLikePath(f) {
-					cc.RedirectPaths = append(cc.RedirectPaths, absPath(a.cwd, f))
+					cc.RedirectPaths = append(cc.RedirectPaths, absPath(v.dir, f))
 				}
 			}
 		}
 		a.out.Calls = append(a.out.Calls, cc)
-		a.unwrap(s, c, cc, cfg, v, definite && len(vs) == 1, depth)
+		// An eval runs in this shell, so its `cd` stays.
+		s.dirs = v.at()
+		left := a.unwrap(s, c, cc, cfg, v, definite && len(vs) == 1, depth)
+		s.dirs = in
 		a.started(cc, v, depth)
+
+		if stopsHere(cc) {
+			left = flow{}
+		} else if to, ok := a.changeDir(s, cc, v); ok {
+			moved = true
+			pushed = pushed || cc.Name == "pushd"
+			left.ok = to
+			if a.isDir(to) {
+				left.fail = nil
+			}
+		}
+		after.ok = unionDirs(after.ok, left.ok)
+		after.fail = unionDirs(after.fail, left.fail)
+	}
+	if lit := c.Args[0].Lit(); lit == "break" || lit == "continue" {
+		s.loopDirs = unionDirs(s.loopDirs, in)
+	}
+	if moved {
+		s.oldDirs = unionDirs(in, old)
+		if definite || old == nil {
+			s.oldDirs = in
+		}
+		if pushed {
+			s.stack = append(stack[:len(stack):len(stack)], in)
+		} else if c.Args[0].Lit() == "popd" && len(stack) > 0 {
+			s.stack = stack[:len(stack)-1]
+		}
 	}
 
 	// `unset name` and `source file` change the shell's variables.
@@ -441,30 +498,41 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 	} else if lit == "source" || lit == "." {
 		s.taintAll()
 	}
+	return after
 }
 
-// unwrap analyzes the script cc hands to another shell, if any.
-func (a *analyzer) unwrap(s *scope, c *syntax.CallExpr, cc CommandCall, cfg *expand.Config, v variant, definite bool, depth int) {
+// isDir reports that a `cd` to the one place dirs names will succeed.
+func (a *analyzer) isDir(dirs []candidate) bool {
+	if len(dirs) != 1 || dirs[0].dynamic || !filepath.IsAbs(dirs[0].value) {
+		return false
+	}
+	fi, err := os.Stat(dirs[0].value)
+	return err == nil && fi.IsDir()
+}
+
+// unwrap analyzes the script cc hands to another shell, if any, and returns
+// where that leaves the calling shell.
+func (a *analyzer) unwrap(s *scope, c *syntax.CallExpr, cc CommandCall, cfg *expand.Config, v variant, definite bool, depth int) flow {
+	stay := flow{ok: v.at(), fail: v.at()}
 	in, ok := innerCommand(cc)
 	if !ok {
-		return
+		return stay
 	}
 	if in.dynamic {
 		a.opaque("this command runs a shell script (" + in.via + ") that is built at run time, so Lelu can't read what it will do")
-		return
+		return stay
 	}
 	if depth+1 > maxUnwrapDepth {
 		a.opaque("this command nests " + in.via + " too deeply for Lelu to read what it will do")
-		return
+		return stay
 	}
 
 	if in.sameShell {
 		// eval runs in the calling shell: its assignments stay.
-		a.run(in.text, s, definite, depth+1)
-		return
+		return a.run(in.text, s, definite, depth+1)
 	}
 	if in.alt != "" {
-		a.run(in.alt, newScope(copyEnv(v.env)), true, depth+1)
+		a.run(in.alt, newScope(copyEnv(v.env), v.at()), true, depth+1)
 	}
 
 	env := copyEnv(v.env)
@@ -490,7 +558,8 @@ func (a *analyzer) unwrap(s *scope, c *syntax.CallExpr, cc CommandCall, cfg *exp
 			}
 		}
 	}
-	a.run(in.text, newScope(env), true, depth+1)
+	a.run(in.text, newScope(env, v.at()), true, depth+1)
+	return stay
 }
 
 // started analyzes the commands that `find -exec` and `xargs` run. `{}` is
@@ -554,7 +623,12 @@ func (a *analyzer) started(cc CommandCall, v variant, depth int) {
 		return
 	}
 	for _, l := range lines {
-		a.run(l, newScope(copyEnv(v.env)), true, depth+1)
+		first := len(a.out.Calls)
+		a.run(l, newScope(copyEnv(v.env), v.at()), true, depth+1)
+		// The wildcards were expanded by this shell, so they are quoted in l.
+		for i := first; i < len(a.out.Calls); i++ {
+			a.out.Calls[i].Emptied = append(a.out.Calls[i].Emptied, cc.Emptied...)
+		}
 	}
 }
 
@@ -797,17 +871,44 @@ func buildExpandConfig(cwd string, env map[string]string) *expand.Config {
 	}
 }
 
+// withoutGlobs returns cfg with wildcards left as written.
+func withoutGlobs(cfg *expand.Config) *expand.Config {
+	return &expand.Config{Env: cfg.Env, NoUnset: cfg.NoUnset, CmdSubst: cfg.CmdSubst, ProcSubst: cfg.ProcSubst}
+}
+
+// expandFields is expand.Fields, except that a wildcard in a folder that
+// doesn't exist stays as written, as it does in the shell. The folder may
+// also be one an earlier command in the line creates.
+func expandFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
+	fields, err := expand.Fields(cfg, words...)
+	if errors.Is(err, fs.ErrNotExist) {
+		return expand.Fields(withoutGlobs(cfg), words...)
+	}
+	return fields, err
+}
+
 // resolveCall expands a call's words with cfg. noSplit is the same
 // configuration with field splitting turned off; a word that gives fewer
 // fields under it was split.
 func resolveCall(cfg, noSplit *expand.Config, cwd string, call *syntax.CallExpr) CommandCall {
 	cc := CommandCall{cwd: cwd}
 
+	// Without ReadDir2 a wildcard stays as written once variables expand.
+	noGlob := withoutGlobs(cfg)
+
 	for _, word := range call.Args {
 		raw := wordSource(word)
+		if hasUnquotedGlob(word) {
+			patterns, _ := expand.Fields(noGlob, word)
+			for _, p := range patterns {
+				if dir, ok := emptiedDir(p); ok {
+					cc.Emptied = append(cc.Emptied, absPath(cwd, dir))
+				}
+			}
+		}
 		cc.RawArgs = append(cc.RawArgs, raw)
 
-		fields, err := expand.Fields(cfg, word)
+		fields, err := expandFields(cfg, word)
 		if err != nil {
 			cc.Dynamic = true
 			if cc.dynArg == nil {

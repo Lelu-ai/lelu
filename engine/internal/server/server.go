@@ -770,9 +770,19 @@ func (h *Handler) SetMCPAuth(m *mcpauth.Server) {
 	h.mcpAuth = m
 }
 
-// SetNHIInventory attaches the NHI discovery and ISPM inventory.
+// SetNHIInventory attaches the NHI discovery and ISPM inventory, wiring the
+// active policy evaluator and MCP tool registry so posture checks (COMBO-01)
+// inspect live policy scopes and rules.
 func (h *Handler) SetNHIInventory(inv *nhi.Inventory) {
 	h.nhiInventory = inv
+	if inv != nil {
+		if h.eval != nil {
+			inv.SetPolicyProvider(h.eval)
+		}
+		if h.mcpTools != nil {
+			inv.SetToolProvider(mcpToolNamesAdapter{reg: h.mcpTools})
+		}
+	}
 }
 
 // SetCredentialStore attaches role-separated credentials and strict-auth mode.
@@ -979,6 +989,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 	}
 
 	// Feature 3: NHI Discovery + ISPM (requires API key)
+	mux.HandleFunc("GET /v1/nhi", h.handleNHIList)
 	mux.HandleFunc("GET /v1/nhi/inventory", h.handleNHIList)
 	mux.HandleFunc("GET /v1/nhi/inventory/{id}", h.handleNHIGet)
 	mux.HandleFunc("GET /v1/nhi/risks", h.handleNHITopRisks)

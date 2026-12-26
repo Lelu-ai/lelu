@@ -111,8 +111,10 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
           className={`${container} relative grid items-center gap-14 pb-20 pt-14 sm:pt-20 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-16 lg:pb-24`}
         >
           <div className="min-w-0">
-            <p className={`text-[15px] font-medium ${muted}`}>Open source, and runs on your machine</p>
-            <h1 className="mt-5 text-[44px] font-semibold leading-[1.03] tracking-[-0.04em] sm:text-[64px]">
+            <p className="text-[15px] font-medium text-zinc-900 dark:text-zinc-200">
+              Agents can push code, send email, and delete production data — do you know what they did today?
+            </p>
+            <h1 className="mt-4 text-[44px] font-semibold leading-[1.03] tracking-[-0.04em] sm:text-[64px]">
               <span className="block text-balance">Stop Claude Code before it runs</span>{" "}
               <span className="block whitespace-nowrap font-mono tracking-[-0.06em] text-[#C62A2F] dark:text-[#F2555A]">rm -rf ~</span>
             </h1>
@@ -132,7 +134,9 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               </a>
             </div>
             <CopyCommand command={SETUP} className="mt-6 max-w-[360px]" />
-            <p className="mt-3 text-[14px] text-zinc-500 dark:text-zinc-400">Shows its changes and asks first. Linux and macOS, no account.</p>
+            <p className="mt-3 text-[14px] text-zinc-500 dark:text-zinc-400">
+              Open source, runs on your machine. Shows its changes and asks first — Linux and macOS, no account.
+            </p>
           </div>
           <div className="min-w-0 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:duration-700">
             <DecisionConsole />
@@ -167,6 +171,14 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
             title="A prompt is not a permission."
             sub="Agents delete files, issue refunds and deploy code. Telling the model to be careful is a request. Lelu makes it a rule."
           />
+          <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2">
+            <Link href="/incidents" className={textLink}>
+              See real agent incidents <Arrow />
+            </Link>
+            <Link href="/security" className={textLink}>
+              For security teams <Arrow />
+            </Link>
+          </div>
           <Reveal className="mt-12">
             <div className={`${card} overflow-hidden`}>
               <div className="hidden grid-cols-[1fr_1.2fr_1.2fr] border-b border-zinc-200 text-[14px] font-medium md:grid dark:border-white/[0.08]">

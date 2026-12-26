@@ -17,6 +17,8 @@ const GITHUB = "https://github.com/lelu-ai/lelu";
 /* Public site links: always in the top bar. */
 const SITE_LINKS = [
   { name: "Docs", href: "/docs" },
+  { name: "Incidents", href: "/incidents" },
+  { name: "Security", href: "/security" },
   { name: "Pricing", href: "/pricing" },
   { name: "Sandbox", href: "/sandbox" },
   { name: "About", href: "/about" },

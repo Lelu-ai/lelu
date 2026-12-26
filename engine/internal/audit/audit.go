@@ -163,6 +163,17 @@ type Event struct {
 	// inputs of that judgment. Signed; absent on every other event.
 	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
 
+	// Source identifies an external compliance log source for imported,
+	// non-enforced events (e.g. "claude_compliance", "chatgpt_enterprise").
+	// Empty for decisions produced by the Lelu engine itself.
+	Source string `json:"source,omitempty"`
+	// Enforced records whether Lelu enforced this decision inline. Nil
+	// (omitted) on engine-enforced events so existing logs and receipt
+	// signatures remain backward compatible; explicitly false on imported
+	// compliance events so they are never confused with enforced decisions
+	// in the audit log, dashboard, or SIEM export.
+	Enforced *bool `json:"enforced,omitempty"`
+
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
 	//
@@ -616,7 +627,27 @@ type receiptCore struct {
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
 	// omitempty: events without a task alignment canonicalize as before.
 	TaskAlignment *TaskAlignment `json:"task_alignment,omitempty"`
+	// omitempty: existing enforced events without Source/Enforced
+	// canonicalize identically to before these fields existed.
+	Source   string `json:"source,omitempty"`
+	Enforced *bool  `json:"enforced,omitempty"`
 }
+
+// Well-known Event.Source values for imported compliance logs.
+const (
+	SourceClaudeCompliance  = "claude_compliance"
+	SourceChatGPTEnterprise = "chatgpt_enterprise"
+)
+
+// IsEnforced reports whether the event represents an inline-enforced Lelu
+// decision. Events with Enforced == nil are treated as enforced for backward
+// compatibility with logs written before the field existed.
+func (e Event) IsEnforced() bool {
+	return e.Enforced == nil || *e.Enforced
+}
+
+// BoolPtr returns a pointer to b, useful when setting Event.Enforced.
+func BoolPtr(b bool) *bool { return &b }
 
 // DelegationLink is one principal in an audit event's delegation chain.
 type DelegationLink struct {
@@ -668,6 +699,8 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		ActorIssuer:                   e.ActorIssuer,
 		DelegationChain:               e.DelegationChain,
 		TaskAlignment:                 e.TaskAlignment,
+		Source:                        e.Source,
+		Enforced:                      e.Enforced,
 	})
 }
 

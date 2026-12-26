@@ -69,6 +69,8 @@ func decisionFields(decision string) ocsfDecision {
 		return ocsfDecision{2, "Denied", 7, "Custom Action", 1, "Informational"}
 	case "shadow_detected":
 		return ocsfDecision{99, "Other", 15, "Detected", 4, "High"}
+	case "observed":
+		return ocsfDecision{99, "Other", 17, "Logged", 1, "Informational"}
 	default:
 		return ocsfDecision{99, "Other", 99, "Other", 1, "Informational"}
 	}
@@ -77,6 +79,11 @@ func decisionFields(decision string) ocsfDecision {
 // ToOCSF maps one audit event to an OCSF 1.1.0 API Activity object.
 func ToOCSF(e audit.Event, p Product) map[string]any {
 	d := decisionFields(e.Decision)
+	if !e.IsEnforced() {
+		// Imported compliance records are observation-only and must never
+		// appear in a SIEM as an enforced Allow or Block decision.
+		d = ocsfDecision{99, "Other", 17, "Logged", 1, "Informational"}
+	}
 	user := map[string]any{"name": e.Actor, "uid": e.Actor}
 	if e.TenantID != "" {
 		user["org"] = map[string]any{"uid": e.TenantID}
@@ -173,6 +180,10 @@ func leluFields(e audit.Event) map[string]any {
 		m["payload_keys"] = e.PayloadKeys
 	}
 	put("origin", e.Origin)
+	put("source", e.Source)
+	if e.Enforced != nil {
+		m["enforced"] = *e.Enforced
+	}
 	put("prev_hash", e.PrevHash)
 	put("signature", e.Signature)
 	put("kid", e.KeyID)

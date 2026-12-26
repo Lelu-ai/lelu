@@ -115,6 +115,7 @@ var routePolicies = map[string]RoutePolicy{
 
 	// ── NHI Discovery + ISPM (admin only) ────────────────────────────────────
 	"GET /v1/nhi/inventory":      {AllowedClasses: []CredentialClass{ClassAdmin}},
+	"POST /v1/nhi/inventory":     {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/nhi/inventory/{id}": {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/nhi/risks":          {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"POST /v1/nhi/scan":          {AllowedClasses: []CredentialClass{ClassAdmin}},

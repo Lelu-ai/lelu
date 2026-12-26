@@ -980,6 +980,7 @@ func (h *Handler) registerRoutesOn(mux routeRegistrar) {
 
 	// Feature 3: NHI Discovery + ISPM (requires API key)
 	mux.HandleFunc("GET /v1/nhi/inventory", h.handleNHIList)
+	mux.HandleFunc("POST /v1/nhi/inventory", h.handleNHIReport)
 	mux.HandleFunc("GET /v1/nhi/inventory/{id}", h.handleNHIGet)
 	mux.HandleFunc("GET /v1/nhi/risks", h.handleNHITopRisks)
 	mux.HandleFunc("POST /v1/nhi/scan", h.handleNHIScan)

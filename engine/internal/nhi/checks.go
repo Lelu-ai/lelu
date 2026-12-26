@@ -382,5 +382,21 @@ func checkNHI10HumanAccess(e *NHIEntry) []OWASPFinding {
 		})
 	}
 
+	// Unenforced local tools (MCP servers, skills, hooks) operate outside Lelu
+	// policy enforcement on a developer or agent host.
+	if e.Type == NHITypeLocalTool && e.Status == NHIStatusUnenforced {
+		findings = append(findings, OWASPFinding{
+			CheckID:  "NHI-10",
+			Title:    "Ungoverned Local Tool — Running Without Lelu Enforcement",
+			Severity: "medium",
+			Description: fmt.Sprintf(
+				"Local %s %q for %s on host %q is configured without Lelu enforcement.",
+				e.Kind, e.Name, e.Agent, e.Host,
+			),
+			Remediation: "Route this tool through `lelu-mcp proxy` or `lelu-mcp gateway`, " +
+				"or install the Lelu hook with `lelu-mcp setup`.",
+		})
+	}
+
 	return findings
 }

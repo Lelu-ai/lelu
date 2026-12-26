@@ -29,17 +29,20 @@ const (
 	NHITypeRegisteredAgent NHIType = "registered_agent"
 	NHITypeShadowAgent     NHIType = "shadow_agent"
 	NHITypeCredential      NHIType = "credential"
+	NHITypeLocalTool       NHIType = "local_tool"
 )
 
 // NHIStatus reflects the current lifecycle state of the identity.
 type NHIStatus string
 
 const (
-	NHIStatusActive    NHIStatus = "active"
-	NHIStatusShadow    NHIStatus = "shadow" // unregistered, runtime-detected
-	NHIStatusSuspended NHIStatus = "suspended"
-	NHIStatusRevoked   NHIStatus = "revoked"
-	NHIStatusStale     NHIStatus = "stale" // no activity in > 30 days
+	NHIStatusActive     NHIStatus = "active"
+	NHIStatusShadow     NHIStatus = "shadow" // unregistered, runtime-detected
+	NHIStatusSuspended  NHIStatus = "suspended"
+	NHIStatusRevoked    NHIStatus = "revoked"
+	NHIStatusStale      NHIStatus = "stale" // no activity in > 30 days
+	NHIStatusEnforced   NHIStatus = "enforced"
+	NHIStatusUnenforced NHIStatus = "unenforced"
 )
 
 // NHIEntry is a normalized non-human identity record with risk posture.
@@ -56,33 +59,40 @@ type NHIEntry struct {
 	LastSeen  time.Time      `json:"last_seen"`
 	CreatedAt time.Time      `json:"created_at"`
 	// Type-specific fields
-	AgentType    string     `json:"agent_type,omitempty"`    // registered_agent
-	OwnerEmail   string     `json:"owner_email,omitempty"`   // registered_agent
-	Provider     string     `json:"provider,omitempty"`      // credential
-	RequestCount int        `json:"request_count,omitempty"` // shadow_agent
-	ExpiresAt    *time.Time `json:"expires_at,omitempty"`    // credential
+	AgentType      string     `json:"agent_type,omitempty"`       // registered_agent
+	OwnerEmail     string     `json:"owner_email,omitempty"`      // registered_agent
+	Provider       string     `json:"provider,omitempty"`         // credential
+	RequestCount   int        `json:"request_count,omitempty"`    // shadow_agent
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`       // credential
+	Host           string     `json:"host,omitempty"`             // local_tool
+	Agent          string     `json:"agent,omitempty"`            // local_tool
+	Kind           string     `json:"kind,omitempty"`             // local_tool (mcp_server | skill | hook)
+	Target         string     `json:"target,omitempty"`           // local_tool (sanitized command or URL)
+	LastReportedAt *time.Time `json:"last_reported_at,omitempty"` // local_tool
 }
 
 // ScanResult summarises a full NHI scan across the org.
 type ScanResult struct {
-	TenantID      string         `json:"tenant_id"`
-	ScannedAt     time.Time      `json:"scanned_at"`
-	TotalNHIs     int            `json:"total_nhis"`
-	ByType        map[string]int `json:"by_type"`
-	ByStatus      map[string]int `json:"by_status"`
-	ByRiskLevel   map[string]int `json:"by_risk_level"`
-	TopRisks      []*NHIEntry    `json:"top_risks"`
-	FindingCounts map[string]int `json:"finding_counts"` // by OWASP check ID
+	TenantID      string                    `json:"tenant_id"`
+	ScannedAt     time.Time                 `json:"scanned_at"`
+	TotalNHIs     int                       `json:"total_nhis"`
+	ByType        map[string]int            `json:"by_type"`
+	ByStatus      map[string]int            `json:"by_status"`
+	ByRiskLevel   map[string]int            `json:"by_risk_level"`
+	ByHost        map[string]HostToolCounts `json:"by_host,omitempty"`
+	TopRisks      []*NHIEntry               `json:"top_risks"`
+	FindingCounts map[string]int            `json:"finding_counts"` // by OWASP check ID
 }
 
 // Stats is a lightweight aggregate view of the NHI population.
 type Stats struct {
-	TenantID    string         `json:"tenant_id"`
-	TotalNHIs   int            `json:"total_nhis"`
-	ByType      map[string]int `json:"by_type"`
-	ByStatus    map[string]int `json:"by_status"`
-	ByRiskLevel map[string]int `json:"by_risk_level"`
-	GeneratedAt time.Time      `json:"generated_at"`
+	TenantID    string                    `json:"tenant_id"`
+	TotalNHIs   int                       `json:"total_nhis"`
+	ByType      map[string]int            `json:"by_type"`
+	ByStatus    map[string]int            `json:"by_status"`
+	ByRiskLevel map[string]int            `json:"by_risk_level"`
+	ByHost      map[string]HostToolCounts `json:"by_host,omitempty"`
+	GeneratedAt time.Time                 `json:"generated_at"`
 }
 
 // ── Inventory ─────────────────────────────────────────────────────────────────
@@ -97,6 +107,9 @@ type Inventory struct {
 func New(db *sql.DB) (*Inventory, error) {
 	if db == nil {
 		return nil, fmt.Errorf("nhi: db is required")
+	}
+	if err := initLocalToolsTable(db); err != nil {
+		return nil, fmt.Errorf("nhi: init local_tools table: %w", err)
 	}
 	return &Inventory{db: db}, nil
 }
@@ -126,6 +139,13 @@ func (inv *Inventory) List(ctx context.Context, tenantID string) ([]*NHIEntry, e
 		return nil, fmt.Errorf("nhi: list credentials: %w", err)
 	}
 	entries = append(entries, creds...)
+
+	// 4. Local tools reported from developer/agent hosts
+	localTools, err := inv.listLocalTools(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("nhi: list local tools: %w", err)
+	}
+	entries = append(entries, localTools...)
 
 	// Enrich each entry with OWASP findings + risk score.
 	for _, e := range entries {
@@ -164,6 +184,15 @@ func (inv *Inventory) Get(ctx context.Context, id string) (*NHIEntry, error) {
 
 	// Try vault credentials.
 	e, err = inv.getCredential(ctx, id)
+	if err == nil {
+		e.Findings = RunChecks(ctx, inv.db, e)
+		e.RiskScore = computeRiskScore(e)
+		e.RiskLevel = riskLevel(e.RiskScore)
+		return e, nil
+	}
+
+	// Try reported local tools.
+	e, err = inv.getLocalTool(ctx, id)
 	if err == nil {
 		e.Findings = RunChecks(ctx, inv.db, e)
 		e.RiskScore = computeRiskScore(e)
@@ -214,6 +243,9 @@ func (inv *Inventory) Scan(ctx context.Context, tenantID string) (*ScanResult, e
 			result.FindingCounts[f.CheckID]++
 		}
 	}
+	if byHost := HostCounts(all); len(byHost) > 0 {
+		result.ByHost = byHost
+	}
 
 	// Top 5 risks in the scan summary.
 	top := all
@@ -243,6 +275,9 @@ func (inv *Inventory) Stats(ctx context.Context, tenantID string) (*Stats, error
 		s.ByType[string(e.Type)]++
 		s.ByStatus[string(e.Status)]++
 		s.ByRiskLevel[e.RiskLevel]++
+	}
+	if byHost := HostCounts(all); len(byHost) > 0 {
+		s.ByHost = byHost
 	}
 	return s, nil
 }

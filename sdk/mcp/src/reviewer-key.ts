@@ -12,9 +12,9 @@
  * The digest is a SHA-256 by default. That is enough for the random secret
  * this command generates, but a guessable secret given with --stdin can be
  * recovered from its SHA-256 offline. --format scrypt writes a salted, slow
- * scrypt digest instead. It is not the default yet because lelu-mcp starts the
- * newest engine release (or the one LELU_ENGINE_VERSION pins), and engines up
- * to 0.4.4 accept only SHA-256: with a scrypt digest they refuse to start.
+ * scrypt digest instead. It is not the default because LELU_ENGINE_VERSION can
+ * ask for an engine up to 0.4.4, and those accept only SHA-256: with a scrypt
+ * digest they refuse to start.
  *
  * Run it in your own terminal, not through the agent: whoever sees the output
  * holds the secret. It refuses to print the secret when stdout is not a

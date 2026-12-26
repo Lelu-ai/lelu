@@ -9,16 +9,16 @@
  * for /healthz.
  *
  * Everything runs on the user's machine — no account. The only network calls
- * are to GitHub: at each start, a release-list lookup to see whether a newer
- * engine than the cached one exists (skipped when LELU_ENGINE_VERSION pins a
- * version), and a download when one does. If GitHub can't be reached, the
- * cached engine keeps working offline.
+ * are to GitHub, to download the engine release this lelu-mcp was tested with
+ * (ENGINE_VERSION) when the cached engine is missing or older. Later starts
+ * make none.
  *
  * Environment overrides:
  *   LELU_HOME            data dir (default ~/.lelu)
  *   LELU_ENGINE_BINARY   path to a locally built engine (skips download)
- *   LELU_ENGINE_VERSION  pin a release version, e.g. "0.1.0" (default: newest);
- *                        a cached binary of another version is replaced
+ *   LELU_ENGINE_VERSION  run this release, e.g. "0.1.0", replacing a cached
+ *                        binary of another version; or "latest" to look up the
+ *                        newest release at each start
  *   LELU_POLICY_PATH     policy file to load (default ~/.lelu/policy.yaml, or
  *                        ~/.lelu/policy.<preset>.yaml for a non-general preset)
  *   LELU_POLICY_PRESET   starter policy preset: general | coding-agent
@@ -692,6 +692,14 @@ function assetName(): string {
   return `lelu-engine-${osName}-${arch}${osName === "windows" ? ".exe" : ""}`;
 }
 
+/**
+ * The engine release lelu-mcp runs unless LELU_ENGINE_VERSION says otherwise.
+ * Raise it to ship a newer engine, once that release has its binaries.
+ * scripts/check-engine-pin.mjs checks that before each publish, and warns when
+ * a newer engine is out.
+ */
+export const ENGINE_VERSION = "0.4.15";
+
 const ENGINE_RELEASE_TAG_PREFIX = "engine-v";
 const CHECKSUMS_FILE = "SHA256SUMS.txt";
 
@@ -722,7 +730,7 @@ export function pickEngineRelease(releases: EngineReleaseInfo[], asset: string):
 }
 
 const ENGINE_SOURCE_HINT =
-  `Set LELU_ENGINE_VERSION to pin a version (this skips the release lookup), ` +
+  `Set LELU_ENGINE_VERSION to a version instead of "latest" (this skips the release lookup), ` +
   `LELU_ENGINE_BINARY to a locally built engine, or LELU_ENGINE_URL to a running one.`;
 
 /**
@@ -831,7 +839,7 @@ export async function findLatestEngineRelease(asset: string, opts: ReleaseLookup
         const when = Number.isFinite(reset) && reset > 0
           ? ` It resets at ${new Date(reset * 1000).toLocaleTimeString()}.`
           : "";
-        const pin = "LELU_ENGINE_VERSION to pin a version (no lookup needed), e.g. LELU_ENGINE_VERSION=0.4.0";
+        const pin = `LELU_ENGINE_VERSION to a version instead of "latest" (no lookup needed), e.g. LELU_ENGINE_VERSION=${ENGINE_VERSION}`;
         const fix = token
           ? `Set ${pin}.`
           : `Set GITHUB_TOKEN to any GitHub token to raise the limit, or set ${pin}.`;
@@ -955,7 +963,7 @@ export function policyEngineWarning(version: string | undefined, policy: string)
     `The policy uses "when:" conditions, and lelu-mcp needs engine ${STARTER_POLICY_MIN_ENGINE_VERSION} or newer to apply them; ` +
     `this engine ${v ? `reports version ${v}` : "did not report a version"}. ` +
     `An older engine refuses every call, or applies those rules whatever the arguments are. ` +
-    `Unset LELU_ENGINE_VERSION to use the newest release.`
+    `Unset LELU_ENGINE_VERSION to use engine ${ENGINE_VERSION}.`
   );
 }
 
@@ -1447,8 +1455,10 @@ export interface EnsureEngineOptions {
   /** Path of the cached binary. */
   dest: string;
   asset: string;
-  /** LELU_ENGINE_VERSION, if set. */
+  /** The version the user asked for with LELU_ENGINE_VERSION. */
   pinnedVersion?: string;
+  /** The version to run when the user asked for none. Without it, the newest release is looked up. */
+  defaultVersion?: string;
   source?: EngineReleaseSource;
   log?: (message: string) => void;
 }
@@ -1461,10 +1471,14 @@ export interface EnsureEngineOptions {
  * - Pinned (LELU_ENGINE_VERSION): the cached binary is used only if it is
  *   that release; otherwise the pinned release is downloaded. No release
  *   lookup is made, so a pin works without api.github.com.
- * - Unpinned: the newest engine release is looked up and downloaded when it
- *   is newer than the cached one (or the cached one's version is unknown).
- *   If the lookup or the download fails, the cached binary keeps working
- *   offline and a notice says so.
+ * - Default: `defaultVersion` is downloaded when the cached binary is older
+ *   (or its version is unknown), without a release lookup. A newer cached
+ *   binary is kept: another lelu-mcp put it there, and going back could leave
+ *   an older engine with a database it doesn't know.
+ * - Neither (LELU_ENGINE_VERSION=latest): the same, with the newest release,
+ *   which is looked up first.
+ *   In both, if GitHub can't be reached the cached binary keeps working and a
+ *   notice says so.
  *
  * Every download is checksum-verified before it replaces the cached binary.
  */
@@ -1507,7 +1521,7 @@ export async function ensureEngineBinary(opts: EnsureEngineOptions): Promise<str
 
   let latest: string;
   try {
-    latest = await source.latestTag(asset);
+    latest = opts.defaultVersion ? engineTagForVersion(opts.defaultVersion) : await source.latestTag(asset);
   } catch (err) {
     if (!cached) throw err;
     log(`Could not check for a newer engine: ${errorText(err)}`);
@@ -1543,11 +1557,13 @@ async function resolveBinary(onStatus?: (status: string) => void): Promise<{ pat
   }
   const asset = assetName();
   const dest = path.join(leluHome(), "bin", asset);
-  onStatus?.("checking for the newest engine release");
+  const asked = process.env["LELU_ENGINE_VERSION"]?.trim();
+  const newest = asked === "latest";
+  onStatus?.(newest ? "checking for the newest engine release" : "getting the engine");
   const tag = await ensureEngineBinary({
     dest,
     asset,
-    pinnedVersion: process.env["LELU_ENGINE_VERSION"],
+    ...(newest ? {} : { pinnedVersion: asked, defaultVersion: ENGINE_VERSION }),
     source: { ...githubReleaseSource, download: (t, a, d) => downloadEngineRelease(t, a, d, { onStatus }) },
   });
   return { path: dest, tag };

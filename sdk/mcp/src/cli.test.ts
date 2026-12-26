@@ -214,7 +214,7 @@ describe("lelu-mcp start answers the client before the engine is ready", () => {
       expect((await s.initialize()).serverInfo.name).toBe("lelu");
       const call = await s.health();
       expect(call.isError).toBe(true);
-      expect(call.text).toMatch(/engine is not ready yet \(checking for the newest engine release\)\. No decision was made/);
+      expect(call.text).toMatch(/engine is not ready yet \(getting the engine\)\. No decision was made/);
       // The client leaves: exit at once instead of carrying on with nobody to serve.
       s.child.stdin.end();
       expect(await s.exited).toBe(0);

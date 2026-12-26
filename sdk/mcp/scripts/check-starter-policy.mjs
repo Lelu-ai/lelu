@@ -5,7 +5,8 @@
 //   node scripts/check-starter-policy.mjs [version ...]
 //
 // With no versions it uses the oldest engine the starter policy supports
-// (STARTER_POLICY_MIN_ENGINE_VERSION) and the newest release. It needs the
+// (STARTER_POLICY_MIN_ENGINE_VERSION), the one lelu-mcp runs by default
+// (ENGINE_VERSION) and the newest release. It needs the
 // network: lelu-mcp downloads each engine. LELU_ENGINE_BINARY, when set, is
 // checked instead of any release.
 import { spawn } from "node:child_process";
@@ -76,9 +77,9 @@ async function check(home, version, preset) {
   }
 }
 
-// "" is the newest release.
+// "" is lelu-mcp's own default.
 const requested = process.argv.slice(2);
-const versions = process.env.LELU_ENGINE_BINARY ? [""] : requested.length ? requested : [minimum, ""];
+const versions = process.env.LELU_ENGINE_BINARY ? [""] : requested.length ? requested : [minimum, "", "latest"];
 let failed = 0;
 for (const version of versions) {
   // One home for both presets, so the engine is downloaded once.

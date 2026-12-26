@@ -34,7 +34,8 @@
  *   LELU_API_KEY         Lelu Engine API key (ignored in local mode)
  *   LELU_HOME            Local data dir (default ~/.lelu)
  *   LELU_ENGINE_BINARY   Use a locally built engine binary (skips download)
- *   LELU_ENGINE_VERSION  Pin an engine release version (default: latest)
+ *   LELU_ENGINE_VERSION  Engine release to run, or "latest" (default: the one
+ *                        this lelu-mcp was released with)
  *   LELU_ALLOW_INSECURE_ENGINE  "true": same as --allow-insecure-engine
  *   LELU_POLICY_PATH     Policy file for the local engine (default ~/.lelu/policy.yaml)
  *   LELU_POLICY_PRESET   Starter policy preset: general | coding-agent

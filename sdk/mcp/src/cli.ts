@@ -9,6 +9,7 @@
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
  *   npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
+ *   npx lelu-mcp approve|deny [review-id] [--note <text>]
  *   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
  *
  * Zero-config: with no --engine-url / LELU_ENGINE_URL, lelu-mcp downloads the
@@ -57,6 +58,7 @@ import {
   engineIsHealthy, leluHome, startLocalEngine, type LocalEngine, type StartLocalEngineOptions,
 } from "./local-engine.js";
 import { runReviewerKey } from "./reviewer-key.js";
+import { runReview } from "./review.js";
 import { runSetup } from "./setup.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
@@ -89,6 +91,8 @@ Usage:
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
   npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
+  npx lelu-mcp approve [review-id] [--note <text>]
+  npx lelu-mcp deny [review-id] [--note <text>]
   npx lelu-mcp reviewer-key [--stdin] [--allow-pipe] [--format sha256|scrypt]
   npx lelu-mcp --version
 
@@ -151,6 +155,11 @@ Add command options (prints the config; notes on where it goes go to stderr):
   --write              Add the server to .cursor/mcp.json, .vscode/mcp.json or
                        ./opencode.json in the current directory, keeping the
                        servers already there
+
+Approve and deny commands: answer a call that is held for review by a local
+engine, whichever MCP server entry started it. Run them in your own terminal;
+they refuse to run without one. With no review ID they list what is waiting.
+  --note <text>        Recorded with the answer
 
 Reviewer key command: by default the local engine's reviewer secret is kept in
 ~/.lelu/engine.reviewer.key, which an agent running as your OS user can read
@@ -525,6 +534,17 @@ async function main() {
   if (command === "reviewer-key") {
     try {
       await runReviewerKey(flags, leluHome());
+    } catch (err) {
+      console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (command === "approve" || command === "deny") {
+    const id = optionArgv[0]?.startsWith("-") ? undefined : optionArgv[0];
+    try {
+      await runReview(command, id, flags, leluHome());
     } catch (err) {
       console.error(`[lelu-mcp] ${err instanceof Error ? err.message : err}`);
       process.exit(1);

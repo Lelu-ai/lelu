@@ -175,6 +175,7 @@
   "irreversible": {
     "enabled": true,
     "rules": [
+      {"name": "review-answer", "what": "answers a review Lelu is holding for a person", "commands": ["lelu-mcp"], "args": ["approve|deny"]},
       {"name": "git-reset", "what": "throws away uncommitted changes and may drop commits", "commands": ["git"], "args": ["reset"], "flags": ["--hard"]},
       {"name": "git-clean", "what": "deletes untracked files that git can't restore", "commands": ["git"], "args": ["clean"], "flags": ["-f", "--force"], "unless": ["-n", "--dry-run"]},
       {"name": "git-switch", "what": "throws away uncommitted changes", "commands": ["git"], "args": ["switch"], "flags": ["-f", "--force", "--discard-changes"]},

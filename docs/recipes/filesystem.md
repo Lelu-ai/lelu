@@ -74,16 +74,12 @@ write_file: held for human review 4c190ef3-7d69-41f6-878c-56e4e8817d6b (…)
 Approve it from your own terminal:
 
 ```bash
-REVIEW_ID=4c190ef3-7d69-41f6-878c-56e4e8817d6b
-ENGINE_URL="$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.lelu/engine.json")))["url"])')"
-curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
-  -H "Authorization: Bearer $(cat ~/.lelu/engine.key)" \
-  -H "X-Lelu-Reviewer-Key: $(cat ~/.lelu/engine.reviewer.key)" \
-  -H "Content-Type: application/json" -d '{}'
+npx -y lelu-mcp approve 4c190ef3-7d69-41f6-878c-56e4e8817d6b
 ```
 
-Use `/deny` to refuse it. The approval covers that exact call. The API key alone
-gets `403`: approving takes the reviewer key as well.
+Use `deny` to refuse it, or leave out the ID to list the calls waiting. The
+approval covers that exact call. The command refuses to run without a terminal,
+which is what an agent's shell usually lacks.
 
 A call nobody answers is blocked after five minutes. Change that with
 `--review-timeout <ms>`. If your client gives up on a tool call sooner, raise

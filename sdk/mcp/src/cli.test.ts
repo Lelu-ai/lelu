@@ -198,6 +198,9 @@ function standInEngine(opts: { delayMs?: number; before?: string } = {}): string
   return bin;
 }
 
+const currentPid = () => {
+  try { return (JSON.parse(fs.readFileSync(path.join(dir, "engine.json"), "utf8")) as { pid: number }).pid; } catch { return undefined; }
+};
 const isAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 describe("lelu-mcp start answers the client before the engine is ready", () => {
@@ -244,6 +247,44 @@ describe("lelu-mcp start answers the client before the engine is ready", () => {
     expect(call.text).toMatch(/exited during startup/);
     expect(await s.exited).toBe(1);
     expect(s.stderr()).toMatch(/Could not start a local engine/);
+  }, 60_000);
+});
+
+describe("several lelu-mcp processes with one LELU_HOME", () => {
+  it("keeps each engine on record, and engine.json on one that is running", async () => {
+    const env = { LELU_HOME: dir, LELU_ENGINE_BINARY: standInEngine() };
+    const recorded = () => { try { return fs.readdirSync(path.join(dir, "engines")).filter((f) => f.endsWith(".json")); } catch { return []; } };
+    const first = startSession(env);
+    const firstPid = await first.enginePid();
+    const second = startSession(env);
+    try {
+      await second.until("both engines on record", () => (recorded().length === 2 ? true : undefined));
+      await second.until("the second to be current", () => (currentPid() !== firstPid ? true : undefined));
+      await second.initialize();
+      second.child.stdin.end();
+      expect(await second.exited).toBe(0);
+      expect(currentPid()).toBe(firstPid);
+      expect(recorded()).toEqual([`${firstPid}.json`]);
+      await first.initialize();
+      first.child.stdin.end();
+      expect(await first.exited).toBe(0);
+      expect(currentPid()).toBeUndefined();
+      expect(recorded()).toEqual([]);
+    } finally {
+      first.child.kill("SIGKILL");
+      second.child.kill("SIGKILL");
+    }
+  }, 60_000);
+});
+
+describe("lelu-mcp approve and deny", () => {
+  it("refuse to run without a terminal", async () => {
+    for (const verb of ["approve", "deny"]) {
+      const res = await runCli([verb, "some-review"], { LELU_HOME: dir });
+      expect(res.code).toBe(1);
+      expect(res.stderr).toMatch(/for a person to run in their own terminal.*Nothing was answered/);
+      expect(res.stdout).toBe("");
+    }
   }, 60_000);
 });
 

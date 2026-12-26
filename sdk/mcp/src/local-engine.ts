@@ -55,6 +55,7 @@ import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
+import { addEngine, removeEngine } from "./engine-registry.js";
 
 const REPO = "Lelu-ai/lelu";
 
@@ -1794,20 +1795,13 @@ export async function startLocalEngine(opts: StartLocalEngineOptions = {}): Prom
   launch();
 
   // Advertise the running engine so other local tools (the lelu-agent-auth
-  // SDK) can discover its URL — the port is random per start. Removed on stop;
-  // readers must also check the pid is still alive to survive hard crashes.
-  const runtimePath = path.join(home, "engine.json");
+  // SDK, `lelu-mcp approve`) can discover its URL — the port is random per
+  // start. Removed on stop; readers must also check the pid is still alive to
+  // survive hard crashes.
   const writeRuntimeFile = async () => {
-    const info = { url, pid: child.pid, startedAt: new Date().toISOString() };
-    await fsp.writeFile(runtimePath, `${JSON.stringify(info)}\n`, { mode: 0o600 });
+    if (child.pid !== undefined) await addEngine(home, { url, pid: child.pid, startedAt: new Date().toISOString() });
   };
-  const removeRuntimeFile = () => {
-    try {
-      const current = JSON.parse(fs.readFileSync(runtimePath, "utf8")) as { pid?: number };
-      // Only remove our own record — a newer lelu-mcp may have replaced it.
-      if (current.pid === child.pid) fs.unlinkSync(runtimePath);
-    } catch { /* already gone or unreadable */ }
-  };
+  const removeRuntimeFile = () => removeEngine(home, child.pid);
 
   let stopped = false;
   let restartTimer: NodeJS.Timeout | undefined;

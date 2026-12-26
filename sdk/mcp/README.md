@@ -132,19 +132,17 @@ The agent talks to the engine with the API key. If that key alone could approve 
 
 So `lelu-mcp start` also generates a reviewer secret, stores it in `~/.lelu/engine.reviewer.key` (mode 0600), and starts the engine with `LELU_REVIEWER_KEYS=human:<secret>`. At startup it prints the file's path to stderr, never the secret. No MCP tool returns the secret, and no MCP tool can approve or deny a review.
 
-Approving or denying a review then needs the secret in the `X-Lelu-Reviewer-Key` header, as well as the API key. The engine records the reviewer as `human` and ignores any `resolved_by` in the body. Without the header it answers `403`.
+To answer a review, run this in your own terminal:
 
 ```bash
-LELU=~/.lelu
-ENGINE_URL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$LELU/engine.json")"
-curl -X POST "$ENGINE_URL/v1/queue/$REVIEW_ID/approve" \
-  -H "Authorization: Bearer $(cat "$LELU/engine.key")" \
-  -H "X-Lelu-Reviewer-Key: $(cat "$LELU/engine.reviewer.key")" \
-  -H "Content-Type: application/json" \
-  -d '{"note":"Checked the target branch."}'
+npx -y lelu-mcp approve                 # list what is waiting
+npx -y lelu-mcp approve <review-id> --note "Checked the target branch."
+npx -y lelu-mcp deny <review-id>
 ```
 
-`REVIEW_ID` is the `review_id` from `lelu_agent_authorize`. Use `/deny` in place of `/approve` to deny.
+The review ID is the `review_id` from `lelu_agent_authorize`, or the one `proxy` logs when it holds a call. Each MCP server entry runs its own engine, and the command finds the one holding the call. It refuses to run without a terminal, so an agent's shell doesn't answer a review by accident.
+
+Over HTTP, `POST /v1/queue/<review-id>/approve` (or `/deny`) takes the API key as a Bearer token and the reviewer secret in the `X-Lelu-Reviewer-Key` header. Without that header the engine answers `403`. It records the reviewer as `human` and ignores any `resolved_by` in the body. Send it to the engine holding the call: each running engine's address is in `~/.lelu/engines/<pid>.json`.
 
 To use your own reviewers, set `LELU_REVIEWER_KEYS` before starting: `name:secret` pairs, comma separated, each secret at least 16 characters (the engine refuses to start if any is shorter). Your value replaces the generated secret. To give the local engine only digests of your reviewers' secrets, use `LELU_REVIEWER_KEY_HASHES` (below).
 
@@ -158,7 +156,7 @@ To keep the secret off the machine, run this once **in your own terminal**, not 
 npx -y lelu-mcp reviewer-key
 ```
 
-It prints a new reviewer secret once, keeps only its SHA-256 in `~/.lelu/engine.reviewer.sha256`, and deletes `engine.reviewer.key`. Save the secret where the agent can't read it, such as a password manager, then restart your MCP client. From then on `lelu-mcp start` gives the engine `LELU_REVIEWER_KEY_HASHES=human:<sha256>` instead of the secret, so neither the files in `~/.lelu` nor the engine's environment hold anything that approves a review. Approve as before, with the saved secret in `X-Lelu-Reviewer-Key` in place of `$(cat "$LELU/engine.reviewer.key")`.
+It prints a new reviewer secret once, keeps only its SHA-256 in `~/.lelu/engine.reviewer.sha256`, and deletes `engine.reviewer.key`. Save the secret where the agent can't read it, such as a password manager, then restart your MCP client. From then on `lelu-mcp start` gives the engine `LELU_REVIEWER_KEY_HASHES=human:<sha256>` instead of the secret, so neither the files in `~/.lelu` nor the engine's environment hold anything that approves a review. `lelu-mcp approve` and `deny` then ask for the secret, without showing what you type.
 
 - `--stdin` hashes a secret you pipe in (16+ characters) instead of generating one, for example `pass show lelu/reviewer | npx -y lelu-mcp reviewer-key --stdin`. Make it a random secret, such as one your password manager generates: the agent can read the digest, and a SHA-256 is fast enough to brute-force offline if the secret could be guessed.
 - `--format scrypt` stores a salted scrypt digest (`scrypt$131072$8$1$<salt hex>$<key hex>`, N=2^17, r=8, p=1) instead of the SHA-256, which makes guessing the secret from it slow. It needs an engine newer than 0.4.4; older engines refuse to start with it, and `lelu-mcp` says why. It is not the default yet because `lelu-mcp` starts the newest engine release, which may not read it. Each approval or denial then costs the engine one scrypt (about 128 MiB and a few hundred milliseconds).
@@ -712,7 +710,7 @@ Without `MCP_AUTH_TOKEN` the `mcp` container exits at startup and says why (`doc
 | `LELU_GATEWAY_CONFIG` | Config file for `gateway`, same as `--config` | *(none)* |
 | `LELU_GATEWAY_TOKENS` | Client bearer tokens for `gateway --transport http`, comma-separated, each `token` or `actor:token` (16+ chars) | *(none: loopback only)* |
 
-Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--allow-insecure-engine`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
+Flags: `--engine-url`, `--api-key`, `--timeout <ms>`, `--transport stdio|http`, `--port`, `--no-local`, `--allow-insecure-engine`, `--preset general|coding-agent`, `--audit-file <path>`. Commands: `start`, `add`, `proxy`, `gateway`, `approve`, `deny`, `reviewer-key`. Run `npx lelu-mcp --help` for everything.
 
 ## License
 

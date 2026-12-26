@@ -123,8 +123,8 @@ export async function runReviewerKey(flags: Record<string, string>, home: string
     console.error(`[lelu-mcp] Deleted the old plaintext ${reviewerKeyPath(home)}.`);
   }
   console.error(
-    `[lelu-mcp] Restart your MCP client (or lelu-mcp start) to apply it. Approve or deny a review with the secret in the ` +
-      `X-Lelu-Reviewer-Key header; the engine records the reviewer as "${LOCAL_REVIEWER_NAME}". ` +
+    `[lelu-mcp] Restart your MCP client (or lelu-mcp start) to apply it. "lelu-mcp approve" and "deny" ask for the secret; ` +
+      `the engine records the reviewer as "${LOCAL_REVIEWER_NAME}". ` +
       `The engine must support LELU_REVIEWER_KEY_HASHES (newer than 0.4.2)` +
       (format === "scrypt" ? ` and scrypt digests in it (newer than 0.4.4)` : ``) +
       `. To go back, delete ${result.hashPath}.`,

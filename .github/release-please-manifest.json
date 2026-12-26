@@ -3,6 +3,6 @@
   "sdk/typescript": "0.3.7",
   "sdk/go": "0.2.4",
   "sdk/python": "0.5.7",
-  "sdk/mcp": "0.1.17",
+  "sdk/mcp": "0.1.18",
   "sdk/openclaw": "0.1.7"
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.18](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.17...lelu-mcp-v0.1.18) (2026-12-26)
+
+
+### Bug Fixes
+
+* **mcp:** run engine 0.4.16 ([#523](https://github.com/Lelu-ai/lelu/issues/523)) ([cea61ee](https://github.com/Lelu-ai/lelu/commit/cea61eeafb9000065c4f7feb6b890859bebad344))
+
 ## [0.1.17](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.16...lelu-mcp-v0.1.17) (2026-12-26)
 
 

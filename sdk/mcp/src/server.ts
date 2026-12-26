@@ -126,6 +126,7 @@ export function consistencyUnsupported(err: unknown, hosted: boolean): Error | u
 export interface EngineAgentDecision {
   allowed: boolean;
   reason: string;
+  guidance?: string;
   trace_id: string;
   requires_human_review: boolean;
   confidence_used: number;
@@ -165,6 +166,7 @@ export function formatAgentDecision(d: EngineAgentDecision): Record<string, unkn
     allowed:               status === "ALLOWED",
     requires_human_review: d.requires_human_review,
     reason:                d.reason,
+    ...(d.guidance ? { guidance: d.guidance, next_step: `Do this instead: ${d.guidance}` } : {}),
     // Handle for lelu_get_review. trace_id identifies the audit record only.
     ...(d.review_id ? { review_id: d.review_id } : {}),
     ...(d.redirect || d.compute

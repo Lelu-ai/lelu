@@ -27,10 +27,11 @@ type Request struct {
 // Response is what goes back to the hook adapter, which translates it into
 // Claude Code's permissionDecision JSON.
 type Response struct {
-	Outcome Outcome `json:"outcome"`
-	Reason  string  `json:"reason,omitempty"`
-	Rule    string  `json:"rule,omitempty"`
-	Shadow  bool    `json:"shadow"`
+	Outcome  Outcome `json:"outcome"`
+	Reason   string  `json:"reason,omitempty"`
+	Guidance string  `json:"guidance,omitempty"`
+	Rule     string  `json:"rule,omitempty"`
+	Shadow   bool    `json:"shadow"`
 
 	// selfProtect is set when the call may change Lelu's own files or
 	// the agent's plugin, hook or settings files, whatever rule decided the
@@ -121,6 +122,7 @@ func (e *Engine) Decide(req Request) Response {
 		Outcome:   real.Outcome,
 		Rule:      real.Rule,
 		Reason:    real.Reason,
+		Guidance:  real.Guidance,
 		Shadow:    shadow,
 		Taint:     taintPath,
 	})
@@ -166,7 +168,7 @@ func (e *Engine) decideTier1(req Request) Response {
 	case "Bash":
 		a := AnalyzeCommand(req.Command, req.Cwd, req.Env)
 		d := e.Policy.Evaluate(a, e.effectiveHome(req))
-		return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule, selfProtect: d.SelfProtect, fixable: d.Fixable}
+		return Response{Outcome: d.Outcome, Reason: d.Reason, Guidance: d.Guidance, Rule: d.Rule, selfProtect: d.SelfProtect, fixable: d.Fixable}
 
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		// MultiEdit names its file file_path, NotebookEdit notebook_path;

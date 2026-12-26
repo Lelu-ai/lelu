@@ -22,6 +22,7 @@ type LedgerEntry struct {
 	Outcome   Outcome `json:"outcome"`
 	Rule      string  `json:"rule,omitempty"`
 	Reason    string  `json:"reason,omitempty"`
+	Guidance  string  `json:"guidance,omitempty"`
 	Shadow    bool    `json:"shadow"`
 	// Taint is the sensitive path this call read, which taints its session
 	// (#151). RestoreTaint reads it back after a daemon restart.

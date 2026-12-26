@@ -199,6 +199,7 @@ type agentAuthorizeRequest struct {
 type agentAuthorizeResponse struct {
 	Allowed             bool   `json:"allowed"`
 	Reason              string `json:"reason"`
+	Guidance            string `json:"guidance,omitempty"`
 	TraceID             string `json:"trace_id"`
 	DowngradedScope     string `json:"downgraded_scope,omitempty"`
 	EffectiveScope      string `json:"effective_scope,omitempty"`
@@ -1242,12 +1243,18 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		respAllowed = h.legacyCompute
 	}
 
+	finalGuidance := ""
+	if finalOutcome == outcomeDeny && evalDec.Guidance != "" {
+		finalGuidance = evalDec.Guidance
+	}
+
 	rawConfCopy := confidenceScore
 	calConfCopy := calibratedScore
 	resp := agentAuthorizeResponse{
 		Allowed:               respAllowed,
 		Redirect:              redirect,
 		Reason:                finalReason,
+		Guidance:              finalGuidance,
 		TraceID:               traceID,
 		DowngradedScope:       downgradedScope,
 		EffectiveScope:        effectiveScope,
@@ -1307,6 +1314,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		DelegationChain:               delegationChain(req),
 		Decision:                      decisionStringFull(allowed, requiresReview, isCompute),
 		Reason:                        finalReason,
+		Guidance:                      finalGuidance,
 		DowngradedScope:               downgradedScope,
 		LatencyMS:                     totalLatency,
 		InputHash:                     inputHash,
@@ -1502,7 +1510,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow, policySLA, policyMatchedRule := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyGuidance, policyApprovals, policyExplicitAllow, policySLA, policyMatchedRule := h.policyVerdictAtFullConfidence(ctx, req)
 	toolOut, toolReason := mcpOutcome(mcpRes)
 	missingMode := missingSignalModeName(h.confCfg.MissingSignalMode)
 	if policyDenied {
@@ -1515,7 +1523,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if req.unverifiedReview {
 			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
 		}
-		h.logMissingSignalDecision(ctx, req, false, policyReason, start, &audit.DecisionPath{
+		h.logMissingSignalDecision(ctx, req, false, policyReason, policyGuidance, start, &audit.DecisionPath{
 			MatchedRule:       policyMatchedRule,
 			ConfidenceSource:  audit.ConfidenceSourceMissing,
 			MissingSignalMode: missingMode,
@@ -1525,6 +1533,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		resp := agentAuthorizeResponse{
 			Allowed:               false,
 			Reason:                policyReason,
+			Guidance:              policyGuidance,
 			TraceID:               traceID,
 			ConfidenceUsed:        0,
 			ProviderSignalPresent: false,
@@ -1700,7 +1709,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	}
 
 	// Logged after the enqueue, which can turn the review into a denial.
-	h.logMissingSignalDecision(ctx, req, allowed, reason, start, &audit.DecisionPath{
+	h.logMissingSignalDecision(ctx, req, allowed, reason, "", start, &audit.DecisionPath{
 		MatchedRule:       policyMatchedRule,
 		ConfidenceSource:  audit.ConfidenceSourceMissing,
 		MissingSignalMode: missingMode,
@@ -1730,9 +1739,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration, matchedRule string) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason, guidance string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration, matchedRule string) {
 	if h.eval == nil {
-		return false, false, "", 0, false, 0, ""
+		return false, false, "", "", 0, false, 0, ""
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:    req.TenantID,
@@ -1751,16 +1760,16 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		InjectionScore:   req.injectionScore,
 	})
 	if err != nil || dec == nil {
-		return false, false, "", 0, false, 0, ""
+		return false, false, "", "", 0, false, 0, ""
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason, dec.ApprovalsRequired, false, dec.ReviewSLA, dec.MatchedRule
+		return false, true, dec.Reason, "", dec.ApprovalsRequired, false, dec.ReviewSLA, dec.MatchedRule
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason, 0, false, 0, dec.MatchedRule
+		return true, false, dec.Reason, dec.Guidance, 0, false, 0, dec.MatchedRule
 	}
 	// A compute redirect is not a plain allow, so it doesn't count here.
-	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute, 0, dec.MatchedRule
+	return false, false, dec.Reason, "", 0, dec.ExplicitAllow && !dec.Compute, 0, dec.MatchedRule
 }
 
 // reviewChecks collects the checks that returned something stricter than
@@ -1811,7 +1820,7 @@ func missingSignalModeName(m MissingConfidenceMode) string {
 
 // logMissingSignalDecision audits a decision made without a confidence
 // signal. Like LogDecisionArgs, plus who proved the actor (#230).
-func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason string, start time.Time, decisionPath *audit.DecisionPath) {
+func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason, guidance string, start time.Time, decisionPath *audit.DecisionPath) {
 	decision := "denied"
 	if allowed {
 		decision = "allowed"
@@ -1824,6 +1833,7 @@ func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthori
 		Args:          req.Args,
 		Decision:      decision,
 		Reason:        reason,
+		Guidance:      guidance,
 		LatencyMS:     ms(start),
 		ActorVerified: req.actorVerified,
 		ActorMethod:   req.agentIdentity.Method,

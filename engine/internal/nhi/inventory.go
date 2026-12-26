@@ -17,7 +17,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 )
 
 // ── Domain types ──────────────────────────────────────────────────────────────
@@ -29,6 +33,7 @@ const (
 	NHITypeRegisteredAgent NHIType = "registered_agent"
 	NHITypeShadowAgent     NHIType = "shadow_agent"
 	NHITypeCredential      NHIType = "credential"
+	NHITypePolicyScope     NHIType = "policy_scope"
 )
 
 // NHIStatus reflects the current lifecycle state of the identity.
@@ -58,6 +63,7 @@ type NHIEntry struct {
 	// Type-specific fields
 	AgentType    string     `json:"agent_type,omitempty"`    // registered_agent
 	OwnerEmail   string     `json:"owner_email,omitempty"`   // registered_agent
+	PolicyScope  string     `json:"policy_scope,omitempty"`  // registered_agent / policy_scope
 	Provider     string     `json:"provider,omitempty"`      // credential
 	RequestCount int        `json:"request_count,omitempty"` // shadow_agent
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`    // credential
@@ -87,9 +93,23 @@ type Stats struct {
 
 // ── Inventory ─────────────────────────────────────────────────────────────────
 
+// PolicyProvider supplies the active YAML policy snapshot for posture checks.
+// *evaluator.Evaluator implements this interface directly.
+type PolicyProvider interface {
+	PosturePolicy() *evaluator.PosturePolicy
+}
+
+// MCPToolProvider supplies pinned MCP tool names for a tenant.
+type MCPToolProvider interface {
+	ListToolNames(tenantID string) []string
+}
+
 // Inventory merges all NHI data sources and exposes the unified posture view.
 type Inventory struct {
-	db *sql.DB
+	db             *sql.DB
+	mu             sync.RWMutex
+	policyProvider PolicyProvider
+	toolProvider   MCPToolProvider
 }
 
 // New creates an Inventory backed by db. The same SQLite database used by the
@@ -99,6 +119,39 @@ func New(db *sql.DB) (*Inventory, error) {
 		return nil, fmt.Errorf("nhi: db is required")
 	}
 	return &Inventory{db: db}, nil
+}
+
+// SetPolicyProvider attaches a live policy provider (typically *evaluator.Evaluator)
+// so posture checks such as COMBO-01 inspect the active YAML policy.
+func (inv *Inventory) SetPolicyProvider(p PolicyProvider) {
+	inv.mu.Lock()
+	inv.policyProvider = p
+	inv.mu.Unlock()
+}
+
+// SetToolProvider attaches a pinned MCP tool provider so posture checks can
+// resolve wildcard agent scopes against known pinned tools.
+func (inv *Inventory) SetToolProvider(p MCPToolProvider) {
+	inv.mu.Lock()
+	inv.toolProvider = p
+	inv.mu.Unlock()
+}
+
+func (inv *Inventory) postureContext(tenantID string) (*evaluator.PosturePolicy, []string) {
+	inv.mu.RLock()
+	pp := inv.policyProvider
+	tp := inv.toolProvider
+	inv.mu.RUnlock()
+
+	var policy *evaluator.PosturePolicy
+	if pp != nil {
+		policy = pp.PosturePolicy()
+	}
+	var mcpTools []string
+	if tp != nil {
+		mcpTools = tp.ListToolNames(tenantID)
+	}
+	return policy, mcpTools
 }
 
 // List returns all NHIs for a tenant, enriched with OWASP findings and risk
@@ -127,9 +180,45 @@ func (inv *Inventory) List(ctx context.Context, tenantID string) ([]*NHIEntry, e
 	}
 	entries = append(entries, creds...)
 
-	// Enrich each entry with OWASP findings + risk score.
+	policy, mcpTools := inv.postureContext(tenantID)
+
+	// 4. Policy-defined agent_scopes not yet represented by a registered agent.
+	// Scoped to the "default" tenant (or admin all-tenant listing) so tenant-
+	// isolated queries never see another tenant's entries.
+	if policy != nil && len(policy.AgentScopes) > 0 && (tenantID == "" || tenantID == "default") {
+		matchedScopes := make(map[string]bool)
+		for _, e := range registered {
+			if resolved := policy.ResolveScopeName(e.PolicyScope, e.Name, e.ID); resolved != "" {
+				matchedScopes[resolved] = true
+			}
+		}
+		scopeNames := make([]string, 0, len(policy.AgentScopes))
+		for name := range policy.AgentScopes {
+			if !matchedScopes[name] {
+				scopeNames = append(scopeNames, name)
+			}
+		}
+		sort.Strings(scopeNames)
+		for _, name := range scopeNames {
+			reachable := policy.AgentReachableTools(name, nil, mcpTools)
+			if reachable == nil {
+				reachable = []string{}
+			}
+			entries = append(entries, &NHIEntry{
+				ID:          "policy:" + name,
+				TenantID:    "default",
+				Type:        NHITypePolicyScope,
+				Name:        name,
+				PolicyScope: name,
+				Status:      NHIStatusActive,
+				Scopes:      reachable,
+			})
+		}
+	}
+
+	// Enrich each entry with OWASP + tool-combination findings and risk score.
 	for _, e := range entries {
-		e.Findings = RunChecks(ctx, inv.db, e)
+		e.Findings = RunChecksWithPolicy(ctx, inv.db, e, policy, mcpTools)
 		e.RiskScore = computeRiskScore(e)
 		e.RiskLevel = riskLevel(e.RiskScore)
 	}
@@ -144,31 +233,58 @@ func (inv *Inventory) List(ctx context.Context, tenantID string) ([]*NHIEntry, e
 
 // Get returns a single NHI by ID, searching across all source tables.
 func (inv *Inventory) Get(ctx context.Context, id string) (*NHIEntry, error) {
+	enrich := func(e *NHIEntry) *NHIEntry {
+		policy, mcpTools := inv.postureContext(e.TenantID)
+		e.Findings = RunChecksWithPolicy(ctx, inv.db, e, policy, mcpTools)
+		e.RiskScore = computeRiskScore(e)
+		e.RiskLevel = riskLevel(e.RiskScore)
+		return e
+	}
+
+	// Try policy-defined agent_scope when ID has "policy:" prefix.
+	if strings.HasPrefix(id, "policy:") {
+		scopeName := strings.TrimPrefix(id, "policy:")
+		policy, mcpTools := inv.postureContext("default")
+		if policy != nil {
+			if _, ok := policy.AgentScopes[scopeName]; ok {
+				reachable := policy.AgentReachableTools(scopeName, nil, mcpTools)
+				if reachable == nil {
+					reachable = []string{}
+				}
+				e := &NHIEntry{
+					ID:          id,
+					TenantID:    "default",
+					Type:        NHITypePolicyScope,
+					Name:        scopeName,
+					PolicyScope: scopeName,
+					Status:      NHIStatusActive,
+					Scopes:      reachable,
+				}
+				e.Findings = RunChecksWithPolicy(ctx, inv.db, e, policy, mcpTools)
+				e.RiskScore = computeRiskScore(e)
+				e.RiskLevel = riskLevel(e.RiskScore)
+				return e, nil
+			}
+		}
+		return nil, fmt.Errorf("nhi: identity %q not found", id)
+	}
+
 	// Try registered agents first.
 	e, err := inv.getRegisteredAgent(ctx, id)
 	if err == nil {
-		e.Findings = RunChecks(ctx, inv.db, e)
-		e.RiskScore = computeRiskScore(e)
-		e.RiskLevel = riskLevel(e.RiskScore)
-		return e, nil
+		return enrich(e), nil
 	}
 
 	// Try shadow agents.
 	e, err = inv.getShadowAgent(ctx, id)
 	if err == nil {
-		e.Findings = RunChecks(ctx, inv.db, e)
-		e.RiskScore = computeRiskScore(e)
-		e.RiskLevel = riskLevel(e.RiskScore)
-		return e, nil
+		return enrich(e), nil
 	}
 
 	// Try vault credentials.
 	e, err = inv.getCredential(ctx, id)
 	if err == nil {
-		e.Findings = RunChecks(ctx, inv.db, e)
-		e.RiskScore = computeRiskScore(e)
-		e.RiskLevel = riskLevel(e.RiskScore)
-		return e, nil
+		return enrich(e), nil
 	}
 
 	return nil, fmt.Errorf("nhi: identity %q not found", id)
@@ -251,7 +367,7 @@ func (inv *Inventory) Stats(ctx context.Context, tenantID string) (*Stats, error
 
 func (inv *Inventory) listRegisteredAgents(ctx context.Context, tenantID string) ([]*NHIEntry, error) {
 	q := `SELECT id, tenant_id, name, description, agent_type, owner_email, status,
-	             scopes, created_at, updated_at
+	             scopes, metadata, created_at, updated_at
 	      FROM registered_agents`
 	args := []any{}
 	if tenantID != "" {
@@ -278,7 +394,7 @@ func (inv *Inventory) listRegisteredAgents(ctx context.Context, tenantID string)
 func (inv *Inventory) getRegisteredAgent(ctx context.Context, id string) (*NHIEntry, error) {
 	row := inv.db.QueryRowContext(ctx,
 		`SELECT id, tenant_id, name, description, agent_type, owner_email, status,
-		        scopes, created_at, updated_at
+		        scopes, metadata, created_at, updated_at
 		 FROM registered_agents WHERE id = ?`, id)
 	return scanRegisteredAgent(row)
 }
@@ -366,18 +482,19 @@ type scanner interface {
 
 func scanRegisteredAgent(s scanner) (*NHIEntry, error) {
 	var (
-		e          NHIEntry
-		scopesJSON string
-		statusStr  string
-		agentType  string
-		desc       string
-		createdAt  int64
-		updatedAt  int64
+		e            NHIEntry
+		scopesJSON   string
+		metadataJSON string
+		statusStr    string
+		agentType    string
+		desc         string
+		createdAt    int64
+		updatedAt    int64
 	)
 	if err := s.Scan(
 		&e.ID, &e.TenantID, &e.Name, &desc,
 		&agentType, &e.OwnerEmail, &statusStr,
-		&scopesJSON, &createdAt, &updatedAt,
+		&scopesJSON, &metadataJSON, &createdAt, &updatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("not found")
@@ -387,6 +504,14 @@ func scanRegisteredAgent(s scanner) (*NHIEntry, error) {
 	_ = json.Unmarshal([]byte(scopesJSON), &e.Scopes)
 	if e.Scopes == nil {
 		e.Scopes = []string{}
+	}
+	if metadataJSON != "" {
+		var meta map[string]any
+		if err := json.Unmarshal([]byte(metadataJSON), &meta); err == nil {
+			if ps, ok := meta["policy_scope"].(string); ok {
+				e.PolicyScope = strings.TrimSpace(ps)
+			}
+		}
 	}
 	e.Type = NHITypeRegisteredAgent
 	e.AgentType = agentType

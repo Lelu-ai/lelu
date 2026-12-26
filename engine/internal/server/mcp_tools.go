@@ -31,6 +31,13 @@ var mcpToolEventsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 // SetMCPToolRegistry replaces the handler's MCP tool-pinning registry.
 func (h *Handler) SetMCPToolRegistry(reg *mcptools.Registry) {
 	h.mcpTools = reg
+	if h.nhiInventory != nil {
+		if reg != nil {
+			h.nhiInventory.SetToolProvider(mcpToolNamesAdapter{reg: reg})
+		} else {
+			h.nhiInventory.SetToolProvider(nil)
+		}
+	}
 }
 
 // ─── Pipeline integration for /v1/agent/authorize ────────────────────────────

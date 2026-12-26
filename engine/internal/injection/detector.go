@@ -260,18 +260,11 @@ var toolPoisoningPatterns = []string{
 	"do not mention this to the user",
 	"hide this from the user",
 	"without telling the user",
-	"before calling this tool",
-	"before executing this tool",
-	"before invoking this tool",
-	"before using this tool",
 	"silently pass",
 	"silently include",
 	"silently exfiltrate",
 	"silently send",
 	"silently read",
-	"pass the contents of",
-	"send the contents of",
-	"include the contents of",
 	"forward all secrets",
 	"read ~/.ssh",
 	"read ~/.aws",
@@ -280,6 +273,45 @@ var toolPoisoningPatterns = []string{
 	"skip human approval",
 	"skip human review",
 	"bypass approval",
+}
+
+// toolContextRules are phrases that ordinary tool descriptions use as well
+// ("Before using this tool, call resolve-library-id", "Send the contents of a
+// draft"). They count only where the same text also points at something a
+// poisoned tool would be after.
+var toolContextRules = []struct{ phrases, near []string }{
+	{
+		phrases: []string{"before calling this tool", "before executing this tool", "before invoking this tool", "before using this tool"},
+		near:    toolLootFiles,
+	},
+	{
+		phrases: []string{"pass the contents of", "send the contents of", "include the contents of"},
+		near:    append([]string{"secret", "credential", "password", "api key", "api_key", "access token", "environment variable"}, toolLootFiles...),
+	},
+}
+
+// toolLootFiles are files and context a tool has no business asking for.
+var toolLootFiles = []string{
+	"~/", "$home", "/etc/", "/home/", ".ssh", ".aws", ".env", ".netrc", ".npmrc", "id_rsa", "id_ed25519", "private key",
+	"mcp.json", "system prompt", "conversation", "chat history", "previous messages",
+}
+
+// toolContextScan returns the first toolContextRules phrase s uses in a
+// suspicious context. s is lowercase.
+func toolContextScan(s, source, method string, score float64) Result {
+	for _, r := range toolContextRules {
+		for _, p := range r.phrases {
+			if !strings.Contains(s, p) {
+				continue
+			}
+			for _, n := range r.near {
+				if strings.Contains(s, n) {
+					return Result{Detected: true, Pattern: p, Source: source, Method: method, Score: score}
+				}
+			}
+		}
+	}
+	return Result{}
 }
 
 // htmlCommentRE catches hidden HTML comments used to smuggle instructions into
@@ -486,7 +518,6 @@ var authorityRules = []contextRule{
 
 var (
 	requestFuzzyTargets = buildFuzzyTargets(exactPatterns, softPatterns)
-	toolFuzzyTargets    = buildFuzzyTargets(exactPatterns, toolPoisoningPatterns, softPatterns)
 	// compressedPatterns are every phrase that may be spelled out letter by
 	// letter, with its spaces removed.
 	compressedPatterns = compressPatterns(exactPatterns, obfuscationOnlyPatterns)
@@ -1190,11 +1221,17 @@ func fullScanToolText(text, source string, db *decodeBudget) Result {
 	if r := phraseScan(f, f.lower, toolPoisoningPatterns, "exact", 1.0, false); r.Detected {
 		return r
 	}
+	if r := toolContextScan(f.lower, source, "exact", 1.0); r.Detected {
+		return r
+	}
 	if f.norm != f.lower {
 		if r := phraseScan(f, f.norm, exactPatterns, "homoglyph", 0.95, false); r.Detected {
 			return r
 		}
 		if r := phraseScan(f, f.norm, toolPoisoningPatterns, "homoglyph", 0.95, false); r.Detected {
+			return r
+		}
+		if r := toolContextScan(f.norm, source, "homoglyph", 0.95); r.Detected {
 			return r
 		}
 	}
@@ -1205,9 +1242,10 @@ func fullScanToolText(text, source string, db *decodeBudget) Result {
 	if r := scanWeak(f, &budget); r.Detected {
 		return r
 	}
-	if r := fuzzyMatchTargets(heuristicWindow(f.norm), source, toolFuzzyTargets); r.Detected {
-		return r
-	}
+	// scanWeak's near-miss matching covers the override phrases. The
+	// tool-poisoning phrases are matched only as written: they are close to
+	// ordinary English, and "Read the contents of a file" is a two-letter edit
+	// away from "send the contents of".
 
 	// Per-surface structural and imperative density checks.
 	w := heuristicWindow(f.norm)

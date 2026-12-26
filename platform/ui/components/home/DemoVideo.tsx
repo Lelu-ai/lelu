@@ -3,18 +3,19 @@
 import { useRef, useState } from "react";
 import { DECISION_COLOR } from "@/lib/ui";
 
-/* The narrated product demo (brand/video/yc). Chapter times come from the
-   narration cues in brand/video/yc/source/timings.js. */
+/* The narrated product explainer (brand/video/product-explainer). Chapter
+   times come from the lines in lelu-product-explainer.srt. */
 const CHAPTERS: { t: number; label: string; color?: string }[] = [
   { t: 0, label: "The problem" },
-  { t: 21, label: "How Lelu works" },
-  { t: 39.5, label: "Allow", color: DECISION_COLOR.allow },
-  { t: 42.8, label: "Deny by policy", color: DECISION_COLOR.deny },
-  { t: 48.7, label: "Prompt injection", color: DECISION_COLOR.deny },
-  { t: 58.1, label: "Human review", color: DECISION_COLOR.human_review },
-  { t: 69.4, label: "Compute", color: DECISION_COLOR.compute },
-  { t: 77.1, label: "Signed audit log" },
-  { t: 90, label: "Where it runs" },
+  { t: 24, label: "How Lelu works" },
+  { t: 62, label: "Claude Code over MCP" },
+  { t: 94.4, label: "Allow", color: DECISION_COLOR.allow },
+  { t: 97.2, label: "Human review", color: DECISION_COLOR.human_review },
+  { t: 116.6, label: "Deny", color: DECISION_COLOR.deny },
+  { t: 121.4, label: "Compute", color: DECISION_COLOR.compute },
+  { t: 127, label: "Dashboard" },
+  { t: 150, label: "Guard your coding agent" },
+  { t: 160, label: "Get started" },
 ];
 
 function stamp(t: number) {
@@ -40,15 +41,15 @@ export default function DemoVideo() {
       <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-[#09090B] shadow-[0_30px_80px_-30px_rgba(0,0,0,0.35)] dark:border-white/[0.08] dark:shadow-[0_30px_100px_-30px_rgba(0,0,0,0.9)]">
         <video
           ref={ref}
-          src="/lelu-demo.mp4"
-          poster="/lelu-demo-poster.jpg"
+          src="/lelu-product-explainer.mp4"
+          poster="/lelu-product-explainer-poster.jpg"
           controls
           playsInline
           preload="none"
           width={1920}
           height={1080}
           onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
-          aria-label="Lelu product demo, 2 minutes, narrated"
+          aria-label="Lelu product explainer, 3 minutes, narrated, with captions"
           className="block h-auto w-full"
         />
       </div>

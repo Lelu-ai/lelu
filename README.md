@@ -1,7 +1,5 @@
 
 
-
-
 <p align="center">
   <img src="https://raw.githubusercontent.com/lelu-ai/lelu/main/platform/ui/public/lelu-mark.svg" alt="Lelu" width="56" />
 </p>
@@ -36,11 +34,7 @@
 
 ---
 
-
-
 https://github.com/user-attachments/assets/17e98ca9-93c9-4a16-9a67-fd0d7e6b4ede
-
-
 
 ## Try it in one command
 
@@ -76,7 +70,9 @@ You see the reason with each one:
 
 Every check happens on your machine and is written to a local log you can read. The hook can't see inside script files or programs the agent runs, so treat it as a safety net, not a sandbox. Full rules and limits: [plugin-claude-code](plugin-claude-code).
 
-### Which agents
+**Did Lelu catch something for you, or do you want to follow along? [Star the repo ⭐](https://github.com/lelu-ai/lelu)**. It helps other people find it.
+
+## Works with
 
 | Agent | How Lelu connects | Block | Ask you | Log |
 |---|---|---|---|---|
@@ -118,27 +114,7 @@ No account, no Docker, no config. The real engine runs on your machine:
 npx -y lelu-mcp start
 ```
 
-### Add Lelu's MCP tools
-
-These let the agent ask Lelu before it acts. **Cursor** and **VS Code**, with the coding-agent preset, in one click:
-
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=lelu&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlbHUtbWNwIiwic3RhcnQiLCItLXRyYW5zcG9ydCIsInN0ZGlvIiwiLS1wcmVzZXQiLCJjb2RpbmctYWdlbnQiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Lelu-0098FF?style=flat-square)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522lelu%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522lelu-mcp%2522%252C%2522start%2522%252C%2522--transport%2522%252C%2522stdio%2522%252C%2522--preset%2522%252C%2522coding-agent%2522%255D%257D)
-
-To enforce on another MCP server rather than offer a tool, put the proxy in front of it: `npx -y lelu-mcp proxy -- <server command>`. Recipe: [add approvals to the filesystem MCP server](docs/recipes/filesystem.md). Cursor, Claude Desktop and proxy setup → [sdk/mcp](sdk/mcp)
-
-## Two ways to run Lelu
-
-| | **Self-host** | **Lelu Cloud** |
-|---|---|---|
-| What you run | The engine, on your machine or servers | Nothing: we host the engine and dashboard |
-| Price | Free forever, MIT | Free for 1,000 authorize calls a month, no card needed |
-| Best for | Local agents, air-gapped setups, full control | Teams that want a shared dashboard, policy editor and Slack approvals |
-| Start | `npx -y lelu-mcp start` | [Create a free account](https://lelu-ai.com/register?utm_source=github&utm_medium=readme&utm_campaign=two-ways) |
-
-Both run the same open-source engine, and every security feature is in both ([GOVERNANCE.md](GOVERNANCE.md#open-source-and-the-hosted-service)). Plans: [lelu-ai.com/pricing](https://lelu-ai.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=two-ways)
-
-## Quickstart (SDK)
+Then ask it before your agent acts:
 
 ```bash
 npm install lelu-agent-auth          # TypeScript, or: pip install lelu-agent-auth-sdk
@@ -169,9 +145,44 @@ if (decision.decision === "allow") {
 
 Works with OpenAI, Anthropic, LangChain, LangGraph, CrewAI, Strands Agents, Vercel AI SDK and MCP.
 
----
+### Add Lelu's MCP tools
 
-## How it works
+These let the agent ask Lelu before it acts. **Cursor** and **VS Code**, with the coding-agent preset, in one click:
+
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=lelu&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxlbHUtbWNwIiwic3RhcnQiLCItLXRyYW5zcG9ydCIsInN0ZGlvIiwiLS1wcmVzZXQiLCJjb2RpbmctYWdlbnQiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Lelu-0098FF?style=flat-square)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522lelu%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522lelu-mcp%2522%252C%2522start%2522%252C%2522--transport%2522%252C%2522stdio%2522%252C%2522--preset%2522%252C%2522coding-agent%2522%255D%257D)
+
+To enforce on another MCP server rather than offer a tool, put the proxy in front of it: `npx -y lelu-mcp proxy -- <server command>`. Recipe: [add approvals to the filesystem MCP server](docs/recipes/filesystem.md). Cursor, Claude Desktop and proxy setup → [sdk/mcp](sdk/mcp)
+
+### Self-host or cloud
+
+Self-hosting is free forever under MIT. [Lelu Cloud](https://lelu-ai.com/register?utm_source=github&utm_medium=readme&utm_campaign=two-ways) hosts the engine and a shared dashboard for you, free for 1,000 authorize calls a month with no card. Both run the same open-source engine, and every security feature is in both ([GOVERNANCE.md](GOVERNANCE.md#open-source-and-the-hosted-service), [pricing](https://lelu-ai.com/pricing?utm_source=github&utm_medium=readme&utm_campaign=two-ways)).
+
+## What Lelu does not do
+
+Read this before you depend on it. The hook's limits are in [its README](plugin-claude-code). For the engine, the main ones:
+
+- **It advises; it does not enforce on its own.** Something outside the model must obey the decision: the hooks, [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy) or a gateway.
+- **The injection screen is a speed bump**, not a security boundary.
+- **It runs as a single process.** Don't run more than one replica.
+- **Production needs its own secrets.** Separate the agent, reviewer and admin keys, and set `JWT_SIGNING_KEY` and `VAULT_KEY`; the defaults are public.
+
+<details>
+<summary><b>Every engine limit, in full</b></summary>
+
+- **It advises; it does not enforce on its own.** Something on the agent's side must obey the decision. [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy), the coding-agent hooks and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
+- **Separate your credentials in production.** Configure `LELU_AGENT_KEYS`, `LELU_REVIEWER_KEYS` (16+ character secrets), `LELU_ADMIN_KEY`, and `LELU_STRICT_AUTH=true`. Name each agent key after the actor it acts as, and set `LELU_REQUIRE_VERIFIED_ACTOR=deny` (`true` also works; `review` sends unverified calls to a human instead) so one agent's key can't claim another agent's policy. Human-review approvals always require an authenticated reviewer credential (engines configured with only `API_KEY` refuse approvals with `403`, and admin keys do not implicitly inherit reviewer permissions).
+- **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`: an engine agent token, or a GitHub Actions, Kubernetes, SPIFFE or other OIDC token from an issuer you trust, see [docs/AGENT_IDENTITY.md](docs/AGENT_IDENTITY.md)) or an agent key named after the actor.
+- **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml)). Note that setting `REGO_POLICY_PATH` **replaces** YAML policy evaluation rather than layering on top of it; the engine logs a startup warning naming the ignored YAML file when both are present. A Cedar policy (`POLICY_PATH` ending in `.cedar`) replaces YAML the same way; see [docs/CEDAR.md](docs/CEDAR.md).
+- **The injection screen is a speed bump**: phrase and heuristic checks behind a normalization pipeline (hidden Unicode, base64/hex/rot13/URL encodings, leetspeak, payloads split across fields), still easy to evade with paraphrase or languages it has no phrases for. Only clear-cut hits are denied; weaker ones go to human review. Don't treat it as a security boundary.
+- **Audit writes apply backpressure under load.** Decisions wait for their audit event to be queued rather than go unrecorded. `LELU_AUDIT_BLOCK_ON_FULL=false` trades that for throughput and drops events when the queue is full.
+- **Single process.** The engine keeps state in SQLite and memory; don't run more than one replica.
+- **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
+
+</details>
+
+<details>
+<summary><b>How the engine decides</b></summary>
 
 Every action goes through a layered pipeline, and the strictest outcome wins:
 
@@ -186,32 +197,16 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 
 **Stack:** Go engine · Next.js dashboard · SQLite for the engine · Postgres for the dashboard
 
-## What Lelu does not do
+</details>
 
-Read this before you depend on the engine. The hook's limits are in [its README](plugin-claude-code).
+## Examples and docs
 
-- **It advises; it does not enforce on its own.** Something on the agent's side must obey the decision. [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy), the coding-agent hooks and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
-- **Separate your credentials in production.** Configure `LELU_AGENT_KEYS`, `LELU_REVIEWER_KEYS` (16+ character secrets), `LELU_ADMIN_KEY`, and `LELU_STRICT_AUTH=true`. Name each agent key after the actor it acts as, and set `LELU_REQUIRE_VERIFIED_ACTOR=deny` (`true` also works; `review` sends unverified calls to a human instead) so one agent's key can't claim another agent's policy. Human-review approvals always require an authenticated reviewer credential (engines configured with only `API_KEY` refuse approvals with `403`, and admin keys do not implicitly inherit reviewer permissions).
-- **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`: an engine agent token, or a GitHub Actions, Kubernetes, SPIFFE or other OIDC token from an issuer you trust, see [docs/AGENT_IDENTITY.md](docs/AGENT_IDENTITY.md)) or an agent key named after the actor.
-- **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml)). Note that setting `REGO_POLICY_PATH` **replaces** YAML policy evaluation rather than layering on top of it; the engine logs a startup warning naming the ignored YAML file when both are present. A Cedar policy (`POLICY_PATH` ending in `.cedar`) replaces YAML the same way; see [docs/CEDAR.md](docs/CEDAR.md).
-- **The injection screen is a speed bump**: phrase and heuristic checks behind a normalization pipeline (hidden Unicode, base64/hex/rot13/URL encodings, leetspeak, payloads split across fields), still easy to evade with paraphrase or languages it has no phrases for. Only clear-cut hits are denied; weaker ones go to human review. Don't treat it as a security boundary.
-- **Audit writes apply backpressure under load.** Decisions wait for their audit event to be queued rather than go unrecorded. `LELU_AUDIT_BLOCK_ON_FULL=false` trades that for throughput and drops events when the queue is full.
-- **Single process.** The engine keeps state in SQLite and memory; don't run more than one replica.
-- **Set `JWT_SIGNING_KEY` and `VAULT_KEY`** to random values. The defaults are public.
-
-More: [identity stack](docs/IDENTITY_STACK.md) · [security roadmap](docs/SECURITY_ROADMAP.md) · [threat model](docs/THREAT_MODEL.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [SECURITY.md](SECURITY.md)
-
----
-
-## Examples
-
-[quickstart](examples/quickstart) · [langchain](examples/langchain) · [crewai](examples/crewai) · [semantic kernel](examples/semantic-kernel) · [strands](docs/integrations/strands.md) · [goose](docs/integrations/goose.md) · [bedrock](examples/bedrock) · [agentgateway](examples/agentgateway)
-
-SDKs: [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) — which engine and SDK versions go together: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)
-
-Self-hosting: `npx -y lelu-mcp start`, or build from source with `go build ./cmd/engine` or `docker build -f engine/Dockerfile .`. Options are in [examples/quickstart](examples/quickstart).
-
----
+| | |
+|---|---|
+| **Examples** | [quickstart](examples/quickstart) · [LangChain](examples/langchain) · [CrewAI](examples/crewai) · [Semantic Kernel](examples/semantic-kernel) · [Strands](docs/integrations/strands.md) · [goose](docs/integrations/goose.md) · [Bedrock](examples/bedrock) · [agentgateway](examples/agentgateway) |
+| **SDKs** | [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) · [version compatibility](docs/COMPATIBILITY.md) |
+| **Security** | [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
+| **Self-hosting** | `npx -y lelu-mcp start`, or build it: `go build ./cmd/engine` in `engine/`, or `docker build -f engine/Dockerfile .` ([options](examples/quickstart)) |
 
 ## FAQ
 
@@ -233,19 +228,15 @@ Yes, today. The engine can check that a confidence signal is well-formed, not th
 The agent pauses, a reviewer gets pinged (Slack / Teams / PagerDuty), and the action resumes or dies with their verdict. Every decision, including the human's, lands in the audit log. Reviewers can also approve for a while rather than once, and a rule can require more than one reviewer ([docs/APPROVALS.md](docs/APPROVALS.md)).
 </details>
 
----
-
 ## Contributing
 
-Contributions of every size are welcome — from a typo fix to a new framework integration. Most wanted right now: 🔌 framework integrations (OpenAI Agents SDK, LlamaIndex, AutoGen), 📜 Rego policy templates (SOC 2, HIPAA, GDPR), and 📚 examples.
+Contributions of every size are welcome, from a typo fix to a new framework integration. Most wanted: framework integrations (OpenAI Agents SDK, LlamaIndex, AutoGen), Rego policy templates (SOC 2, HIPAA, GDPR) and examples.
 
-Pick up a [`good first issue`](https://github.com/lelu-ai/lelu/labels/good%20first%20issue), grab a [`help wanted`](https://github.com/lelu-ai/lelu/labels/help%20wanted) task, or start a thread in [Discussions](https://github.com/lelu-ai/lelu/discussions). Setup and guidelines → [CONTRIBUTING.md](CONTRIBUTING.md)
+Start with a [`good first issue`](https://github.com/lelu-ai/lelu/labels/good%20first%20issue) or a [`help wanted`](https://github.com/lelu-ai/lelu/labels/help%20wanted) task, ask in [Discussions](https://github.com/lelu-ai/lelu/discussions), and see [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
 
-**If Lelu is useful to you, [a ⭐ star](https://github.com/lelu-ai/lelu/stargazers) helps more people find it — and tells us to keep going.**
+### Contributors
 
-## Contributors
-
-Thanks to everyone who has helped build Lelu. Code, docs, examples, design and security reports all count ([emoji key](https://allcontributors.org/docs/en/emoji-key)). Had a pull request merged and you're not here? Open an issue or mention it in your next PR.
+Thank you to everyone who has helped build Lelu. Had a pull request merged and you're not here? Open an issue.
 
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->
@@ -253,39 +244,40 @@ Thanks to everyone who has helped build Lelu. Code, docs, examples, design and s
 <table>
   <tbody>
     <tr>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Abenezer0923"><img src="https://avatars.githubusercontent.com/Abenezer0923?s=100" width="100px;" alt="Abenezer Getachew"/><br /><sub><b>Abenezer Getachew</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Abenezer0923" title="Code">💻</a> <a href="https://github.com/lelu-ai/lelu/commits?author=Abenezer0923" title="Documentation">📖</a> <a href="#infra-Abenezer0923" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="#maintenance-Abenezer0923" title="Maintenance">🚧</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Akuna444"><img src="https://avatars.githubusercontent.com/u/56131204?s=100" width="100px;" alt="Aklil Solomon"/><br /><sub><b>Aklil Solomon</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Akuna444" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/algattsm"><img src="https://avatars.githubusercontent.com/u/56924086?s=100" width="100px;" alt="algattsm"/><br /><sub><b>algattsm</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/issues?q=author%3Aalgattsm" title="Bug reports">🐛</a> <a href="https://github.com/lelu-ai/lelu/commits?author=algattsm" title="Code">💻</a> <a href="#security-algattsm" title="Security">🛡️</a> <a href="#blog-algattsm" title="Blogposts">📝</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Amanuelawol"><img src="https://avatars.githubusercontent.com/u/162971910?s=100" width="100px;" alt="Amanuelawol"/><br /><sub><b>Amanuelawol</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Amanuelawol" title="Code">💻</a> <a href="#security-Amanuelawol" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/avp9-nexus"><img src="https://avatars.githubusercontent.com/u/282341195?s=100" width="100px;" alt="Avp9"/><br /><sub><b>Avp9</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=avp9-nexus" title="Code">💻</a> <a href="https://github.com/lelu-ai/lelu/commits?author=avp9-nexus" title="Documentation">📖</a> <a href="#security-avp9-nexus" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/back-y"><img src="https://avatars.githubusercontent.com/u/133120241?s=100" width="100px;" alt="Bereket Gezha"/><br /><sub><b>Bereket Gezha</b></sub></a><br /><a href="#design-back-y" title="Design">🎨</a> <a href="https://github.com/lelu-ai/lelu/commits?author=back-y" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/bfs2021"><img src="https://avatars.githubusercontent.com/u/101915083?s=100" width="100px;" alt="zgy"/><br /><sub><b>zgy</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=bfs2021" title="Code">💻</a> <a href="#security-bfs2021" title="Security">🛡️</a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Abenezer0923" title="Abenezer Getachew"><img src="https://avatars.githubusercontent.com/Abenezer0923?size=80" width="40" height="40" alt="Abenezer Getachew"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Akuna444" title="Aklil Solomon"><img src="https://avatars.githubusercontent.com/u/56131204?size=80" width="40" height="40" alt="Aklil Solomon"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/algattsm" title="algattsm"><img src="https://avatars.githubusercontent.com/u/56924086?size=80" width="40" height="40" alt="algattsm"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Amanuelawol" title="Amanuelawol"><img src="https://avatars.githubusercontent.com/u/162971910?size=80" width="40" height="40" alt="Amanuelawol"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/avp9-nexus" title="Avp9"><img src="https://avatars.githubusercontent.com/u/282341195?size=80" width="40" height="40" alt="Avp9"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/back-y" title="Bereket Gezha"><img src="https://avatars.githubusercontent.com/u/133120241?size=80" width="40" height="40" alt="Bereket Gezha"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/bfs2021" title="zgy"><img src="https://avatars.githubusercontent.com/u/101915083?size=80" width="40" height="40" alt="zgy"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Emanuel-js" title="Emanuel"><img src="https://avatars.githubusercontent.com/u/57919304?size=80" width="40" height="40" alt="Emanuel"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Eshetugirma" title="Eshetu Girma"><img src="https://avatars.githubusercontent.com/u/115847211?size=80" width="40" height="40" alt="Eshetu Girma"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/khoap1220-hue" title="Khoa Phan"><img src="https://avatars.githubusercontent.com/u/233728558?size=80" width="40" height="40" alt="Khoa Phan"/></a></td>
     </tr>
     <tr>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Emanuel-js"><img src="https://avatars.githubusercontent.com/u/57919304?s=100" width="100px;" alt="Emanuel"/><br /><sub><b>Emanuel</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Emanuel-js" title="Code">💻</a> <a href="#security-Emanuel-js" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Eshetugirma"><img src="https://avatars.githubusercontent.com/u/115847211?s=100" width="100px;" alt="Eshetu Girma"/><br /><sub><b>Eshetu Girma</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Eshetugirma" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/khoap1220-hue"><img src="https://avatars.githubusercontent.com/u/233728558?s=100" width="100px;" alt="Khoa Phan"/><br /><sub><b>Khoa Phan</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=khoap1220-hue" title="Code">💻</a> <a href="https://github.com/lelu-ai/lelu/commits?author=khoap1220-hue" title="Tests">⚠️</a> <a href="https://github.com/lelu-ai/lelu/commits?author=khoap1220-hue" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/KunjMaheshwari"><img src="https://avatars.githubusercontent.com/u/93459418?s=100" width="100px;" alt="Kunj Maheshwari"/><br /><sub><b>Kunj Maheshwari</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=KunjMaheshwari" title="Code">💻</a> <a href="https://github.com/lelu-ai/lelu/commits?author=KunjMaheshwari" title="Tests">⚠️</a> <a href="#security-KunjMaheshwari" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/leemeo3"><img src="https://avatars.githubusercontent.com/u/117142323?s=100" width="100px;" alt="Lee Sang Hoon"/><br /><sub><b>Lee Sang Hoon</b></sub></a><br /><a href="#example-leemeo3" title="Examples">💡</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/mafujahmedridoy22-commits"><img src="https://avatars.githubusercontent.com/u/314548970?s=100" width="100px;" alt="mafujahmedridoy22-commits"/><br /><sub><b>mafujahmedridoy22-commits</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=mafujahmedridoy22-commits" title="Code">💻</a> <a href="#content-mafujahmedridoy22-commits" title="Content">🖋</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/mahirhir"><img src="https://avatars.githubusercontent.com/u/246701683?s=100" width="100px;" alt="Arne Rei"/><br /><sub><b>Arne Rei</b></sub></a><br /><a href="#example-mahirhir" title="Examples">💡</a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/KunjMaheshwari" title="Kunj Maheshwari"><img src="https://avatars.githubusercontent.com/u/93459418?size=80" width="40" height="40" alt="Kunj Maheshwari"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/leemeo3" title="Lee Sang Hoon"><img src="https://avatars.githubusercontent.com/u/117142323?size=80" width="40" height="40" alt="Lee Sang Hoon"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/mafujahmedridoy22-commits" title="mafujahmedridoy22-commits"><img src="https://avatars.githubusercontent.com/u/314548970?size=80" width="40" height="40" alt="mafujahmedridoy22-commits"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/mahirhir" title="Arne Rei"><img src="https://avatars.githubusercontent.com/u/246701683?size=80" width="40" height="40" alt="Arne Rei"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/mir-ashiq" title="Ashiq Hussain Mir"><img src="https://avatars.githubusercontent.com/u/128612922?size=80" width="40" height="40" alt="Ashiq Hussain Mir"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/nischala755" title="Nischala G.S"><img src="https://avatars.githubusercontent.com/u/139974840?size=80" width="40" height="40" alt="Nischala G.S"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/prakharsharma13" title="Prakhar Sharma"><img src="https://avatars.githubusercontent.com/u/115884239?size=80" width="40" height="40" alt="Prakhar Sharma"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/reflectme-source" title="reflectme-source"><img src="https://avatars.githubusercontent.com/u/250825036?size=80" width="40" height="40" alt="reflectme-source"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Ryuto-dev" title="浅沼 琉音"><img src="https://avatars.githubusercontent.com/u/135297197?size=80" width="40" height="40" alt="浅沼 琉音"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Santoshkumarpuppala" title="Santosh Kumar Puppala"><img src="https://avatars.githubusercontent.com/u/24365101?size=80" width="40" height="40" alt="Santosh Kumar Puppala"/></a></td>
     </tr>
     <tr>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/mir-ashiq"><img src="https://avatars.githubusercontent.com/u/128612922?s=100" width="100px;" alt="Ashiq Hussain Mir"/><br /><sub><b>Ashiq Hussain Mir</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=mir-ashiq" title="Tests">⚠️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/nischala755"><img src="https://avatars.githubusercontent.com/u/139974840?s=100" width="100px;" alt="Nischala G.S"/><br /><sub><b>Nischala G.S</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=nischala755" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/prakharsharma13"><img src="https://avatars.githubusercontent.com/u/115884239?s=100" width="100px;" alt="Prakhar Sharma"/><br /><sub><b>Prakhar Sharma</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=prakharsharma13" title="Code">💻</a> <a href="#security-prakharsharma13" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/reflectme-source"><img src="https://avatars.githubusercontent.com/u/250825036?s=100" width="100px;" alt="reflectme-source"/><br /><sub><b>reflectme-source</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=reflectme-source" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Ryuto-dev"><img src="https://avatars.githubusercontent.com/u/135297197?s=100" width="100px;" alt="浅沼 琉音"/><br /><sub><b>浅沼 琉音</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Ryuto-dev" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Santoshkumarpuppala"><img src="https://avatars.githubusercontent.com/u/24365101?s=100" width="100px;" alt="Santosh Kumar Puppala"/><br /><sub><b>Santosh Kumar Puppala</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Santoshkumarpuppala" title="Code">💻</a> <a href="#security-Santoshkumarpuppala" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/simonether"><img src="https://avatars.githubusercontent.com/u/68971770?s=100" width="100px;" alt="Simon Sudarushkin"/><br /><sub><b>Simon Sudarushkin</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=simonether" title="Code">💻</a></td>
-    </tr>
-    <tr>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/sronix"><img src="https://avatars.githubusercontent.com/u/22137411?s=100" width="100px;" alt="Thomas Thomsen"/><br /><sub><b>Thomas Thomsen</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=sronix" title="Code">💻</a> <a href="#security-sronix" title="Security">🛡️</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/sundaysebasidian-byte"><img src="https://avatars.githubusercontent.com/u/292981763?s=100" width="100px;" alt="sebasidian sunday"/><br /><sub><b>sebasidian sunday</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=sundaysebasidian-byte" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/tyza66"><img src="https://avatars.githubusercontent.com/u/83948628?s=100" width="100px;" alt="孙达明"/><br /><sub><b>孙达明</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=tyza66" title="Code">💻</a> <a href="#security-tyza66" title="Security">🛡️</a> <a href="https://github.com/lelu-ai/lelu/commits?author=tyza66" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/urumb"><img src="https://avatars.githubusercontent.com/u/174009811?s=100" width="100px;" alt="Noel Jacob Antony"/><br /><sub><b>Noel Jacob Antony</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=urumb" title="Code">💻</a> <a href="#content-urumb" title="Content">🖋</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Vedikajawaria"><img src="https://avatars.githubusercontent.com/u/144482494?s=100" width="100px;" alt="Vedikajawaria"/><br /><sub><b>Vedikajawaria</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=Vedikajawaria" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.29%"><a href="https://github.com/wdwd200"><img src="https://avatars.githubusercontent.com/u/183635770?s=100" width="100px;" alt="wdwd200"/><br /><sub><b>wdwd200</b></sub></a><br /><a href="https://github.com/lelu-ai/lelu/commits?author=wdwd200" title="Code">💻</a> <a href="https://github.com/lelu-ai/lelu/commits?author=wdwd200" title="Tests">⚠️</a> <a href="#security-wdwd200" title="Security">🛡️</a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Satyam810" title="Satyam Kumar"><img src="https://avatars.githubusercontent.com/u/152474324?size=80" width="40" height="40" alt="Satyam Kumar"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/simonether" title="Simon Sudarushkin"><img src="https://avatars.githubusercontent.com/u/68971770?size=80" width="40" height="40" alt="Simon Sudarushkin"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/sronix" title="Thomas Thomsen"><img src="https://avatars.githubusercontent.com/u/22137411?size=80" width="40" height="40" alt="Thomas Thomsen"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/sundaysebasidian-byte" title="sebasidian sunday"><img src="https://avatars.githubusercontent.com/u/292981763?size=80" width="40" height="40" alt="sebasidian sunday"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/thirukumaran-svg" title="Thiru Kumaran"><img src="https://avatars.githubusercontent.com/u/233418291?size=80" width="40" height="40" alt="Thiru Kumaran"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/tyza66" title="孙达明"><img src="https://avatars.githubusercontent.com/u/83948628?size=80" width="40" height="40" alt="孙达明"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/urumb" title="Noel Jacob Antony"><img src="https://avatars.githubusercontent.com/u/174009811?size=80" width="40" height="40" alt="Noel Jacob Antony"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/Vedikajawaria" title="Vedikajawaria"><img src="https://avatars.githubusercontent.com/u/144482494?size=80" width="40" height="40" alt="Vedikajawaria"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/wdwd200" title="wdwd200"><img src="https://avatars.githubusercontent.com/u/183635770?size=80" width="40" height="40" alt="wdwd200"/></a></td>
+      <td align="center" valign="top" width="10%"><a href="https://github.com/wilsonccccc" title="Wilson C"><img src="https://avatars.githubusercontent.com/u/6146503?size=80" width="40" height="40" alt="Wilson C"/></a></td>
     </tr>
   </tbody>
 </table>

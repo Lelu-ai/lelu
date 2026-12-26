@@ -6,10 +6,11 @@
   "files": [
     "README.md"
   ],
-  "imageSize": 100,
+  "imageSize": 80,
   "commit": false,
   "commitConvention": "angular",
-  "contributorsPerLine": 7,
+  "contributorsPerLine": 10,
+  "contributorTemplate": "<a href=\"<%= contributor.profile %>\" title=\"<%= contributor.name %>\"><img src=\"<%= contributor.avatar_url %>\" width=\"40\" height=\"40\" alt=\"<%= contributor.name %>\"/></a>",
   "contributors": [
     {
       "login": "Abenezer0923",
@@ -211,6 +212,16 @@
       ]
     },
     {
+      "login": "Satyam810",
+      "name": "Satyam Kumar",
+      "avatar_url": "https://avatars.githubusercontent.com/u/152474324",
+      "profile": "https://github.com/Satyam810",
+      "contributions": [
+        "code",
+        "test"
+      ]
+    },
+    {
       "login": "simonether",
       "name": "Simon Sudarushkin",
       "avatar_url": "https://avatars.githubusercontent.com/u/68971770",
@@ -236,6 +247,16 @@
       "profile": "https://github.com/sundaysebasidian-byte",
       "contributions": [
         "code"
+      ]
+    },
+    {
+      "login": "thirukumaran-svg",
+      "name": "Thiru Kumaran",
+      "avatar_url": "https://avatars.githubusercontent.com/u/233418291",
+      "profile": "https://github.com/thirukumaran-svg",
+      "contributions": [
+        "code",
+        "test"
       ]
     },
     {
@@ -277,6 +298,15 @@
         "code",
         "test",
         "security"
+      ]
+    },
+    {
+      "login": "wilsonccccc",
+      "name": "Wilson C",
+      "avatar_url": "https://avatars.githubusercontent.com/u/6146503",
+      "profile": "https://github.com/wilsonccccc",
+      "contributions": [
+        "doc"
       ]
     }
   ]

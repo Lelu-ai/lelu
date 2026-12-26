@@ -432,12 +432,13 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 rules:
 `;
 
-function rule(id: string, match: string, decision: string, reason?: string, except?: readonly string[]): string {
+function rule(id: string, match: string, decision: string, reason?: string, except?: readonly string[], guidance?: string): string {
   return `  - id: ${id}
     match: "${match}"
 ` + (except?.length ? `    except: [${except.map((e) => `"${e}"`).join(", ")}]
 ` : "") + `    decision: ${decision}
 ` + (reason ? `    reason: ${JSON.stringify(reason)}
+` : "") + (guidance ? `    guidance: ${JSON.stringify(guidance)}
 ` : "");
 }
 
@@ -612,7 +613,14 @@ const DEFAULT_DENY = (file: string) => `
 // execution and secret rules above still apply first.
 const CODING_REVIEW_RULES = `
   # ── Leaves the machine or changes dependencies: a human decides ───────────
-` + rule("deny-force", "*force*", "deny", "Force operations rewrite shared history and are blocked by the starter policy.")
+` + rule(
+    "deny-force",
+    "*force*",
+    "deny",
+    "Force operations rewrite shared history and are blocked by the starter policy.",
+    undefined,
+    "Push to a new branch and open a pull request instead.",
+  )
   + [
     ["review-install", "*install*", "Package installs run third-party code; a human approves them."],
     ["review-push", "*push*", "Pushing changes leaves this machine; a human approves it."],

@@ -15,6 +15,7 @@ type destructiveRule struct {
 	RequireAnyFlag []string `json:"require_any_flag,omitempty"`
 	LongFlags      []string `json:"long_flags,omitempty"`
 	Severity       string   `json:"severity"` // "deny_if_protected" | "ask"
+	Guidance       string   `json:"guidance,omitempty"`
 }
 
 // remoteScriptRule flags a download piped straight into an interpreter
@@ -168,9 +169,10 @@ const (
 
 // Decision is the Tier-1 verdict for one analyzed command line.
 type Decision struct {
-	Outcome Outcome `json:"outcome"`
-	Reason  string  `json:"reason,omitempty"`
-	Rule    string  `json:"rule,omitempty"`
+	Outcome  Outcome `json:"outcome"`
+	Reason   string  `json:"reason,omitempty"`
+	Guidance string  `json:"guidance,omitempty"`
+	Rule     string  `json:"rule,omitempty"`
 	// SelfProtect is set when the command may change Lelu's own files,
 	// even if a stricter rule decided the outcome. Shadow mode still asks
 	// for these.
@@ -336,13 +338,13 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 			return Decision{Outcome: OutcomeAsk, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " — routed to human review"}, true
 		case "deny_if_protected":
 			if len(call.SplitArgs) > 0 {
-				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable"}, true
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable", Guidance: strings.TrimSpace(rule.Guidance)}, true
 			}
 			if p, ok := cwdOrAbove(targets, cwd); ok {
-				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + p + " (or everything in it) would be deleted, and it is the working directory or a folder above it"}, true
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + p + " (or everything in it) would be deleted, and it is the working directory or a folder above it", Guidance: strings.TrimSpace(rule.Guidance)}, true
 			}
 			if ps.anyPathProtected(targets, home) {
-				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " against a protected path"}, true
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " against a protected path", Guidance: strings.TrimSpace(rule.Guidance)}, true
 			}
 			return Decision{Outcome: OutcomeAllow}, true
 		default:

@@ -846,3 +846,28 @@ describe("httpEngine.reportTaint", () => {
     }
   });
 });
+
+describe("deny guidance (#477)", () => {
+  it("surfaces guidance as an actionable instruction when a tool call is denied", async () => {
+    const { upstream, calls } = fakeUpstream();
+    const engine = fakeEngine(decision({
+      allowed: false,
+      reason: "Force operations rewrite shared history.",
+      guidance: "Push to a new branch and open a pull request instead.",
+    }));
+    const res = await gateToolCall("write_file", {}, engine, upstream, opts);
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain('Lelu blocked the call to "write_file": Force operations rewrite shared history. (trace_id t-1)');
+    expect(text(res)).toContain("Do this instead: Push to a new branch and open a pull request instead.");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("omits the guidance line when a denied decision has no guidance", async () => {
+    const { upstream } = fakeUpstream();
+    const engine = fakeEngine(decision({ allowed: false, reason: "blocked by policy" }));
+    const res = await gateToolCall("write_file", {}, engine, upstream, opts);
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe('Lelu blocked the call to "write_file": blocked by policy (trace_id t-1)');
+    expect(text(res)).not.toContain("Do this instead:");
+  });
+});

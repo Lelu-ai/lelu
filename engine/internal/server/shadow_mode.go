@@ -22,6 +22,7 @@ func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeRes
 	resp.RequiresHumanReview = false
 	resp.DowngradedScope = ""
 	resp.EffectiveScope = ""
+	resp.Guidance = ""
 	resp.Reason = "shadow mode: action allowed (observation only)"
 	return resp
 }

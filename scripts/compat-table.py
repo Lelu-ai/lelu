@@ -28,7 +28,7 @@ END = "<!-- END generated -->"
 # manifest path, component, and where each version is published
 COMPONENTS = [
     ("engine", "Engine", "tag `engine-v{v}`"),
-    ("sdk/mcp", "MCP server (`lelu-mcp`)", "npm (downloads the latest engine release)"),
+    ("sdk/mcp", "MCP server (`lelu-mcp`)", "npm (runs the engine release it was tested with)"),
     ("sdk/typescript", "TypeScript SDK (`lelu-agent-auth`)", "npm"),
     ("sdk/python", "Python SDK (`lelu-agent-auth-sdk`)", "PyPI"),
     ("sdk/go", "Go SDK", "tags `go-sdk-v{v}` and `sdk/go/v{v}` (the Go module proxy serves the second)"),

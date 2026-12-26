@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -201,6 +202,8 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 ||
 		len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || rep.StateMismatch || (cpRep != nil && cpRep.Failed > 0)
 
+	dpSummary := summarizeDecisionPaths(parsed.events)
+
 	if *asJSON {
 		out := struct {
 			File           string   `json:"file"`
@@ -210,8 +213,9 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 			NonJSONLines   int      `json:"non_json_lines,omitempty"`
 			WriterErrors   []string `json:"writer_errors,omitempty"`
 			audit.ChainReport
-			Checkpoints *audit.CheckpointReport `json:"checkpoint_report,omitempty"`
-		}{positional[0], !failed, rep.Complete() && !*noSigs, *noSigs, parsed.nonJSON, parsed.writerErrors, rep, cpRep}
+			Checkpoints   *audit.CheckpointReport `json:"checkpoint_report,omitempty"`
+			DecisionPaths *decisionPathSummary    `json:"decision_paths,omitempty"`
+		}{positional[0], !failed, rep.Complete() && !*noSigs, *noSigs, parsed.nonJSON, parsed.writerErrors, rep, cpRep, dpSummary}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
@@ -219,7 +223,7 @@ func runAuditVerify(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	} else {
-		printReport(stdout, positional[0], rep, parsed, *noSigs, cpRep)
+		printReport(stdout, positional[0], rep, parsed, *noSigs, cpRep, dpSummary)
 		if start := audit.SigningStart(parsed.events); !*noSigs && rep.FailureCount > 0 && start > *unsignedBefore {
 			fmt.Fprintf(stdout, "\nNote: no event before seq %d is signed, as in a log whose signing was turned on later. If you know signing began there, "+
 				"add --unsigned-before %d. If those events should be signed, their signatures were removed.\n", start, start)
@@ -352,7 +356,64 @@ var reasonText = map[string]string{
 	audit.ReasonUnencodable:  "event could not be canonicalized",
 }
 
-func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, noSigs bool, cpRep *audit.CheckpointReport) {
+type decisionPathSummary struct {
+	Events             int            `json:"events"`
+	ByConfidenceSource map[string]int `json:"by_confidence_source,omitempty"`
+	ByMatchedRule      map[string]int `json:"by_matched_rule,omitempty"`
+	ByCheck            map[string]int `json:"by_check,omitempty"`
+}
+
+func summarizeDecisionPaths(events []audit.Event) *decisionPathSummary {
+	var s decisionPathSummary
+	for _, e := range events {
+		if e.DecisionPath == nil {
+			continue
+		}
+		s.Events++
+		if e.DecisionPath.ConfidenceSource != "" {
+			if s.ByConfidenceSource == nil {
+				s.ByConfidenceSource = map[string]int{}
+			}
+			s.ByConfidenceSource[e.DecisionPath.ConfidenceSource]++
+		}
+		if e.DecisionPath.MatchedRule != "" {
+			if s.ByMatchedRule == nil {
+				s.ByMatchedRule = map[string]int{}
+			}
+			s.ByMatchedRule[e.DecisionPath.MatchedRule]++
+		}
+		for _, ch := range e.DecisionPath.Checks {
+			if s.ByCheck == nil {
+				s.ByCheck = map[string]int{}
+			}
+			s.ByCheck[ch]++
+		}
+	}
+	if s.Events == 0 {
+		return nil
+	}
+	return &s
+}
+
+func formatCountMap(m map[string]int) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if m[keys[i]] != m[keys[j]] {
+			return m[keys[i]] > m[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%s=%d", k, m[k])
+	}
+	return strings.Join(parts, ", ")
+}
+
+func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, noSigs bool, cpRep *audit.CheckpointReport, dp *decisionPathSummary) {
 	fmt.Fprintf(w, "Audit log: %s\n", file)
 	fmt.Fprintf(w, "Events:    %d\n", rep.Events)
 	if noSigs {
@@ -434,6 +495,19 @@ func printReport(w io.Writer, file string, rep audit.ChainReport, p parsedLog, n
 
 	if cpRep != nil {
 		printCheckpointReport(w, *cpRep)
+	}
+
+	if dp != nil {
+		fmt.Fprintf(w, "Decision paths: %d event(s)\n", dp.Events)
+		if len(dp.ByConfidenceSource) > 0 {
+			fmt.Fprintf(w, "  confidence sources: %s\n", formatCountMap(dp.ByConfidenceSource))
+		}
+		if len(dp.ByMatchedRule) > 0 {
+			fmt.Fprintf(w, "  matched rules:      %s\n", formatCountMap(dp.ByMatchedRule))
+		}
+		if len(dp.ByCheck) > 0 {
+			fmt.Fprintf(w, "  checks fired:       %s\n", formatCountMap(dp.ByCheck))
+		}
 	}
 
 	failed := rep.FailureCount > 0 || rep.Missing > 0 || rep.HeadMissing > 0 || len(rep.OutOfOrder) > 0 || rep.Truncated > 0 || rep.StateMismatch ||

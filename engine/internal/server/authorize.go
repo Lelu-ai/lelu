@@ -84,7 +84,23 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	traceID := audit.NewTraceID()
-	h.audit.LogDecision(r.Context(), req.TenantID, req.UserID, req.Action, req.Resource, dec.Allowed, dec.Reason, 0, ms(start))
+	dp := &audit.DecisionPath{
+		MatchedRule: dec.MatchedRule,
+	}
+	if !dec.Allowed {
+		dp.Checks = []string{"policy:deny"}
+	}
+	h.audit.Log(audit.Event{
+		TenantID:     req.TenantID,
+		TraceID:      traceID,
+		Actor:        req.UserID,
+		Action:       req.Action,
+		Resource:     req.Resource,
+		Decision:     decisionString(dec.Allowed, false),
+		Reason:       dec.Reason,
+		LatencyMS:    ms(start),
+		DecisionPath: dp,
+	})
 
 	authDecisionsTotal.WithLabelValues("human", fmt.Sprintf("%t", dec.Allowed)).Inc()
 
@@ -584,7 +600,23 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 
 	traceID := audit.NewTraceID()
 	reason := fmt.Sprintf("prompt injection detected in %s: %q", hit.Source, hit.Pattern)
-	h.audit.LogDecisionArgs(r.Context(), req.TenantID, req.Actor, req.Action, req.Resource, req.Args, false, reason, 0, ms(start))
+	h.audit.Log(audit.Event{
+		TenantID:      req.TenantID,
+		TraceID:       traceID,
+		Actor:         req.Actor,
+		Action:        req.Action,
+		Resource:      req.Resource,
+		Args:          req.Args,
+		Decision:      "denied",
+		Reason:        reason,
+		LatencyMS:     ms(start),
+		ActorVerified: req.actorVerified,
+		ActorMethod:   req.agentIdentity.Method,
+		ActorIssuer:   req.agentIdentity.Issuer,
+		DecisionPath: &audit.DecisionPath{
+			Checks: []string{"injection:deny"},
+		},
+	})
 
 	// Record enhanced metrics
 	observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "injection_denied")
@@ -1018,6 +1050,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalOutcome = outcomeAllow
 			finalReason = grantReason(g)
 			grantApplied = true
+			whyChecks.addNamed("standing_grant", "allow", finalReason)
 		}
 	}
 
@@ -1047,6 +1080,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		if taskAlign.AutoApproved && finalOutcome == outcomeReview {
 			finalOutcome = outcomeAllow
 			finalReason = autoApproveReason(taskAlign, finalReason)
+			whyChecks.addNamed("task_alignment", "allow", finalReason)
 		}
 		autoApproveTotal.WithLabelValues(fmt.Sprintf("%t", taskAlign.AutoApproved)).Inc()
 	}
@@ -1068,7 +1102,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		if isReadOnlyAction(req.Action) {
 			allowed = true
 		} else {
-			finalReason += "; " + readOnlyWriteBlockedReason(req.Action)
+			blockedReason := readOnlyWriteBlockedReason(req.Action)
+			finalReason += "; " + blockedReason
+			whyChecks.add("read_only_write", outcomeDeny, blockedReason)
 		}
 	case outcomeReview:
 		requiresReview = true
@@ -1139,7 +1175,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.GrantEligible = grantEligible
 		item.DueAt = h.reviewDueAt(evalDec.ReviewSLA, time.Now())
 		item.Why = &queue.ReviewWhy{
-			Checks:                whyChecks,
+			Checks:                append(reviewChecks(nil), whyChecks...),
 			Confidence:            confidenceScore,
 			ProviderSignalPresent: providerSignalPresent,
 			ConfidenceSource:      string(confSource),
@@ -1158,6 +1194,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			// never created.
 			allowed, requiresReview, outcome = false, false, "denied"
 			finalReason = h.pendingLimitReason(err)
+			whyChecks.add("pending_limit", outcomeDeny, finalReason)
 		} else if err != nil {
 			observability.RecordHumanReview(req.Actor, finalReason)
 			// The decision itself still stands and is audit-logged below — but
@@ -1278,6 +1315,11 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ExternalEvidenceRef:           evidenceRef,
 		ExternalEvidenceReceiptDigest: evidenceReceiptDigest,
 		TaskAlignment:                 auditTaskAlignment(taskAlign, req.OriginalRequest),
+		DecisionPath: &audit.DecisionPath{
+			MatchedRule:      evalDec.MatchedRule,
+			ConfidenceSource: decisionPathConfidenceSource(confSource),
+			Checks:           whyChecks.codes(),
+		},
 	})
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.
@@ -1460,9 +1502,25 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// omits confidence is a deny too. Routing it to review instead turned
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
-	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow, policySLA := h.policyVerdictAtFullConfidence(ctx, req)
+	policyDenied, policyReview, policyReason, policyApprovals, policyExplicitAllow, policySLA, policyMatchedRule := h.policyVerdictAtFullConfidence(ctx, req)
+	toolOut, toolReason := mcpOutcome(mcpRes)
+	missingMode := missingSignalModeName(h.confCfg.MissingSignalMode)
 	if policyDenied {
-		h.logMissingSignalDecision(ctx, req, false, policyReason, start)
+		var whyChecks reviewChecks
+		whyChecks.add("policy", outcomeDeny, policyReason)
+		whyChecks.add("mcp_tool", toolOut, toolReason)
+		if req.injectionReview != nil {
+			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
+		}
+		if req.unverifiedReview {
+			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
+		}
+		h.logMissingSignalDecision(ctx, req, false, policyReason, start, &audit.DecisionPath{
+			MatchedRule:       policyMatchedRule,
+			ConfidenceSource:  audit.ConfidenceSourceMissing,
+			MissingSignalMode: missingMode,
+			Checks:            whyChecks.codes(),
+		})
 		authDecisionsTotal.WithLabelValues("agent", "false").Inc()
 		resp := agentAuthorizeResponse{
 			Allowed:               false,
@@ -1525,7 +1583,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 
 	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
 	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
-	mcpOut, mcpReason := mcpOutcome(mcpRes)
+	mcpOut, mcpReason := toolOut, toolReason
 	// A low-confidence prompt-injection hit tightens this path the same way.
 	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
@@ -1566,6 +1624,27 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		}
 	}
 
+	// Why (#237) and audit decision_path (#250): collect every check that fired
+	// once here so review items and audit events can never disagree, and so
+	// non-queued decisions (deny, read_only, standing grant, pending limit)
+	// still record their full decision path.
+	var whyChecks reviewChecks
+	whyChecks.add("missing_signal", missingOut, "no confidence signal was supplied (CONFIDENCE_MISSING_MODE="+missingMode+")")
+	if policyReview {
+		whyChecks.add("policy", outcomeReview, policyReason)
+	}
+	whyChecks.add("mcp_tool", toolOut, toolReason)
+	if req.injectionReview != nil {
+		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
+	}
+	whyChecks.add("session_taint", taintOut, taintReason)
+	if req.unverifiedReview {
+		whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
+	}
+	if downgradedScope == "read_only" && !isReadOnlyAction(req.Action) {
+		whyChecks.add("read_only_write", outcomeDeny, readOnlyWriteBlockedReason(req.Action))
+	}
+
 	// Same standing-grant rule as the main path. A tainted egress is never
 	// covered by a standing grant.
 	approvalsRequired := 0
@@ -1578,6 +1657,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 			requiresReview = false
 			allowed = true
 			reason = grantReason(g)
+			whyChecks.addNamed("standing_grant", "allow", reason)
 		}
 	}
 
@@ -1596,23 +1676,8 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		} else {
 			item.DueAt = h.reviewDueAt(0, time.Now())
 		}
-		// Why (#237): the missing-signal mode plus whatever else fired.
-		var whyChecks reviewChecks
-		whyChecks.add("missing_signal", missingOut, "no confidence signal was supplied (CONFIDENCE_MISSING_MODE="+string(h.confCfg.MissingSignalMode)+")")
-		if policyReview {
-			whyChecks.add("policy", outcomeReview, policyReason)
-		}
-		toolOut, toolReason := mcpOutcome(mcpRes)
-		whyChecks.add("mcp_tool", toolOut, toolReason)
-		if req.injectionReview != nil {
-			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
-		}
-		whyChecks.add("session_taint", taintOut, taintReason)
-		if req.unverifiedReview {
-			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
-		}
 		item.Why = &queue.ReviewWhy{
-			Checks:            whyChecks,
+			Checks:            append(reviewChecks(nil), whyChecks...),
 			ConfidenceMissing: true,
 			ConfidenceSource:  string(confidence.SourceNone),
 			RecentDenials:     h.anomaly.currentCount(req.Actor),
@@ -1621,6 +1686,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if errors.Is(err, queue.ErrPendingLimit) {
 			allowed, requiresReview = false, false
 			reason = h.pendingLimitReason(err)
+			whyChecks.add("pending_limit", outcomeDeny, reason)
 		} else if err != nil {
 			log.Printf("queue enqueue error for actor=%s action=%s: %v", req.Actor, req.Action, err)
 		} else {
@@ -1634,7 +1700,12 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	}
 
 	// Logged after the enqueue, which can turn the review into a denial.
-	h.logMissingSignalDecision(ctx, req, allowed, reason, start)
+	h.logMissingSignalDecision(ctx, req, allowed, reason, start, &audit.DecisionPath{
+		MatchedRule:       policyMatchedRule,
+		ConfidenceSource:  audit.ConfidenceSourceMissing,
+		MissingSignalMode: missingMode,
+		Checks:            whyChecks.codes(),
+	})
 	authDecisionsTotal.WithLabelValues("agent", fmt.Sprintf("%t", allowed)).Inc()
 
 	resp := agentAuthorizeResponse{
@@ -1659,9 +1730,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 // action regardless of confidence (a rule-level or default deny), whether it
 // routes the action to human review, and the policy's reason. Evaluation
 // errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration) {
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration, matchedRule string) {
 	if h.eval == nil {
-		return false, false, "", 0, false, 0
+		return false, false, "", 0, false, 0, ""
 	}
 	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
 		TenantID:    req.TenantID,
@@ -1680,20 +1751,20 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		InjectionScore:   req.injectionScore,
 	})
 	if err != nil || dec == nil {
-		return false, false, "", 0, false, 0
+		return false, false, "", 0, false, 0, ""
 	}
 	if dec.RequiresHumanReview {
-		return false, true, dec.Reason, dec.ApprovalsRequired, false, dec.ReviewSLA
+		return false, true, dec.Reason, dec.ApprovalsRequired, false, dec.ReviewSLA, dec.MatchedRule
 	}
 	if !dec.Allowed {
-		return true, false, dec.Reason, 0, false, 0
+		return true, false, dec.Reason, 0, false, 0, dec.MatchedRule
 	}
 	// A compute redirect is not a plain allow, so it doesn't count here.
-	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute, 0
+	return false, false, dec.Reason, 0, dec.ExplicitAllow && !dec.Compute, 0, dec.MatchedRule
 }
 
 // reviewChecks collects the checks that returned something stricter than
-// allow, for a review item's "why" (#237).
+// allow, for a review item's "why" (#237) and audit Event.DecisionPath (#250).
 type reviewChecks []queue.ReviewCheck
 
 func (c *reviewChecks) add(check string, o decisionOutcome, reason string) {
@@ -1703,9 +1774,44 @@ func (c *reviewChecks) add(check string, o decisionOutcome, reason string) {
 	*c = append(*c, queue.ReviewCheck{Check: check, Outcome: o.String(), Reason: reason})
 }
 
+func (c *reviewChecks) addNamed(check, outcome, reason string) {
+	*c = append(*c, queue.ReviewCheck{Check: check, Outcome: outcome, Reason: reason})
+}
+
+func (c reviewChecks) codes() []string {
+	if len(c) == 0 {
+		return nil
+	}
+	out := make([]string, len(c))
+	for i, item := range c {
+		out[i] = item.Check + ":" + item.Outcome
+	}
+	return out
+}
+
+func decisionPathConfidenceSource(source confidence.Source) string {
+	switch source {
+	case confidence.SourceLogProbs:
+		return audit.ConfidenceSourceProviderSignal
+	case confidence.SourceConsistency:
+		return audit.ConfidenceSourceConsistency
+	case confidence.SourceSelfReported:
+		return audit.ConfidenceSourceSelfReported
+	default:
+		return audit.ConfidenceSourceMissing
+	}
+}
+
+func missingSignalModeName(m MissingConfidenceMode) string {
+	if m == "" {
+		return string(MissingConfidenceDeny)
+	}
+	return string(m)
+}
+
 // logMissingSignalDecision audits a decision made without a confidence
 // signal. Like LogDecisionArgs, plus who proved the actor (#230).
-func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason string, start time.Time) {
+func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason string, start time.Time, decisionPath *audit.DecisionPath) {
 	decision := "denied"
 	if allowed {
 		decision = "allowed"
@@ -1724,5 +1830,6 @@ func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthori
 		ActorIssuer:   req.agentIdentity.Issuer,
 		// #231
 		DelegationChain: delegationChain(req),
+		DecisionPath:    decisionPath,
 	})
 }

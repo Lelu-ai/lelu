@@ -13,6 +13,7 @@ import { REVIEW_AUDIT_MODE } from "./hosted-review-queue";
 import { reviewQueueStatus } from "./review-status";
 import { encodeCursor, likePattern, RANGES, type EventQuery, type RangeId } from "./activity-query";
 import { buildAlerts, classifyDecision, type Alert, type DecisionKind, type StoredDecision } from "./decision-explain";
+import type { DecisionPath } from "./api";
 import type { ActionHistory } from "./policy-match";
 
 const DAY = 86_400_000;
@@ -69,6 +70,8 @@ export interface DashboardEvent {
   /** Where the confidence came from: "logprobs", "consistency", "self_reported" or "none"; null when not recorded. */
   confidenceSource: string | null;
   providerSignalPresent: boolean | null;
+  /** Structured decision path (#250); absent on older records. */
+  decisionPath?: DecisionPath | null;
   /** Position in the account's hash chain; null for events from before it existed. */
   seq: number | null;
   /** Key the event was signed with; null when it was stored unsigned. */

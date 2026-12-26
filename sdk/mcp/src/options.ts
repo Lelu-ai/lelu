@@ -12,6 +12,8 @@ const BOOLEAN = {
   "reviewer-key": ["stdin", "allow-pipe"],
   gateway: ["no-scan-output", "approve-in-chat"],
   setup: ["claude", "codex", "uninstall", "yes", "dry-run"],
+  init: ["write", "undo"],
+  doctor: [],
   approve: [],
   deny: [],
 } as const;
@@ -27,13 +29,15 @@ const VALUE = {
   "reviewer-key": ["format"],
   gateway: ["config", "host", "actor", "confidence", "review-timeout", "allow-image-hosts", "user-id", "filter-tools"],
   setup: [],
+  init: ["preset", "engine-url", "agent"],
+  doctor: ["engine-url", "api-key", "timeout"],
   approve: ["note"],
   deny: ["note"],
 } as const;
 
-export type Command = "start" | "proxy" | "gateway" | "add" | "setup" | "reviewer-key" | "approve" | "deny";
+export type Command = "start" | "proxy" | "gateway" | "add" | "setup" | "init" | "doctor" | "reviewer-key" | "approve" | "deny";
 
-export const COMMANDS: readonly Command[] = ["start", "setup", "add", "proxy", "gateway", "approve", "deny", "reviewer-key"];
+export const COMMANDS: readonly Command[] = ["start", "setup", "init", "doctor", "add", "proxy", "gateway", "approve", "deny", "reviewer-key"];
 
 /** These say what their value should be themselves, in cli.ts. */
 const OWN_MISSING_VALUE_MESSAGE = new Set(["audit-file", "url", "header", "allow-image-hosts", "inject-credential", "config"]);

@@ -42,6 +42,8 @@ describe("optionError", () => {
       "--user-id", "u", "--proxy-api-key", "k", "--filter-tools", "off", "--preset", "general", "--no-local")).toBeUndefined();
     expect(check("add", "--cursor", "--claude", "--open-code", "--manual", "--write", "--mode", "sse", "--preset", "general", "--url", "http://x")).toBeUndefined();
     expect(check("setup", "--claude", "--codex", "--uninstall", "--yes", "--dry-run")).toBeUndefined();
+    expect(check("init", "--write", "--undo", "--preset", "coding-agent", "--engine-url", "http://localhost:8082", "--agent", "cursor")).toBeUndefined();
+    expect(check("doctor", "--engine-url", "http://localhost:8082", "--api-key", "k", "--timeout", "1000")).toBeUndefined();
     expect(check("reviewer-key", "--stdin", "--allow-pipe", "--format", "scrypt")).toBeUndefined();
   });
 });

@@ -5,6 +5,8 @@
  * Usage:
  *   npx lelu-mcp start [options]
  *   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
+ *   npx lelu-mcp init [--write] [--undo] [--preset <name>] [--engine-url <url>] [--agent <name>]
+ *   npx lelu-mcp doctor [--engine-url <url>] [--api-key <key>] [--timeout <ms>]
  *   npx lelu-mcp add [target] [options]
  *   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
  *   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
@@ -61,6 +63,7 @@ import {
 import { runReviewerKey } from "./reviewer-key.js";
 import { runReview } from "./review.js";
 import { runSetup } from "./setup.js";
+import { runDoctor, runInit } from "./init.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Repeatable options ───────────────────────────────────────────────────────
@@ -88,6 +91,8 @@ lelu-mcp — Model Context Protocol server for Lelu
 Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
+  npx lelu-mcp init [--write] [--undo] [--preset <name>] [--engine-url <url>] [--agent <name>]
+  npx lelu-mcp doctor [--engine-url <url>] [--api-key <key>] [--timeout <ms>]
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
@@ -140,6 +145,22 @@ first. Starts in shadow mode, which records and blocks nothing. Linux and macOS.
                        ledger, mode and rules stay
   --yes                Don't ask before making the changes
   --dry-run            Only show the changes
+
+Init command: discovers existing MCP server configs across Claude Code, Cursor,
+Claude Desktop, Codex CLI, Gemini CLI, OpenCode and VS Code / Copilot, and
+routes their MCP servers through "lelu-mcp proxy". Read-only dry-run by default.
+  --write              Apply changes (creates .lelu-backup before modifying any file)
+  --undo               Restore original configs from backups (and remove _lelu metadata)
+  --preset <name>      Policy preset to pass to lelu-mcp proxy (general | coding-agent)
+  --engine-url <url>   Engine URL to pass to lelu-mcp proxy
+  --agent <name>       Only inspect/update one agent (claude-code, cursor,
+                       claude-desktop, codex, gemini, opencode, vscode)
+
+Doctor command: checks Lelu engine reachability (GET /healthz) and reports
+[ENFORCED] vs [UNENFORCED] MCP servers across all discovered agent configs.
+  --engine-url <url>   Engine URL to check (default: running local engine or localhost:8082)
+  --api-key <key>      Engine API key for /healthz
+  --timeout <ms>       Health check timeout in ms (default: 3000)
 
 Add command options (prints the config; notes on where it goes go to stderr):
   --cursor             Cursor config (.cursor/mcp.json)
@@ -554,6 +575,10 @@ async function main() {
   }
 
   if (command === "setup") process.exit(await runSetup(flags));
+
+  if (command === "init") process.exit(await runInit(flags));
+
+  if (command === "doctor") process.exit(await runDoctor(flags));
 
   if (command === "add") {
     try {

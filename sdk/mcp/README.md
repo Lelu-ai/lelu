@@ -80,6 +80,32 @@ npx -y lelu-mcp setup --uninstall  # take it out again
 
 It needs Linux or macOS, and doesn't use the engine: the hook makes its decisions locally with its own rules.
 
+### Wrap existing MCP servers automatically: `lelu-mcp init` & `lelu-mcp doctor`
+
+If you already have MCP servers configured across your coding agents, `lelu-mcp init` discovers their config files and routes every server through `lelu-mcp proxy` so tool calls are authorized by Lelu:
+
+```bash
+npx -y lelu-mcp init                # read-only dry-run: show discovered configs and proposed changes
+npx -y lelu-mcp init --write        # apply changes (creates .lelu-backup before modifying any file)
+npx -y lelu-mcp init --undo         # restore original configs from backups
+npx -y lelu-mcp doctor              # check engine reachability (/healthz) and [ENFORCED] vs [UNENFORCED] servers
+```
+
+Supported agent configs:
+- **Claude Code:** `~/.claude.json` and `.mcp.json`
+- **Cursor:** `~/.cursor/mcp.json` and `.cursor/mcp.json`
+- **Claude Desktop:** macOS, Linux, and Windows platform config paths
+- **Codex CLI:** `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`)
+- **Gemini CLI:** `~/.gemini/settings.json` and `.gemini/settings.json` (including `httpUrl`)
+- **OpenCode:** `~/.config/opencode/opencode.json` and `opencode.json`
+- **VS Code / Copilot:** `.vscode/mcp.json` and user `mcp.json` (JSONC comments supported)
+
+What it does:
+- **Dry-run by default:** nothing is written until you pass `--write`.
+- **Safe & idempotent:** creates a `.lelu-backup` before modifying any file, uses atomic temp-file writes, skips `lelu` itself and servers already wrapped with `lelu-mcp proxy`, and leaves malformed files untouched.
+- **Preserves transport details:** keeps environment variables, headers, and `${VAR}` references; warns (without printing secrets) when a remote header uses a literal value instead of `${VAR}`; stores minimal `_lelu` metadata on wrapped remote servers so `--undo` restores the exact original transport key (`url`, `httpUrl`, `http_url`) and `type`.
+- **Options:** `--preset <name>`, `--engine-url <url>`, and `--agent <name>` (`claude-code`, `cursor`, `claude-desktop`, `codex`, `gemini`, `opencode`, `vscode`). `doctor` accepts `--engine-url`, `--api-key`, and `--timeout`.
+
 ### Engine version and updates
 
 At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Each `lelu-mcp` version runs the engine release it was tested with, so a start that finds it cached makes no network request, and a new engine reaches you with a new `lelu-mcp`. An older cached binary is replaced; a newer one is kept. (The release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`.) If the download fails, the cached engine keeps running and a notice says why.

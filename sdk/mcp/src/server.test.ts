@@ -106,4 +106,19 @@ describe("consistency signal (#378)", () => {
     expect(formatAgentDecision({ ...base, confidence_source: "consistency" })["confidence_source"]).toBe("consistency");
     expect(formatAgentDecision(base)).not.toHaveProperty("confidence_source");
   });
+
+  it("forwards guidance and next_step when the engine denies with guidance (#477)", () => {
+    const out = formatAgentDecision({
+      ...base,
+      allowed: false,
+      reason: "Force push is blocked.",
+      guidance: "Push to a new branch and open a pull request instead.",
+    });
+    expect(out["guidance"]).toBe("Push to a new branch and open a pull request instead.");
+    expect(out["next_step"]).toBe("Do this instead: Push to a new branch and open a pull request instead.");
+
+    const plain = formatAgentDecision(base);
+    expect(plain).not.toHaveProperty("guidance");
+    expect(plain).not.toHaveProperty("next_step");
+  });
 });

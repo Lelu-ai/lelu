@@ -100,9 +100,9 @@ Lelu comes in two parts. You can use either one alone.
 **With the engine, an approval covers one exact call, once**, unless the reviewer chooses to grant more ([docs/APPROVALS.md](docs/APPROVALS.md)). If a person approves a $50 refund, the agent can't use that approval for $500, or for another customer. Before your agent acts, it asks the engine and gets one of four decisions:
 
 - ✅ **`allow`**: the action runs
-- ⛔ **`deny`**: blocked, with a reason
+- ⛔ **`deny`**: blocked, with a reason and optional actionable `guidance` telling the agent what to do instead
 - 🙋 **`human_review`**: the agent pauses until a person approves
-- 🧪 **`compute`**: redirected to a safer alternative or sandbox
+- 🧪 **`compute`**: **redirect** to a safer alternative tool or sandbox without running the original action
 
 It's one HTTP call from any language or framework. Lelu sits next to your policy engine and identity provider, not in place of them.
 
@@ -205,7 +205,7 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 |---|---|
 | **Examples** | [quickstart](examples/quickstart) · [LangChain](examples/langchain) · [CrewAI](examples/crewai) · [Semantic Kernel](examples/semantic-kernel) · [Strands](docs/integrations/strands.md) · [goose](docs/integrations/goose.md) · [Bedrock](examples/bedrock) · [agentgateway](examples/agentgateway) |
 | **SDKs** | [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) · [version compatibility](docs/COMPATIBILITY.md) |
-| **Security** | [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
+| **Security** | [policies](docs/POLICIES.md) · [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
 | **Self-hosting** | `npx -y lelu-mcp start`, or build it: `go build ./cmd/engine` in `engine/`, or `docker build -f engine/Dockerfile .` ([options](examples/quickstart)) |
 
 ## FAQ

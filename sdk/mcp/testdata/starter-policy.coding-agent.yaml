@@ -227,6 +227,7 @@ rules:
     match: "*force*"
     decision: deny
     reason: "Force operations rewrite shared history and are blocked by the starter policy."
+    guidance: "Push to a new branch and open a pull request instead."
   - id: review-install
     match: "*install*"
     decision: human_review

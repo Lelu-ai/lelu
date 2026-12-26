@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/open-policy-agent/opa/rego"
 )
@@ -209,6 +210,9 @@ func decisionFromMap(v map[string]any) *Decision {
 	}
 	if review, ok := v["requires_human_review"].(bool); ok {
 		dec.RequiresHumanReview = review
+	}
+	if guidance, ok := v["guidance"].(string); ok && !dec.Allowed && !dec.RequiresHumanReview {
+		dec.Guidance = strings.TrimSpace(guidance)
 	}
 	if conf, ok := v["confidence_used"].(float64); ok {
 		dec.ConfidenceUsed = conf

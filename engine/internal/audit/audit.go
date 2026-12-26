@@ -115,6 +115,7 @@ type Event struct {
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
 	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
 	Reason          string           `json:"reason,omitempty"`
+	Guidance        string           `json:"guidance,omitempty"`
 	DowngradedScope string           `json:"downgraded_scope,omitempty"`
 	LatencyMS       float64          `json:"latency_ms"`
 	// InputHash is the SHA-256 of the normalized request payload — tamper-proof
@@ -590,10 +591,13 @@ type receiptCore struct {
 	ProviderSignalPresent bool              `json:"provider_signal_present"`
 	// omitempty so events written before it existed canonicalize as they
 	// did when they were signed.
-	ConfidenceSource              string  `json:"confidence_source,omitempty"`
-	ActorVerified                 bool    `json:"actor_verified"`
-	Decision                      string  `json:"decision"`
-	Reason                        string  `json:"reason"`
+	ConfidenceSource string `json:"confidence_source,omitempty"`
+	ActorVerified    bool   `json:"actor_verified"`
+	Decision         string `json:"decision"`
+	Reason           string `json:"reason"`
+	// omitempty so events written before guidance existed canonicalize
+	// identically to how they were signed.
+	Guidance                      string  `json:"guidance,omitempty"`
 	DowngradedScope               string  `json:"downgraded_scope"`
 	LatencyMS                     float64 `json:"latency_ms"`
 	InputHash                     string  `json:"input_hash"`
@@ -653,6 +657,7 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		ActorVerified:                 e.ActorVerified,
 		Decision:                      e.Decision,
 		Reason:                        e.Reason,
+		Guidance:                      e.Guidance,
 		DowngradedScope:               e.DowngradedScope,
 		LatencyMS:                     e.LatencyMS,
 		InputHash:                     e.InputHash,

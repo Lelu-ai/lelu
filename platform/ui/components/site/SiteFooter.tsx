@@ -6,7 +6,15 @@ const GITHUB = "https://github.com/lelu-ai/lelu";
 const COLUMNS: { h: string; l: [string, string][] }[] = [
   {
     h: "Product",
-    l: [["Docs", "/docs"], ["Quickstart", "/docs/quickstart"], ["Pricing", "/pricing"], ["Sandbox", "/sandbox"], ["Request flow", "/demo"]],
+    l: [
+      ["Docs", "/docs"],
+      ["Quickstart", "/docs/quickstart"],
+      ["Real incidents", "/incidents"],
+      ["For security teams", "/security"],
+      ["Pricing", "/pricing"],
+      ["Sandbox", "/sandbox"],
+      ["Request flow", "/demo"],
+    ],
   },
   {
     h: "Platform",

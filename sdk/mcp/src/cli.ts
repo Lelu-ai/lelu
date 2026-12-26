@@ -3,6 +3,7 @@
  * lelu-mcp CLI
  *
  * Usage:
+ *   npx lelu-mcp audit [--json | --html]
  *   npx lelu-mcp start [options]
  *   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
  *   npx lelu-mcp add [target] [options]
@@ -61,6 +62,7 @@ import {
 import { runReviewerKey } from "./reviewer-key.js";
 import { runReview } from "./review.js";
 import { runSetup } from "./setup.js";
+import { runAudit } from "./audit-cmd.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Repeatable options ───────────────────────────────────────────────────────
@@ -86,6 +88,7 @@ function printHelp() {
 lelu-mcp — Model Context Protocol server for Lelu
 
 Usage:
+  npx lelu-mcp audit [--json | --html]
   npx lelu-mcp start [options]
   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
   npx lelu-mcp add [target] [options]
@@ -130,6 +133,15 @@ Options:
 If the local engine can't be started, lelu-mcp exits with the reason. It only
 talks to an engine elsewhere when you ask for one (--engine-url, LELU_ENGINE_URL
 or --no-local).
+
+Audit command: read-only, offline risk report on your local AI agent configs
+(Claude Code, Cursor, Claude Desktop, Codex CLI, Gemini CLI, OpenCode, VS Code).
+Requires no engine, no account, and no network access. Flags unenforced MCP
+servers, risky capability combinations, unpinned npx/uvx packages, plaintext
+secrets in config env blocks (names only, never values), and suspicious
+prompt-injection markers in descriptions or skills.
+  --json               Print machine-readable JSON report
+  --html               Print self-contained HTML report
 
 Setup command: installs the Lelu hook into Claude Code and Codex CLI, so every
 tool call is checked before it runs, whatever the model decides. ("add" gives
@@ -554,6 +566,8 @@ async function main() {
   }
 
   if (command === "setup") process.exit(await runSetup(flags));
+
+  if (command === "audit") process.exit(await runAudit(flags));
 
   if (command === "add") {
     try {

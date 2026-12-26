@@ -10,6 +10,16 @@ Give your agent a `lelu_agent_authorize` tool: before it acts, Lelu decides **al
 
 Requires Node.js 20 or newer.
 
+Want a read-only, offline risk report on your local agent configs before writing any policy?
+
+```bash
+npx -y lelu-mcp audit           # terminal summary (offline, no engine or account)
+npx -y lelu-mcp audit --json    # machine-readable JSON
+npx -y lelu-mcp audit --html > lelu-audit.html  # self-contained HTML report
+```
+
+To run the local engine and MCP server:
+
 ```bash
 npx -y lelu-mcp start
 ```

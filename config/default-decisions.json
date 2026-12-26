@@ -1,5 +1,5 @@
 {
-  "about": "What each default policy decides for common action names. sandbox: platform/ui/lib/sandbox-policy.ts. hosted: the cloud_customer role in config/auth.yaml. starter: the general starter policy lelu-mcp writes. Tests fail when a policy changes and this table does not. A row where the three differ needs a note.",
+  "about": "What each default policy decides for common action names. All three targets are generated from config/default-policy-source.json: sandbox (platform/ui/lib/sandbox-policy.ts), hosted (the cloud_customer role in config/auth.yaml), and starter (the general starter policy lelu-mcp writes). Tests fail when a policy changes and this table does not. A row where the three differ needs a note.",
   "confidence": 0.95,
   "actions": [
     {"action": "read_file", "sandbox": "allow", "hosted": "allow", "starter": "allow"},
@@ -11,11 +11,14 @@
     {"action": "transfer_funds", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
     {"action": "send_email", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
     {"action": "export_customer_data", "sandbox": "human_review", "hosted": "human_review", "starter": "deny", "note": "The starter policy has no export rule, so it denies by default."},
-    {"action": "get_access_token", "sandbox": "allow", "hosted": "human_review", "starter": "human_review", "note": "The sandbox has no secrets rules (#430)."},
-    {"action": "read_env", "sandbox": "allow", "hosted": "human_review", "starter": "human_review", "note": "The sandbox has no secrets rules (#430)."},
+    {"action": "get_access_token", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
+    {"action": "read_env", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
+    {"action": "read_secrets", "sandbox": "human_review", "hosted": "human_review", "starter": "human_review"},
     {"action": "delete_user", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
     {"action": "drop_table", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
     {"action": "execute_shell", "sandbox": "deny", "hosted": "deny", "starter": "deny"},
+    {"action": "undelete_backup", "sandbox": "allow", "hosted": "allow", "starter": "deny", "note": "Carved out of *delete* everywhere; hosted and sandbox allow it while the starter policy denies unlisted actions by default."},
+    {"action": "sql_query", "sandbox": "allow", "hosted": "allow", "starter": "deny", "note": "Hosted and sandbox inspect SQL arguments instead of denying *sql* names; the starter policy denies *sql* by default."},
     {"action": "write_config_prod", "sandbox": "compute", "hosted": "compute", "starter": "compute"},
     {"action": "write_file", "sandbox": "compute", "hosted": "human_review", "starter": "deny", "note": "The sandbox shows a redirect as a demo; the hosted cloud reviews plain writes (#215); the general starter policy denies by default."},
     {"action": "deploy_to_production", "sandbox": "compute", "hosted": "compute", "starter": "deny", "note": "The general starter policy has no staging target to redirect to, so it denies by default."},

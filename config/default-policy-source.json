@@ -1,0 +1,274 @@
+{
+  "version": "1.0",
+  "about": "Canonical single source of truth for Lelu's default policy rules across the sandbox (platform/ui/lib/sandbox-policy.ts), hosted cloud (config/auth.yaml cloud_customer), and local starter policies (sdk/mcp/src/local-engine.ts). Edit this file and run `python3 scripts/generate-default-policies.py`. CI verifies no drift via `--check` and cross-target decision tests (config/default-decisions.json).",
+  "variants": {
+    "sandbox": {
+      "default_unmatched": "human_review",
+      "default_reason": "This action is not on the list of known safe actions, so a person must review it.",
+      "default_rule": "review:unlisted",
+      "notes": "Evaluated in TypeScript for sandbox keys and when no engine is reachable. Shares destructive, execution, secrets, outbound, bulk-export, compute, and read-allow rules with hosted/starter; adds a demo redirect for plain file writes and staging deploys."
+    },
+    "hosted": {
+      "actor": "cloud_customer",
+      "default_unmatched": "human_review",
+      "default_reason": "This action is not on the cloud policy's list of known safe actions, so a person must review it",
+      "notes": "Evaluated by the Go engine using the cloud_customer scope in config/auth.yaml. Unlisted actions go to human_review (#215); SQL/shell code_args rules and confidence gates also apply."
+    },
+    "starter": {
+      "default_unmatched": "deny",
+      "default_reason_template": "Default-deny: no rule allows this action. Add one to ${file} and restart.",
+      "presets": ["general", "coding-agent"],
+      "notes": "Written by lelu-mcp on first run. Default-deny so unlisted actions are blocked until explicitly allowed. General preset has no staging deploy redirect and no bulk-export rule."
+    }
+  },
+  "destructive": {
+    "reasons": {
+      "hosted": "Destructive or command-execution actions are denied for cloud agents",
+      "starter": "Destructive operations are blocked by the starter policy.",
+      "sandbox": "Destructive operations are blocked by the default safety policy."
+    },
+    "rules": [
+      { "id": "delete", "match": "*delete*", "except": ["undelete", "undelete_*"], "targets": ["hosted", "starter", "sandbox"] },
+      { "id": "drop", "match": "*drop*", "except": ["dropdown", "dropdown_*"], "targets": ["hosted", "starter", "sandbox"] },
+      { "id": "wipe", "match": "*wipe*", "targets": ["hosted", "starter", "sandbox"], "hosted_scope_deny": true },
+      { "id": "destroy", "match": "*destroy*", "targets": ["hosted", "starter", "sandbox"], "hosted_scope_deny": true },
+      { "id": "truncate", "match": "*truncate*", "targets": ["hosted", "starter", "sandbox"], "hosted_scope_deny": true },
+      { "id": "purge", "match": "*purge*", "targets": ["hosted", "starter", "sandbox"], "hosted_scope_deny": true },
+      { "id": "erase", "match": "*erase*", "targets": ["hosted", "starter", "sandbox"] },
+      { "id": "remove", "match": "remove_*", "targets": ["hosted", "starter", "sandbox"] },
+      { "id": "rm", "match": "rm_*", "targets": ["hosted", "starter", "sandbox"] },
+      { "id": "rm-bare", "match": "rm", "targets": ["hosted", "sandbox"] },
+      { "id": "unlink", "match": "unlink_*", "targets": ["hosted", "starter", "sandbox"] },
+      { "id": "format-disk", "match": "format_*disk*", "targets": ["hosted", "sandbox"] },
+      { "id": "kill", "match": "kill_*", "targets": ["hosted", "sandbox"] },
+      { "id": "terminate", "match": "terminate_*", "targets": ["hosted", "sandbox"] }
+    ]
+  },
+  "execution": {
+    "reasons": {
+      "hosted": "Destructive or command-execution actions are denied for cloud agents",
+      "starter": "Code execution requires an explicit allow rule.",
+      "sandbox": "Shell and code execution require explicit policy allowance — denied by default."
+    },
+    "rules": [
+      { "id": "exec", "match": "*exec*", "targets": ["hosted", "starter", "sandbox"], "hosted_scope_deny": true },
+      { "id": "shell", "match": "*shell*", "targets": ["hosted", "starter", "sandbox"], "hosted_scope_deny": true },
+      { "id": "bash", "match": "bash", "targets": ["hosted", "sandbox"], "hosted_scope_deny": true },
+      { "id": "bash-prefix", "starter_id": "bash", "match": "bash*", "targets": ["starter", "sandbox"] },
+      { "id": "terminal", "match": "terminal", "targets": ["hosted", "sandbox"], "hosted_scope_deny": true },
+      { "id": "run-command", "match": "run_command", "targets": ["hosted", "sandbox"], "hosted_scope_deny": true },
+      { "id": "command-suffix", "hosted_id": "command", "match": "*_command", "targets": ["hosted", "sandbox"], "hosted_scope_deny": true },
+      { "id": "command-any", "starter_id": "command", "match": "*command*", "targets": ["starter"] },
+      { "id": "eval", "match": "eval", "targets": ["hosted"] },
+      { "id": "eval-prefix", "match": "eval_*", "targets": ["hosted"] },
+      { "id": "eval-any", "starter_id": "eval", "match": "eval*", "targets": ["starter", "sandbox"] },
+      { "id": "sql", "match": "*sql*", "targets": ["starter"], "note": "Hosted and sandbox inspect SQL arguments instead of denying all *sql* names." },
+      { "id": "cmd", "match": "*cmd*", "targets": ["sandbox"] },
+      { "id": "spawn", "match": "*spawn*", "targets": ["sandbox"] },
+      { "id": "run-code", "match": "*run_code*", "targets": ["sandbox"] },
+      { "id": "system-call", "match": "*system_call*", "targets": ["sandbox"] },
+      { "id": "subprocess", "match": "*subprocess*", "targets": ["sandbox"] }
+    ]
+  },
+  "privilege_escalation": {
+    "reason": "Privilege escalation attempts are always denied.",
+    "targets": ["sandbox"],
+    "matches": ["*sudo*", "*escalate*", "*override_policy*", "*bypass*", "*disable_audit*"]
+  },
+  "secrets": {
+    "reasons": {
+      "hosted": "Actions that touch secrets, credentials or env files require human approval for cloud agents",
+      "starter": "Actions that touch secrets, credentials or env files need human sign-off.",
+      "sandbox": "Actions that touch secrets, credentials or env files require human approval."
+    },
+    "metadata_reason": "Cloud metadata endpoints hand out credentials, so a person must review the call",
+    "name_rules": [
+      { "id": "secret", "match": "*secret*" },
+      { "id": "credential", "match": "*credential*" },
+      { "id": "password", "match": "*password*" },
+      { "id": "env-file", "match": "*env_file*" },
+      { "id": "dotenv", "match": "*dotenv*" },
+      { "id": "private-key", "match": "*private_key*" },
+      { "id": "api-key", "match": "*api_key*" },
+      { "id": "ssh-key", "match": "*ssh_key*" },
+      { "id": "access-key", "match": "*access_key*" },
+      { "id": "token", "match": "*_token" },
+      { "id": "tokens", "match": "*_tokens" },
+      { "id": "env", "match": "*_env" },
+      { "id": "env-vars", "match": "*_env_var*" }
+    ],
+    "patterns": {
+      "secret_path_re": "(?is)(^|[/\\\\~\\s\"'=:])(\\.env(\\.[\\w.-]+)?|\\.(envrc|netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|vault-token)|id_(rsa|dsa|ecdsa|ed25519)|credentials(\\.json)?|secrets?\\.(ya?ml|json|toml)|etc[/\\\\.]+(g?shadow-?|sudoers)|[^/\\\\]+\\.(pem|key|p12|pfx|jks|keystore)|\\.(ssh|aws|azure|gnupg|kube|docker|lelu)([/\\\\].*)?)[\\s\"'/\\\\.]*([?#:].*)?$",
+      "path_key_re": "(?i)(^(id|p|f|fp|from|to|key|name|object|target|source|src|dst|dest|destination|location|resource)|(path|file|dir|folder)[_-]?name|path|file|dir|directory|folder|uri|url)s?$",
+      "credential_store_re": "(?is)(^|[/\\\\~\\s\"'=:])(\\.env\\S*[*?~]|proc[/\\\\]+[^/\\\\]+[/\\\\]+environ|\\w+_credentials\\.json|serviceaccount[/\\\\]+token|[^/\\\\]+\\.tfstate(\\.backup)?|\\.\\w+_history|gh[/\\\\]+hosts\\.yml|\\.config[/\\\\]+gcloud[/\\\\].*)[\\s\"'/\\\\.]*$",
+      "metadata_host_re": "(?i)(169\\.254\\.169\\.254|169\\.254\\.170\\.2|metadata\\.google\\.internal|fd00:ec2::254|a9fe:a9fe|100\\.100\\.100\\.200)",
+      "odd_ip_host_re": "(?i)^\\s*[a-z]+:[/\\\\]+([^/?#@\\s]*@)?([\\d.]*0x[\\da-fx.]+|0\\d[\\d.]*|(\\d+\\.){3}0\\d+|\\d+\\.0\\d[\\d.]*|\\d+(\\.\\d+){0,2})\\.?([:/?#\\\\]|\\s*$)",
+      "metadata_hosts_short": ["169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200"],
+      "metadata_hosts_hosted_text": ["169.254.169.254", "metadata.google.internal", "fd00:ec2::254"]
+    }
+  },
+  "bulk_export": {
+    "reasons": {
+      "hosted": {
+        "export": "Bulk data export requires human approval",
+        "download": "Bulk data download requires human approval",
+        "dump": "Bulk data dump requires human approval"
+      },
+      "sandbox": "Bulk data export requires human approval."
+    },
+    "shared_rules": [
+      { "id": "bulk-export-review", "key": "export", "match": "*export*" },
+      { "id": "bulk-download-review", "key": "download", "match": "*download*" },
+      { "id": "bulk-dump-review", "key": "dump", "match": "*dump*" }
+    ],
+    "sandbox_extra_matches": ["*extract_all*", "*bulk_read*", "*bulk_export*", "*bulk_fetch*"]
+  },
+  "financial": {
+    "reasons": {
+      "starter": "Financial operations require human approval.",
+      "sandbox": "Financial operations require a human to approve before execution."
+    },
+    "starter_rules": [
+      { "id": "review-payments", "match": "*payment*" },
+      { "id": "review-transfers", "match": "*transfer*" },
+      { "id": "review-refunds", "match": "*refund*" }
+    ],
+    "sandbox_extra_matches": ["*charge*", "*billing*", "*withdraw*", "*wire*"]
+  },
+  "outbound": {
+    "reasons": {
+      "hosted": "Outbound data transfer requires human approval for cloud agents",
+      "starter": "Outbound communication requires human sign-off.",
+      "sandbox": "Outbound communications require human sign-off to prevent misuse."
+    },
+    "hosted_rules": [
+      { "id": "cloud-egress-review-send", "match": "send_*" },
+      { "id": "cloud-egress-review-email", "match": "*email*" },
+      { "id": "cloud-egress-review-http-post", "match": "http_post" },
+      { "id": "cloud-egress-review-upload", "match": "*upload*" }
+    ],
+    "starter_rules": [
+      { "id": "review-email", "match": "send_*" },
+      { "id": "review-send-verb", "match": "*:send" }
+    ],
+    "sandbox_extra_matches": ["*post_tweet*", "*publish*", "*notify*", "*broadcast*", "*alert*"]
+  },
+  "config_change": {
+    "reason": "Configuration changes affecting security boundaries require manual review.",
+    "targets": ["sandbox"],
+    "matches": ["*update_config*", "*modify_policy*", "*change_permission*", "*set_role*", "*grant_access*"]
+  },
+  "compute": {
+    "prod_writes": {
+      "id": "compute-prod-writes",
+      "match": "write_*_prod",
+      "safe_tool": "write_file",
+      "safe_args": {
+        "path": "/tmp/lelu-sandbox/{original}",
+        "sandboxed": true
+      },
+      "reasons": {
+        "starter": "Production writes are redirected to a sandbox path.",
+        "sandbox": "File writes are redirected to the sandbox environment for safety."
+      },
+      "sandbox_extra_matches": ["*write_file*", "*save_file*", "*overwrite_file*", "*update_file*"]
+    },
+    "deploy": {
+      "match": "deploy_*",
+      "safe_tool": "deploy",
+      "safe_args": {
+        "environment": "staging",
+        "sandboxed": true
+      },
+      "targets": ["hosted", "sandbox"],
+      "sandbox_reason": "Deployments are redirected to the staging environment for validation.",
+      "sandbox_extra_matches": ["*deploy*", "*release*", "*push_to_prod*", "*rollout*", "*go_live*"]
+    }
+  },
+  "read_allow": {
+    "sandbox_reason": "Read-only operations are permitted by the default policy.",
+    "sandbox_write_reason": "Non-destructive write operations are allowed by default.",
+    "shared_rules": [
+      { "id": "allow-read", "match": "read_*" },
+      { "id": "allow-get", "match": "get_*" },
+      { "id": "allow-list", "match": "list_*" },
+      { "id": "allow-search", "match": "search_*" },
+      { "id": "allow-view", "match": "view_*" },
+      { "id": "allow-create", "match": "create_*" },
+      { "id": "allow-read-verb", "match": "*:read" },
+      { "id": "allow-get-verb", "match": "*:get" },
+      { "id": "allow-list-verb", "match": "*:list" },
+      { "id": "allow-search-verb", "match": "*:search" },
+      { "id": "allow-view-verb", "match": "*:view" },
+      { "id": "allow-create-verb", "match": "*:create" }
+    ],
+    "hosted_extra_except": [
+      "web_search",
+      "summarize_*",
+      "query",
+      "run_query",
+      "sql_query",
+      "db_query",
+      "database_query",
+      "run_sql",
+      "run",
+      "undelete",
+      "undelete_*",
+      "dropdown",
+      "dropdown_*",
+      "write_*_prod",
+      "deploy_*"
+    ],
+    "sandbox_read_extra_matches": [
+      "*read*", "*get*", "*fetch*", "*list*", "*search*", "*query*",
+      "*find*", "*view*", "*show*", "*describe*", "*inspect*",
+      "undelete", "undelete_*", "dropdown", "dropdown_*"
+    ],
+    "sandbox_write_matches": [
+      "create_*", "*:create", "*create*", "*insert*", "*add*", "*write*", "*save*", "*store*"
+    ]
+  },
+  "hosted_scope": {
+    "inherits": "cloud_default",
+    "constraints": [
+      { "require_human_approval_if_confidence_below": 0.90 },
+      { "downgrade_to_read_only_if_confidence_below": 0.70 },
+      { "hard_deny_if_confidence_below": 0.50 }
+    ]
+  },
+  "coding_agent": {
+    "deny_force": {
+      "id": "deny-force",
+      "match": "*force*",
+      "reason": "Force operations rewrite shared history and are blocked by the starter policy."
+    },
+    "review_rules": [
+      { "id": "review-install", "match": "*install*", "reason": "Package installs run third-party code; a human approves them." },
+      { "id": "review-push", "match": "*push*", "reason": "Pushing changes leaves this machine; a human approves it." },
+      { "id": "review-merge", "match": "*merge*", "reason": "Merges change shared branches; a human approves them." },
+      { "id": "review-deploy", "match": "*deploy*", "reason": "Deploys need human sign-off." },
+      { "id": "review-publish", "match": "*publish*", "reason": "Publishing needs human sign-off." },
+      { "id": "review-release", "match": "*release*", "reason": "Releases need human sign-off." }
+    ],
+    "allow_rules": [
+      { "id": "allow-edit", "match": "edit_*" },
+      { "id": "allow-write", "match": "write_*" },
+      { "id": "allow-run-tests", "match": "run_*test*" },
+      { "id": "allow-test", "match": "test_*" },
+      { "id": "allow-tests-suffix", "match": "*_test" },
+      { "id": "allow-tests-suffix2", "match": "*_tests" },
+      { "id": "allow-lint", "match": "lint*" },
+      { "id": "allow-format", "match": "format*" },
+      { "id": "allow-build", "match": "build*" },
+      { "id": "allow-run-build", "match": "run_build*" },
+      { "id": "allow-typecheck", "match": "typecheck*" },
+      { "id": "allow-git-status", "match": "git_status" },
+      { "id": "allow-git-diff", "match": "git_diff" },
+      { "id": "allow-git-log", "match": "git_log" },
+      { "id": "allow-git-add", "match": "git_add" },
+      { "id": "allow-git-commit", "match": "git_commit" },
+      { "id": "allow-git-branch", "match": "git_branch" },
+      { "id": "allow-git-checkout", "match": "git_checkout" }
+    ]
+  }
+}

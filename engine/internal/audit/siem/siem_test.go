@@ -369,3 +369,72 @@ func TestToOCSF_ConfidenceSource(t *testing.T) {
 	lelu = ToOCSF(sampleEvent(2, "allowed"), product)["unmapped"].(map[string]any)["lelu"].(map[string]any)
 	assert.NotContains(t, lelu, "confidence_source")
 }
+
+// #478: imported compliance events (enforced: false) are clearly distinguished
+// from enforced decisions in OCSF and OTLP exports, while existing enforced
+// events remain backward compatible.
+func TestSIEM_ImportedComplianceEvents(t *testing.T) {
+	enforced := sampleEvent(1, "allowed")
+	enforcedOCSF := ToOCSF(enforced, product)
+	assert.Equal(t, 1, enforcedOCSF["action_id"])
+	assert.Equal(t, 1, enforcedOCSF["disposition_id"])
+	enforcedLelu := enforcedOCSF["unmapped"].(map[string]any)["lelu"].(map[string]any)
+	assert.NotContains(t, enforcedLelu, "source")
+	assert.NotContains(t, enforcedLelu, "enforced")
+
+	imported := sampleEvent(2, "observed")
+	imported.Source = audit.SourceClaudeCompliance
+	imported.Enforced = audit.BoolPtr(false)
+
+	importedOCSF := ToOCSF(imported, product)
+	assert.Equal(t, 99, importedOCSF["action_id"])
+	assert.Equal(t, 17, importedOCSF["disposition_id"])
+	assert.Equal(t, "Logged", importedOCSF["disposition"])
+	importedLelu := importedOCSF["unmapped"].(map[string]any)["lelu"].(map[string]any)
+	assert.Equal(t, audit.SourceClaudeCompliance, importedLelu["source"])
+	assert.Equal(t, false, importedLelu["enforced"])
+
+	// Even if an imported event carries decision="allowed", enforced=false
+	// must prevent it from being exported as an enforced Allow.
+	importedAllowed := sampleEvent(3, "allowed")
+	importedAllowed.Source = audit.SourceChatGPTEnterprise
+	importedAllowed.Enforced = audit.BoolPtr(false)
+	ocsfImportedAllowed := ToOCSF(importedAllowed, product)
+	assert.Equal(t, 99, ocsfImportedAllowed["action_id"])
+	assert.Equal(t, 17, ocsfImportedAllowed["disposition_id"])
+
+	// OTLP logs export carries lelu.source and lelu.enforced for imported events
+	// and omits them for existing enforced events.
+	body, err := (OTLPLogsEncoder{Product: product}).Encode([]audit.Event{enforced, imported})
+	require.NoError(t, err)
+	var req struct {
+		ResourceLogs []struct {
+			ScopeLogs []struct {
+				LogRecords []otlpLogRecord `json:"logRecords"`
+			} `json:"scopeLogs"`
+		} `json:"resourceLogs"`
+	}
+	require.NoError(t, json.Unmarshal(body, &req))
+	recs := req.ResourceLogs[0].ScopeLogs[0].LogRecords
+	require.Len(t, recs, 2)
+
+	attrMap := func(attrs []otlpKV) map[string]otlpValue {
+		m := make(map[string]otlpValue, len(attrs))
+		for _, kv := range attrs {
+			m[kv.Key] = kv.Value
+		}
+		return m
+	}
+
+	m0 := attrMap(recs[0].Attributes)
+	assert.NotContains(t, m0, "lelu.source")
+	assert.NotContains(t, m0, "lelu.enforced")
+
+	m1 := attrMap(recs[1].Attributes)
+	require.Contains(t, m1, "lelu.source")
+	require.NotNil(t, m1["lelu.source"].StringValue)
+	assert.Equal(t, audit.SourceClaudeCompliance, *m1["lelu.source"].StringValue)
+	require.Contains(t, m1, "lelu.enforced")
+	require.NotNil(t, m1["lelu.enforced"].BoolValue)
+	assert.Equal(t, false, *m1["lelu.enforced"].BoolValue)
+}

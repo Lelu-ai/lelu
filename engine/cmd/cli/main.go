@@ -20,6 +20,7 @@ Usage:
   lelu-cli audit evidence --audit <audit.jsonl> --out <dir|bundle.zip>   (see: lelu-cli audit help)
   lelu-cli policy replay --audit <audit.jsonl> --policy <proposed>   (see: lelu-cli policy help)
   lelu-cli policy test --policy <policy> --cases <cases.yaml>   (see: lelu-cli policy test --help)
+  lelu-cli import --source <claude|chatgpt> --input <file.json|jsonl> [--out <audit.jsonl>] [--policy <policy.yaml>] [--replay]   (see: lelu-cli import --help)
 
 Options:
   -policy string
@@ -86,6 +87,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "policy" {
 		os.Exit(runPolicy(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		os.Exit(runImport(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	policyPath := flag.String("policy", "", "Path to auth.yaml policy file")

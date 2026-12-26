@@ -114,6 +114,7 @@ var routePolicies = map[string]RoutePolicy{
 	"POST /v1/analytics/alerts/{alertID}/resolve":     {AllowedClasses: []CredentialClass{ClassAdmin}},
 
 	// ── NHI Discovery + ISPM (admin only) ────────────────────────────────────
+	"GET /v1/nhi":                {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/nhi/inventory":      {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/nhi/inventory/{id}": {AllowedClasses: []CredentialClass{ClassAdmin}},
 	"GET /v1/nhi/risks":          {AllowedClasses: []CredentialClass{ClassAdmin}},

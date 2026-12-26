@@ -226,6 +226,10 @@ type Policy struct {
 	// call is allowed only when the agent's policy and the user's
 	// permissions both allow it. See user_permissions.go.
 	UserPermissions *UserPermissions `yaml:"user_permissions,omitempty"`
+	// ToolCapabilities overrides or extends capability tags for matching tool
+	// patterns, used by NHI posture checks (COMBO-01). Valid keys are
+	// "private_read", "untrusted_input", "egress", and "destructive".
+	ToolCapabilities map[string][]string `yaml:"tool_capabilities,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built
 	// once at load time (see normalize.go).
@@ -377,6 +381,9 @@ func validatePolicy(p *Policy) error {
 		return err
 	}
 	if err := validateUserPermissions(p.UserPermissions); err != nil {
+		return err
+	}
+	if err := validateToolCapabilities(p.ToolCapabilities); err != nil {
 		return err
 	}
 	for i, r := range p.Rules {

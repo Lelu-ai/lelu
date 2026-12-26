@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lelu-ai/lelu/engine/internal/evaluator"
 )
 
 // Risk thresholds for NHI checks. Named constants make them auditable and easy
@@ -39,6 +41,13 @@ type OWASPFinding struct {
 // returns the findings. The db is used for cross-table checks (e.g. NHI-09
 // needs to query shadow_agents across tenants).
 func RunChecks(ctx context.Context, db *sql.DB, e *NHIEntry) []OWASPFinding {
+	return RunChecksWithPolicy(ctx, db, e, nil, nil)
+}
+
+// RunChecksWithPolicy evaluates all applicable OWASP NHI and tool-combination
+// posture checks (including COMBO-01) using the active policy snapshot and any
+// pinned MCP tool names.
+func RunChecksWithPolicy(ctx context.Context, db *sql.DB, e *NHIEntry, policy *evaluator.PosturePolicy, mcpTools []string) []OWASPFinding {
 	var findings []OWASPFinding
 
 	findings = append(findings, checkNHI01ImproperOffboarding(e)...)
@@ -49,6 +58,7 @@ func RunChecks(ctx context.Context, db *sql.DB, e *NHIEntry) []OWASPFinding {
 		findings = append(findings, checkNHI09CrossTenantReuse(ctx, db, e)...)
 	}
 	findings = append(findings, checkNHI10HumanAccess(e)...)
+	findings = append(findings, checkCOMBO01(e, policy, mcpTools)...)
 
 	return findings
 }

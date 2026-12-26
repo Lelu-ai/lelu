@@ -55,7 +55,8 @@ type AgentAuthRequest struct {
 	// high-risk actions (#253). It is a shape check, not proof the log-probs
 	// came from a real provider response.
 	ProviderSignalPresent bool `json:"provider_signal_present,omitempty"`
-	// ConfidenceSource says where Confidence came from: "logprobs",
+	// ConfidenceSource says where Confidence came from: "observed" (a
+	// verified receipt from the Lelu LLM proxy or provider, #377), "logprobs",
 	// "consistency" (a lower-assurance signal, #378), "self_reported" or
 	// "none". Policies read it as context.confidence_source (when:) or
 	// input.confidence_source (Rego). Empty means "logprobs" when

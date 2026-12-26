@@ -85,8 +85,8 @@ func autoApproveExclusions(f autoApproveFacts) []string {
 	add(f.outcome == outcomeDeny, excludeOutcomeDeny)
 	add(f.outcome == outcomeReadOnly, excludeOutcomeReadOnly)
 	// A consistency block, a self-reported number or no signal is lower
-	// assurance than provider log-probs (#253, #378).
-	add(f.confidenceSource != confidence.SourceLogProbs, excludeConfidenceSource)
+	// assurance than provider log-probs or proxy-observed confidence (#253, #377, #378).
+	add(f.confidenceSource != confidence.SourceLogProbs && f.confidenceSource != confidence.SourceObserved, excludeConfidenceSource)
 	add(f.confidenceOutcome != outcomeAllow, excludeConfidence)
 	add(f.riskOutcome != outcomeAllow, excludeRisk)
 	add(f.criticality > criticalityLow, excludeCriticality)

@@ -21,6 +21,11 @@ import (
 type Source string
 
 const (
+	// SourceObserved: confidence computed from a real upstream provider
+	// response by the Lelu LLM proxy (or verified from a provider-signed
+	// completion receipt), backed by a cryptographically verified receipt
+	// (#377). Highest assurance: the agent never touched the score.
+	SourceObserved Source = "observed"
 	// SourceLogProbs: a confidence_signal with token-level data (log-probs,
 	// token probabilities or entropy).
 	SourceLogProbs Source = "logprobs"

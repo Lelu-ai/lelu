@@ -133,8 +133,15 @@ type agentAuthorizeRequest struct {
 	Resource   resourceFields     `json:"resource"`
 	Confidence *float64           `json:"confidence,omitempty"`
 	Signal     *confidence.Signal `json:"confidence_signal,omitempty"`
-	ActingFor  string             `json:"acting_for"`
-	Scope      string             `json:"scope"`
+	// ObservedConfidenceReceipt (or its alias ConfidenceReceipt) carries a
+	// cryptographically signed receipt minted by the Lelu LLM proxy
+	// (X-Lelu-Observed-Confidence) or a provider-signed completion receipt
+	// (#377). When valid and unexpired, the engine uses the receipt's score
+	// and marks confidence_source as "observed".
+	ObservedConfidenceReceipt string `json:"observed_confidence_receipt,omitempty"`
+	ConfidenceReceipt         string `json:"confidence_receipt,omitempty"`
+	ActingFor                 string `json:"acting_for"`
+	Scope                     string `json:"scope"`
 	// SessionID groups calls from one agent session for session taint
 	// (#151). Optional and chosen by the caller.
 	SessionID string `json:"session_id,omitempty"`
@@ -218,7 +225,9 @@ type agentAuthorizeResponse struct {
 	// this will be true. Was named ConfidenceVerified until Nate Howard's
 	// review pointed out that name claimed more than the check establishes.
 	ProviderSignalPresent bool `json:"provider_signal_present"`
-	// ConfidenceSource says where ConfidenceUsed came from: "logprobs" (a
+	// ConfidenceSource says where ConfidenceUsed came from: "observed" (a
+	// cryptographically verified receipt from the Lelu LLM proxy or a
+	// provider-signed completion receipt, #377), "logprobs" (a caller-submitted
 	// token-level confidence_signal), "consistency" (a lower-assurance
 	// consistency block for providers without log-probs, scored against
 	// its own thresholds, #378), "self_reported" or "none". A consistency
@@ -760,14 +769,15 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		return agentDecisionResult{}, true
 	}
 
-	confidenceScore, missingSignal, confSource, err := h.resolveConfidence(req)
+	confidenceScore, missingSignal, confSource, err := h.resolveConfidence(ctx, req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("confidence: %v", err))
 		return agentDecisionResult{}, true
 	}
 	// A consistency signal is lower assurance than log-probs and is never
-	// reported or treated as a provider signal (#378).
-	providerSignalPresent := confSource == confidence.SourceLogProbs
+	// reported or treated as a provider signal (#378). An observed receipt
+	// (#377) is strictly stronger than a caller-submitted log-prob signal.
+	providerSignalPresent := confSource == confidence.SourceLogProbs || confSource == confidence.SourceObserved
 
 	// Record confidence score metrics
 	observability.RecordConfidenceScore(req.Actor, req.Action, confidenceScore)
@@ -1426,18 +1436,37 @@ func (h *Handler) handleAgentAuthorize(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolveConfidence returns the confidence score to use, whether the request
-// has no usable signal at all, and whether the score came from a
-// caller-submitted provider signal (true) or a self-reported number accepted
-// only because AllowUnverifiedConfidence is set (false). "true" here means
-// confidence.ExtractScore accepted the signal's shape for that provider —
-// not that Lelu confirmed it against the provider itself. See
-// ProviderSignalPresent's doc comment on agentAuthorizeResponse.
+// has no usable signal at all, and where the score came from.
 //
-// source says where the score came from (#378): SourceLogProbs for a
-// token-level signal, SourceConsistency for a lower-assurance consistency
-// block, SourceSelfReported for the fallback, SourceNone when missing. Only
-// SourceLogProbs counts as a provider signal.
-func (h *Handler) resolveConfidence(req agentAuthorizeRequest) (score float64, missingSignal bool, source confidence.Source, err error) {
+// source is determined strictly on the server (never from a client-supplied
+// confidence_source claim):
+//   - SourceObserved ("observed") ONLY when a valid, unexpired,
+//     cryptographically verified receipt is presented (#377).
+//   - SourceLogProbs ("logprobs") for a caller-submitted token-level signal.
+//   - SourceConsistency ("consistency") for a lower-assurance consistency
+//     block (#378).
+//   - SourceSelfReported ("self_reported") for a bare confidence number
+//     accepted only because AllowUnverifiedConfidence is set.
+//   - SourceNone ("none") when no usable confidence was supplied.
+func (h *Handler) resolveConfidence(ctx context.Context, req agentAuthorizeRequest) (score float64, missingSignal bool, source confidence.Source, err error) {
+	obsReceipt := strings.TrimSpace(req.ObservedConfidenceReceipt)
+	aliasReceipt := strings.TrimSpace(req.ConfidenceReceipt)
+	if obsReceipt != "" && aliasReceipt != "" && obsReceipt != aliasReceipt {
+		return 0, false, confidence.SourceNone, fmt.Errorf("conflicting observed_confidence_receipt and confidence_receipt fields")
+	}
+	if obsReceipt == "" {
+		obsReceipt = aliasReceipt
+	}
+	if obsReceipt != "" {
+		if h.observedVerifier == nil {
+			return 0, false, confidence.SourceNone, fmt.Errorf("observed confidence receipt provided but verification is not configured (set LELU_LLM_PROXY_SECRET)")
+		}
+		verified, verr := h.observedVerifier.Verify(ctx, obsReceipt)
+		if verr != nil {
+			return 0, false, confidence.SourceNone, verr
+		}
+		return verified.Confidence, false, confidence.SourceObserved, nil
+	}
 	if req.Signal != nil {
 		score, source, err = confidence.Extract(req.Signal, h.confCfg.Consistency.MinSamples)
 		return score, false, source, err

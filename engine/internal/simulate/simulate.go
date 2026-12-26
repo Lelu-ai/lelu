@@ -144,9 +144,10 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 			ActingFor:  tr.ActingFor,
 			Scope:      tr.Scope,
 			Args:       tr.Args,
-			// As in the engine: a submitted confidence_signal is a provider
-			// signal; a bare confidence number is self-reported.
-			ProviderSignalPresent: source == confidence.SourceLogProbs,
+			// As in the engine: a submitted confidence_signal or observed
+			// receipt is a provider signal; a bare confidence number is
+			// self-reported.
+			ProviderSignalPresent: source == confidence.SourceLogProbs || source == confidence.SourceObserved,
 			ConfidenceSource:      string(source),
 			InjectionScore:        tr.InjectionScore,
 		})
@@ -176,7 +177,7 @@ func resolveConfidence(tr Trace, minSamples int) (float64, confidence.Source, er
 	}
 	if tr.Confidence != nil {
 		switch src := confidence.Source(tr.ConfidenceSource); src {
-		case confidence.SourceLogProbs, confidence.SourceConsistency, confidence.SourceSelfReported:
+		case confidence.SourceObserved, confidence.SourceLogProbs, confidence.SourceConsistency, confidence.SourceSelfReported:
 			return *tr.Confidence, src, nil
 		case "":
 			if tr.ProviderSignalPresent {
@@ -184,7 +185,7 @@ func resolveConfidence(tr Trace, minSamples int) (float64, confidence.Source, er
 			}
 			return *tr.Confidence, confidence.SourceSelfReported, nil
 		default:
-			return 0, confidence.SourceNone, fmt.Errorf("confidence_source must be logprobs, consistency or self_reported")
+			return 0, confidence.SourceNone, fmt.Errorf("confidence_source must be observed, logprobs, consistency or self_reported")
 		}
 	}
 	return 0, confidence.SourceNone, fmt.Errorf("agent trace requires confidence or confidence_signal")

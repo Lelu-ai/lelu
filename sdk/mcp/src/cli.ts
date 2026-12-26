@@ -62,6 +62,7 @@ import { runReviewerKey } from "./reviewer-key.js";
 import { runReview } from "./review.js";
 import { runSetup } from "./setup.js";
 import { chooseEngineApiKey } from "./engine-key.js";
+import { discoverLocalInventory, formatInventorySummary, reportInventory } from "./inventory-report.js";
 
 // ─── Repeatable options ───────────────────────────────────────────────────────
 
@@ -89,6 +90,7 @@ Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
   npx lelu-mcp add [target] [options]
+  npx lelu-mcp inventory [--report] [--json] [--host <name>] [engine options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
   npx lelu-mcp gateway --config gateway.json [--transport stdio|http] [options]
@@ -565,6 +567,16 @@ async function main() {
     return;
   }
 
+  if (command === "inventory" && flags["report"] !== "true") {
+    const report = discoverLocalInventory({ ...(flags["host"] ? { host: flags["host"] } : {}) });
+    if (flags["json"] === "true") {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatInventorySummary(report));
+    }
+    return;
+  }
+
   // An empty LELU_ENGINE_URL counts as unset, not as a URL.
   const explicitUrl = flags["engine-url"] || process.env["LELU_ENGINE_URL"] || undefined;
   let engineUrl     = explicitUrl ?? "http://localhost:8082";
@@ -662,6 +674,28 @@ async function main() {
   } else if (!explicitUrl && !(await engineIsHealthy(engineUrl))) {
     // --no-local: the user asked for the engine on localhost:8082.
     console.error(`[lelu-mcp] --no-local was given but no engine answers at ${engineUrl}/healthz; tool calls will fail until one does.`);
+  }
+
+  if (command === "inventory") {
+    const report = discoverLocalInventory({ ...(flags["host"] ? { host: flags["host"] } : {}) });
+    try {
+      const summary = await reportInventory(report, { engineUrl, apiKey, timeoutMs });
+      if (flags["json"] === "true") {
+        console.log(JSON.stringify({ report, summary }, null, 2));
+      } else {
+        console.log(formatInventorySummary(report));
+        console.error(
+          `[lelu-mcp] Reported ${summary.upserted} tool(s) for host "${summary.host}" to ${engineUrl} ` +
+          `(${summary.enforced} enforced, ${summary.unenforced} unenforced).`,
+        );
+      }
+      await localEngine?.stopAndWait();
+      process.exit(0);
+    } catch (err) {
+      console.error(`[lelu-mcp] Inventory report failed: ${err instanceof Error ? err.message : err}`);
+      await localEngine?.stopAndWait();
+      process.exit(1);
+    }
   }
 
   if (command === "gateway") {

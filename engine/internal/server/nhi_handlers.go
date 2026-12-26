@@ -1,13 +1,18 @@
 package server
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
 )
+
+const maxInventoryReportBytes = 512 * 1024 // 512 KiB
 
 // ─── NHI Discovery + ISPM ────────────────────────────────────────────────────
 
@@ -45,9 +50,51 @@ func (h *Handler) handleNHIList(w http.ResponseWriter, r *http.Request) {
 		entries = []*nhi.NHIEntry{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"nhis":  entries,
-		"count": len(entries),
+		"nhis":    entries,
+		"count":   len(entries),
+		"by_host": nhi.HostCounts(entries),
 	})
+}
+
+func (h *Handler) handleNHIReport(w http.ResponseWriter, r *http.Request) {
+	if h.nhiInventory == nil {
+		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
+		return
+	}
+	tenantID, ok := nhiTenant(w, r)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxInventoryReportBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+
+	var report nhi.LocalToolReport
+	if err := dec.Decode(&report); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "inventory report payload too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid inventory report: %v", err))
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid inventory report: unexpected trailing data")
+		return
+	}
+
+	summary, err := h.nhiInventory.UpsertLocalTools(r.Context(), tenantID, &report)
+	if err != nil {
+		if errors.Is(err, nhi.ErrInvalidReport) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("upsert local inventory: %v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (h *Handler) handleNHIGet(w http.ResponseWriter, r *http.Request) {

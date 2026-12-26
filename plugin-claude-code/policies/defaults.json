@@ -5,12 +5,10 @@
       "name": "recursive-force-delete",
       "command": "rm",
       "require_flags": [
-        "r",
-        "f"
+        "r"
       ],
       "long_flags": [
-        "recursive",
-        "force"
+        "recursive"
       ],
       "severity": "deny_if_protected"
     },

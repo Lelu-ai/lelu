@@ -4,7 +4,7 @@
   "description": "Security proxy and guardrails for MCP: authorization policy, human approval, signed audit log.",
   "title": "Lelu",
   "websiteUrl": "https://lelu-ai.com/",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "repository": {
     "url": "https://github.com/Lelu-ai/lelu",
     "source": "github"
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "lelu-mcp",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "transport": {
         "type": "stdio"
       },

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.17](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.16...lelu-mcp-v0.1.17) (2026-12-26)
+
+
+### Bug Fixes
+
+* follow cd in the hook, unblock ordinary tools, and make approvals and engine versions reliable ([7e32ec9](https://github.com/Lelu-ai/lelu/commit/7e32ec9084f2a0845cbd03a9ec7eea82f87b2bd4))
+* **mcp:** approve held calls when several engines are running ([dd53452](https://github.com/Lelu-ai/lelu/commit/dd5345255c57416fa2a92bc7b2e8b4cf5a5bd699))
+* **mcp:** run the engine release lelu-mcp was tested with ([26b51a8](https://github.com/Lelu-ai/lelu/commit/26b51a80c52209f52740ad33d4a78dafd42ec463))
+
 ## [0.1.16](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.15...lelu-mcp-v0.1.16) (2026-12-25)
 
 

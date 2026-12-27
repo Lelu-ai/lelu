@@ -139,7 +139,7 @@ reviews waiting. Without the reviewer secret the engine answers `403`.
 > `~/.lelu/engine.reviewer.key`. Before relying on human review, run
 > `npx lelu-mcp reviewer-key` in your own terminal: it prints a new secret once
 > and keeps only its SHA-256. See
-> [Before you trust human review](../../sdk/mcp/README.md#before-you-trust-human-review).
+> [Before you trust human review](../../docs/MCP_SERVER.md#before-you-trust-human-review).
 
 ## Checks the model calls vs. enforced checks
 
@@ -154,4 +154,4 @@ npx -y lelu-mcp proxy --server-name filesystem --preset coding-agent -- \
 
 goose then reaches the server only through the proxy, which applies Lelu's
 decision to each call. See
-[Enforce on another MCP server](../../sdk/mcp/README.md#enforce-on-another-mcp-server-lelu-mcp-proxy).
+[Enforce on another MCP server](../../docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy).

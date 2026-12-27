@@ -43,7 +43,7 @@ recreate the automatic-promotion bug this design fixes.
 
 Requires a running Lelu engine (`npx -y lelu-mcp start`, or point `LELU_BASE_URL` / `LELU_API_KEY`
 at one). Approving the review needs a reviewer secret: set `LELU_REVIEWER_KEY` to one the engine
-accepts (see [the MCP server README](../../sdk/mcp#before-you-trust-human-review)). Without it the
+accepts (see [the MCP server README](../../docs/MCP_SERVER.md#before-you-trust-human-review)). Without it the
 engine answers `403`.
 
 ```bash

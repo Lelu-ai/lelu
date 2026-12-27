@@ -289,7 +289,7 @@ LELU_WORKLOAD_JWT=$(curl -sS -X POST "http://127.0.0.1:8080/v1/agents/$AGENT_ID/
 2. **Enforce per-call authorization at the MCP boundary** with `lelu-mcp proxy`,
    passing a broker-minted short-lived upstream token via `${VAR}` expansion
    (values are read from the proxy's environment and never logged; see
-   [`sdk/mcp/README.md`](../sdk/mcp/README.md#remote-servers---url)):
+   [`docs/MCP_SERVER.md`](MCP_SERVER.md#remote-servers---url)):
 
 ```json
 {

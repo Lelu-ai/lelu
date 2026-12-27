@@ -79,7 +79,7 @@ Every check happens on your machine and is written to a local log you can read. 
 | Claude Code | hook (`setup`) | ✅ | ✅ | ✅ |
 | Codex CLI | hook (`setup`) | ✅ | blocks instead: Codex hooks can't ask | ✅ |
 | OpenClaw | [`lelu-openclaw`](sdk/openclaw) plugin | ✅ | ✅ | see its README |
-| Any MCP client | [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy) or [`gateway`](sdk/mcp#several-servers-behind-one-endpoint-lelu-mcp-gateway), for the MCP servers behind it | ✅ | ✅ | ✅ |
+| Any MCP client | [`lelu-mcp proxy`](docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy) or [`gateway`](docs/MCP_SERVER.md#several-servers-behind-one-endpoint-lelu-mcp-gateway), for the MCP servers behind it | ✅ | ✅ | ✅ |
 | Cursor, VS Code, Open Code | MCP tools only (below) | only if the model asks Lelu and obeys | same | what the model asks about |
 
 Running several agents at once? See [guardrails for parallel agents in Paradev](docs/recipes/paradev.md).
@@ -162,7 +162,7 @@ Self-hosting is free forever under MIT. [Lelu Cloud](https://lelu-ai.com/registe
 
 Read this before you depend on it. The hook's limits are in [its README](plugin-claude-code). For the engine, the main ones:
 
-- **It advises; it does not enforce on its own.** Something outside the model must obey the decision: the hooks, [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy) or a gateway.
+- **It advises; it does not enforce on its own.** Something outside the model must obey the decision: the hooks, [`lelu-mcp proxy`](docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy) or a gateway.
 - **The injection screen is a speed bump**, not a security boundary.
 - **It runs as a single process.** Don't run more than one replica.
 - **Production needs its own secrets.** Separate the agent, reviewer and admin keys, and set `JWT_SIGNING_KEY` and `VAULT_KEY`; the defaults are public.
@@ -170,7 +170,7 @@ Read this before you depend on it. The hook's limits are in [its README](plugin-
 <details>
 <summary><b>Every engine limit, in full</b></summary>
 
-- **It advises; it does not enforce on its own.** Something on the agent's side must obey the decision. [`lelu-mcp proxy`](sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy), the coding-agent hooks and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
+- **It advises; it does not enforce on its own.** Something on the agent's side must obey the decision. [`lelu-mcp proxy`](docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy), the coding-agent hooks and a gateway integration put that step outside the model; an MCP tool the model may choose to call does not.
 - **Separate your credentials in production.** Configure `LELU_AGENT_KEYS`, `LELU_REVIEWER_KEYS` (16+ character secrets), `LELU_ADMIN_KEY`, and `LELU_STRICT_AUTH=true`. Name each agent key after the actor it acts as, and set `LELU_REQUIRE_VERIFIED_ACTOR=deny` (`true` also works; `review` sends unverified calls to a human instead) so one agent's key can't claim another agent's policy. Human-review approvals always require an authenticated reviewer credential (engines configured with only `API_KEY` refuse approvals with `403`, and admin keys do not implicitly inherit reviewer permissions).
 - **Actor names are self-asserted** unless the caller presents a workload token (`X-Lelu-Agent-Token`: an engine agent token, or a GitHub Actions, Kubernetes, SPIFFE or other OIDC token from an issuer you trust, see [docs/AGENT_IDENTITY.md](docs/AGENT_IDENTITY.md)) or an agent key named after the actor.
 - **YAML roles and deny lists match action names, not arguments.** Put argument checks in Rego, or in a rule's `when:` condition (CEL, see [config/argument-conditions.yaml](config/argument-conditions.yaml)). Note that setting `REGO_POLICY_PATH` **replaces** YAML policy evaluation rather than layering on top of it; the engine logs a startup warning naming the ignored YAML file when both are present. A Cedar policy (`POLICY_PATH` ending in `.cedar`) replaces YAML the same way; see [docs/CEDAR.md](docs/CEDAR.md).

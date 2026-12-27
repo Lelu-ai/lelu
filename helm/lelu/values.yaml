@@ -135,7 +135,7 @@ mcpGateway:
   resources: {}
   # Actor the engine sees for clients whose token names none.
   actor: mcp_gateway
-  # The gateway config (see sdk/mcp/README.md), mounted as gateway.json.
+  # The gateway config (see docs/MCP_SERVER.md), mounted as gateway.json.
   # listen.host/port come from the container; don't set them here.
   config:
     shadowing: warn

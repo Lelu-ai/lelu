@@ -219,7 +219,7 @@ the redirect's tool instead. The engine options above apply. Give either
 
 Gateway command: several MCP servers behind one endpoint, each gated like
 "proxy" gates one. Servers, labels, client tokens and the listen address come
-from a JSON config (see the README). Tools are named server__tool; the server
+from a JSON config (see docs/MCP_SERVER.md). Tools are named server__tool; the server
 name and labels reach policy as resource.mcp_server and resource.mcp_label_<key>.
 A server that fails is left out and reconnected; the others keep working.
   --config <file>         Gateway config (or LELU_GATEWAY_CONFIG)

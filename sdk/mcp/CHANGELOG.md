@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.19](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.18...lelu-mcp-v0.1.19) (2026-12-27)
+
+
+### Documentation
+
+* **mcp:** shorten the npm README and add search keywords ([#537](https://github.com/Lelu-ai/lelu/issues/537)) ([7dd6b46](https://github.com/Lelu-ai/lelu/commit/7dd6b4653021c52580b66a7374dcaf779781268d))
+
 ## [0.1.18](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.17...lelu-mcp-v0.1.18) (2026-12-26)
 
 

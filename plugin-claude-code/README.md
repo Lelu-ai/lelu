@@ -86,7 +86,7 @@ The hook runs before every tool call, not a fixed list:
 | `Grep`, `Glob` | Ask when the folder or file searched (`path`), or the glob (Grep's `glob`, Glob's `pattern`), points at a credential, key or env file: for example a search of `~/.ssh` or `~/.aws`, or a glob such as `**/.env*`. A search with no such path or glob, such as `**/*.ts` in your project, is not checked further |
 | `WebFetch` | Asks unless the host, or a parent domain of it, is in `tools.web_fetch_allowed_hosts`, or you have already allowed the domain in Claude Code (`WebFetch(domain:…)` in your user or project settings) |
 | Tools in `tools.allow` | No check of their own: tools that only read or plan, and `Task`/`Agent`, whose sub-agents' tool calls come through this hook too |
-| `mcp__*` | Allowed, except after a sensitive read in the same session ([below](#reading-a-secret-then-sending-data-out)). An MCP tool's arguments differ per server, so there is no path or command to check here; to check each call to an MCP server, put [`lelu-mcp proxy`](../sdk/mcp/README.md#enforce-on-another-mcp-server-lelu-mcp-proxy) in front of it. Checking MCP tool definitions is [#147](https://github.com/lelu-ai/lelu/issues/147) |
+| `mcp__*` | Allowed, except after a sensitive read in the same session ([below](#reading-a-secret-then-sending-data-out)). An MCP tool's arguments differ per server, so there is no path or command to check here; to check each call to an MCP server, put [`lelu-mcp proxy`](../docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy) in front of it. Checking MCP tool definitions is [#147](https://github.com/lelu-ai/lelu/issues/147) |
 | Any other tool | Asks: a tool Lelu has no rule for, including one Claude Code adds later, is not waved through |
 
 To trust another tool or host, add it to `policy.local.json` in the data directory, for example `{"tools": {"allow": ["MyTool"], "web_fetch_allowed_hosts": ["wiki.example.com"]}}`, and restart the daemon (`pkill -x lelu-daemon`).
@@ -191,7 +191,7 @@ The daemon and its rules don't depend on Claude Code. `lelu-hook --codex` reads 
 npx -y lelu-mcp setup --codex
 ```
 
-This downloads the checker, verifies it, and adds the hook to `~/.codex/hooks.json` next to any you have ([details](https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#check-every-tool-call-lelu-mcp-setup)). Then start Codex. Codex runs a hook from your own config only once you have reviewed and trusted it, so approve the Lelu hook when Codex lists it. The hook starts the daemon itself on the first tool call.
+This downloads the checker, verifies it, and adds the hook to `~/.codex/hooks.json` next to any you have ([details](https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#check-every-tool-call-lelu-mcp-setup)). Then start Codex. Codex runs a hook from your own config only once you have reviewed and trusted it, so approve the Lelu hook when Codex lists it. The hook starts the daemon itself on the first tool call.
 
 To build from source instead:
 

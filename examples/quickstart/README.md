@@ -117,7 +117,7 @@ curl -X POST "http://localhost:8089/v1/queue/$REVIEW_ID/approve" \
 
 Without the header the engine answers `403`. Use `/deny` in place of
 `/approve` to deny. `npx lelu-mcp start` generates a reviewer secret for you;
-see [the MCP server README](../../sdk/mcp#before-you-trust-human-review).
+see [the MCP server README](../../docs/MCP_SERVER.md#before-you-trust-human-review).
 
 ## Next
 
@@ -126,4 +126,4 @@ see [the MCP server README](../../sdk/mcp#before-you-trust-human-review).
 - Run the full stack (dashboard, Postgres, Redis) with `docker compose up` from
   the repo root. The engine is published on host port `8083`; the MCP service
   (port `3003`) needs `MCP_AUTH_TOKEN` set first — see the
-  [MCP server README](../../sdk/mcp#http-transport-docker-compose).
+  [MCP server README](../../docs/MCP_SERVER.md#http-transport-docker-compose).

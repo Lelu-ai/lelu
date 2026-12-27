@@ -10,7 +10,7 @@
  * Only a person at a terminal may run this. An agent's shell usually has no
  * terminal, so the command refuses to run without one. That stops an accident,
  * not an agent set on getting round it: see "Keep the reviewer secret out of
- * the agent's reach" in the README.
+ * the agent's reach" in docs/MCP_SERVER.md.
  */
 
 import * as fs from "node:fs";

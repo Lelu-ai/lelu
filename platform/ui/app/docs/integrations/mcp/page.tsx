@@ -142,7 +142,7 @@ claude mcp add --transport sse lelu http://localhost:3001/sse \\
           </ul>
           <p className="text-zinc-600 dark:text-zinc-400">
             Full options: the 
-            <a href="https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp README</a>.
+            <a href="https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp reference</a>.
           </p>
         </section>
 
@@ -189,7 +189,7 @@ LELU_GATEWAY_TOKENS="$(openssl rand -hex 24)" npx -y lelu-mcp gateway \\
           </ul>
           <p className="text-zinc-600 dark:text-zinc-400">
             Config format and options: the{" "}
-            <a href="https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#several-servers-behind-one-endpoint-lelu-mcp-gateway" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp README</a>.
+            <a href="https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#several-servers-behind-one-endpoint-lelu-mcp-gateway" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp reference</a>.
           </p>
         </section>
 
@@ -209,7 +209,7 @@ LELU_GATEWAY_TOKENS="$(openssl rand -hex 24)" npx -y lelu-mcp gateway \\
             so nothing on the machine approves a review. Save the secret somewhere the agent can&apos;t read and restart
             your MCP client. An agent that can write as you can still edit <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">~/.lelu</code>; against that, run the
             engine as another user and use <code className="text-sm px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">--engine-url</code>. See the 
-            <a href="https://github.com/Lelu-ai/lelu/tree/main/sdk/mcp#keep-the-reviewer-secret-out-of-the-agents-reach" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp README</a>.
+            <a href="https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#keep-the-reviewer-secret-out-of-the-agents-reach" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp reference</a>.
           </p>
         </section>
 

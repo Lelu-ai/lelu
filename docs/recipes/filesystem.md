@@ -90,8 +90,8 @@ the client's timeout.
 - **An agent with shell access.** It can change files without this server, and
   it can read `~/.lelu/engine.reviewer.key` and approve its own calls. Move the
   reviewer secret off disk with `npx -y lelu-mcp reviewer-key`, and see
-  [Before you trust human review](../../sdk/mcp#before-you-trust-human-review).
+  [Before you trust human review](../../docs/MCP_SERVER.md#before-you-trust-human-review).
 - **A server that mislabels a tool.** If a server leaves out `destructiveHint`,
   only your policy rules decide.
 
-More: [all proxy options](../../sdk/mcp#enforce-on-another-mcp-server-lelu-mcp-proxy)
+More: [all proxy options](../../docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy)

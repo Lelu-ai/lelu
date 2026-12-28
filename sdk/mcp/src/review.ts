@@ -17,12 +17,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+import { renderArgs, showHidden } from "./chat-approval.js";
 import { runningEngines, type EngineRecord } from "./engine-registry.js";
 import { reviewerKeyHashPath, reviewerKeyPath } from "./local-engine.js";
 
 export type Verb = "approve" | "deny";
 
 const TIMEOUT_MS = 10_000;
+/** Longest `args_exact` printed. */
+const MAX_EXACT_ARGS = 4000;
 
 export interface PendingReview {
   id: string;
@@ -30,6 +33,8 @@ export interface PendingReview {
   action: string;
   reason: string;
   enqueuedAt: string;
+  /** What approving would let run, one line each. See describeCall. */
+  call: string[];
 }
 
 export interface ReviewKeys {
@@ -66,6 +71,37 @@ function engineError(status: number, text: string): Error {
   return new Error(`The engine answered ${status}: ${text.trim().slice(0, 300)}`);
 }
 
+/**
+ * What an approval would bind, as lines to print. The agent chose this text, so
+ * hidden characters are shown as escapes, and anything left out is said so.
+ */
+export function describeCall(item: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  const add = (label: string, value: Record<string, unknown>) => {
+    const { lines, complete } = renderArgs(value);
+    out.push(`${label}: ${lines[0]}`, ...lines.slice(1));
+    if (!complete) out.push("(Not everything is shown: long values were shortened.)");
+  };
+  if (isMap(item["resource"]) && Object.keys(item["resource"]).length > 0) add("Resource", item["resource"]);
+  for (const [key, label] of [["acting_for", "Acting for"], ["scope", "Scope"]] as const) {
+    if (typeof item[key] === "string" && item[key] !== "") add(label, { [key]: item[key] });
+  }
+  if (typeof item["args_exact"] === "string" && item["args_exact"] !== "") {
+    // JSON.parse would round a number in here, so print the engine's own text.
+    const text = showHidden(item["args_exact"]);
+    out.push(`Arguments: ${text.slice(0, MAX_EXACT_ARGS)}`);
+    if (text.length > MAX_EXACT_ARGS) out.push("(Not everything is shown: the arguments were cut.)");
+  } else if (isMap(item["args"]) && Object.keys(item["args"]).length > 0) {
+    add("Arguments", item["args"]);
+  } else {
+    out.push("Arguments: none sent to Lelu");
+  }
+  if (item["args_truncated"] === true) out.push("(The engine kept only a preview of these arguments.)");
+  if (item["args_redacted"] === true) out.push("(The engine redacted values in these arguments.)");
+  return out;
+}
+
 /** What the running engines are holding, oldest first, each review once. */
 export async function pendingReviews(engines: EngineRecord[], keys: ReviewKeys): Promise<PendingReview[]> {
   const byId = new Map<string, PendingReview>();
@@ -81,6 +117,7 @@ export async function pendingReviews(engines: EngineRecord[], keys: ReviewKeys):
       if (str("id")) {
         byId.set(str("id"), {
           id: str("id"), actor: str("actor"), action: str("action"), reason: str("reason"), enqueuedAt: str("enqueued_at"),
+          call: describeCall(i),
         });
       }
     }
@@ -171,6 +208,7 @@ export async function runReview(verb: Verb, id: string | undefined, flags: Recor
   for (const r of reviews) {
     console.log(`${r.id}  ${printable(r.action)}  (asked by ${printable(r.actor)})`);
     if (r.reason) console.log(`    ${printable(r.reason, 400)}`);
+    for (const line of r.call) console.log(`    ${line}`);
   }
   console.log(`\nTo ${verb} one: npx lelu-mcp ${verb} <review-id>`);
 }

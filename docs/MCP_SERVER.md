@@ -132,7 +132,7 @@ So `lelu-mcp start` also generates a reviewer secret, stores it in `~/.lelu/engi
 To answer a review, run this in your own terminal:
 
 ```bash
-npx -y lelu-mcp approve                 # list what is waiting
+npx -y lelu-mcp approve                 # list what is waiting, with each call's arguments
 npx -y lelu-mcp approve <review-id> --note "Checked the target branch."
 npx -y lelu-mcp deny <review-id>
 ```

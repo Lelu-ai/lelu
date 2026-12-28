@@ -63,7 +63,7 @@ const subAgent = new SubAgent({ leluToken: token.value });`}</pre>
             <pre className="p-4 font-mono text-sm text-zinc-300 overflow-x-auto">{`// Sub-agent uses the delegation token instead of the master API key
 const lelu = createClient({ baseUrl: process.env.LELU_BASE_URL, apiKey: delegationToken });
 
-const decision = await lelu.authorize({ tool: "delete_record" });
+const decision = await lelu.authorize({ actor: "research-sub-agent", tool: "delete_record" });
 // => { decision: "deny", reason: "delete_* is blocked in this delegation scope" }`}</pre>
           </div>
         </section>

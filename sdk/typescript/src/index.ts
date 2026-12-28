@@ -99,7 +99,7 @@ import type { ClientConfig } from "./types.js";
  * import { createClient } from "lelu-agent-auth";
  *
  * const lelu = createClient({ apiKey: process.env.LELU_API_KEY });
- * const { decision, reason } = await lelu.authorize({ tool: "delete_file" });
+ * const { decision, reason } = await lelu.authorize({ actor: "file-agent", tool: "delete_file" });
  * ```
  */
 export function createClient(config?: ClientConfig): LeluClient {

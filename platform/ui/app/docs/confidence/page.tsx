@@ -101,7 +101,7 @@ if (response.decision === 'human_review') {
         />
         <CodeBlock file="agent.ts">{`// Sampled the next tool call 5 times; 4 proposed this one.
 const signal = LeluClient.signalFrom.consistency({ samples: 5, agreeing: 4 });
-const response = await lelu.authorize({ tool: 'send_email', context: { signal } });
+const response = await lelu.authorize({ tool: 'send_email', actor: 'agent-123', context: { signal } });
 // response.confidenceSource === 'consistency'`}</CodeBlock>
       </Section>
 

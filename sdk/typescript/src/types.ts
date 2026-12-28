@@ -101,7 +101,10 @@ export const ResourceSchema = z.record(z.string(), z.union([z.string(), z.number
 /** Primary authorization request — send this to lelu.authorize(). */
 export const AuthorizeRequestSchema = z.object({
   tool: z.string().min(1, "tool is required").max(128),
-  /** Agent identity — selects the agent_scopes policy. Omit for the default scope. */
+  /**
+   * Agent identity — selects the agent_scopes policy. A self-hosted engine
+   * rejects a request without one, unless it carries a verified agent token.
+   */
   actor: z.string().optional(),
   context: AgentContextSchema.optional(),
   args: z.record(z.string(), z.unknown()).optional(),

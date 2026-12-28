@@ -128,6 +128,7 @@ import { lelu } from "lelu-agent-auth";
 const auth = lelu();
 
 const decision = await auth.authorize({
+  actor: "support-agent", // the agent asking; the engine needs a name
   tool: "delete_record",
   context: { confidence: 0.82, actingFor: "user_42" },
 });

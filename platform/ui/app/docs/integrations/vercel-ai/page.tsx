@@ -57,6 +57,7 @@ export async function POST(req: Request) {
         parameters: z.object({ id: z.string() }),
         execute: async ({ id }) => {
           const { decision, reason } = await lelu.authorize({
+            actor: "support-agent",
             tool: "delete_record",
             args: { id }, // tool arguments go in args; context is an object
           });
@@ -90,7 +91,7 @@ const lelu = createClient({
 });
 
 export async function runAgentAction(tool: string, input: unknown) {
-  const { decision, reason } = await lelu.authorize({ tool });
+  const { decision, reason } = await lelu.authorize({ actor: "support-agent", tool });
 
   if (decision === "deny") throw new Error(\`Action blocked: \${reason}\`);
   if (decision === "human_review") return { status: "pending" };

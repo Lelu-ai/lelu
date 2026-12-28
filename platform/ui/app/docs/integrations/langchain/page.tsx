@@ -50,7 +50,7 @@ export const deleteRecord = new DynamicTool({
   name: "delete_record",
   description: "Permanently deletes a record from the database",
   func: async (input: string) => {
-    const decision = await lelu.authorize({ tool: "delete_record" });
+    const decision = await lelu.authorize({ actor: "support-agent", tool: "delete_record" });
 
     if (decision.decision === "deny") {
       return \`Blocked: \${decision.reason}\`;
@@ -84,7 +84,7 @@ class DeleteRecordTool(BaseTool):
 
     def _run(self, input: str) -> str:
         # The SDK is async; bridge it from LangChain's sync _run.
-        decision = asyncio.run(lelu.authorize(AuthorizeRequest(tool="delete_record")))
+        decision = asyncio.run(lelu.authorize(AuthorizeRequest(actor="support-agent", tool="delete_record")))
 
         if decision.decision == "deny":
             return f"Blocked: {decision.reason}"

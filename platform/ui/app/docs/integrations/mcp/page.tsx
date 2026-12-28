@@ -237,7 +237,7 @@ const lelu = createClient({
 const server = new McpServer({ name: "my-server", version: "1.0.0" });
 
 server.tool("delete_file", { path: z.string() }, async ({ path }) => {
-  const { decision, reason } = await lelu.authorize({ tool: "delete_file", args: { path } });
+  const { decision, reason } = await lelu.authorize({ actor: "file-agent", tool: "delete_file", args: { path } });
 
   // Run only on a plain allow. human_review and compute must not fall through.
   if (decision !== "allow") {

@@ -9,6 +9,18 @@
 * **Clear errors for non-JSON and 404/501 responses.** An HTML page from a server that does not serve an endpoint (the hosted cloud does not serve the review queue) now raises `AuthEngineError` saying `<METHOD> <path> returned HTTP <status> with a non-JSON body (<content-type>)` instead of a JSON decode error or the whole page, and a JSON 404/501 names the request and status with the server's `error` message. The error has new `method`, `path`, `content_type` and `body_preview` (at most 100 characters) attributes.
 * **A compute decision without a safe tool is a deny.** When the engine answers `compute` with no (or an empty) `safe_tool`, `authorize()` returns `decision="deny"` with the reason `compute decision without a safe tool`, rather than a redirect to nothing. `safe_tool` and `safe_args` are now set only on a compute decision; the engine can echo a rule's `safe_tool` on a deny or a review, and the Strands guard read that as a redirect.
 
+## [0.5.8](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.7...python-sdk-v0.5.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* **mcp:** show a held call's arguments in lelu-mcp approve, and correct SDK examples ([c24d486](https://github.com/Lelu-ai/lelu/commit/c24d486cd76832ff12646a3f49e424f5900b5d7c))
+
+
+### Documentation
+
+* **sdk:** name an actor in every authorize example ([3cf8730](https://github.com/Lelu-ai/lelu/commit/3cf873042f683c0f8c40c8adb6cf58ea9a685aba))
+
 ## [0.5.7](https://github.com/Lelu-ai/lelu/compare/python-sdk-v0.5.6...python-sdk-v0.5.7) (2026-12-22)
 
 

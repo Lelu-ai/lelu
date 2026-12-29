@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.20](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.19...lelu-mcp-v0.1.20) (2026-12-29)
+
+
+### Bug Fixes
+
+* **mcp:** show a held call's arguments in lelu-mcp approve ([34a126c](https://github.com/Lelu-ai/lelu/commit/34a126c3e479dd2c0dcd7efde48805fa3008fae1))
+* **mcp:** show a held call's arguments in lelu-mcp approve, and correct SDK examples ([c24d486](https://github.com/Lelu-ai/lelu/commit/c24d486cd76832ff12646a3f49e424f5900b5d7c))
+
 ## [0.1.19](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.18...lelu-mcp-v0.1.19) (2026-12-27)
 
 

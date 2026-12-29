@@ -513,7 +513,8 @@ func (ps *PolicySet) findDelete(call CommandCall, args []string, home, cwd strin
 		}
 		if !findIsFiltered(args) {
 			_, above := cwdOrAbove([]string{p}, cwd)
-			if above || ps.anyPathProtected([]string{p}, home) {
+			_, protected := ps.anyPathProtected([]string{p}, home)
+			if above || protected {
 				return Decision{Outcome: OutcomeDeny, Rule: "irreversible-find-delete",
 					Reason: "this find has no filter, so it would delete everything under " + p}, true
 			}

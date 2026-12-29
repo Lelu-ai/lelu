@@ -99,7 +99,7 @@ Path rules match whole file and folder names, never part of a name. The default 
 
 | List | What it matches | Effect |
 |---|---|---|
-| `protected_paths` | Files named `.env`, `.env.<anything>` (except `.env.example`, `.env.sample`, `.env.template` and `.env.dist`) and `.envrc`; anything in a folder named `.git` or `.ssh`; files whose name starts with `id_rsa` or `id_ed25519`; `.aws/credentials`. Also `$HOME` and `/` themselves | Editing one is denied; `rm -r` of one is denied. `rm -r` of the working directory or a folder above it is denied too |
+| `protected_paths` | Files named `.env`, `.env.<anything>` (except `.env.example`, `.env.sample`, `.env.template` and `.env.dist`) and `.envrc`; anything in a folder named `.git` or `.ssh`; files whose name starts with `id_rsa` or `id_ed25519`; `.aws/credentials`. Also `$HOME` and `/` themselves | Editing one is denied; `rm -r` of one is denied; any other shell command that writes to one asks ([below](#shell-writes-to-a-protected-path)). `rm -r` of the working directory or a folder above it is denied too |
 | `sensitive_paths` | The same env files, `.ssh`, `.gnupg`, keys (`id_rsa*`, `id_ed25519*`, `id_ecdsa*`), `.aws/credentials`, `.aws/config`, `.netrc`, `.git-credentials`, `.docker/config.json`, `.kube/config`, and Lelu's keys (`.lelu/*.key`, `.lelu/*.pem`, `engine.reviewer.key`) | Reading, searching or copying one asks |
 | `guarded_paths` | `~/.lelu` (and the data directory, wherever it is), `.claude/plugins`, `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`, `.codex/config.toml` | Changing one asks ([below](#lelu-protects-its-own-files)) |
 
@@ -108,6 +108,14 @@ So `app.environment.ts`, `config.env.d.ts`, `docs/setup.ssh.md`, `.github/` and 
 `.env`, `.env.local`, `.env.production` and any other `.env.<name>` are matched; `.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not, since they are templates usually committed without secrets. In `~/.lelu`, only the keys count as sensitive: the ledger, the mode file and `engine.json` stay readable for `/lelu:status`, and changing anything there asks (below).
 
 For `Read`, `Edit`, `Write`, `MultiEdit` and `NotebookEdit`, the file path is checked after `~` is expanded, a relative path is resolved against the session's working folder and `..` is removed, so `../.aws/credentials` or `project/../.lelu/claude-plugin/mode` is caught. Symlinks are resolved too: a link in the project that points at `~/.ssh/id_rsa`, or a dangling one a `Write` would create a file through, is checked as its target. On macOS and Windows, whose file systems ignore case, the rules do too, so `~/.SSH/id_rsa` and `.ENV` match. A rule is written as `{"name": ".env"}` (one name), `{"name": ".aws/credentials"}` (names in a row) or `{"name": "id_rsa*"}` (with a wildcard). Rules you add to `policy.local.json` can also use `{"contains": "text"}`, which matches the text anywhere in a path.
+
+### Shell writes to a protected path
+
+A shell command that changes a protected path asks, so `echo … > .git/hooks/pre-commit` doesn't get past the rule that denies the same edit. That covers output redirects, including ones on a block, a subshell or a loop (`{ …; } > .git/config`), and the files written by `tee`, `sed -i`, `perl -i`, `cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `touch`, `truncate`, `chmod`, `chown`, `rm`, `dd of=`, `curl -o`, `wget -O`, `sort -o` and `find -delete`. Commands that only read or name the path (`cat .git/config`, `find . -path ./.git -prune`) are not affected. A command not on this list, a script file or `python -c` can still write there without Lelu noticing, and so can `git` itself (`git config`).
+
+## What the agent is told
+
+When Lelu blocks a call, the reason names what is protected and ends with "Do not try another way to do this. Stop and tell the user." It leaves that sentence out when the reason says how to fix the command, such as quoting a variable, and for your own hookify rules, whose message is shown as you wrote it. The ledger keeps the reason without that sentence.
 
 ## Reading a secret, then sending data out
 

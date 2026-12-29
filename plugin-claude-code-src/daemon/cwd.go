@@ -72,6 +72,12 @@ func (a *analyzer) stmt(s *scope, st *syntax.Stmt, top bool, depth int) flow {
 		fg.Background, fg.Coprocess, fg.Disown = false, false, false
 		return a.subshell(s, []*syntax.Stmt{&fg}, depth)
 	}
+	// The shell opens these files before the body runs, so they are resolved
+	// from where the statement starts.
+	if c, ok := st.Cmd.(*syntax.CallExpr); len(st.Redirs) > 0 && (!ok || len(c.Args) == 0) {
+		a.groupRedirects(s, st.Redirs)
+		s.dirs = in
+	}
 	f := a.command(s, st, top, depth)
 	s.dirs = in
 	for _, r := range st.Redirs {

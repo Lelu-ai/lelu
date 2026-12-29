@@ -175,6 +175,9 @@ type Decision struct {
 	// even if a stricter rule decided the outcome. Shadow mode still asks
 	// for these.
 	SelfProtect bool `json:"-"`
+	// Fixable is set when the reason tells the agent how to correct the
+	// call, so a deny doesn't also tell it to stop.
+	Fixable bool `json:"-"`
 }
 
 // Evaluate applies the policy set to an already-expanded command Analysis.
@@ -222,6 +225,10 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 		if p, ok := ps.sensitivePathIn(call, home, passesOn); ok {
 			consider(Decision{Outcome: OutcomeAsk, Rule: "sensitive-path",
 				Reason: "this command touches a credential, key or env file (" + p + ") — routed to human review"})
+		}
+		if p, ok := ps.protectedWriteIn(call, home); ok {
+			consider(Decision{Outcome: OutcomeAsk, Rule: "protected-path",
+				Reason: "this command changes a protected path (" + p + ") — routed to human review"})
 		}
 	}
 	if what, ok := ps.sqlPipedToClient(a); ok {
@@ -321,7 +328,8 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 					}
 				}
 				_, above := cwdOrAbove(targets, cwd)
-				if relative && !above && !ps.anyPathProtected(targets, home) {
+				_, protected := ps.anyPathProtected(targets, home)
+				if relative && !above && !protected {
 					return Decision{Outcome: OutcomeAsk, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ", and the folder it runs in is only known when the earlier `cd` runs, so Lelu can't tell what it would delete — routing to human review"}, true
 				}
 			}
@@ -336,13 +344,13 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 			return Decision{Outcome: OutcomeAsk, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " — routed to human review"}, true
 		case "deny_if_protected":
 			if len(call.SplitArgs) > 0 {
-				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable"}, true
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Fixable: true, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable"}, true
 			}
 			if p, ok := cwdOrAbove(targets, cwd); ok {
 				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": " + p + " (or everything in it) would be deleted, and it is the working directory or a folder above it"}, true
 			}
-			if ps.anyPathProtected(targets, home) {
-				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " against a protected path"}, true
+			if p, ok := ps.anyPathProtected(targets, home); ok {
+				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + ": deleting " + p + " is not allowed, because it is a protected path"}, true
 			}
 			return Decision{Outcome: OutcomeAllow}, true
 		default:
@@ -463,13 +471,14 @@ func cwdOrAbove(paths []string, cwd string) (string, bool) {
 	return "", false
 }
 
-func (ps *PolicySet) anyPathProtected(paths []string, home string) bool {
+// anyPathProtected returns the first path that matches a protected-path rule.
+func (ps *PolicySet) anyPathProtected(paths []string, home string) (string, bool) {
 	for _, p := range paths {
 		for _, rule := range ps.ProtectedPaths {
 			if rule.matches(p, home) {
-				return true
+				return p, true
 			}
 		}
 	}
-	return false
+	return "", false
 }

@@ -153,7 +153,7 @@ function toRegisteredAgent(d: EngineRegisteredAgent): RegisteredAgent {
  *
  * const lelu = createClient({ apiKey: process.env.LELU_API_KEY });
  *
- * const { decision, reason } = await lelu.authorize({ tool: "delete_file" });
+ * const { decision, reason } = await lelu.authorize({ actor: "file-agent", tool: "delete_file" });
  * if (decision === "deny") throw new Error(reason);
  * ```
  */
@@ -251,6 +251,7 @@ export class LeluClient {
    * const resp = await openai.chat.completions.create({ logprobs: true, ... });
    * const signal = LeluClient.signalFrom.openai(resp);   // null if no logprobs
    * const result = await lelu.authorize({
+   *   actor: "billing-agent",
    *   tool: "refund_payment",
    *   context: signal ? { signal } : {},                  // omit → MissingSignalMode
    * });
@@ -380,7 +381,7 @@ export class LeluClient {
    *
    * @example
    * ```ts
-   * const { decision, reason, reviewId } = await lelu.authorize({ tool: "send_email" });
+   * const { decision, reason, reviewId } = await lelu.authorize({ actor: "mail-agent", tool: "send_email" });
    * if (decision === "deny") return `Blocked: ${reason}`;
    * if (decision === "human_review") return `Awaiting approval (review: ${reviewId})`;
    * ```
@@ -843,7 +844,7 @@ export class LeluClient {
    *
    * @example
    * ```ts
-   * const { decision, reviewId } = await lelu.authorize({ tool: "wire_transfer" });
+   * const { decision, reviewId } = await lelu.authorize({ actor: "billing-agent", tool: "wire_transfer" });
    * if (decision === "human_review" && reviewId) {
    *   const item = await lelu.waitForApproval(reviewId, { timeoutMs: 5 * 60_000 });
    *   if (item.status !== "approved") throw new Error("Not approved");

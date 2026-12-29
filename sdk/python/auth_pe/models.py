@@ -340,7 +340,10 @@ class AuthorizeRequest(BaseModel):
     tool: str = Field(..., min_length=1, max_length=128, description="Tool name to authorize")
     actor: str | None = Field(
         default=None,
-        description="Agent identity — selects the agent_scopes policy. Omit for the default scope.",
+        description=(
+            "Agent identity — selects the agent_scopes policy. A self-hosted engine "
+            "rejects a request without one, unless it carries a verified agent token."
+        ),
     )
     context: AgentContext | None = Field(
         default=None,

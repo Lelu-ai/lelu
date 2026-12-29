@@ -52,6 +52,7 @@ const State = Annotation.Root({
 
 async function leluGuard(state: typeof State.State) {
   const { decision, reason } = await lelu.authorize({
+    actor: "support-agent",
     tool: state.tool,
     args: state.args, // tool arguments go in args
     context: { actingFor: state.actingFor }, // context is an object, not a string

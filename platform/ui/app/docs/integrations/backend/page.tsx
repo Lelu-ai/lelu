@@ -119,7 +119,7 @@ lelu = LeluClient(
 def require_lelu(action: str):
     async def dependency(confidence: float | None = None):
         ctx = AgentContext(confidence=confidence) if confidence is not None else None
-        decision = await lelu.authorize(AuthorizeRequest(tool=action, context=ctx))
+        decision = await lelu.authorize(AuthorizeRequest(actor="backend-agent", tool=action, context=ctx))
         # deny and human_review both block here; review additionally enqueues for approval.
         if not decision.allowed:
             raise HTTPException(status_code=403, detail=f"Action denied by Lelu: {decision.reason}")

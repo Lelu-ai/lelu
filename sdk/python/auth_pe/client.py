@@ -416,14 +416,14 @@ class LeluClient:
     Usage::
 
         async with LeluClient(api_key=os.environ["LELU_API_KEY"]) as lelu:
-            result = await lelu.authorize(AuthorizeRequest(tool="delete_file"))
+            result = await lelu.authorize(AuthorizeRequest(actor="file_bot", tool="delete_file"))
             if result.decision == "deny":
                 raise PermissionError(result.reason)
 
     Or without a context manager::
 
         lelu = LeluClient(api_key=os.environ["LELU_API_KEY"])
-        result = await lelu.authorize(AuthorizeRequest(tool="send_email"))
+        result = await lelu.authorize(AuthorizeRequest(actor="mail_bot", tool="send_email"))
         await lelu.aclose()
     """
 
@@ -532,7 +532,7 @@ class LeluClient:
 
         Example::
 
-            req = AuthorizeRequest(tool="send_email")
+            req = AuthorizeRequest(actor="mail_bot", tool="send_email")
             result = await lelu.authorize(req)
             if result.decision == "allow":
                 pass  # proceed

@@ -3,9 +3,9 @@ Secure CrewAI agent with Lelu — gate every tool call on confidence + policy.
 
 A CrewAI agent will call its tools with full conviction even when it's been
 prompt-injected or is simply unsure. `LeluTool` intercepts each call and runs it
-through Lelu first: a confident, permitted call executes; a low-confidence or
-manipulated one is blocked (or held for human review) and the agent gets a
-refusal string it can self-correct on — the refund never goes out.
+through Lelu first, which allows it, denies it, or holds it for a person. With
+the quickstart policy this refund is held for human review, whatever the
+confidence, and the agent gets that reason as text instead of a refund.
 
 Requires:
     pip install crewai lelu-agent-auth-sdk
@@ -36,7 +36,7 @@ class RefundTool(LeluTool):
     # Lelu gating config:
     actor: str = "invoice_bot"        # must match an agent_scope in your policy.yaml
     action: str = "approve_refunds"   # the permission Lelu authorizes
-    confidence: float = 0.95          # set this from your model's *verified* score per call
+    confidence: float = 0.95          # honored by the quickstart engine; a production engine ignores it
 
     def _execute(self, invoice_id: str) -> str:
         # Real refund logic goes here — only reached when Lelu allows the action.

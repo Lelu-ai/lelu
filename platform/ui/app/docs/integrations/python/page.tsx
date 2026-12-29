@@ -50,6 +50,7 @@ async def main():
         api_key=os.environ["LELU_API_KEY"],
     ) as lelu:
         req = AuthorizeRequest(
+            actor="billing-agent",
             tool="delete_records",
             context=AgentContext(confidence=0.9, acting_for="user_123"),
             args={"table": "invoices"},

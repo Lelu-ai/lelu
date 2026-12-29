@@ -8,7 +8,7 @@ Quick start::
 
     async def main():
         async with LeluClient(api_key="lelu_sk_...") as lelu:
-            result = await lelu.authorize(AuthorizeRequest(tool="delete_file"))
+            result = await lelu.authorize(AuthorizeRequest(actor="file_bot", tool="delete_file"))
             if result.decision == "deny":
                 print(f"Blocked: {result.reason}")
 

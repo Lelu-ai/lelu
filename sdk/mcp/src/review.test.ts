@@ -2,7 +2,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { EngineRecord } from "./engine-registry.js";
-import { pendingReviews, printable, resolveReview } from "./review.js";
+import { describeCall, pendingReviews, printable, resolveReview } from "./review.js";
 
 const KEYS = { apiKey: "agent-key", reviewerKey: "reviewer-secret-1234" };
 const servers: http.Server[] = [];
@@ -23,7 +23,7 @@ async function engine(reviews: Record<string, "pending" | "approved">, reviewerK
       if (req.url!.startsWith("/v1/queue/pending")) {
         return send(200, {
           items: Object.entries(reviews).filter(([, s]) => s === "pending")
-            .map(([id], i) => ({ id, actor: "bot", action: "write_file", reason: "held", enqueued_at: `2026-01-01T00:00:0${i}Z` })),
+            .map(([id], i) => ({ id, actor: "bot", action: "write_file", reason: "held", args: { amount: 80 }, enqueued_at: `2026-01-01T00:00:0${i}Z` })),
         });
       }
       const m = /^\/v1\/queue\/([^/]+)\/(approve|deny)$/.exec(req.url!);
@@ -79,6 +79,38 @@ describe("listing reviews", () => {
     const a = await engine({ r1: "pending", r2: "pending", old: "approved" });
     const b = await engine({ r1: "pending" });
     expect((await pendingReviews([a.record, dead, b.record], KEYS)).map((r) => r.id).sort()).toEqual(["r1", "r2"]);
+  });
+
+  it("shows the arguments an approval would cover", async () => {
+    const a = await engine({ r1: "pending" });
+    const [r] = await pendingReviews([a.record], KEYS);
+    expect(r!.call.join("\n")).toBe('Arguments: {\n  "amount": 80\n}');
+  });
+
+  it("shows everything else the approval binds", () => {
+    const text = describeCall({ resource: { env: "prod" }, acting_for: "user_7", scope: "outbound", args: {} }).join("\n");
+    expect(text).toContain('"env": "prod"');
+    expect(text).toContain('"acting_for": "user_7"');
+    expect(text).toContain('"scope": "outbound"');
+    expect(text).toContain("Arguments: none sent to Lelu");
+  });
+
+  it("escapes hidden characters in arguments, so they can't redraw the terminal or fake a line", () => {
+    const text = describeCall({ args: { to: "a\u001b[2J\u202eb\nArguments: {}" } }).join("\n");
+    // eslint-disable-next-line no-control-regex
+    expect(text).not.toMatch(/[\u001b\u202e]/);
+    expect(text.split("\n")).toHaveLength(3);
+  });
+
+  it("says when arguments were shortened, previewed or redacted", () => {
+    expect(describeCall({ args: { body: "x".repeat(10_000) } }).join("\n")).toContain("long values were shortened");
+    expect(describeCall({ args: { a: 1 }, args_truncated: true }).join("\n")).toContain("only a preview");
+    expect(describeCall({ args: { a: 1 }, args_redacted: true }).join("\n")).toContain("redacted");
+  });
+
+  it("prints a number JSON.parse would round exactly as it was sent", () => {
+    const lines = describeCall({ args: { id: 9007199254740992 }, args_exact: '{"id":9007199254740993}' });
+    expect(lines).toEqual(['Arguments: {"id":9007199254740993}']);
   });
 
   it("reports a refused secret instead of an empty list", async () => {

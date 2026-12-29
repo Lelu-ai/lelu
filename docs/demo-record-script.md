@@ -99,7 +99,7 @@ curl -s localhost:8088/v1/agent/authorize -H "Authorization: Bearer lelu-dev-key
 
 Show the one-liner:
 ```ts
-const decision = await lelu.authorize({ tool, context: { confidence } });
+const decision = await lelu.authorize({ actor: "support-agent", tool, context: { confidence } });
 ```
 
 ---

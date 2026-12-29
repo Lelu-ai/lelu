@@ -7,6 +7,8 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
   ElicitRequestSchema,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
@@ -23,7 +25,7 @@ import {
   type GatewayConfig,
 } from "./gateway-config.js";
 import {
-  authenticate, Gateway, gatewayListenError, gatewayUpstreamEnv, isLoopbackHost, runGatewayHttp, type GatewayHttpServer,
+  authenticate, Gateway, gatewayListenError, gatewayUpstreamEnv, isLoopbackHost, runGatewayHttp, type GatewayGate, type GatewayHttpServer,
 } from "./gateway.js";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -210,12 +212,12 @@ afterEach(async () => {
   for (const g of gateways.splice(0)) await g.close();
 });
 
-async function startGateway(ups: Upstreams, cfg: GatewayConfig, engine = fakeEngine()) {
+async function startGateway(ups: Upstreams, cfg: GatewayConfig, engine = fakeEngine(), gate: Partial<GatewayGate> = {}) {
   const logs: string[] = [];
   const gw = new Gateway({
     config: cfg,
     engine: engine.engine,
-    gate: { actor: "mcp_gateway", reviewTimeoutMs: 1_000 },
+    gate: { actor: "mcp_gateway", reviewTimeoutMs: 1_000, ...gate },
     log: (m) => logs.push(m),
     connect: connector(ups),
     reconnectDelaysMs: [60_000],
@@ -357,6 +359,28 @@ describe("Gateway", () => {
   });
 });
 
+describe("Gateway --redact-output", () => {
+  it("applies the mode to tools, resources and prompts", async () => {
+    const mail = "bob@example.com";
+    for (const redactOutput of ["all", "off"] as const) {
+      const server = new Server({ name: "s", version: "1" }, { capabilities: { tools: {}, resources: {}, prompts: {} } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [tool("t")] }));
+      server.setRequestHandler(CallToolRequestSchema, async () => ({ content: [{ type: "text" as const, text: mail }] }));
+      server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [{ uri: "file:///r", name: "r" }] }));
+      server.setRequestHandler(ReadResourceRequestSchema, async () => ({ contents: [{ uri: "file:///r", text: mail }] }));
+      server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: [{ name: "p" }] }));
+      server.setRequestHandler(GetPromptRequestSchema, async () => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text: mail } }] }));
+      const { client } = await startGateway({ s: { server, calls: [] } }, config({ s: { command: "s" } }), fakeEngine(), { redactOutput });
+      for (const out of [
+        await client.callTool({ name: "s__t", arguments: {} }), await client.readResource({ uri: "file:///r" }), await client.getPrompt({ name: "s__p" }),
+      ]) {
+        expect(JSON.stringify(out).includes(mail)).toBe(redactOutput === "off");
+        expect(JSON.stringify(out).includes("[lelu-redacted:email]")).toBe(redactOutput === "all");
+      }
+    }
+  });
+});
+
 describe("Gateway --approve-in-chat", () => {
   it("asks the client about a held call, naming the gateway server, and forwards it once approved", async () => {
     const gh = upstreamServer("gh", [tool("merge_pr")]);
@@ -472,7 +496,7 @@ describe("stdio upstream environment", () => {
     expect(gw.status().up).toBe(2);
     const names = ["ONE_TOKEN", "TWO_TOKEN", "SHARED_CACHE", "UNRELATED_SECRET", "GITHUB_TOKEN", "LELU_API_KEY", "LANG", "HTTPS_PROXY"];
     const seen = async (tool: string) => {
-      const r = await gw.callTool(tool, { names }, { actor: "t", reviewTimeoutMs: 1_000, scanOutputs: false });
+      const r = await gw.callTool(tool, { names }, { actor: "t", reviewTimeoutMs: 1_000, scanOutputs: false, redactOutput: "off" });
       const text = (r.content[0] as { text: string }).text;
       return JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as Record<string, string | null>;
     };

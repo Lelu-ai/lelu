@@ -329,6 +329,7 @@ export class Gateway {
       actor: this.o.gate.actor,
       ...(this.o.gate.scanOutputs !== undefined ? { scanOutputs: this.o.gate.scanOutputs } : {}),
       ...(this.o.gate.imageAllowlist ? { imageAllowlist: this.o.gate.imageAllowlist } : {}),
+      ...(this.o.gate.redactOutput ? { redactOutput: this.o.gate.redactOutput } : {}),
       log,
     });
     u.status = "up";
@@ -595,6 +596,7 @@ export class Gateway {
       log: screen.log,
       ...(this.o.gate.scanOutputs !== undefined ? { scanOutputs: this.o.gate.scanOutputs } : {}),
       ...(this.o.gate.imageAllowlist ? { imageAllowlist: this.o.gate.imageAllowlist } : {}),
+      ...(this.o.gate.redactOutput ? { redactOutput: this.o.gate.redactOutput } : {}),
     });
   }
 

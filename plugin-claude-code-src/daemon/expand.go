@@ -45,6 +45,7 @@ type CommandCall struct {
 	Dynamic       bool     // true if any arg contains unresolvable dynamic content
 	ResolvedPaths []string // Args that look like filesystem paths, made absolute against cwd
 	RedirectPaths []string // redirection targets (> >> <), made absolute against cwd
+	WritePaths    []string // the RedirectPaths that are written to (not <)
 	// SplitArgs holds the source of each word whose unquoted expansion was
 	// split into several arguments, as `rm -rf $H` does when H contains a
 	// space. The command then acts on paths nobody wrote.
@@ -393,6 +394,64 @@ func (a *analyzer) loopVar(s *scope, wi *syntax.WordIter) {
 	s.set(wi.Name.Value, vals, true)
 }
 
+// addRedirects resolves a call's redirections: the files they name, and the
+// text of a here-document or here-string.
+func (cc *CommandCall) addRedirects(cfg *expand.Config, dir string, redirs []*syntax.Redirect) {
+	for _, r := range redirs {
+		if r.Hdoc != nil {
+			cc.Stdin += wordSource(r.Hdoc)
+		}
+		if r.Word == nil {
+			continue
+		}
+		if r.Op == syntax.WordHdoc {
+			if lit, err := expand.Literal(cfg, r.Word); err == nil {
+				cc.Stdin += lit
+			} else {
+				cc.Stdin += wordSource(r.Word)
+			}
+		}
+		fields, err := expandFields(cfg, r.Word)
+		if err != nil {
+			cc.Dynamic = true
+			continue
+		}
+		for _, f := range fields {
+			if looksLikePath(f) {
+				cc.RedirectPaths = append(cc.RedirectPaths, absPath(dir, f))
+				switch r.Op {
+				case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+				default:
+					cc.WritePaths = append(cc.WritePaths, absPath(dir, f))
+				}
+			}
+		}
+	}
+}
+
+// groupRedirects records the redirections of a statement that is not a simple
+// command, such as `{ …; } > f`, `(…) > f`, `while …; done < f` or a bare
+// `> f`, as a call with no name. Otherwise the files they name are never
+// checked.
+func (a *analyzer) groupRedirects(s *scope, redirs []*syntax.Redirect) {
+	var words []*syntax.Word
+	for _, r := range redirs {
+		if r.Word != nil {
+			words = append(words, r.Word)
+		}
+	}
+	for _, v := range a.variants(s, words) {
+		if a.budget <= 0 {
+			a.opaque("this command is too large to check")
+			return
+		}
+		a.budget--
+		cc := CommandCall{cwd: v.dir, cwdUnknown: v.dirUnknown, Dynamic: v.dynamic}
+		cc.addRedirects(buildExpandConfig(v.dir, v.env), v.dir, redirs)
+		a.out.Calls = append(a.out.Calls, cc)
+	}
+}
+
 // call resolves one simple command once per variant, records it, and opens
 // any script it hands to another shell. It returns where the call leaves the
 // shell; s.dirs itself is the caller's to move.
@@ -428,31 +487,7 @@ func (a *analyzer) call(s *scope, c *syntax.CallExpr, redirs []*syntax.Redirect,
 		if v.dynamic {
 			cc.Dynamic = true
 		}
-		for _, r := range redirs {
-			if r.Hdoc != nil {
-				cc.Stdin += wordSource(r.Hdoc)
-			}
-			if r.Word == nil {
-				continue
-			}
-			if r.Op == syntax.WordHdoc {
-				if lit, err := expand.Literal(cfg, r.Word); err == nil {
-					cc.Stdin += lit
-				} else {
-					cc.Stdin += wordSource(r.Word)
-				}
-			}
-			fields, err := expandFields(cfg, r.Word)
-			if err != nil {
-				cc.Dynamic = true
-				continue
-			}
-			for _, f := range fields {
-				if looksLikePath(f) {
-					cc.RedirectPaths = append(cc.RedirectPaths, absPath(v.dir, f))
-				}
-			}
-		}
+		cc.addRedirects(cfg, v.dir, redirs)
 		a.out.Calls = append(a.out.Calls, cc)
 		// An eval runs in this shell, so its `cd` stays.
 		s.dirs = v.at()

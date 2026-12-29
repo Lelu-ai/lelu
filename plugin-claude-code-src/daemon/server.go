@@ -36,6 +36,26 @@ type Response struct {
 	// the agent's plugin, hook or settings files, whatever rule decided the
 	// outcome.
 	selfProtect bool
+	// fixable is Decision.Fixable.
+	fixable bool
+}
+
+// stopAndTell ends the reason for a deny. In Prismor's December 2026 study of
+// what Claude does after a hook blocks it, messages that named what was
+// protected and ended with these words were not worked around in any of 40
+// blocked runs:
+// https://www.prismor.dev/blog/what-ai-agents-do-after-a-block
+const stopAndTell = "Do not try another way to do this. Stop and tell the user."
+
+// denyReason is the text the agent reads when a call is blocked.
+func denyReason(r Response) string {
+	switch {
+	case r.fixable:
+		return r.Reason
+	case r.Reason == "":
+		return stopAndTell
+	}
+	return strings.TrimRight(r.Reason, ". ") + ". " + stopAndTell
 }
 
 // selfProtectionReason explains a self-protection ask.
@@ -117,6 +137,12 @@ func (e *Engine) Decide(req Request) Response {
 		return Response{Outcome: OutcomeAllow, Shadow: true, Rule: real.Rule, Reason: "[shadow mode] would have been " + string(real.Outcome) + ": " + real.Reason}
 	}
 	real.Shadow = shadow
+	// Added only to a call that is really blocked: the ledger keeps the plain
+	// reason, and in shadow mode the call goes ahead, so there is nothing to
+	// stop for.
+	if !shadow && real.Outcome == OutcomeDeny {
+		real.Reason = denyReason(real)
+	}
 	return real
 }
 
@@ -140,15 +166,15 @@ func (e *Engine) decideTier1(req Request) Response {
 	case "Bash":
 		a := AnalyzeCommand(req.Command, req.Cwd, req.Env)
 		d := e.Policy.Evaluate(a, e.effectiveHome(req))
-		return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule, selfProtect: d.SelfProtect}
+		return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule, selfProtect: d.SelfProtect, fixable: d.Fixable}
 
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		// MultiEdit names its file file_path, NotebookEdit notebook_path;
 		// the hook passes either as FilePath.
 		forms := filePathForms(req.FilePath, req.Cwd, e.effectiveHome(req))
 		guarded := e.Policy.anyFormGuarded(forms, e.effectiveHome(req))
-		if e.Policy.anyFormProtected(forms) {
-			return Response{Outcome: OutcomeDeny, Reason: "target path matches a protected-path rule", Rule: "protected-path", selfProtect: guarded}
+		if p, ok := e.Policy.anyFormProtected(forms); ok {
+			return Response{Outcome: OutcomeDeny, Reason: "changing " + p + " is not allowed, because it is a protected path", Rule: "protected-path", selfProtect: guarded}
 		}
 		if guarded {
 			return Response{Outcome: OutcomeAsk, Reason: selfProtectionReason, Rule: "self-protection", selfProtect: true}
@@ -204,7 +230,9 @@ func (e *Engine) decideHookify(req Request) Response {
 	if !matched {
 		return Response{Outcome: OutcomeAllow}
 	}
-	return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule}
+	// The message is the user's own and often names the right way to do it
+	// ("use trash instead"), which being told to stop would contradict.
+	return Response{Outcome: d.Outcome, Reason: d.Reason, Rule: d.Rule, fixable: true}
 }
 
 func severityRank(o Outcome) int {
@@ -264,14 +292,14 @@ func (ps *PolicySet) anyFormGuarded(forms []string, home string) bool {
 	return false
 }
 
-// anyFormProtected reports whether any of the forms of a path is protected.
-func (ps *PolicySet) anyFormProtected(forms []string) bool {
+// anyFormProtected returns the first of a path's forms that is protected.
+func (ps *PolicySet) anyFormProtected(forms []string) (string, bool) {
 	for _, f := range forms {
 		if ps.pathIsProtected(f) {
-			return true
+			return f, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // toolAllowed reports whether tool is on the policy's list of tools that need

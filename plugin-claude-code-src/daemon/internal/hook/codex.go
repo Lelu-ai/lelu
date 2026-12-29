@@ -59,7 +59,7 @@ type codexCommandInput struct {
 
 // codexAskPrefix explains why an outcome Lelu routes to a person is a block
 // in Codex.
-const codexAskPrefix = "Lelu routes this to human review, and Codex hooks cannot ask for approval, so it is blocked. A person can run it themselves if it is wanted. Reason: "
+const codexAskPrefix = "Lelu routes this to human review, and Codex hooks cannot ask for approval, so it is blocked. Do not try another way to do this. Stop and tell the user, who can run it themselves if they want it. Reason: "
 
 // MainCodex is the Codex CLI PreToolUse adapter: `lelu-hook --codex`.
 func MainCodex() {

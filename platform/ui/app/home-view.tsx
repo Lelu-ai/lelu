@@ -133,6 +133,12 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
             </div>
             <CopyCommand command={SETUP} className="mt-6 max-w-[360px]" />
             <p className="mt-3 text-[14px] text-zinc-500 dark:text-zinc-400">Shows its changes and asks first. Linux and macOS, no account.</p>
+            <p className="mt-1.5 max-w-[500px] text-pretty text-[14px] text-zinc-500 dark:text-zinc-400">
+              Treat it as a safety net, not a sandbox: it can&apos;t see inside scripts the agent runs.{" "}
+              <Link href="/docs/security/limits" className="font-medium text-zinc-950 underline underline-offset-4 dark:text-white">
+                What it doesn&apos;t do
+              </Link>
+            </p>
           </div>
           <div className="min-w-0 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:duration-700">
             <DecisionConsole />

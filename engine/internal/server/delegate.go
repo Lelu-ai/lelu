@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -33,6 +35,65 @@ type agentDelegateResponse struct {
 	Delegatee     string   `json:"delegatee"`
 	GrantedScopes []string `json:"granted_scopes"`
 	TraceID       string   `json:"trace_id"`
+	// DelegatorVerified is true when an agent token or a named agent key
+	// proved the delegator, as actor_verified is for authorize.
+	DelegatorVerified bool `json:"delegator_verified"`
+}
+
+// resolveDelegator verifies who is delegating, with the same proof and the
+// same LELU_REQUIRE_VERIFIED_ACTOR setting as authorize: can_delegate rules
+// are keyed on the delegator, so an unproven name would let one agent use
+// another's delegation rights. It also verifies X-Lelu-User-Token, so the
+// acting_for put in the minted token is the user's when a token is sent.
+//
+// The returned request carries the verified identity: Actor is the agent,
+// policyScope the agent_scopes name its rules are under, if mapped. On a
+// failure it returns the HTTP status and message to send.
+func (h *Handler) resolveDelegator(ctx context.Context, r *http.Request, req *agentDelegateRequest) (agentAuthorizeRequest, int, string) {
+	ident := agentAuthorizeRequest{TenantID: req.TenantID, Actor: req.Delegator, ActingFor: req.ActingFor}
+	if status, msg := h.resolveAgentActor(ctx, r, &ident); status != 0 {
+		return ident, status, msg
+	}
+	// Authorize lets the token replace the claimed actor. Here the claimed
+	// delegator is refused if it names someone else: a caller asking for
+	// another agent's rights should not get a token for its own instead.
+	if ident.actorVerified && req.Delegator != ident.Actor && (ident.policyScope == "" || req.Delegator != ident.policyScope) {
+		return ident, http.StatusForbidden, fmt.Sprintf("delegator %q does not match the agent token's agent %q", req.Delegator, ident.Actor)
+	}
+	// Authorize can hold an unverified call for a reviewer; delegation has no
+	// review step, so it is refused instead of minting a token.
+	if ident.unverifiedReview {
+		return ident, http.StatusForbidden, "delegator is not verified (LELU_REQUIRE_VERIFIED_ACTOR=review), and a delegation can't be held for review: send an X-Lelu-Agent-Token from a trusted issuer, or use an agent key named after the delegator"
+	}
+	return ident, 0, ""
+}
+
+// auditDelegation records a delegation decision with how the delegator was
+// proven.
+func (h *Handler) auditDelegation(req agentDelegateRequest, ident agentAuthorizeRequest, resource map[string]string, traceID string, allowed bool, reason string, latencyMS float64) {
+	decision := "denied"
+	if allowed {
+		decision = "allowed"
+	}
+	if ident.policyScope != "" {
+		resource["policy_scope"] = ident.policyScope
+	}
+	h.audit.Log(audit.Event{
+		TraceID:         traceID,
+		TenantID:        req.TenantID,
+		Actor:           ident.Actor,
+		ActorVerified:   ident.actorVerified,
+		ActorMethod:     ident.agentIdentity.Method,
+		ActorIssuer:     ident.agentIdentity.Issuer,
+		DelegationChain: delegationChain(ident),
+		Action:          "agent:delegate",
+		Resource:        resource,
+		EngineResource:  true,
+		ConfidenceScore: req.Confidence,
+		Decision:        decision,
+		Reason:          reason,
+		LatencyMS:       latencyMS,
+	})
 }
 
 func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +113,23 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	// review, finding #2.
 	if principal, ok := principalFromContext(r.Context()); ok && !principal.IsStaticAdminKey && principal.UserID != "" {
 		req.TenantID = principal.UserID
+	}
+
+	ident, status, msg := h.resolveDelegator(r.Context(), r, &req)
+	if status != 0 {
+		// Recorded under the calling credential, not the name it claimed.
+		h.auditSecurityEvent(r, "agent:delegate", "denied", msg, map[string]string{
+			"delegator": req.Delegator,
+			"delegatee": req.Delegatee,
+		})
+		observability.RecordDelegation("unverified", req.Delegatee, "denied")
+		writeError(w, status, msg)
+		return
+	}
+	req.ActingFor = ident.ActingFor
+	policyDelegator := ident.Actor
+	if ident.policyScope != "" {
+		policyDelegator = ident.policyScope
 	}
 
 	// Start enhanced delegation span with correlation tracking
@@ -79,16 +157,15 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate delegation rules via evaluator.
-	dec, err := h.eval.CheckDelegation(ctx, req.Delegator, req.Delegatee, req.ScopedTo, req.Confidence)
+	dec, err := h.eval.CheckDelegation(ctx, policyDelegator, req.Delegatee, req.ScopedTo, req.Confidence)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if !dec.Allowed {
 		traceID := audit.NewTraceID()
-		h.audit.LogEngineDecision(r.Context(), req.TenantID, req.Delegator,
-			"agent:delegate", map[string]string{"delegatee": req.Delegatee},
-			false, dec.Reason, req.Confidence, ms(start))
+		h.auditDelegation(req, ident, map[string]string{"delegatee": req.Delegatee},
+			traceID, false, dec.Reason, ms(start))
 
 		// Record delegation metrics
 		observability.RecordDelegation(req.Delegator, req.Delegatee, "denied")
@@ -129,9 +206,8 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	traceID := audit.NewTraceID()
-	h.audit.LogEngineDecision(r.Context(), req.TenantID, req.Delegator,
-		"agent:delegate", map[string]string{"delegatee": req.Delegatee, "scope": scope},
-		true, dec.Reason, req.Confidence, ms(start))
+	h.auditDelegation(req, ident, map[string]string{"delegatee": req.Delegatee, "scope": scope},
+		traceID, true, dec.Reason, ms(start))
 
 	// Record successful delegation metrics
 	observability.RecordDelegation(req.Delegator, req.Delegatee, "allowed")
@@ -153,5 +229,7 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 		Delegatee:     req.Delegatee,
 		GrantedScopes: dec.GrantedScopes,
 		TraceID:       traceID,
+
+		DelegatorVerified: ident.actorVerified,
 	})
 }

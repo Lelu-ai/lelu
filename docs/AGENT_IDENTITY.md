@@ -112,6 +112,16 @@ before.
 An agent key used with an `actor` other than its own name counts as
 unverified. Any other value stops the engine at startup.
 
+`POST /v1/agent/delegate` proves its `delegator` the same way, and answers
+with `delegator_verified`. Two things differ:
+
+- `review` refuses an unverified delegator with `403`, as `deny` does, because
+  a delegation can't be held for a reviewer.
+- With an agent token, `delegator` must be the token's agent or its policy
+  scope. Any other name is refused with `403` in every mode, where
+  `/v1/agent/authorize` would use the token's agent instead. The
+  `can_delegate` rules used are those of the policy scope, if there is one.
+
 ## Verified claims in policy: `agent.*`
 
 Every policy language sees the same identity:

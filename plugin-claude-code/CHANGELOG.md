@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.1](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.5.0...plugin-claude-code-v0.5.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **plugin:** check shell writes to protected paths, and redirects on groups ([9f51b08](https://github.com/Lelu-ai/lelu/commit/9f51b088))
+  * A shell command that writes to a protected path, such as `echo … > .git/hooks/pre-commit`, `tee`, `sed -i` or `cp`, now asks. Before, only the edit tools were stopped there. Commands that only read or name the path are unaffected.
+  * Redirects on a block, a subshell, a loop or a bare `>` (`{ …; } > file`) are now checked. Before, they could change `.env` or Lelu's own mode file without Lelu noticing.
+  * A block now names the protected path and tells the agent to stop and tell the user, unless the reason says how to fix the command.
+* **plugin:** follow `cd` when judging deletes ([7789209](https://github.com/Lelu-ai/lelu/commit/7789209f))
+  * `cd ~ && rm -rf *` is denied. `cd`, `pushd` and `popd` are followed through `&&`, `||`, `;`, subshells, loops, `eval` and `bash -c`. `cd build && rm -rf *` stays allowed.
+  * `rm -r` without `-f`, `rm -R`, and `find … -exec rm` follow the same rule as `rm -rf`.
+* **plugin:** ask before an agent runs `lelu-mcp approve` or `lelu-mcp deny`, which answer a review held for a person ([dd53452](https://github.com/Lelu-ai/lelu/commit/dd534525))
+
+
+### Behavior changes
+
+* In enforce mode, the commands above that now ask are blocked in Codex, whose hooks can't ask. This includes shell writes inside `.git`, such as adding a line to `.git/info/exclude`.
+
 ## [0.5.0](https://github.com/Lelu-ai/lelu/compare/plugin-claude-code-v0.4.1...plugin-claude-code-v0.5.0) (2026-12-25)
 
 

@@ -15,6 +15,18 @@
 * **`waitAndRedeem()` and `waitForApproval()` no longer throw when the wait times out.** The engine answers a wait that ends while the review is still pending with HTTP 408, and the client treated that as an error, so a short `timeoutMs` threw `AuthEngineError`. A timed-out wait now returns the pending item, and `waitAndRedeem()` returns `allowed: false` with `still pending after <timeoutMs>ms`, as documented and as the Python SDK does.
 * The React `useAgentPermission` hook reports `decision: "compute"` (with `canExecute: false`) for a compute decision.
 
+## [0.3.8](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.7...typescript-sdk-v0.3.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* **mcp:** show a held call's arguments in lelu-mcp approve, and correct SDK examples ([c24d486](https://github.com/Lelu-ai/lelu/commit/c24d486cd76832ff12646a3f49e424f5900b5d7c))
+
+
+### Documentation
+
+* **sdk:** name an actor in every authorize example ([3cf8730](https://github.com/Lelu-ai/lelu/commit/3cf873042f683c0f8c40c8adb6cf58ea9a685aba))
+
 ## [0.3.7](https://github.com/Lelu-ai/lelu/compare/typescript-sdk-v0.3.6...typescript-sdk-v0.3.7) (2026-12-22)
 
 

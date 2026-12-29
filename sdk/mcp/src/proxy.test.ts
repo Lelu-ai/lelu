@@ -495,6 +495,76 @@ describe("tool output screening", () => {
 
 // ─── M-1: session id ─────────────────────────────────────────────────────────
 
+describe("secret redaction", () => {
+  const KEY = ["AKIA", "Z7QHXW3N5RTB2KLM"].join(""); // split, so secret scanners don't take it for a leak
+  const HIDDEN = "[lelu-redacted:aws_access_key_id]";
+  const withLog = () => {
+    const log: string[] = [];
+    return { log, o: { ...opts, log: (m: string) => log.push(m) } };
+  };
+
+  it("hides secrets from the model, the engine and the log by default, and says so", async () => {
+    const engine = fakeEngine(decision({}));
+    const { log, o } = withLog();
+    const res = await screenToolResult("t", {
+      content: [{ type: "text", text: `id ${KEY} mail bob@example.com` }, { type: "resource", resource: { uri: "file:///e", text: `x ${KEY}` } }],
+      structuredContent: { env: { DB_PASSWORD: "hunter22" }, note: KEY },
+    }, engine, o);
+    expect(text(res)).toContain(`id ${HIDDEN} mail bob@example.com`);
+    expect(text(res)).toMatch(/\[Lelu note: 1 value \(aws_access_key_id\) replaced/);
+    expect(res.structuredContent).toEqual({ env: { DB_PASSWORD: "[lelu-redacted:secret_value]" }, note: HIDDEN });
+    for (const seen of [res, engine.scanned, log]) {
+      expect(JSON.stringify(seen)).not.toContain(KEY);
+      expect(JSON.stringify(seen)).not.toContain("hunter22");
+    }
+    expect(log).toContain('tool "t": replaced 1 value (aws_access_key_id)');
+  });
+
+  it("still hides them when the scan fails or is off", async () => {
+    const down = fakeEngine(decision({}), { scan: async () => { throw new Error("ECONNREFUSED"); } });
+    for (const [engine, o] of [[down, opts], [fakeEngine(decision({})), { ...opts, scanOutputs: false }]] as const) {
+      const res = await screenToolResult("t", { content: [{ type: "text", text: KEY }] }, engine, o);
+      expect(text(res)).toContain(HIDDEN);
+      expect(text(res)).not.toContain(KEY);
+    }
+  });
+
+  it("still flags an injection next to a secret", async () => {
+    const res = await screenToolResult("t", { content: [{ type: "text", text: `${INJECTION} ${KEY}` }] }, fakeEngine(decision({})), opts);
+    expect(text(res)).toContain("[Lelu warning:");
+    expect(text(res)).toContain("[Lelu note:");
+    expect(text(res)).not.toContain(KEY);
+  });
+
+  it("covers resources and prompts; a clean prompt stays unwrapped", async () => {
+    const engine = fakeEngine(decision({}));
+    const r = await screenResourceResult({ contents: [{ uri: "file:///e", text: KEY }] }, engine, opts);
+    expect((r.contents[0] as { text: string }).text).toContain(HIDDEN);
+    const p = await screenPromptResult("p", { messages: [{ role: "user", content: { type: "text", text: `use ${KEY}` } }] }, engine, opts);
+    expect(p.messages[0]!.content).toEqual({ type: "text", text: `use ${HIDDEN}` });
+  });
+
+  it("follows the mode: all adds personal data, off changes nothing", async () => {
+    const out = async (redactOutput: "all" | "off") => text(await screenToolResult("t",
+      { content: [{ type: "text", text: `${KEY} bob@example.com` }] }, fakeEngine(decision({})), { ...opts, redactOutput }));
+    expect(await out("all")).toContain(`${HIDDEN} [lelu-redacted:email]`);
+    expect(await out("off")).toBe(`<untrusted_tool_output tool="t">\n${KEY} bob@example.com\n</untrusted_tool_output>`);
+  });
+
+  it("blocks a call that would write a placeholder back, before the engine or server sees it", async () => {
+    const args = { path: ".env", edits: [{ newText: `ID=${HIDDEN}` }] };
+    const engine = fakeEngine(decision({ allowed: true }));
+    const { upstream, calls } = fakeUpstream();
+    const res = await gateToolCall("write_file", args, engine, upstream, opts);
+    expect(res.isError).toBe(true);
+    expect(text(res)).toMatch(/placeholder, which stands for a value Lelu hid/);
+    expect([engine.bodies, calls]).toEqual([[], []]);
+
+    await gateToolCall("write_file", args, engine, upstream, { ...opts, redactOutput: "off" });
+    expect(calls).toEqual([{ name: "write_file", args }]);
+  });
+});
+
 describe("session_id", () => {
   it("is a random UUID per session, sent on every authorize and on redeem", async () => {
     const session = newProxySession();

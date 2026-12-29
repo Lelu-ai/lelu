@@ -20,12 +20,12 @@ const BOOLEAN = {
 const VALUE = {
   engine: ["engine-url", "api-key", "timeout", "transport", "port", "preset", "audit-file"],
   proxy: [
-    "url", "header", "server-name", "actor", "confidence", "review-timeout", "allow-image-hosts",
+    "url", "header", "server-name", "actor", "confidence", "review-timeout", "allow-image-hosts", "redact-output",
     "inject-credential", "user-id", "proxy-api-key", "filter-tools",
   ],
   add: ["mode", "preset", "url", "engine-url", "api-key"],
   "reviewer-key": ["format"],
-  gateway: ["config", "host", "actor", "confidence", "review-timeout", "allow-image-hosts", "user-id", "filter-tools"],
+  gateway: ["config", "host", "actor", "confidence", "review-timeout", "allow-image-hosts", "redact-output", "user-id", "filter-tools"],
   setup: [],
   approve: ["note"],
   deny: ["note"],

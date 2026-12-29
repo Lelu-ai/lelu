@@ -617,6 +617,16 @@ describe("lelu-mcp gateway", () => {
     expect(res.stderr).not.toMatch(/Could not start a local engine/);
   }, 60_000);
 
+  it("refuses an unknown --redact-output or LELU_REDACT_OUTPUT, so a typo can't turn redaction off", async () => {
+    const args = ["gateway", "--config", writeConfig({ servers: { a: { command: "x" } } }), "--engine-url", "http://127.0.0.1:9"];
+    const [flag, env] = await Promise.all([
+      runCli([...args, "--redact-output", "secret"], noEngine()), runCli(args, { ...noEngine(), LELU_REDACT_OUTPUT: "none" }),
+    ]);
+    expect([flag.code, env.code]).toEqual([1, 1]);
+    expect(flag.stderr).toMatch(/--redact-output must be one of off, secrets, all; got: secret/);
+    expect(env.stderr).toMatch(/LELU_REDACT_OUTPUT must be one of off, secrets, all; got: none/);
+  }, 60_000);
+
   it("refuses --approve-in-chat over HTTP", async () => {
     const file = writeConfig({ servers: { a: { command: "x" } } });
     const res = await runCli(["gateway", "--config", file, "--transport", "http", "--approve-in-chat"], noEngine());

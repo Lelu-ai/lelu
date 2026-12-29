@@ -245,6 +245,7 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 | `--review-timeout <ms>` | `300000` | How long to hold a call for human review before blocking it |
 | `--approve-in-chat` | off | Also ask about a held call in the MCP client; see [Approve in the chat](#approve-in-the-chat---approve-in-chat) |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
+| `--redact-output <mode>` | `secrets` | What to replace with a placeholder in server output: `secrets`, `all` (adds personal data) or `off`; see [Secrets and personal data](#secrets-and-personal-data---redact-output). Also `LELU_REDACT_OUTPUT` |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
 | `--inject-credential <spec>` | | Inject a stored vault credential into upstream `Authorization`/custom headers (`provider:header=Name[:raw]`) or stdio env (`provider:env=VAR`) only after the call is allowed, using `LELU_PROXY_KEY` (`--proxy-api-key`). **Security boundary:** if `lelu-mcp proxy` runs as the same OS user as an agent with shell access, the agent can read `LELU_PROXY_KEYS` from the proxy's config or environment and fetch tokens for its own allowed calls. To keep raw tokens fully away from the agent, run the proxy as a separate OS user or on another host |
 | `--user-id <id>` | `default` | User identity for `--inject-credential` (also sent as `acting_for` on authorize requests) |
@@ -387,6 +388,44 @@ server sends before the model sees it:
   wrapped (in `<untrusted_prompt>`, with a warning) only if flagged, because a
   prompt is something the user picked to use as instructions. Resource and
   prompt *listings* (names and descriptions) pass through unchanged.
+
+#### Secrets and personal data (`--redact-output`)
+
+A tool can return a credential the agent has no use for: a config file, a log
+line, an error with a connection string. By default the proxy replaces secrets
+in tool results, resources and prompts before the model sees them:
+
+```text
+AWS_REGION=eu-west-1
+AWS_ACCESS_KEY_ID=[lelu-redacted:aws_access_key_id]
+DB_PASSWORD=[lelu-redacted:secret_value]
+```
+
+| Mode | Replaces |
+|---|---|
+| `secrets` (default) | Private keys; AWS, GitHub, GitLab, Slack, Google, Stripe, npm, PyPI, Hugging Face, SendGrid, DigitalOcean, OpenAI, Anthropic and Lelu keys; JWTs; `Authorization` and bearer tokens; passwords in URLs; and values whose name says they are secret, such as `DB_PASSWORD=…` or `"client_secret": "…"` |
+| `all` | The same, plus email addresses, phone numbers, payment card numbers, IBANs and US social security numbers |
+| `off` | Nothing |
+
+`all` is not the default because agents often need an email address or a phone
+number to do their work.
+
+- It runs in the proxy, before the injection scan, so the engine doesn't get the
+  secrets either, and they are still replaced when the engine is down or
+  `--no-scan-output` is set.
+- The model is told what kind of value was replaced. stderr gets the kinds and
+  counts, never the values.
+- **A call whose arguments contain a placeholder is blocked.** Otherwise an
+  agent that reads a `.env` file and writes it back would overwrite the real
+  secrets with placeholders. If the agent has to handle the values themselves,
+  use `off` for that server.
+
+**It is a safety net, not a guarantee.** It matches known formats and telling
+names. It misses a secret that has neither, a password under a lower-case name
+in plain text (`password = …`), and anything encoded, such as base64, a binary
+resource or an image. A malicious server can always encode what it returns.
+Resource and prompt listings, and the server's instructions, are not covered.
+To keep a file's secrets away from the agent, deny the read in your policy.
 
 **Resource reads are authorized too.** Each `resources/read` goes to the
 engine before it is forwarded, as the action `read_resource`. The call's
@@ -629,8 +668,8 @@ upstream secrets in `secrets.mcpGateway.env`; it talks to the chart's engine
 with the engine API key.
 
 Gateway options (the engine options and `--confidence`, `--review-timeout`,
-`--no-scan-output`, `--allow-image-hosts`, `--user-id`, `--filter-tools` work
-as for `proxy`):
+`--no-scan-output`, `--redact-output`, `--allow-image-hosts`, `--user-id`,
+`--filter-tools` work as for `proxy`):
 
 | Option | Default | Meaning |
 |---|---|---|

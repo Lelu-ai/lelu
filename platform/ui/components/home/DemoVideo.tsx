@@ -12,7 +12,7 @@ const CHAPTERS: { t: number; label: string; color?: string }[] = [
   { t: 94.4, label: "Allow", color: DECISION_COLOR.allow },
   { t: 97.2, label: "Human review", color: DECISION_COLOR.human_review },
   { t: 116.6, label: "Deny", color: DECISION_COLOR.deny },
-  { t: 121.4, label: "Compute", color: DECISION_COLOR.compute },
+  { t: 121.4, label: "Reroute", color: DECISION_COLOR.compute },
   { t: 127, label: "Dashboard" },
   { t: 150, label: "Guard your coding agent" },
   { t: 160, label: "Get started" },

@@ -158,7 +158,7 @@ export const features = (reviewCopy: string): Feature[] => [
   },
   {
     title: "Injection screen",
-    body: "Clear attacks hidden in a tool call are denied. Weaker signals go to a person.",
+    body: "Obvious attacks hidden in a tool call are denied, and weaker signals go to a person. It's a speed bump: different wording can get past it.",
     visual: <InjectionVisual />,
     href: "/docs/prompt-injection",
   },

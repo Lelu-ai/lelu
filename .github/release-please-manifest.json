@@ -1,5 +1,5 @@
 {
-  "engine": "0.4.16",
+  "engine": "0.4.17",
   "sdk/typescript": "0.3.8",
   "sdk/go": "0.2.4",
   "sdk/python": "0.5.8",

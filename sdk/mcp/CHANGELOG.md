@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.21](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.20...lelu-mcp-v0.1.21) (2026-12-29)
+
+
+### Features
+
+* **mcp:** hide secrets and personal data in tool output ([#541](https://github.com/Lelu-ai/lelu/issues/541)) ([9dc193e](https://github.com/Lelu-ai/lelu/commit/9dc193eb2539b7f1bcbdf5fda6564ff0c8cfb30d))
+
 ## [0.1.20](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.19...lelu-mcp-v0.1.20) (2026-12-29)
 
 

@@ -76,6 +76,41 @@ npx -y lelu-mcp setup --uninstall  # take it out again
 
 It needs Linux or macOS, and doesn't use the engine: the hook makes its decisions locally with its own rules.
 
+### See what nothing checks: `lelu-mcp audit`
+
+A report on the coding agents on this machine, for before you write any policy:
+
+```bash
+npx -y lelu-mcp audit                      # a summary in the terminal
+npx -y lelu-mcp audit --json               # for scripts
+npx -y lelu-mcp audit --html > audit.html  # one self-contained page to share
+```
+
+It reads the config files of Claude Code, Codex CLI, Cursor, Claude Desktop, Gemini CLI, VS Code and OpenCode: yours, and those of the project you run it in. It changes nothing, starts no engine, MCP server or other program, and makes no network request (`npx` itself downloads `lelu-mcp` the first time).
+
+| Finding | Severity | Reported when |
+|---|---|---|
+| `exfiltration-path` | high | One agent's unchecked servers can together read private data, read content others wrote, and send data out |
+| `hidden-instructions` | high | A Skill, or a server's description in the config, has invisible text or tells the model to hide something from you or to ignore its instructions |
+| `plaintext-secret` | high | A server's `env`, headers, arguments or URL hold a secret rather than a reference to one |
+| `unchecked-tools` | medium | Neither Lelu's hook nor its proxy sees the calls |
+| `shadow-mode` | low | The hook is installed but only records |
+| `unpinned-package` | low | `npx`, `uvx` or a similar runner starts a server without an exact version |
+
+Each finding comes with a fix. In the server list, "checked by" tells the two kinds of cover apart: the **proxy** checks every call against your policy, while the **hook** lets MCP calls through unless the session has read a secret.
+
+**No secrets in the report.** It names the variable or header, never the value. Arguments, URL paths and descriptions are left out altogether, because a secret there can't always be recognized. File paths start at `~`. Server, Skill and project names are included, so look through the page before you share it.
+
+What it can't tell you:
+
+- **Tool descriptions aren't read**, because that means starting each server. The proxy screens them when it runs one.
+- **What a server can do** is known only for common servers, by package, image or host. One it doesn't know adds nothing to `exfiltration-path`.
+- **A secret with no telltale name or shape** is missed.
+- **Organization-managed settings and Gemini CLI extensions** aren't read.
+- `lelu-mcp` without a version isn't reported, since that is how these docs run it. Pin it too if you pin the rest.
+
+The exit code is 0 whether or not there are findings.
+
 ### Engine version and updates
 
 At each start, `lelu-mcp` prints the engine version it is running and where the binary came from. Each `lelu-mcp` version runs the engine release it was tested with, so a start that finds it cached makes no network request, and a new engine reaches you with a new `lelu-mcp`. An older cached binary is replaced; a newer one is kept. (The release a binary came from is recorded beside it in `~/.lelu/bin/<binary>.release.json`.) If the download fails, the cached engine keeps running and a notice says why.

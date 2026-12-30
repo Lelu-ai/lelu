@@ -33,6 +33,15 @@ npx -y lelu-mcp setup --codex      # only one agent: --claude or --codex
 npx -y lelu-mcp setup --uninstall  # take it out again
 ```
 
+## See what nothing checks: `lelu-mcp audit`
+
+```bash
+npx -y lelu-mcp audit                      # a summary in the terminal
+npx -y lelu-mcp audit --html > audit.html  # one page to share; --json for scripts
+```
+
+A read-only report on the coding agents on your machine: MCP servers and tools nothing checks, combinations that can leak private data, secrets in plain text, Skills with hidden instructions, and packages without a fixed version, each with a fix. It needs no engine, account or network access, and never shows a secret's value. [What it checks, and what it can't](https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#see-what-nothing-checks-lelu-mcp-audit)
+
 ## Enforce on another MCP server: `lelu-mcp proxy`
 
 Put Lelu in front of any MCP server. Every call is checked before the server sees it, and the model can't skip the check, because it reaches the server only through the proxy:

@@ -63,6 +63,7 @@ import {
 import { runReviewerKey } from "./reviewer-key.js";
 import { runReview } from "./review.js";
 import { runSetup } from "./setup.js";
+import { runAudit } from "./audit.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Repeatable options ───────────────────────────────────────────────────────
@@ -90,6 +91,7 @@ lelu-mcp — Model Context Protocol server for Lelu
 Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
+  npx lelu-mcp audit [--json | --html]
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
@@ -142,6 +144,13 @@ first. Starts in shadow mode, which records and blocks nothing. Linux and macOS.
                        ledger, mode and rules stay
   --yes                Don't ask before making the changes
   --dry-run            Only show the changes
+
+Audit command: reports what the coding agents on this machine can reach and what
+nothing checks, with a fix for each finding. Reads their config files only: it
+changes nothing, starts nothing and makes no network request, and it never
+prints a secret's value.
+  --json               Print the report as JSON
+  --html               Print it as one self-contained page: audit --html > audit.html
 
 Add command options (prints the config; notes on where it goes go to stderr):
   --cursor             Cursor config (.cursor/mcp.json)
@@ -565,6 +574,12 @@ async function main() {
   }
 
   if (command === "setup") process.exit(await runSetup(flags));
+
+  if (command === "audit") {
+    // Not process.exit(): it could cut off a long report going into a pipe.
+    process.exitCode = runAudit(flags);
+    return;
+  }
 
   if (command === "add") {
     try {

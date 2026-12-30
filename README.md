@@ -48,6 +48,14 @@ It shows what it will change and asks first, and it keeps your own hooks. Linux 
 
 **It starts in shadow mode**: it records what it would have stopped and blocks nothing (only changes to Lelu's own files still ask). When you like what you see, turn blocking on with `/lelu:enforce` in Claude Code, or `echo enforce > ~/.lelu/claude-plugin/mode`. To remove it: `npx -y lelu-mcp setup --uninstall`.
 
+Not ready to install anything? See what your agents can reach today, and what nothing checks:
+
+```bash
+npx -y lelu-mcp audit
+```
+
+It only reads their config files: nothing is changed, started or sent, and secret values are never shown. [What it reports](docs/MCP_SERVER.md#see-what-nothing-checks-lelu-mcp-audit)
+
 ## What it catches
 
 With blocking on, in Claude Code:

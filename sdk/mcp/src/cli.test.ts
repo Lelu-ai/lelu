@@ -669,6 +669,19 @@ describe("lelu-mcp add", () => {
   }, 60_000);
 });
 
+describe("lelu-mcp audit", () => {
+  it("prints a report without an engine, and leaves the machine as it was", async () => {
+    fs.mkdirSync(path.join(dir, ".cursor"));
+    fs.writeFileSync(path.join(dir, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { x: { command: "npx", args: ["srv"] } } }));
+    const leluHome = path.join(dir, "lelu-home");
+    const res = await runCli(["audit", "--json"], { HOME: dir, USERPROFILE: dir, LELU_HOME: leluHome }, dir);
+    expect(res).toMatchObject({ code: 0, stderr: "" });
+    const report = JSON.parse(res.stdout) as { findings: { check: string }[] };
+    expect(report.findings.map((f) => f.check)).toEqual(["unchecked-tools", "unpinned-package"]);
+    expect(fs.readdirSync(dir)).toEqual([".cursor"]);
+  }, 60_000);
+});
+
 describe("lelu-mcp proxy against the hosted cloud", () => {
   it("exits with the reason, before contacting it or starting the server", async () => {
     const res = await runCli(["proxy", "--url", "https://mcp.example.com/mcp"], { LELU_HOME: dir, LELU_ENGINE_URL: "https://lelu-ai.com" });

@@ -1,0 +1,3 @@
+cases:
+  - {name: send, actor: support_agent, action: sendEmail, args: {to: customer@example.com, subject: Hi}, expect: review}
+  - {name: list templates, actor: support_agent, action: listTemplates, expect: allow}

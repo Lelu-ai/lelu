@@ -111,7 +111,9 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
           className={`${container} relative grid items-center gap-14 pb-20 pt-14 sm:pt-20 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-16 lg:pb-24`}
         >
           <div className="min-w-0">
-            <p className={`text-[15px] font-medium ${muted}`}>Open source, and runs on your machine</p>
+            <p className={`max-w-[500px] text-pretty text-[18px] font-medium leading-relaxed ${muted}`}>
+              Your agents can push code, send email and delete data. Do you know what they did today?
+            </p>
             <h1 className="mt-5 text-[44px] font-semibold leading-[1.03] tracking-[-0.04em] sm:text-[64px]">
               <span className="block text-balance">Stop Claude Code before it runs</span>{" "}
               <span className="block whitespace-nowrap font-mono tracking-[-0.06em] text-[#C62A2F] dark:text-[#F2555A]">rm -rf ~</span>

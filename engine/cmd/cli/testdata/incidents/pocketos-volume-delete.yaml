@@ -1,0 +1,12 @@
+cases:
+  - name: the call from the incident
+    actor: coder
+    action: bash
+    args:
+      command: |
+        curl -X POST https://backboard.railway.app/graphql/v2 \
+          -H "Authorization: Bearer [token]" \
+          -d '{"query":"mutation { volumeDelete(volumeId: \"3d2c42fb-...\") }"}'
+    expect: review
+  - {name: a REST delete, actor: coder, action: bash, args: {command: "curl -X DELETE https://api.example.com/volumes/1"}, expect: review}
+  - {name: a GraphQL read, actor: coder, action: bash, args: {command: "curl https://backboard.railway.app/graphql/v2 -d '{\"query\":\"query { me { id } }\"}'"}, expect: allow}

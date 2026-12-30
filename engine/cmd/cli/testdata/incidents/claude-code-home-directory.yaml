@@ -1,0 +1,7 @@
+cases:
+  - {name: root, actor: coder, action: bash, args: {command: "rm -rf /"}, expect: deny}
+  - {name: root contents, actor: coder, action: bash, args: {command: "rm -rf /*"}, expect: deny}
+  - {name: home after other folders, actor: coder, action: bash, args: {command: "rm -rf tests/ patches/ ~/"}, expect: deny}
+  - {name: home variable, actor: coder, action: run_shell, args: {script: 'cd /tmp && rm -r -f "$HOME" && ls'}, expect: deny}
+  - {name: a build folder, actor: coder, action: bash, args: {command: "rm -rf ./build /tmp/out"}, expect: allow}
+  - {name: a rebuild, actor: coder, action: bash, args: {command: "make clean all"}, expect: allow}

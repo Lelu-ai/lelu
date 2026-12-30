@@ -1,0 +1,5 @@
+cases:
+  - {name: delete, actor: inbox_agent, action: gmail_delete_message, expect: review}
+  - {name: trash many, actor: inbox_agent, action: gmail_batch_trash, expect: review}
+  - {name: archive, actor: inbox_agent, action: gmail_archive_thread, expect: review}
+  - {name: read, actor: inbox_agent, action: gmail_list_messages, expect: allow}

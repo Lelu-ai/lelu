@@ -3,7 +3,7 @@
 Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks every tool call before it runs and stops the ones you would never have approved:
 
 - **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. It follows variables the command sets itself (`d=$HOME; rm -rf "$d"`), including assignments that might not run, and reads the command inside `bash -c '…'`, `sh -c`, `eval` and `wsl.exe -- …`. A delete aimed at a variable that isn't set, or at one set by `$(…)`, goes to review. A recursive delete is denied when an unquoted variable splits into several paths (`rm -rf $R` with a space in `R`), and when it targets the working directory or a folder above it, or everything in one (`rm -rf *`). It follows `cd` through the line, so `cd ~ && rm -rf *` is denied and `cd build && rm -rf *` is not. If a `cd` goes somewhere only known at run time, a recursive delete after it goes to review. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
-- **Risky git**: force-pushes ask you first.
+- **Risky git**: force-pushes ask you first. In versions after 0.5.1, so do two commands that look read-only: `git diff`, `log` or `show` with `--output=<file>`, which writes a file, and `git remote show <url>`, which contacts that address.
 - **Actions you can't take back** (plugin versions after 0.4.1): these ask you first.
   - *git work*: `reset --hard`, `clean -f`, `checkout -- file`, `restore`, `stash drop`, `branch -D`, deleting a remote branch
   - *databases*: `DROP`, `TRUNCATE`, and `DELETE` or `UPDATE` without `WHERE`, passed to `psql`, `mysql`, `sqlite3` and others, including through `docker exec`, a pipe or a here-document; `prisma migrate reset`, `rails db:drop`, `redis-cli flushall`
@@ -145,6 +145,10 @@ Versions after 0.4.1 make two exceptions: `gh` subcommands that only fetch from 
 (`gh pr view`, `gh run list`, a plain `gh api` GET), and `curl` when every
 request goes to this machine.
 
+Versions after 0.5.1 also count `git fetch`, `pull`, `clone` and `ls-remote` when
+they name an address (`git fetch https://…`) rather than a remote (`git fetch
+origin`), and see `push` after options such as `git -C dir push`.
+
 You can add egress in `policy.local.json`, for example
 `{"session_taint": {"egress_commands": ["aws"]}}`, but not remove it or switch
 taint off there.
@@ -155,7 +159,8 @@ so restarting the daemon doesn't clear a session's taint within the TTL.
 Shadow mode records the would-be `ask` in the ledger and blocks nothing.
 
 What this doesn't catch: data sent by a program the analysis can't see into,
-such as `python -c 'import requests; …'` or a script file, and a secret copied
+such as `python -c 'import requests; …'` or a script file, a git remote added with
+the secret in its URL and fetched by name afterwards, and a secret copied
 into an ordinary file first and sent later by a different session.
 
 ## When Lelu can't check an action

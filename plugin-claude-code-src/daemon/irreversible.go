@@ -46,7 +46,7 @@ type irreversibleRule struct {
 // `git -C dir reset` is read as `git reset`. Only options that can come
 // before a subcommand matter here.
 var valueFlags = map[string][]string{
-	"git":            {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"},
+	"git":            {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--attr-source", "--super-prefix"},
 	"kubectl":        {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--as", "--token"},
 	"oc":             {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server"},
 	"helm":           {"-n", "--namespace", "--kube-context", "--kubeconfig"},

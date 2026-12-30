@@ -147,10 +147,12 @@ func (e *Engine) egressOf(req Request) (string, bool) {
 			if containsString(cfg.EgressCommands, name) {
 				return "`" + name + "`", true
 			}
-			if name == "git" {
-				_, _, positional := splitArgs(args)
-				if len(positional) > 0 && containsString(cfg.EgressGitSubcommands, positional[0]) {
-					return "`git " + positional[0] + "`", true
+			if g, ok := parseGit(call); ok {
+				if containsString(cfg.EgressGitSubcommands, g.sub) {
+					return "`git " + g.sub + "`", true
+				}
+				if addr, ok := g.address(); ok {
+					return "`git " + g.sub + "` to " + addr, true
 				}
 			}
 		}

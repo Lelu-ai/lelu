@@ -35,7 +35,7 @@ described in [SECURITY.md](SECURITY.md).
 | `engine/` | The authorization engine. Stores state in SQLite. | Go 1.26+ |
 | `plugin-claude-code/` | Claude Code plugin: a `PreToolUse` hook and a local daemon (`daemon/`). | Go 1.25+ |
 | `sdk/typescript/` | `lelu-agent-auth` on npm, with LangChain, LangGraph, Vercel AI, Express and Strands adapters. | Node 18+ |
-| `sdk/python/` | `lelu-agent-auth-sdk` on PyPI, with LangChain, LangGraph, CrewAI, FastAPI and Strands adapters. | Python 3.11+ |
+| `sdk/python/` | `lelu-agent-auth-sdk` on PyPI, with LangChain, LangGraph, CrewAI, FastAPI, Strands and Microsoft Agent Framework adapters. | Python 3.11+ |
 | `sdk/go/` | Go client. | Go |
 | `sdk/mcp/` | `lelu-mcp`: the MCP server, and `npx lelu-mcp start` for a zero-config local engine. | Node 20+ |
 | `sdk/openclaw/` | OpenClaw guard plugin. | Node 20+ |

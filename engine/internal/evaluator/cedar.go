@@ -265,6 +265,7 @@ func (c *cedarPolicy) authorize(principal types.EntityUID, action string, resour
 			Allowed:      false,
 			Reason:       fmt.Sprintf("cedar policy %q could not be evaluated, so the request is denied: %s", e.PolicyID, e.Message),
 			PolicyDigest: c.digest,
+			MatchedRule:  string(e.PolicyID),
 		}
 	}
 
@@ -278,10 +279,10 @@ func (c *cedarPolicy) authorize(principal types.EntityUID, action string, resour
 	}
 	sort.Slice(matched, func(i, j int) bool { return matched[i].index < matched[j].index })
 	if len(matched) == 0 {
-		return &Decision{Allowed: false, Reason: fmt.Sprintf("no cedar policy permits action %q", action), PolicyDigest: c.digest}
+		return &Decision{Allowed: false, Reason: fmt.Sprintf("no cedar policy permits action %q", action), PolicyDigest: c.digest, MatchedRule: "default"}
 	}
 	if matched[0].forbid {
-		return &Decision{Allowed: false, Reason: cedarReason(matched[0], "denied"), PolicyDigest: c.digest}
+		return &Decision{Allowed: false, Reason: cedarReason(matched[0], "denied"), PolicyDigest: c.digest, MatchedRule: matched[0].id}
 	}
 	pick := func(decision string) *cedarRule {
 		for _, r := range matched {
@@ -300,6 +301,7 @@ func (c *cedarPolicy) authorize(principal types.EntityUID, action string, resour
 			ReviewSLA:           r.reviewSLA,
 			PolicyDigest:        c.digest,
 			RuleID:              r.id,
+			MatchedRule:         r.id,
 		}
 		// Auto-approve only when every human_review permit that matched
 		// opted in: one that did not asks for a person.
@@ -319,9 +321,10 @@ func (c *cedarPolicy) authorize(principal types.EntityUID, action string, resour
 			SafeArgs:     r.safeArgs,
 			Reason:       cedarReason(r, "redirected to "+strconv.Quote(r.safeTool)),
 			PolicyDigest: c.digest,
+			MatchedRule:  r.id,
 		}
 	}
-	return &Decision{Allowed: true, Reason: cedarReason(matched[0], "allowed"), PolicyDigest: c.digest, ExplicitAllow: true}
+	return &Decision{Allowed: true, Reason: cedarReason(matched[0], "allowed"), PolicyDigest: c.digest, ExplicitAllow: true, MatchedRule: matched[0].id}
 }
 
 func cedarReason(r *cedarRule, verb string) string {

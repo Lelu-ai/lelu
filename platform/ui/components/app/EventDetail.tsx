@@ -70,16 +70,30 @@ export function Explanation({ event }: { event: DashboardEvent }) {
 function confidenceSource(e: DashboardEvent): string | null {
   if (e.providerSignalPresent) return "Provider log-probs. Lelu checks the signal's shape, not that the provider produced it.";
   if (e.confidenceSource === "consistency") return "Consistency across samples or a verifier. Lower assurance, so it is held to stricter thresholds.";
-  if (e.confidenceSource === "none") return "None was sent.";
+  if (e.confidenceSource === "none" || e.decisionPath?.confidence_source === "missing") return "None was sent.";
+  if (e.decisionPath?.confidence_source === "provider_signal") return "Provider log-probs. Lelu checks the signal's shape, not that the provider produced it.";
+  if (e.decisionPath?.confidence_source === "self_reported") return "Reported by the agent itself.";
   return e.providerSignalPresent === false ? "Reported by the agent itself." : null;
 }
 
 export function EventFacts({ event }: { event: DashboardEvent }) {
+  const dp = event.decisionPath;
   return (
     <dl className={cn("divide-y", ui.divide)}>
       <Row label={event.isCall ? "Agent" : "By"}>{actorName(event)}</Row>
       <Row label="Action" copy={event.action}><code className="font-mono">{event.action}</code></Row>
       <Row label="Engine reason">{event.reason || "None given"}</Row>
+      {dp?.matched_rule && <Row label="Matched rule"><code className="font-mono text-[12px]">{dp.matched_rule}</code></Row>}
+      {dp?.missing_signal_mode && <Row label="Missing-signal"><code className="font-mono text-[12px]">{dp.missing_signal_mode}</code></Row>}
+      {dp?.checks && dp.checks.length > 0 && (
+        <Row label="Checks">
+          <span className="flex flex-wrap gap-1.5">
+            {dp.checks.map((c) => (
+              <code key={c} className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11.5px] text-zinc-700 dark:bg-white/[0.08] dark:text-zinc-300">{c}</code>
+            ))}
+          </span>
+        </Row>
+      )}
       {event.isCall && <Row label="Confidence"><Confidence event={event} /></Row>}
       {event.isCall && confidenceSource(event) && <Row label="Source">{confidenceSource(event)}</Row>}
       {event.trustTier && <Row label="Trust tier"><code className="font-mono text-[12px]">{event.trustTier}</code></Row>}

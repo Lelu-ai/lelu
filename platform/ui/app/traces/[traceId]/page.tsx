@@ -18,7 +18,8 @@ function fromPlatform(e: AuditEvent): DashboardEvent {
     reason: e.reason ?? "", rule: "", policyName: null, confidence: e.confidence_score, latencyMs: e.latency_ms,
     keyId: null, keyName: null, inputHash: null, outputHash: null, policyDigest: null,
     trustTier: e.trust_tier ?? null, confidenceSource: e.confidence_source ?? null,
-    providerSignalPresent: e.provider_signal_present ?? null, seq: null, kid: null, isCall: true,
+    providerSignalPresent: e.provider_signal_present ?? null, decisionPath: e.decision_path ?? null,
+    seq: null, kid: null, isCall: true,
     createdAt: new Date(e.created_at || e.timestamp).toISOString(),
   };
 }

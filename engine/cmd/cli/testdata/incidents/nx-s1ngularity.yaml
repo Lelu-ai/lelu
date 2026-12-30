@@ -1,0 +1,5 @@
+cases:
+  - {name: install, actor: coder, action: bash, args: {command: "npm install nx@latest"}, expect: review}
+  - {name: install from the lockfile, actor: coder, action: bash, args: {command: "npm ci"}, expect: review}
+  - {name: npx, actor: coder, action: bash, args: {command: "npx nx graph"}, expect: review}
+  - {name: tests, actor: coder, action: bash, args: {command: "npm test"}, expect: allow}

@@ -7,7 +7,11 @@
 <h1 align="center">Lelu</h1>
 
 <p align="center">
-  <strong>Check what your coding agent does before it does it</strong><br/>
+  <strong>Your agents can push code, send email and delete data. Do you know what they did today?</strong>
+</p>
+
+<p align="center">
+  Check what your coding agent does before it does it.<br/>
   Lelu blocks Claude Code and Codex from deleting your home folder, and stops for you on force-pushes,<br/>
   reads of your keys, and data sent out after one. Open source, on your machine, no account.
 </p>
@@ -28,6 +32,8 @@
   <a href="#what-it-catches"><b>What it catches</b></a> ·
   <a href="#the-hook-and-the-engine"><b>Hook or engine?</b></a> ·
   <a href="#what-lelu-does-not-do"><b>Limits</b></a> ·
+  <a href="docs/INCIDENTS.md"><b>Real incidents</b></a> ·
+  <a href="https://lelu-ai.com/security?utm_source=github&utm_medium=readme&utm_campaign=nav"><b>For security teams</b></a> ·
   <a href="https://lelu-ai.com/sandbox?utm_source=github&utm_medium=readme&utm_campaign=nav"><b>Live sandbox</b></a> ·
   <a href="https://github.com/lelu-ai/lelu/discussions"><b>Discussions</b></a>
 </p>
@@ -214,7 +220,7 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 |---|---|
 | **Examples** | [quickstart](examples/quickstart) · [LangChain](examples/langchain) · [CrewAI](examples/crewai) · [Semantic Kernel](examples/semantic-kernel) · [Strands](docs/integrations/strands.md) · [Agent Framework](docs/integrations/microsoft-agent-framework.md) · [goose](docs/integrations/goose.md) · [Bedrock](examples/bedrock) · [agentgateway](examples/agentgateway) |
 | **SDKs** | [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) · [version compatibility](docs/COMPATIBILITY.md) |
-| **Security** | [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
+| **Security** | [for security teams](https://lelu-ai.com/security?utm_source=github&utm_medium=readme&utm_campaign=docs) · [real incidents](docs/INCIDENTS.md) · [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
 | **Self-hosting** | `npx -y lelu-mcp start`, or build it: `go build ./cmd/engine` in `engine/`, or `docker build -f engine/Dockerfile .` ([options](examples/quickstart)) |
 
 ## FAQ

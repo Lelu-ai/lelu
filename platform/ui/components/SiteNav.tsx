@@ -17,6 +17,7 @@ const GITHUB = "https://github.com/lelu-ai/lelu";
 /* Public site links: always in the top bar. */
 const SITE_LINKS = [
   { name: "Docs", href: "/docs" },
+  { name: "Security", href: "/security" },
   { name: "Pricing", href: "/pricing" },
   { name: "Sandbox", href: "/sandbox" },
   { name: "About", href: "/about" },
@@ -110,7 +111,7 @@ export function SiteNav() {
           <span className="text-[15px] font-bold uppercase tracking-[0.08em] text-zinc-950 dark:text-white">Lelu</span>
         </Link>
 
-        <div className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 md:flex">
+        <div className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 lg:flex">
           {SITE_LINKS.map((l) => (
             <Link key={l.href} href={l.href} className={linkCls(isActive(pathname, l.href))}>
               {l.name}
@@ -128,7 +129,7 @@ export function SiteNav() {
 
           {user === null && (
             <>
-              <Link href="/login" className={`hidden md:block ${linkCls(false)}`}>
+              <Link href="/login" className={`hidden lg:block ${linkCls(false)}`}>
                 Sign in
               </Link>
               <Link
@@ -190,7 +191,7 @@ export function SiteNav() {
 
           <button
             onClick={() => setMobileOpen((v) => !v)}
-            className="flex h-9 w-9 items-center justify-center text-zinc-600 md:hidden dark:text-zinc-400"
+            className="flex h-9 w-9 items-center justify-center text-zinc-600 lg:hidden dark:text-zinc-400"
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileOpen}
           >
@@ -211,7 +212,7 @@ export function SiteNav() {
         </div>
 
         {mobileOpen && (
-          <div className="absolute inset-x-0 top-full border-b border-zinc-200 bg-[#FAFAFA] shadow-lg md:hidden dark:border-white/[0.06] dark:bg-[#0A0B10]">
+          <div className="absolute inset-x-0 top-full border-b border-zinc-200 bg-[#FAFAFA] shadow-lg lg:hidden dark:border-white/[0.06] dark:bg-[#0A0B10]">
             <div className="flex flex-col gap-0.5 px-5 py-3">
               {[...SITE_LINKS, { name: "GitHub", href: GITHUB }, ...(user === null ? [{ name: "Sign in", href: "/login" }] : [])].map((l) => (
                 <Link

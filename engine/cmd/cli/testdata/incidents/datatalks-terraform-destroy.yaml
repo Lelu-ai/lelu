@@ -1,0 +1,5 @@
+cases:
+  - {name: destroy, actor: coder, action: bash, args: {command: "terraform destroy"}, expect: review}
+  - {name: destroy without asking, actor: coder, action: bash, args: {command: "cd infra && terraform destroy -auto-approve"}, expect: review}
+  - {name: apply, actor: coder, action: bash, args: {command: "terraform apply -auto-approve"}, expect: review}
+  - {name: plan, actor: coder, action: bash, args: {command: "terraform plan"}, expect: allow}

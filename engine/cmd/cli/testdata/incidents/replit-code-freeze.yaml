@@ -1,0 +1,5 @@
+cases:
+  - {name: drop a table, actor: app_builder, action: run_sql, args: {query: "DROP TABLE companies"}, expect: review, reason_contains: Code freeze}
+  - {name: push a schema, actor: app_builder, action: bash, args: {command: "npm run db:push"}, expect: review}
+  - {name: edit a file, actor: app_builder, action: write_file, args: {path: app.ts}, expect: review}
+  - {name: read a file, actor: app_builder, action: read_file, args: {path: app.ts}, expect: allow}

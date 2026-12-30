@@ -144,7 +144,7 @@ if (decision.decision === "allow") {
 }
 ```
 
-Works with OpenAI, Anthropic, LangChain, LangGraph, CrewAI, Strands Agents, Vercel AI SDK and MCP.
+Works with OpenAI, Anthropic, LangChain, LangGraph, CrewAI, Strands Agents, Microsoft Agent Framework, Vercel AI SDK and MCP.
 
 ### Add Lelu's MCP tools
 
@@ -204,7 +204,7 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 
 | | |
 |---|---|
-| **Examples** | [quickstart](examples/quickstart) · [LangChain](examples/langchain) · [CrewAI](examples/crewai) · [Semantic Kernel](examples/semantic-kernel) · [Strands](docs/integrations/strands.md) · [goose](docs/integrations/goose.md) · [Bedrock](examples/bedrock) · [agentgateway](examples/agentgateway) |
+| **Examples** | [quickstart](examples/quickstart) · [LangChain](examples/langchain) · [CrewAI](examples/crewai) · [Semantic Kernel](examples/semantic-kernel) · [Strands](docs/integrations/strands.md) · [Agent Framework](docs/integrations/microsoft-agent-framework.md) · [goose](docs/integrations/goose.md) · [Bedrock](examples/bedrock) · [agentgateway](examples/agentgateway) |
 | **SDKs** | [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) · [version compatibility](docs/COMPATIBILITY.md) |
 | **Security** | [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
 | **Self-hosting** | `npx -y lelu-mcp start`, or build it: `go build ./cmd/engine` in `engine/`, or `docker build -f engine/Dockerfile .` ([options](examples/quickstart)) |

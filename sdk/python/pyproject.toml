@@ -15,7 +15,7 @@ maintainers = [
     { name = "Abenezer Getachew", url = "https://github.com/Abenezer0923" }
 ]
 requires-python = ">=3.11"
-keywords = ["auth", "authorization", "ai-agents", "langchain", "langgraph", "permissions", "docker", "policy-engine", "human-in-the-loop", "risk-evaluation", "audit-trail", "crewai", "fastapi"]
+keywords = ["auth", "authorization", "ai-agents", "langchain", "langgraph", "permissions", "docker", "policy-engine", "human-in-the-loop", "risk-evaluation", "audit-trail", "crewai", "fastapi", "microsoft-agent-framework"]
 
 dependencies = [
     "httpx>=0.27.0",
@@ -35,6 +35,8 @@ dev = [
     # The Strands tests assert against the real Proceed/Deny/Transform/Confirm
     # classes rather than stand-ins, so the SDK has to be present to run them.
     "strands-agents>=1.0.0",
+    # The Agent Framework tests run a real Agent and function-calling loop.
+    "agent-framework-core>=1.29.0,<2",
     # Validates the Strands catalog submission entry.
     "pyyaml>=6.0",
 ]
@@ -49,6 +51,9 @@ fastapi = [
 ]
 strands = [
     "strands-agents>=1.0.0",
+]
+agent-framework = [
+    "agent-framework-core>=1.29.0,<2",
 ]
 
 [project.urls]

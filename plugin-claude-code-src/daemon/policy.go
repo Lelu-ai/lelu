@@ -102,7 +102,8 @@ var readOnlyCommands = map[string]bool{
 // guardedPathIn reports a guarded path this call may change: any redirect
 // to one, or one named as an argument of a command that is not read-only.
 func (ps *PolicySet) guardedPathIn(call CommandCall, home string) (string, bool) {
-	for _, p := range call.RedirectPaths {
+	// writtenPaths adds files named inside an option, as in --output=FILE.
+	for _, p := range append(writtenPaths(call), call.RedirectPaths...) {
 		if ps.PathIsGuarded(p, home) {
 			return p, true
 		}
@@ -229,6 +230,9 @@ func (ps *PolicySet) Evaluate(a Analysis, home string) Decision {
 		if p, ok := ps.protectedWriteIn(call, home); ok {
 			consider(Decision{Outcome: OutcomeAsk, Rule: "protected-path",
 				Reason: "this command changes a protected path (" + p + ") — routed to human review"})
+		}
+		if d, matched := gitNotReadOnly(call); matched {
+			consider(d)
 		}
 	}
 	if what, ok := ps.sqlPipedToClient(a); ok {

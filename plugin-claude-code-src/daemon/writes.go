@@ -33,6 +33,9 @@ func writtenPaths(call CommandCall) []string {
 			out = append(out, absPath(call.cwd, p))
 		}
 	}
+	if g, ok := parseGit(call); ok {
+		out = append(out, g.outputs()...)
+	}
 	return out
 }
 

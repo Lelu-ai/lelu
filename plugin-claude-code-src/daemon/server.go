@@ -48,10 +48,11 @@ type Response struct {
 // https://www.prismor.dev/blog/what-ai-agents-do-after-a-block
 const stopAndTell = "Do not try another way to do this. Stop and tell the user."
 
-// denyReason is the text the agent reads when a call is blocked.
+// denyReason is the text the agent reads when a call is blocked. A rule with
+// guidance names another way, so it doesn't also tell the agent to stop.
 func denyReason(r Response) string {
 	switch {
-	case r.fixable:
+	case r.fixable, r.Guidance != "":
 		return r.Reason
 	case r.Reason == "":
 		return stopAndTell

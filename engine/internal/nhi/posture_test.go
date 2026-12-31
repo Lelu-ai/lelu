@@ -98,6 +98,24 @@ tool_capabilities:
 	assert.Empty(t, ClassifyTool("harmless_helper", pp))
 }
 
+func TestClassifyTool_NoneRemovesBuiltInCapabilities(t *testing.T) {
+	ev := loadPolicy(t, `
+version: "1.0"
+tool_capabilities:
+  none: ["post_process_*"]
+`)
+	pp := ev.PosturePolicy()
+	assert.Equal(t, []ToolCapability{CapEgress}, ClassifyTool("post_process_image", nil))
+	assert.Empty(t, ClassifyTool("post_process_image", pp))
+	assert.Equal(t, []ToolCapability{CapEgress}, ClassifyTool("post_message", pp))
+}
+
+func TestPolicyScope_ManyToolsIsNotScopeSprawl(t *testing.T) {
+	tools := []string{"a", "b", "c", "d", "e", "f", "g"}
+	assert.Empty(t, checkNHI05Overprivileged(&NHIEntry{Name: "s", Type: NHITypePolicyScope, Scopes: tools}))
+	assert.NotEmpty(t, checkNHI05Overprivileged(&NHIEntry{Name: "a", Type: NHITypeRegisteredAgent, Scopes: tools}))
+}
+
 func TestPolicyToolCapabilitiesValidation(t *testing.T) {
 	ev := evaluator.New()
 	err := ev.LoadPolicyBytes([]byte(`
@@ -273,6 +291,53 @@ rules:
     decision: human_review
 `)
 		require.NotNil(t, findCOMBO01(RunChecksWithPolicy(context.Background(), nil, e, ev.PosturePolicy(), nil)))
+	})
+
+	t.Run("conditional allow before the gate still fires COMBO-01", func(t *testing.T) {
+		ev := loadPolicy(t, `
+version: "1.0"
+rules:
+  - id: allow-team-slack
+    match: "slack_post"
+    when: 'args.channel == "#team"'
+    decision: allow
+  - id: gate-slack
+    match: "slack_post"
+    decision: human_review
+`)
+		f := findCOMBO01(RunChecksWithPolicy(context.Background(), nil, e, ev.PosturePolicy(), nil))
+		require.NotNil(t, f, "calls to #team are never reviewed")
+		assert.Contains(t, f.Description, "slack_post")
+	})
+
+	t.Run("conditional allow before a deny still fires COMBO-01", func(t *testing.T) {
+		ev := loadPolicy(t, `
+version: "1.0"
+rules:
+  - id: allow-team-slack
+    match: "slack_post"
+    when: 'args.channel == "#team"'
+    decision: allow
+  - id: deny-slack
+    match: "slack_post"
+    decision: deny
+`)
+		require.NotNil(t, findCOMBO01(RunChecksWithPolicy(context.Background(), nil, e, ev.PosturePolicy(), nil)))
+	})
+
+	t.Run("conditional deny before the gate is cleared", func(t *testing.T) {
+		ev := loadPolicy(t, `
+version: "1.0"
+rules:
+  - id: deny-public-slack
+    match: "slack_post"
+    when: 'args.channel == "#public"'
+    decision: deny
+  - id: gate-slack
+    match: "slack_post"
+    decision: human_review
+`)
+		require.Nil(t, findCOMBO01(RunChecksWithPolicy(context.Background(), nil, e, ev.PosturePolicy(), nil)))
 	})
 
 	t.Run("rule scoped to a different actor still fires COMBO-01", func(t *testing.T) {

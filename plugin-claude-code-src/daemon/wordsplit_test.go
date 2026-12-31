@@ -36,7 +36,7 @@ func TestEvaluate_WordSplitAndWorkingDirectory(t *testing.T) {
 		{"glob, not a variable", "/tmp", `rm -rf lelu-test-build*`, OutcomeAllow},
 		{"a deliberate list in a variable", proj, `FILES="a b"; rm -rf $FILES`, OutcomeDeny},
 		{"split in a non-destructive command", proj, `R=$PWD/x; ls $R`, OutcomeAllow},
-		{"split in a force-push stays an ask", proj, `B="main dev"; git push --force origin $B`, OutcomeAsk},
+		{"split in a force-push", proj, `B="main dev"; git push --force origin $B`, OutcomeDeny},
 
 		// The working directory and the folders above it.
 		{"delete the working directory", proj, `rm -rf .`, OutcomeDeny},

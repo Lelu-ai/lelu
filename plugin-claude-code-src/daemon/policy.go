@@ -14,8 +14,9 @@ type destructiveRule struct {
 	RequireFlags   []string `json:"require_flags,omitempty"`
 	RequireAnyFlag []string `json:"require_any_flag,omitempty"`
 	LongFlags      []string `json:"long_flags,omitempty"`
-	Severity       string   `json:"severity"` // "deny_if_protected" | "ask"
-	Guidance       string   `json:"guidance,omitempty"`
+	Severity       string   `json:"severity"` // "deny_if_protected" | "deny" | "ask"
+	// Guidance tells the agent what to do instead when the rule denies.
+	Guidance string `json:"guidance,omitempty"`
 }
 
 // remoteScriptRule flags a download piped straight into an interpreter
@@ -348,6 +349,8 @@ func (ps *PolicySet) evaluateCall(call CommandCall, home, cwd string) (Decision,
 		switch rule.Severity {
 		case "ask":
 			return Decision{Outcome: OutcomeAsk, Rule: rule.Name, Reason: "matched policy rule " + rule.Name + " — routed to human review"}, true
+		case "deny":
+			return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Reason: "matched policy rule " + rule.Name, Guidance: strings.TrimSpace(rule.Guidance)}, true
 		case "deny_if_protected":
 			if len(call.SplitArgs) > 0 {
 				return Decision{Outcome: OutcomeDeny, Rule: rule.Name, Fixable: true, Reason: "matched policy rule " + rule.Name + ": " + strings.Join(call.SplitArgs, ", ") + " is unquoted and its value splits into several paths, so this would delete paths nobody named. Quote the variable", Guidance: strings.TrimSpace(rule.Guidance)}, true

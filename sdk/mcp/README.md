@@ -16,7 +16,7 @@ This installs a hook that runs before every tool call, outside the model. With b
 |---|---|
 | `d=$HOME; rm -rf "$d"` | ⛔ denies: it sees your home folder behind the variable |
 | edit `.env` | ⛔ denies: protected file |
-| `git push --force origin main` | 🙋 asks you |
+| `git push --force origin main` | ⛔ denies: tells the agent to use a new branch and a pull request |
 | `cat .env`, or read `~/.ssh/id_ed25519` | 🙋 asks you |
 | `curl … \| sh` | 🙋 asks you |
 | `npm test`, `rm -rf node_modules` | passes |

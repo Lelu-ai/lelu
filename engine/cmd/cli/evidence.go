@@ -292,7 +292,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	dw := csv.NewWriter(&decisionsCSV)
 	_ = dw.Write([]string{"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
 		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id", "origin",
-		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks"})
+		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks", "guidance"})
 
 	for _, e := range p.events {
 		if !inWindow(e.Timestamp, o) {
@@ -315,7 +315,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason,
 			strconv.FormatFloat(e.ConfidenceScore, 'f', -1, 64), strconv.FormatBool(e.ProviderSignalPresent),
 			e.PolicyDigest, e.InputHash, e.TraceID, e.Origin,
-			matchedRule, dpConfSource, missingMode, dpChecks})
+			matchedRule, dpConfSource, missingMode, dpChecks, e.Guidance})
 
 		switch kind {
 		case kindAuthorize:

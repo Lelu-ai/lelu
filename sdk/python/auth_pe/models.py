@@ -1217,7 +1217,7 @@ class NHIEntry(BaseModel):
 
     id: str
     tenant_id: str
-    type: str  # "registered_agent" | "shadow_agent" | "credential"
+    type: str  # "registered_agent" | "shadow_agent" | "credential" | "policy_scope"
     name: str
     status: str
     scopes: list[str]

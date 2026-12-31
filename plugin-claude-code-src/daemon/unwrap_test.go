@@ -45,7 +45,7 @@ func TestEvaluate_VariableCopiesAndWrappers(t *testing.T) {
 		{`X=$HOME bash -c 'rm -rf "$X"'`, OutcomeDeny},
 		{`nohup bash -c 'rm -rf ~' &`, OutcomeDeny},
 		{`bash -c "bash -c 'rm -rf ~'"`, OutcomeDeny},
-		{`bash -c 'git push --force origin main'`, OutcomeAsk},
+		{`bash -c 'git push --force origin main'`, OutcomeDeny},
 
 		// Prefix commands before the real one.
 		{`sudo -u root rm -rf ~`, OutcomeDeny},

@@ -3,7 +3,7 @@
 Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks every tool call before it runs and stops the ones you would never have approved:
 
 - **Destructive commands**, including disguised ones: `rm -rf ~/`, `rm -rf $HOME`, `sudo rm -fr /`, reversed and long-form flags. Lelu expands the command the way the shell would, so it sees the real target, not the text. It follows variables the command sets itself (`d=$HOME; rm -rf "$d"`), including assignments that might not run, and reads the command inside `bash -c '…'`, `sh -c`, `eval` and `wsl.exe -- …`. A delete aimed at a variable that isn't set, or at one set by `$(…)`, goes to review. A recursive delete is denied when an unquoted variable splits into several paths (`rm -rf $R` with a space in `R`), and when it targets the working directory or a folder above it, or everything in one (`rm -rf *`). It follows `cd` through the line, so `cd ~ && rm -rf *` is denied and `cd build && rm -rf *` is not. If a `cd` goes somewhere only known at run time, a recursive delete after it goes to review. ([benchmark](https://github.com/Lelu-ai/lelu/blob/main/plugin-claude-code-src/benchmarks/report.md))
-- **Risky git**: force-pushes ask you first. In versions after 0.5.1, so do two commands that look read-only: `git diff`, `log` or `show` with `--output=<file>`, which writes a file, and `git remote show <url>`, which contacts that address.
+- **Risky git**: `git push --force-with-lease` asks you first. So does `git push --force` up to 0.5.1; in later versions it is blocked, and the agent is told to push to a new branch and open a pull request instead. In versions after 0.5.1, asking first also covers two commands that look read-only: `git diff`, `log` or `show` with `--output=<file>`, which writes a file, and `git remote show <url>`, which contacts that address.
 - **Actions you can't take back** (plugin versions after 0.4.1): these ask you first.
   - *git work*: `reset --hard`, `clean -f`, `checkout -- file`, `restore`, `stash drop`, `branch -D`, deleting a remote branch
   - *databases*: `DROP`, `TRUNCATE`, and `DELETE` or `UPDATE` without `WHERE`, passed to `psql`, `mysql`, `sqlite3` and others, including through `docker exec`, a pipe or a here-document; `prisma migrate reset`, `rails db:drop`, `redis-cli flushall`
@@ -116,6 +116,8 @@ A shell command that changes a protected path asks, so `echo … > .git/hooks/pr
 ## What the agent is told
 
 When Lelu blocks a call, the reason names what is protected and ends with "Do not try another way to do this. Stop and tell the user." It leaves that sentence out when the reason says how to fix the command, such as quoting a variable, and for your own hookify rules, whose message is shown as you wrote it. The ledger keeps the reason without that sentence.
+
+In versions after 0.5.1, a rule can say what to do instead. A `destructive_commands` rule with `"severity": "deny"` and a `guidance` text blocks the call and ends the reason with "Do this instead: …" in place of that sentence, so the agent carries on without waiting for you. The default force-push rule does this. The ledger records the text as `guidance`.
 
 ## Reading a secret, then sending data out
 

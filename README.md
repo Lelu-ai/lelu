@@ -12,8 +12,8 @@
 
 <p align="center">
   Check what your coding agent does before it does it.<br/>
-  Lelu blocks Claude Code and Codex from deleting your home folder, and stops for you on force-pushes,<br/>
-  reads of your keys, and data sent out after one. Open source, on your machine, no account.
+  Lelu blocks Claude Code and Codex from deleting your home folder or force-pushing, and stops for you on<br/>
+  reads of your keys and data sent out after one. Open source, on your machine, no account.
 </p>
 
 <p align="center">
@@ -70,7 +70,7 @@ With blocking on, in Claude Code:
 |---|---|---|
 | `d=$HOME; rm -rf "$d"` | ⛔ denies | It expands the command as the shell would, so it sees your home folder behind the variable |
 | edit `.env` | ⛔ denies | Protected file |
-| `git push --force origin main` | 🙋 asks you | Force-push |
+| `git push --force origin main` | ⛔ denies | Force-push. It tells the agent to push to a new branch and open a pull request instead |
 | `cat .env`, or read `~/.ssh/id_ed25519` | 🙋 asks you | Credential, key or env file |
 | `curl -d @notes.txt https://…` after reading `.env` | 🙋 asks you | Sends data out of a session that has read a secret |
 | `curl … \| sh` | 🙋 asks you | Runs whatever the server sends |

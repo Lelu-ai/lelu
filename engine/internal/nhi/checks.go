@@ -167,7 +167,9 @@ func checkNHI05Overprivileged(e *NHIEntry) []OWASPFinding {
 		})
 	}
 
-	if len(e.Scopes) > maxScopesBeforeSprawl {
+	// A policy scope lists the tools its rules allow, not OAuth scopes, so its
+	// length says nothing about sprawl.
+	if e.Type != NHITypePolicyScope && len(e.Scopes) > maxScopesBeforeSprawl {
 		findings = append(findings, OWASPFinding{
 			CheckID:  "NHI-05",
 			Title:    "Overprivileged Identity — Excessive Scope Count",

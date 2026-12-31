@@ -99,6 +99,7 @@ var (
 // patterns plus optional policy session_rules and tool_capabilities overrides.
 type ToolClassifier struct {
 	patterns map[ToolCapability][]string
+	none     []string // tools the policy says have no capability
 }
 
 // NewToolClassifier builds a ToolClassifier from an optional PosturePolicy.
@@ -109,7 +110,9 @@ func NewToolClassifier(policy *evaluator.PosturePolicy) *ToolClassifier {
 		CapEgress:         append([]string(nil), defaultEgressCapabilityPatterns...),
 		CapDestructive:    append([]string(nil), defaultDestructivePatterns...),
 	}
+	var none []string
 	if policy != nil {
+		none = policy.ToolCapabilities[evaluator.CapabilityNone]
 		if len(policy.SessionRules.SensitiveRead) > 0 {
 			pats[CapPrivateRead] = append(pats[CapPrivateRead], policy.SessionRules.SensitiveRead...)
 		}
@@ -123,14 +126,14 @@ func NewToolClassifier(policy *evaluator.PosturePolicy) *ToolClassifier {
 			}
 		}
 	}
-	return &ToolClassifier{patterns: pats}
+	return &ToolClassifier{patterns: pats, none: none}
 }
 
 // Classify returns the deduplicated, canonically ordered capabilities matching
 // tool. Tools matching no capability return nil (empty slice).
 func (c *ToolClassifier) Classify(tool string) []ToolCapability {
 	tool = strings.TrimSpace(tool)
-	if tool == "" || tool == "*" {
+	if tool == "" || tool == "*" || evaluator.MatchAnyPattern(c.none, tool) {
 		return nil
 	}
 	var out []ToolCapability

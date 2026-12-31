@@ -158,6 +158,7 @@ func leluFields(e audit.Event) map[string]any {
 		}
 	}
 	put("tenant_id", e.TenantID)
+	put("guidance", e.Guidance)
 	put("downgraded_scope", e.DowngradedScope)
 	put("input_hash", e.InputHash)
 	put("output_hash", e.OutputHash)

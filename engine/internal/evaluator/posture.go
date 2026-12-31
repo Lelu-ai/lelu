@@ -13,7 +13,12 @@ var ValidToolCapabilities = map[string]bool{
 	"untrusted_input": true,
 	"egress":          true,
 	"destructive":     true,
+	CapabilityNone:    true,
 }
+
+// CapabilityNone is the `tool_capabilities` key for tools the built-in
+// patterns classify wrongly: a tool listed there has no capability.
+const CapabilityNone = "none"
 
 func validateToolCapabilities(tc map[string][]string) error {
 	if len(tc) == 0 {
@@ -26,7 +31,7 @@ func validateToolCapabilities(tc map[string][]string) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !ValidToolCapabilities[k] {
-			return fmt.Errorf("tool_capabilities.%s: unknown capability (must be one of private_read, untrusted_input, egress, destructive)", k)
+			return fmt.Errorf("tool_capabilities.%s: unknown capability (must be one of private_read, untrusted_input, egress, destructive, none)", k)
 		}
 		for i, pat := range tc[k] {
 			if strings.TrimSpace(pat) == "" {
@@ -155,8 +160,12 @@ func (pp *PosturePolicy) IsActionDenied(actor, action string) bool {
 			continue
 		}
 		if rule.When != "" {
-			// Conditional rule: cannot assume unconditional deny or allow.
-			continue
+			// A conditional deny leaves the other calls to the rules below.
+			// Any other conditional decision lets some calls past them.
+			if rule.Decision == "deny" {
+				continue
+			}
+			return false
 		}
 		return rule.Decision == "deny"
 	}
@@ -193,7 +202,11 @@ func (pp *PosturePolicy) IsActionGated(actor, action string) bool {
 			continue
 		}
 		if rule.When != "" {
-			// Conditional gate: some calls to this tool still bypass review.
+			// A conditional gate leaves the other calls to the rules below.
+			// A conditional allow lets some calls out before any of them.
+			if rule.Decision == "allow" {
+				return false
+			}
 			continue
 		}
 		switch rule.Decision {
@@ -243,11 +256,11 @@ func (pp *PosturePolicy) isActionPermittedByScope(scopeName, action string) bool
 		if rule.Actor != "" && !matchGlob(rule.Actor, scopeName) {
 			continue
 		}
+		if rule.Decision == "allow" {
+			return true // with a condition, for some calls
+		}
 		if rule.When != "" {
 			continue
-		}
-		if rule.Decision == "allow" {
-			return true
 		}
 		if rule.Decision == "deny" {
 			return false

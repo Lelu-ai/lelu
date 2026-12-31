@@ -650,12 +650,12 @@ export interface OAuthClient {
 
 // ─── NHI Discovery + ISPM ────────────────────────────────────────────────────
 
-export type NHIType = "registered_agent" | "shadow_agent" | "credential";
+export type NHIType = "registered_agent" | "shadow_agent" | "credential" | "policy_scope";
 export type NHIStatus = "active" | "shadow" | "suspended" | "revoked" | "stale";
 export type NHIRiskLevel = "critical" | "high" | "medium" | "low" | "none";
 
 export interface OWASPFinding {
-  checkId: string;       // e.g. "NHI-05"
+  checkId: string;       // e.g. "NHI-05" or "COMBO-01"
   title: string;
   severity: "critical" | "high" | "medium" | "low";
   description: string;

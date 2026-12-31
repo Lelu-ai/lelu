@@ -99,8 +99,33 @@ When a deny rule with `guidance` matches, the engine returns `guidance` alongsid
   Do this instead: Push to a new branch and open a pull request instead.
   ```
 - **MCP authorization tool (`lelu_agent_authorize`)**: Forwards `guidance` and `next_step: "Do this instead: <guidance>"` in the JSON decision payload.
-- **Claude Code / Codex hook (`plugin-claude-code`)**: Rules with `guidance` surface `"Do this instead: <guidance>"` in `permissionDecisionReason` when a call is denied.
+- **Claude Code / Codex hook (`plugin-claude-code`)**: The hook has its own rules, in `policies/defaults.json`. When one with `guidance` denies a call, `permissionDecisionReason` ends with `"Do this instead: <guidance>"`. The default rule for `git push --force` does this, in plugin versions after 0.5.1.
 
 ### Audit trail
 
-Whenever a denied call carries `guidance`, Lelu records `guidance` next to `reason` in the audit event and includes it in the signed receipt (`omitempty`, so existing audit chains without `guidance` verify identically). Reviewers inspecting the audit log can see both why the action was blocked and what the agent was instructed to do instead.
+Whenever a denied call carries `guidance`, Lelu records `guidance` next to `reason` in the audit event and includes it in the signed receipt (`omitempty`, so existing audit chains without `guidance` verify identically). Reviewers inspecting the audit log can see both why the action was blocked and what the agent was instructed to do instead. `lelu-cli audit evidence` writes it in the last column of `events.csv`, and the SIEM exports carry it too.
+
+## Risky tool combinations (`COMBO-01`)
+
+An agent that can read private data, read content other people wrote (web pages, email, issues) and send data out can be steered into leaking that data, even when each tool is fine on its own. [Session taint](SESSION_TAINT.md) catches this while the agent runs. The `COMBO-01` posture check finds it before the agent runs, from the tools the agent can reach.
+
+The check reads the scopes an agent was registered with, the `agent_scopes`, `roles` and `rules` in the policy, and the tools MCP servers have listed through `lelu-mcp proxy`. The finding names the tools behind each capability. It appears in `GET /v1/nhi` (admin key) and, for agents registered there, on the dashboard's Security page.
+
+To clear it, do one of these:
+
+- send every outgoing tool to `human_review`, or `deny` or redirect it. A rule with a `when` condition is not enough, because some calls still go through;
+- add a `session_rules` block that covers the private reads and the outgoing tools (engine only);
+- split the tools between separate agents.
+
+Tools are classified by name. Add your own with `tool_capabilities`, or list a tool under `none` when the built-in patterns get it wrong:
+
+```yaml
+tool_capabilities:
+  private_read: ["ledger_inspect*"]
+  untrusted_input: ["partner_feed*"]
+  egress: ["relay_out*"]
+  destructive: ["nuke_*"]
+  none: ["post_process_*"]   # matches the built-in "post_*", but sends nothing
+```
+
+Limits: a tool whose name says nothing about what it does is not classified. A `*` in a role is not expanded unless an MCP server has listed its tools. The dashboard check uses the registered scopes and the built-in patterns only. With a Rego or Cedar policy, the check sees only the registered scopes, so a policy change can't clear the finding.

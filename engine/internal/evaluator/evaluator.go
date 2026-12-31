@@ -237,7 +237,8 @@ type Policy struct {
 	UserPermissions *UserPermissions `yaml:"user_permissions,omitempty"`
 	// ToolCapabilities overrides or extends capability tags for matching tool
 	// patterns, used by NHI posture checks (COMBO-01). Valid keys are
-	// "private_read", "untrusted_input", "egress", and "destructive".
+	// "private_read", "untrusted_input", "egress", "destructive", and "none"
+	// for tools the built-in patterns should not classify.
 	ToolCapabilities map[string][]string `yaml:"tool_capabilities,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built

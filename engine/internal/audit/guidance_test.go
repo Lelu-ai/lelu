@@ -88,3 +88,29 @@ func TestSignedChainWithGuidanceVerifiesAndDetectsTampering(t *testing.T) {
 		t.Fatalf("expected tampered guidance to fail VerifyChain at index 0, got %d", badIdx)
 	}
 }
+
+// A Rego policy can put a call's arguments in its guidance, so the payload
+// modes clean it the way they clean the reason.
+func TestPayloadModes_CleanGuidance(t *testing.T) {
+	for _, mode := range []string{"redact", "hash"} {
+		pol, err := NewPayloadPolicy(mode, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := pol.Apply(Event{
+			Actor: "a", Action: "login",
+			Args:     map[string]any{"password": "hunter2-correct-horse"},
+			Guidance: "Use the vault instead of hunter2-correct-horse.",
+		})
+		if strings.Contains(e.Guidance, "hunter2") || !strings.HasPrefix(e.Guidance, "Use the vault instead of ") {
+			t.Errorf("%s mode: guidance = %q", mode, e.Guidance)
+		}
+	}
+	full, err := NewPayloadPolicy("full", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := full.Apply(Event{Guidance: "Open a pull request."}); e.Guidance != "Open a pull request." {
+		t.Errorf("full mode changed guidance: %q", e.Guidance)
+	}
+}

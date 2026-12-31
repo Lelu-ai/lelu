@@ -502,6 +502,7 @@ jobs:
         run: |
           npm run test:engine-proxy
           npm run test:sandbox-policy
+          npm run test:nhi-scoring
 
       - name: Build UI
         working-directory: platform/ui

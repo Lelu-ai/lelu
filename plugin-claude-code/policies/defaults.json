@@ -22,7 +22,8 @@
       "long_flags": [
         "force"
       ],
-      "severity": "ask"
+      "severity": "deny",
+      "guidance": "Push to a new branch and open a pull request instead."
     },
     {
       "name": "force-push-with-lease",

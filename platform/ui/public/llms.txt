@@ -15,6 +15,7 @@ Lelu is an authorization engine for AI agents with confidence-aware policy enfor
 - CLI & MCP: /docs/concepts/cli
 - MCP enforcing proxy: /docs/integrations/mcp#proxy
 - Approvals: /docs/approvals
+- Add human approval to the GitHub MCP server: /docs/guides/github-mcp-approval
 - Audit trail (verify, replay, evidence): /docs/audit-trail
 - Skills: /docs/concepts/skills
 - For security teams: /security

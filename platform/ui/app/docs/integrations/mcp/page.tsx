@@ -150,6 +150,8 @@ claude mcp add --transport sse lelu http://localhost:3001/sse \\
           <p className="text-zinc-600 dark:text-zinc-400">
             Full options: the 
             <a href="https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy" className="text-blue-600 dark:text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">lelu-mcp reference</a>.
+            Step by step with a real server:{" "}
+            <a href="/docs/guides/github-mcp-approval" className="text-blue-600 dark:text-blue-400 hover:underline">add human approval to the GitHub MCP server</a>.
           </p>
         </section>
 

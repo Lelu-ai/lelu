@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import {
-  findChecksum, sha256Hex, starterPolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
+  findChecksum, sha256Hex, starterPolicy, repairStarterPolicy, ensurePolicy, resolvePreset, POLICY_PRESETS, ensureLocalSecrets, SECRET_PATH_RE,
   reviewerKeyPath, LOCAL_REVIEWER_NAME, createLineRelay, relayLines,
   reviewerKeyHashPath, reviewerEngineEnv, reviewerKeyNotice, reviewerSecretSha256, resolveReviewerCredential,
   PATH_KEY_RE, policyEngineWarning, STARTER_POLICY_MIN_ENGINE_VERSION,
@@ -499,6 +499,46 @@ describe("starterPolicy with a Windows path", () => {
     for (const preset of ["general", "coding-agent"] as const) {
       const line = starterPolicy(preset, file).split("\n").find((l) => l.includes("Default-deny:"))!;
       expect(JSON.parse(line.slice(line.indexOf('"')))).toContain(file);
+    }
+  });
+});
+
+describe("a starter policy an older lelu-mcp wrote on Windows (#454)", () => {
+  const file = "~\\.lelu\\policy.yaml";
+  // As written before 0.1.10: the path's backslashes were not escaped.
+  const broken = (preset: "general" | "coding-agent") => starterPolicy(preset, file).replace(JSON.stringify(file).slice(1, -1), () => file);
+
+  it("is repaired to what is written today, and only once", () => {
+    for (const preset of ["general", "coding-agent"] as const) {
+      expect(broken(preset)).not.toBe(starterPolicy(preset, file));
+      expect(repairStarterPolicy(broken(preset))).toBe(starterPolicy(preset, file));
+      expect(repairStarterPolicy(starterPolicy(preset, file))).toBeUndefined();
+    }
+    expect(repairStarterPolicy(starterPolicy("general", "~/.lelu/policy.yaml"))).toBeUndefined();
+  });
+
+  it("keeps the user's own edits and line endings", () => {
+    const mine = '  - id: mine\r\n    match: "x"\r\n    decision: deny\r\n    reason: "C:\\\\tmp is mine"\r\n';
+    const fixed = repairStarterPolicy(mine + broken("general").replaceAll("\n", "\r\n"));
+    expect(fixed).toBe(mine + starterPolicy("general", file).replaceAll("\n", "\r\n"));
+  });
+
+  it("is repaired in place on start, and a good file is not rewritten", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lelu-mcp-repair-"));
+    const before = process.env["LELU_POLICY_PATH"];
+    const p = path.join(dir, "policy.yaml");
+    process.env["LELU_POLICY_PATH"] = p;
+    try {
+      fs.writeFileSync(p, broken("general"));
+      expect(await ensurePolicy("general")).toBe(p);
+      expect(fs.readFileSync(p, "utf8")).toBe(starterPolicy("general", file));
+      const old = new Date(2020, 0, 1);
+      fs.utimesSync(p, old, old);
+      await ensurePolicy("general");
+      expect(fs.statSync(p).mtime).toEqual(old);
+    } finally {
+      if (before === undefined) delete process.env["LELU_POLICY_PATH"]; else process.env["LELU_POLICY_PATH"] = before;
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

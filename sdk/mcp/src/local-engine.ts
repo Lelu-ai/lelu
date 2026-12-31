@@ -1583,12 +1583,41 @@ export function defaultPolicyPath(preset: PolicyPreset): string {
   return path.join(leluHome(), preset === "general" ? "policy.yaml" : `policy.${preset}.yaml`);
 }
 
-async function ensurePolicy(preset: PolicyPreset): Promise<string> {
+/**
+ * lelu-mcp before 0.1.10 wrote a Windows path unescaped into the starter
+ * policy's default-deny reason, which is not valid YAML, so the engine refused
+ * the file (#454). Returns the policy with that line escaped, or undefined
+ * when it doesn't have the problem. Nothing else is changed.
+ */
+export function repairStarterPolicy(policy: string): string | undefined {
+  let changed = false;
+  const fixed = policy.replace(
+    /^( {4}reason: )"(Default-deny: no rule allows this action\. Add one to [^"\r\n]* and restart\.)"/gm,
+    (line, key: string, text: string) => {
+      if (!text.replaceAll("\\\\", "").includes("\\")) return line; // every backslash is escaped
+      changed = true;
+      return key + JSON.stringify(text);
+    },
+  );
+  return changed ? fixed : undefined;
+}
+
+export async function ensurePolicy(preset: PolicyPreset): Promise<string> {
   const policyPath = process.env["LELU_POLICY_PATH"] || defaultPolicyPath(preset);
   if (!fs.existsSync(policyPath)) {
     await fsp.mkdir(path.dirname(policyPath), { recursive: true, mode: 0o700 });
     await fsp.writeFile(policyPath, starterPolicy(preset, displayPath(policyPath)), { encoding: "utf8", mode: 0o600 });
     console.error(`[lelu-mcp] Starter policy (${preset}) written to ${policyPath} — edit it to change the rules`);
+    return policyPath;
+  }
+  try {
+    const fixed = repairStarterPolicy(await fsp.readFile(policyPath, "utf8"));
+    if (fixed !== undefined) {
+      await fsp.writeFile(policyPath, fixed, "utf8");
+      console.error(`[lelu-mcp] Repaired the default-deny reason in ${policyPath}: an older lelu-mcp wrote a path there that the engine can't read`);
+    }
+  } catch {
+    // Not readable or writable here: the engine reports what is wrong with it.
   }
   return policyPath;
 }

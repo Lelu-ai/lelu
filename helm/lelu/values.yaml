@@ -46,6 +46,7 @@ engine:
     REGO_POLICY_PATH: ""
     REGO_POLICY_QUERY: data.lelu.authz
     INCIDENT_WEBHOOK_URL: ""
+    # Per attempt; a failed post is tried up to 3 times.
     INCIDENT_WEBHOOK_TIMEOUT_MS: "2000"
     # Turn on at most one; with none, events are posted as plain JSON.
     INCIDENT_WEBHOOK_SLACK_MODE: ""

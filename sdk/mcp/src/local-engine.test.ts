@@ -239,6 +239,12 @@ describe("starterPolicy", () => {
       expect(ids.indexOf(id), id).toBeLessThan(ids.indexOf("review-create"));
     }
     expect(yaml).toContain(`- id: review-create\n    match: "create_*"\n    decision: human_review\n`);
+    // Engine 0.4.2 ignores except, so the release lookups need rules of their own.
+    expect(yaml).toContain(`- id: review-release\n    match: "*release*"\n    decision: human_review\n`);
+    for (const id of ["allow-list-releases", "allow-get-latest-release", "allow-get-release-by-tag"]) {
+      expect(ids, id).toContain(id);
+      expect(ids.indexOf(id), id).toBeLessThan(ids.indexOf("review-release"));
+    }
     expect(ids).not.toContain("allow-create");
     expect(ids).not.toContain("allow-create-verb");
     expect(new Set(ids).size).toBe(ids.length);

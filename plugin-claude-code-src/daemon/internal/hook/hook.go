@@ -21,6 +21,8 @@ package hook
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -61,6 +63,33 @@ type hookInput struct {
 		Glob    string `json:"glob"`
 		Pattern string `json:"pattern"`
 	} `json:"tool_input"`
+
+	// rawToolInput is tool_input as received, for editHash.
+	rawToolInput json.RawMessage
+}
+
+// parseHookInput decodes the hook's stdin.
+func parseHookInput(raw []byte) (hookInput, error) {
+	var in hookInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return in, err
+	}
+	var rest struct {
+		ToolInput json.RawMessage `json:"tool_input"`
+	}
+	if err := json.Unmarshal(raw, &rest); err != nil {
+		return in, err
+	}
+	in.rawToolInput = rest.ToolInput
+	return in, nil
+}
+
+// editHash identifies one edit for loop detection. It covers the whole tool
+// input, so it also tells apart edits whose text the daemon is not sent:
+// MultiEdit's list of edits, NotebookEdit's new source, a Codex patch.
+func editHash(toolInput []byte) string {
+	sum := sha256.Sum256(toolInput)
+	return hex.EncodeToString(sum[:])
 }
 
 type hookSpecificOutput struct {
@@ -79,7 +108,20 @@ type hookOutput struct {
 	HookSpecificOutput hookSpecificOutput `json:"hookSpecificOutput"`
 }
 
+const usage = `usage: lelu-hook [--codex]
+
+Reads a PreToolUse hook call as JSON on standard input, asks lelu-daemon for a
+decision and prints the hook's answer. The daemon is started if needed.
+
+  --codex        read and write Codex CLI's hook format
+  -v, --version  print the version
+  -h, --help     print this help`
+
 func Main() {
+	if daemon.HandleInfoFlags(os.Stdout, os.Args[1:], "lelu-hook", usage) {
+		return
+	}
+
 	// `lelu-hook --codex` (or `lelu hook --codex`) speaks Codex CLI's hook
 	// format instead; see codex.go.
 	for _, a := range os.Args[1:] {
@@ -95,8 +137,8 @@ func Main() {
 		return
 	}
 
-	var in hookInput
-	if err := json.Unmarshal(raw, &in); err != nil {
+	in, err := parseHookInput(raw)
+	if err != nil {
 		print_(cannotCheck("could not parse hook input JSON: "+err.Error(), failClosed()))
 		return
 	}
@@ -120,6 +162,11 @@ func requestFrom(in hookInput) daemon.Request {
 	if in.ToolName == "Glob" {
 		glob = in.ToolInput.Pattern
 	}
+	inputHash := ""
+	switch in.ToolName {
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		inputHash = editHash(in.rawToolInput)
+	}
 	return daemon.Request{
 		SessionID:      in.SessionID,
 		Tool:           in.ToolName,
@@ -131,6 +178,7 @@ func requestFrom(in hookInput) daemon.Request {
 		URL:            in.ToolInput.URL,
 		Path:           in.ToolInput.Path,
 		Glob:           glob,
+		InputHash:      inputHash,
 		Cwd:            in.Cwd,
 		TranscriptPath: in.TranscriptPath,
 		Env:            currentEnv(),
@@ -199,12 +247,12 @@ func decisionFor(resp daemon.Response) hookOutput {
 		out.PermissionDecision = "ask"
 		out.PermissionDecisionReason = resp.Reason
 	default:
-		// No rule fired (or shadow mode reported what it would have done).
-		// Leave PermissionDecision empty so Claude Code's own prompt,
-		// permission rules and auto-mode classifier still apply.
-		if resp.Shadow && resp.Reason != "" {
-			out.AdditionalContext = resp.Reason
-		}
+		// No rule fired, or shadow mode let the call through. Leave
+		// PermissionDecision empty so Claude Code's own prompt, permission
+		// rules and auto-mode classifier still apply. What shadow mode would
+		// have done goes to the ledger only: additionalContext reaches the
+		// model, which could then act differently than it does without Lelu
+		// (#417).
 	}
 
 	return hookOutput{HookSpecificOutput: out}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,10 +85,60 @@ func TestLoopKey_BashUsesCommand(t *testing.T) {
 	}
 }
 
-func TestLoopKey_EditUsesFilePath(t *testing.T) {
-	got := LoopKey(Request{Tool: "Edit", FilePath: "/tmp/foo.txt"})
-	if got != "Edit:/tmp/foo.txt" {
-		t.Errorf("LoopKey = %q", got)
+func TestLoopKey_EditUsesFilePathAndInput(t *testing.T) {
+	for _, tool := range []string{"Edit", "Write", "MultiEdit", "NotebookEdit"} {
+		base := Request{Tool: tool, FilePath: "/tmp/foo.txt", InputHash: "aa"}
+		otherEdit, otherFile := base, base
+		otherEdit.InputHash = "bb"
+		otherFile.FilePath = "/tmp/bar.txt"
+		if LoopKey(base) == LoopKey(otherEdit) {
+			t.Errorf("%s: two different edits to one file share a key", tool)
+		}
+		if LoopKey(base) == LoopKey(otherFile) {
+			t.Errorf("%s: edits to two files share a key", tool)
+		}
+		if LoopKey(base) != LoopKey(base) {
+			t.Errorf("%s: the same edit must keep its key", tool)
+		}
+	}
+}
+
+// A loop is raised once per RepeatThreshold repeats, not on every repeat after
+// the first report (#417), and a loop that keeps going is raised again.
+func TestLoopTracker_ReportsOncePerThresholdRepeats(t *testing.T) {
+	lt := NewLoopTracker()
+	cfg := LoopConfig{Enabled: true, RepeatThreshold: 5, WindowSeconds: 300}
+	now := time.Now()
+
+	var flagged []int
+	for i := 1; i <= 12; i++ {
+		// Another action in between must neither reset nor add to the count.
+		lt.Check(cfg, "s1", "Bash:other-"+string(rune('a'+i)), now)
+		if isLoop, count := lt.Check(cfg, "s1", "Bash:npm test", now); isLoop {
+			flagged = append(flagged, i)
+			if count != 5 {
+				t.Errorf("call %d: count = %d, want 5", i, count)
+			}
+		}
+	}
+	if len(flagged) != 2 || flagged[0] != 5 || flagged[1] != 10 {
+		t.Errorf("flagged calls %v, want [5 10]", flagged)
+	}
+}
+
+func TestLoopReason_NamesWhatRepeated(t *testing.T) {
+	cases := []struct {
+		req  Request
+		want string
+	}{
+		{Request{Tool: "Bash", Command: "npm test"}, "the same command has been run 5 times in this session within 300s"},
+		{Request{Tool: "Edit", FilePath: "/p/a.go"}, "the same change to /p/a.go has been made 5 times"},
+		{Request{Tool: "WebFetch", URL: "https://example.com"}, "the same URL has been fetched 5 times"},
+	}
+	for _, tc := range cases {
+		if got := loopReason(tc.req, 5, 300); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: reason %q does not contain %q", tc.req.Tool, got, tc.want)
+		}
 	}
 }
 

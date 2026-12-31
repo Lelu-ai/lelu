@@ -17,7 +17,19 @@ import (
 	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 )
 
+const usage = `usage: lelu-daemon
+
+Serves decisions to lelu-hook on a unix socket in the data directory
+(LELU_DATA_DIR, default ~/.lelu/claude-plugin) until it is stopped.
+
+  -v, --version  print the version
+  -h, --help     print this help`
+
 func Main() {
+	if daemon.HandleInfoFlags(os.Stdout, os.Args[1:], "lelu-daemon", usage) {
+		return
+	}
+
 	dataDir := dataDir()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		log.Fatalf("lelu-daemon: creating data dir: %v", err)

@@ -90,9 +90,8 @@ func codexOutputFor(in codexInput, ask func(daemon.Request) (daemon.Response, er
 		if err != nil {
 			return codexCannotCheck(unreachableMessage(err), failClosed()), true
 		}
-		// The strictest outcome wins; among equals, keep one with a reason
-		// so a shadow-mode note for any file of a patch is not lost.
-		if r := outcomeRank(resp.Outcome); r > rank || (r == rank && strictest.Reason == "" && resp.Reason != "") {
+		// The strictest outcome wins.
+		if r := outcomeRank(resp.Outcome); r > rank {
 			strictest, rank = resp, r
 		}
 	}
@@ -141,6 +140,7 @@ func codexRequests(in codexInput) []daemon.Request {
 			req := base
 			req.Tool = f.tool
 			req.FilePath = resolvePatchPath(f.path, in.Cwd)
+			req.InputHash = editHash(in.ToolInput)
 			reqs = append(reqs, req)
 		}
 		return reqs
@@ -279,7 +279,8 @@ func outcomeRank(o daemon.Outcome) int {
 }
 
 // codexDecisionFor maps a daemon response to Codex's output. Deny and ask
-// both block. Anything else prints nothing, or only the shadow-mode note.
+// both block. Anything else prints nothing, including a call shadow mode let
+// through: the ledger has what it would have done.
 func codexDecisionFor(resp daemon.Response) (hookOutput, bool) {
 	out := hookSpecificOutput{HookEventName: "PreToolUse"}
 	switch resp.Outcome {
@@ -290,10 +291,7 @@ func codexDecisionFor(resp daemon.Response) (hookOutput, bool) {
 		out.PermissionDecision = "deny"
 		out.PermissionDecisionReason = codexAskPrefix + resp.Reason
 	default:
-		if !(resp.Shadow && resp.Reason != "") {
-			return hookOutput{}, false
-		}
-		out.AdditionalContext = resp.Reason
+		return hookOutput{}, false
 	}
 	return hookOutput{HookSpecificOutput: out}, true
 }

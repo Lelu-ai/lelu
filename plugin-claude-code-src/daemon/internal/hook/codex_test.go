@@ -141,7 +141,7 @@ func TestCodexDecisionFor_OnlyDenyBlocks(t *testing.T) {
 		{"deny", lelu.Response{Outcome: lelu.OutcomeDeny, Reason: "destructive"}, true, true, "destructive"},
 		{"ask becomes deny", lelu.Response{Outcome: lelu.OutcomeAsk, Reason: "needs review"}, true, true, "Codex hooks cannot ask"},
 		{"allow prints nothing", lelu.Response{Outcome: lelu.OutcomeAllow}, false, false, ""},
-		{"shadow note only", lelu.Response{Outcome: lelu.OutcomeAllow, Shadow: true, Reason: "[shadow mode] would have been deny: x"}, true, false, ""},
+		{"shadow catch prints nothing", lelu.Response{Outcome: lelu.OutcomeAllow, Shadow: true, Reason: "[shadow mode] would have been deny: x"}, false, false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,11 +275,26 @@ func TestCodexOutputFor_ShadowModeNeverBlocksOrdinaryRules(t *testing.T) {
 	ask := func(r lelu.Request) (lelu.Response, error) { return engine.Decide(r), nil }
 
 	out, ok := codexOutputFor(codexFixture(t, "Bash", `{"command":"rm -rf $HOME"}`), ask)
-	if ok && out.HookSpecificOutput.PermissionDecision != "" {
-		t.Fatalf("shadow mode blocked: %+v", out)
+	if ok {
+		t.Fatalf("shadow mode must print nothing, so the model isn't told what Lelu would have done: %+v", out)
 	}
-	if !ok || !strings.Contains(out.HookSpecificOutput.AdditionalContext, "shadow mode") {
-		t.Errorf("shadow mode should still report what it would have done: %+v", out)
+}
+
+// Different patches to one file are not a loop; the same patch repeated is.
+func TestCodexRequests_PatchHashTellsPatchesApart(t *testing.T) {
+	patch := func(line string) lelu.Request {
+		in := codexFixture(t, "apply_patch", `{"command":"*** Begin Patch\n*** Update File: main.go\n@@\n-a\n+`+line+`\n*** End Patch"}`)
+		reqs := codexRequests(in)
+		if len(reqs) != 1 {
+			t.Fatalf("got %d requests, want 1", len(reqs))
+		}
+		return reqs[0]
+	}
+	if lelu.LoopKey(patch("b")) == lelu.LoopKey(patch("c")) {
+		t.Error("two different patches to one file share a loop key")
+	}
+	if lelu.LoopKey(patch("b")) != lelu.LoopKey(patch("b")) {
+		t.Error("the same patch must keep its loop key")
 	}
 }
 

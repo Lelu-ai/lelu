@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"sync"
 	"time"
 )
@@ -36,8 +37,13 @@ func NewLoopTracker() *LoopTracker {
 }
 
 // Check records this action under (sessionID, key) and reports whether it
-// has now recurred at least cfg.RepeatThreshold times within the trailing
+// has now recurred cfg.RepeatThreshold times within the trailing
 // cfg.WindowSeconds for that session.
+//
+// Reporting a loop starts the count for that key again, so a loop is reported
+// once every RepeatThreshold repeats rather than on every repeat after the
+// first report. It is not reported only once: the daemon doesn't learn whether
+// the user approved, and a loop that keeps going should be raised again.
 func (lt *LoopTracker) Check(cfg LoopConfig, sessionID, key string, now time.Time) (isLoop bool, count int) {
 	if !cfg.Enabled || sessionID == "" || key == "" {
 		return false, 0
@@ -55,7 +61,6 @@ func (lt *LoopTracker) Check(cfg LoopConfig, sessionID, key string, now time.Tim
 		}
 	}
 	kept = append(kept, loopEvent{key: key, ts: now})
-	lt.history[sessionID] = kept
 
 	for _, e := range kept {
 		if e.key == key {
@@ -63,22 +68,50 @@ func (lt *LoopTracker) Check(cfg LoopConfig, sessionID, key string, now time.Tim
 		}
 	}
 
-	return count >= cfg.RepeatThreshold, count
+	isLoop = count >= cfg.RepeatThreshold
+	if isLoop {
+		others := kept[:0]
+		for _, e := range kept {
+			if e.key != key {
+				others = append(others, e)
+			}
+		}
+		kept = others
+	}
+	lt.history[sessionID] = kept
+
+	return isLoop, count
 }
 
 // LoopKey builds the identity a repeated action is tracked under — the
-// exact tool + exact command/path, not a fuzzy similarity match. Exact
+// exact tool + exact command, URL or edit, not a fuzzy similarity match. Exact
 // repetition is the actual signature seen in the real runaway-loop and
-// recursive-sub-agent issues this is meant to catch.
+// recursive-sub-agent issues this is meant to catch. An edit's key includes
+// InputHash, so several different edits to one file are not a loop.
 func LoopKey(req Request) string {
 	switch req.Tool {
 	case "Bash":
 		return "Bash:" + req.Command
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
-		return req.Tool + ":" + req.FilePath
+		return req.Tool + ":" + req.FilePath + ":" + req.InputHash
 	case "WebFetch":
 		return "WebFetch:" + req.URL
 	default:
 		return ""
 	}
+}
+
+// loopReason explains a loop-detection ask by what repeated.
+func loopReason(req Request, count, windowSeconds int) string {
+	what := "the same call has been made"
+	switch req.Tool {
+	case "Bash":
+		what = "the same command has been run"
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		what = "the same change to " + req.FilePath + " has been made"
+	case "WebFetch":
+		what = "the same URL has been fetched"
+	}
+	return fmt.Sprintf("%s %d times in this session within %ds — possible runaway loop, routing to human review",
+		what, count, windowSeconds)
 }

@@ -15,9 +15,18 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon"
 	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon/internal/daemonmain"
 	"github.com/lelu-ai/lelu/plugin-claude-code-src/daemon/internal/hook"
 )
+
+const usage = `usage: lelu hook [--codex]
+       lelu daemon
+
+Run as lelu-hook or lelu-daemon, it does the same without the subcommand.
+
+  -v, --version  print the version
+  -h, --help     print this help`
 
 func main() {
 	switch role(os.Args) {
@@ -26,7 +35,10 @@ func main() {
 	case "daemon":
 		daemonmain.Main()
 	default:
-		fmt.Fprintln(os.Stderr, "usage: lelu hook [--codex] | lelu daemon (or run it as lelu-hook / lelu-daemon)")
+		if daemon.HandleInfoFlags(os.Stdout, os.Args[1:], "lelu", usage) {
+			return
+		}
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 }

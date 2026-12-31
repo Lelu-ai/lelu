@@ -19,6 +19,7 @@ type Request struct {
 	URL            string            `json:"url,omitempty"`        // WebFetch
 	Path           string            `json:"path,omitempty"`       // Grep, Glob: folder or file searched
 	Glob           string            `json:"glob,omitempty"`       // Grep's glob, Glob's pattern
+	InputHash      string            `json:"input_hash,omitempty"` // edit tools: hash of the whole tool input, for LoopKey
 	Cwd            string            `json:"cwd"`
 	TranscriptPath string            `json:"transcript_path,omitempty"`
 	Env            map[string]string `json:"env,omitempty"`
@@ -93,8 +94,7 @@ func (e *Engine) Decide(req Request) Response {
 			real = Response{
 				Outcome: OutcomeAsk,
 				Rule:    "loop-detection",
-				Reason: fmt.Sprintf("this exact action has repeated %d times in this session within the last %ds — possible runaway loop, routing to human review",
-					count, e.Policy.LoopDetection.WindowSeconds),
+				Reason:  loopReason(req, count, e.Policy.LoopDetection.WindowSeconds),
 			}
 		}
 	}

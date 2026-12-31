@@ -84,6 +84,11 @@ func ToOCSF(e audit.Event, p Product) map[string]any {
 		// appear in a SIEM as an enforced Allow or Block decision.
 		d = ocsfDecision{99, "Other", 17, "Logged", 1, "Informational"}
 	}
+	if e.ShadowMode && e.Decision != "allowed" {
+		// Shadow mode let the call through, so it must not appear as
+		// blocked or held. unmapped.lelu has the decision and the marker.
+		d = ocsfDecision{99, "Other", 17, "Logged", 1, "Informational"}
+	}
 	user := map[string]any{"name": e.Actor, "uid": e.Actor}
 	if e.TenantID != "" {
 		user["org"] = map[string]any{"uid": e.TenantID}
@@ -185,6 +190,10 @@ func leluFields(e audit.Event) map[string]any {
 	if e.Enforced != nil {
 		m["enforced"] = *e.Enforced
 	}
+	if e.ShadowMode {
+		m["shadow_mode"] = true
+	}
+	put("review_id", e.ReviewID)
 	put("prev_hash", e.PrevHash)
 	put("signature", e.Signature)
 	put("kid", e.KeyID)

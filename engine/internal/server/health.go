@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -82,10 +84,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"reviewer_credentials":   h.hasReviewerCredentials(),
 		"authenticated_reviewer": h.hasReviewerCredentials(),
 	}
-	deps["auth_mode"] = map[string]any{
-		"platform_keys": h.keyVerify != nil,
-		"static_admin":  h.keyVerify == nil,
-	}
+	deps["auth_mode"] = h.authModeDetail()
 	deps["rate_limiting"] = map[string]any{"enabled": h.rateLimit.Enabled()}
 
 	overall := "ok"
@@ -101,12 +100,34 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"status":  overall,
 		"service": "lelu-engine",
 		"version": Version,
+		"mode":    h.mode,
 	}
 	if len(deps) > 0 {
 		payload["dependencies"] = deps
 	}
 
 	writeJSON(w, status, payload)
+}
+
+// authModeDetail says which kinds of credential the engine accepts, by the
+// same rules as the auth middleware.
+func (h *Handler) authModeDetail() map[string]any {
+	var agentOrAdmin, reviewers bool
+	if h.credStore != nil {
+		agentOrAdmin = len(h.credStore.AgentNames()) > 0 || h.credStore.HasAdmin()
+		reviewers = len(h.credStore.ReviewerNames()) > 0
+	}
+	staticAdmin := !h.strictAuth && h.apiKey != ""
+	return map[string]any{
+		"platform_keys": h.keyVerify != nil,
+		// The single API_KEY, which has full admin authority.
+		"static_admin": staticAdmin,
+		"role_keys":    agentOrAdmin || reviewers,
+		"strict":       h.strictAuth,
+		// LELU_DEV_INSECURE with no other credential: every caller is admin.
+		"dev_insecure": !agentOrAdmin && !staticAdmin && h.keyVerify == nil && !h.strictAuth &&
+			strings.EqualFold(strings.TrimSpace(os.Getenv("LELU_DEV_INSECURE")), "true"),
+	}
 }
 
 // Version is the engine release, injected at build time with

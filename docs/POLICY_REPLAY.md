@@ -5,7 +5,8 @@ policy and reports what would change. Use it to:
 
 - Move from shadow mode to enforcement. In shadow mode the engine records its
   real decision in the audit log and only then lets the call through, so the
-  log shows exactly what enforcement would have blocked.
+  log shows exactly what enforcement would have blocked. Those events carry
+  `"shadow_mode": true`.
 - Review a policy change before it ships, by hand or in CI.
 
 ## Run it

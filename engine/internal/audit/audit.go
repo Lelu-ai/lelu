@@ -198,6 +198,14 @@ type Event struct {
 	// compliance events so they are never confused with enforced decisions
 	// in the audit log, dashboard, or SIEM export.
 	Enforced *bool `json:"enforced,omitempty"`
+	// ShadowMode is true when the engine ran with LELU_MODE=shadow, so
+	// Decision is what enforcement would have done and the call was let
+	// through (#418). Signed; absent in enforce mode.
+	ShadowMode bool `json:"shadow_mode,omitempty"`
+	// ReviewID is the review this decision opened or joined, so the log alone
+	// ties a held call to the review:approve or review:deny event about it
+	// (#418). Signed; absent when there is no review.
+	ReviewID string `json:"review_id,omitempty"`
 
 	// Args, EngineResource and PayloadText are inputs to the payload policy
 	// and are never written: Log clears them before the event is queued.
@@ -661,6 +669,9 @@ type receiptCore struct {
 	// canonicalize identically to before these fields existed.
 	Source   string `json:"source,omitempty"`
 	Enforced *bool  `json:"enforced,omitempty"`
+	// omitempty: events without them canonicalize as before (#418).
+	ShadowMode bool   `json:"shadow_mode,omitempty"`
+	ReviewID   string `json:"review_id,omitempty"`
 }
 
 // SourceClaudeCompliance is the Event.Source of a record imported from the
@@ -731,6 +742,8 @@ func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {
 		DecisionPath:                  e.DecisionPath,
 		Source:                        e.Source,
 		Enforced:                      e.Enforced,
+		ShadowMode:                    e.ShadowMode,
+		ReviewID:                      e.ReviewID,
 	})
 }
 

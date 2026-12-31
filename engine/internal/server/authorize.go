@@ -100,6 +100,7 @@ func (h *Handler) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		Reason:       dec.Reason,
 		LatencyMS:    ms(start),
 		DecisionPath: dp,
+		ShadowMode:   h.mode == EnforcementModeShadow,
 	})
 
 	authDecisionsTotal.WithLabelValues("human", fmt.Sprintf("%t", dec.Allowed)).Inc()
@@ -256,6 +257,10 @@ type agentAuthorizeResponse struct {
 	WouldHaveAllowed             *bool   `json:"would_have_allowed,omitempty"`
 	WouldHaveReason              string  `json:"would_have_reason,omitempty"`
 	WouldHaveRequiresHumanReview *bool   `json:"would_have_requires_human_review,omitempty"`
+	// WouldHaveRedirect is the redirect enforcement would have sent. Shadow
+	// mode reports it here and leaves Redirect empty, because clients act on
+	// Redirect whatever Allowed says.
+	WouldHaveRedirect *computeRedirect `json:"would_have_redirect,omitempty"`
 	// Redirect is set when the engine routes the call to a safe alternative.
 	// Allowed is false alongside it: the original action must not run, the
 	// redirect's tool runs instead (#115).
@@ -617,6 +622,7 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 		DecisionPath: &audit.DecisionPath{
 			Checks: []string{"injection:deny"},
 		},
+		ShadowMode: h.mode == EnforcementModeShadow,
 	})
 
 	// Record enhanced metrics
@@ -1328,6 +1334,8 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			ConfidenceSource: decisionPathConfidenceSource(confSource),
 			Checks:           whyChecks.codes(),
 		},
+		ShadowMode: h.mode == EnforcementModeShadow,
+		ReviewID:   reviewID,
 	})
 	// A compute redirect reports allowed:false to the caller, but the agent
 	// did nothing wrong: count it as permitted for incidents and anomalies.
@@ -1523,7 +1531,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if req.unverifiedReview {
 			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
 		}
-		h.logMissingSignalDecision(ctx, req, false, policyReason, policyGuidance, start, &audit.DecisionPath{
+		h.logMissingSignalDecision(ctx, req, false, policyReason, policyGuidance, "", start, &audit.DecisionPath{
 			MatchedRule:       policyMatchedRule,
 			ConfidenceSource:  audit.ConfidenceSourceMissing,
 			MissingSignalMode: missingMode,
@@ -1709,7 +1717,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	}
 
 	// Logged after the enqueue, which can turn the review into a denial.
-	h.logMissingSignalDecision(ctx, req, allowed, reason, "", start, &audit.DecisionPath{
+	h.logMissingSignalDecision(ctx, req, allowed, reason, "", reviewID, start, &audit.DecisionPath{
 		MatchedRule:       policyMatchedRule,
 		ConfidenceSource:  audit.ConfidenceSourceMissing,
 		MissingSignalMode: missingMode,
@@ -1820,7 +1828,7 @@ func missingSignalModeName(m MissingConfidenceMode) string {
 
 // logMissingSignalDecision audits a decision made without a confidence
 // signal. Like LogDecisionArgs, plus who proved the actor (#230).
-func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason, guidance string, start time.Time, decisionPath *audit.DecisionPath) {
+func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthorizeRequest, allowed bool, reason, guidance, reviewID string, start time.Time, decisionPath *audit.DecisionPath) {
 	decision := "denied"
 	if allowed {
 		decision = "allowed"
@@ -1841,5 +1849,7 @@ func (h *Handler) logMissingSignalDecision(ctx context.Context, req agentAuthori
 		// #231
 		DelegationChain: delegationChain(req),
 		DecisionPath:    decisionPath,
+		ShadowMode:      h.mode == EnforcementModeShadow,
+		ReviewID:        reviewID,
 	})
 }

@@ -79,7 +79,7 @@ Every `POST /v1/agent/authorize` request flows through these layers in order:
 | POST | `/v1/agent/delegate` | Agent-to-agent delegation + JIT token |
 | POST | `/v1/sessions/{session_id}/taint` | Taint a session from outside (e.g. the MCP proxy's output scan); see [SESSION_TAINT.md](SESSION_TAINT.md) |
 | POST | `/v1/simulator/replay` | Replay traces against a proposed policy |
-| GET | `/v1/shadow/summary` | Shadow mode outcome buckets |
+| GET | `/v1/shadow/summary` | Shadow mode counts per minute since the engine started (`since`). In memory: a restart clears them, the audit log keeps every decision. A redirect counts as `deny` |
 | POST | `/v1/tokens/mint` | Mint a JIT scoped token |
 | DELETE | `/v1/tokens/{id}` | Revoke a token |
 | GET | `/v1/queue/pending` | List pending review items |
@@ -111,7 +111,7 @@ Every `POST /v1/agent/authorize` request flows through these layers in order:
 | `JWT_SIGNING_KEY` | — | **Required in production** |
 | `API_KEY` | — | **Required in production** |
 | `REDIS_ADDR` | — | Redis address (`host:port` or `redis://`) |
-| `LELU_MODE` | `enforce` | `enforce` or `shadow` |
+| `LELU_MODE` | `enforce` | `enforce`, or `shadow` (also accepted: `observe`, `observation`) to record decisions and let every call through. Any other value means `enforce`, with a warning at startup. The startup log and an authenticated `/healthz` show the mode |
 | `CONFIDENCE_ALLOW_UNVERIFIED` | `false` | Accept raw float confidence (no provider signal) |
 | `CONFIDENCE_MISSING_MODE` | `deny` | `deny`, `review`, or `read_only` |
 | `INCIDENT_WEBHOOK_URL` | — | Webhook for incident notifications |

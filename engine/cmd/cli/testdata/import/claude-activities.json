@@ -1,0 +1,23 @@
+{
+  "data": [
+    {
+      "id": "activity_01DeFgHjKmNpQrStUvWxYzAb",
+      "created_at": "2026-04-10T08:09:10Z",
+      "organization_id": "org_01Wv6QeBcDfGhJkLmNpQrSt8",
+      "organization_uuid": "abcdef01-2345-6789-abcd-ef0123456789",
+      "actor": {
+        "type": "user_actor",
+        "email_address": "user@example.com",
+        "user_id": "user_01TuVwXyZaBcDeFgH2JkLmN4",
+        "ip_address": "192.0.2.34",
+        "user_agent": "Mozilla/5.0..."
+      },
+      "type": "claude_chat_created",
+      "claude_chat_id": "claude_chat_01CdEfGhJkMnPqRsTuVwXyZa",
+      "claude_project_id": "claude_proj_01KGp4eZNug9ri4kE35RSppq"
+    }
+  ],
+  "has_more": true,
+  "first_id": "activity_01DeFgHjKmNpQrStUvWxYzAb",
+  "last_id": "activity_01DeFgHjKmNpQrStUvWxYzAb"
+}

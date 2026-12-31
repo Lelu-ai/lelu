@@ -116,7 +116,9 @@ when the audit record doesn't hold what the decision depended on:
   rather than the actor name may replay differently.
 
 Review resolutions, redemptions, policy updates, delegation checks and
-shadow-agent records are not authorization decisions and are skipped.
+shadow-agent records are not authorization decisions and are skipped. So are
+events imported from a hosted assistant; replay those with
+[`lelu-cli import --policy`](HOSTED_ASSISTANT_COMPLIANCE.md#replay).
 
 ## In CI
 

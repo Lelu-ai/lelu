@@ -321,10 +321,11 @@ confidence_score, provider_signal_present, actor_verified, decision, reason,
 guidance, downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
 payload_mode, payload_hash, payload_keys, origin,
-actor_method, actor_issuer, delegation_chain
+actor_method, actor_issuer, delegation_chain,
+task_alignment, decision_path, source, enforced
 ```
 
-All fields are always present except `guidance` and the last nine, which are
+All fields are always present except `guidance` and the last thirteen, which are
 left out when empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
@@ -353,6 +354,11 @@ without a verified identity sign the same bytes as before
 named in the user token's `act` claim, and the calling agent, each with
 `role`, `id`, `issuer`, `verified` and `source`. It is left out when the call
 names no user ([ON_BEHALF_OF.md](ON_BEHALF_OF.md)).
+
+`source` and `enforced: false` mark an event imported from another system's
+log ([HOSTED_ASSISTANT_COMPLIANCE.md](HOSTED_ASSISTANT_COMPLIANCE.md)). Both
+are left out of every decision Lelu makes. `lelu-cli import` does not sign the
+events it writes.
 
 The engine signs each event as it reads back from its log line, so a field the
 line leaves out is signed with its empty value: an empty `resource` as `null`,

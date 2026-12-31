@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.25](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.24...lelu-mcp-v0.1.25) (2026-12-31)
+
+
+### Bug Fixes
+
+* **mcp:** let release lookups run on engine 0.4.2 too ([#579](https://github.com/Lelu-ai/lelu/issues/579)) ([6c20bce](https://github.com/Lelu-ai/lelu/commit/6c20bceaa332b3f1dd121b4c1e9c7cb531487f26))
+
 ## [0.1.24](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.23...lelu-mcp-v0.1.24) (2026-12-31)
 
 

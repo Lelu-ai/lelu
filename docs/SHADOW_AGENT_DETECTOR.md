@@ -2,6 +2,8 @@
 
 Detects AI agents that call the engine without being registered in the approved-agent registry. Detected agents are persisted for human review; approved agents are promoted and no longer flagged.
 
+The detector only sees agents that call the engine. For MCP servers and Skills on people's machines that never do, see [`lelu-mcp audit --report`](MCP_SERVER.md#send-it-to-your-engine---report).
+
 ## Status
 
 Fully implemented. Wired into live traffic on `POST /v1/agent/authorize`.

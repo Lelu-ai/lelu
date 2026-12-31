@@ -1,10 +1,10 @@
 // Package nhi implements the Non-Human Identity (NHI) inventory and risk
 // posture layer for Lelu.
 //
-// It merges three runtime data sources — registered agents, shadow agents, and
-// OAuth vault credentials — into a single normalized view, scores each identity
-// for risk using OWASP NHI top-10 checks, and exposes that posture via the
-// /v1/nhi/* endpoints.
+// It merges four data sources — registered agents, shadow agents, OAuth vault
+// credentials, and the local tools machines report — into a single normalized
+// view, scores each identity for risk using OWASP NHI top-10 checks, and
+// exposes that posture via the /v1/nhi/* endpoints.
 //
 // This is Lelu's answer to Okta ISPM: not just "block the bad request at
 // runtime" but "here is the risk posture of every non-human identity in
@@ -34,6 +34,7 @@ const (
 	NHITypeShadowAgent     NHIType = "shadow_agent"
 	NHITypeCredential      NHIType = "credential"
 	NHITypePolicyScope     NHIType = "policy_scope"
+	NHITypeLocalTool       NHIType = "local_tool" // an MCP server or Skill on someone's machine
 )
 
 // NHIStatus reflects the current lifecycle state of the identity.
@@ -45,6 +46,9 @@ const (
 	NHIStatusSuspended NHIStatus = "suspended"
 	NHIStatusRevoked   NHIStatus = "revoked"
 	NHIStatusStale     NHIStatus = "stale" // no activity in > 30 days
+	// local_tool only: whether Lelu checks it.
+	NHIStatusEnforced   NHIStatus = "enforced"
+	NHIStatusUnenforced NHIStatus = "unenforced"
 )
 
 // NHIEntry is a normalized non-human identity record with risk posture.
@@ -67,6 +71,12 @@ type NHIEntry struct {
 	Provider     string     `json:"provider,omitempty"`      // credential
 	RequestCount int        `json:"request_count,omitempty"` // shadow_agent
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`    // credential
+	Host         string     `json:"host,omitempty"`          // local_tool
+	Agent        string     `json:"agent,omitempty"`         // local_tool: the coding agent it is set up in
+	Kind         string     `json:"kind,omitempty"`          // local_tool: "mcp_server" | "skill"
+	Source       string     `json:"source,omitempty"`        // local_tool: the file it was found in
+	Launch       string     `json:"launch,omitempty"`        // local_tool: what is run, without arguments
+	Coverage     string     `json:"coverage,omitempty"`      // local_tool: "proxy" | "hook" | "hook_shadow" | "lelu" | "none"
 }
 
 // ScanResult summarises a full NHI scan across the org.
@@ -88,7 +98,9 @@ type Stats struct {
 	ByType      map[string]int `json:"by_type"`
 	ByStatus    map[string]int `json:"by_status"`
 	ByRiskLevel map[string]int `json:"by_risk_level"`
-	GeneratedAt time.Time      `json:"generated_at"`
+	// ByHost counts the local tools each machine reported.
+	ByHost      map[string]HostCounts `json:"by_host"`
+	GeneratedAt time.Time             `json:"generated_at"`
 }
 
 // ── Inventory ─────────────────────────────────────────────────────────────────
@@ -117,6 +129,9 @@ type Inventory struct {
 func New(db *sql.DB) (*Inventory, error) {
 	if db == nil {
 		return nil, fmt.Errorf("nhi: db is required")
+	}
+	if _, err := db.Exec(localToolsDDL); err != nil {
+		return nil, fmt.Errorf("nhi: create local_tools: %w", err)
 	}
 	return &Inventory{db: db}, nil
 }
@@ -180,9 +195,16 @@ func (inv *Inventory) List(ctx context.Context, tenantID string) ([]*NHIEntry, e
 	}
 	entries = append(entries, creds...)
 
+	// 4. MCP servers and Skills that machines reported
+	local, err := inv.listLocalTools(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("nhi: list local tools: %w", err)
+	}
+	entries = append(entries, local...)
+
 	policy, mcpTools := inv.postureContext(tenantID)
 
-	// 4. Policy-defined agent_scopes not yet represented by a registered agent.
+	// 5. Policy-defined agent_scopes not yet represented by a registered agent.
 	// Scoped to the "default" tenant (or admin all-tenant listing) so tenant-
 	// isolated queries never see another tenant's entries.
 	if policy != nil && len(policy.AgentScopes) > 0 && (tenantID == "" || tenantID == "default") {
@@ -287,6 +309,12 @@ func (inv *Inventory) Get(ctx context.Context, id string) (*NHIEntry, error) {
 		return enrich(e), nil
 	}
 
+	// Try local tools.
+	e, err = inv.getLocalTool(ctx, id)
+	if err == nil {
+		return enrich(e), nil
+	}
+
 	return nil, fmt.Errorf("nhi: identity %q not found", id)
 }
 
@@ -353,6 +381,7 @@ func (inv *Inventory) Stats(ctx context.Context, tenantID string) (*Stats, error
 		ByType:      make(map[string]int),
 		ByStatus:    make(map[string]int),
 		ByRiskLevel: make(map[string]int),
+		ByHost:      CountByHost(all),
 		GeneratedAt: time.Now().UTC(),
 	}
 	for _, e := range all {

@@ -6,6 +6,7 @@ import { CheckCircle, Info, ChevronDown, ChevronUp, Bot, Key } from "lucide-reac
 import { Badge } from "@/components/Badge";
 import { fmt } from "@/components/app/charts";
 import { EventDetail } from "@/components/app/EventDetail";
+import { LocalToolsPanel } from "@/components/app/LocalToolsPanel";
 import { btnSm, Drawer, EmptyState, ErrorState, linkCls, Page, PageHeader, Panel, Segmented, SkeletonRows, TimeAgo, useApi } from "@/components/app/kit";
 import type { ActivityResponse, DashboardEvent } from "@/lib/activity";
 import { classifyDecision, KIND_INFO } from "@/lib/decision-explain";
@@ -249,6 +250,8 @@ export default function SecurityPage() {
           </>
         )}
       </Panel>
+
+      <LocalToolsPanel />
 
       <dl className="mt-5 grid gap-x-8 gap-y-2 text-[13px] text-zinc-600 sm:grid-cols-2 dark:text-zinc-400">
         {[

@@ -52,6 +52,8 @@ export interface Server {
   coverage: Coverage;
   /** What is launched, without arguments: "npx @playwright/mcp", "docker", "https://mcp.example.com". */
   launch: string;
+  /** Found only because of the current directory: a run elsewhere doesn't see it. */
+  here: boolean;
   raw: RawServer;
 }
 
@@ -60,6 +62,10 @@ export interface Skill {
   file: string;
   /** The Skill's instructions. Not for output. */
   text: string;
+  /** As for a server. */
+  here: boolean;
+  /** Whether Lelu's hook sees the tool calls the agent makes when it follows the Skill. */
+  hook: boolean;
 }
 
 export interface Agent {
@@ -71,6 +77,8 @@ export interface Agent {
 }
 
 export interface Discovery {
+  /** The current directory, with the home directory as "~". */
+  project: string;
   agents: Agent[];
   /** Files that exist but could not be read or parsed, so nothing in them was checked. */
   unreadable: string[];
@@ -218,7 +226,7 @@ export function urlOrigin(url: string): string | undefined {
 }
 
 /** What to call a launch in output. Arguments, URL paths and anything of an unexpected shape are left out. */
-function describeLaunch(raw: RawServer): string {
+export function describeLaunch(raw: Pick<RawServer, "argv" | "url">): string {
   if (raw.argv.length === 0) return (raw.url && urlOrigin(raw.url)) ?? "a remote server";
   const pkg = packageLaunch(raw.argv);
   if (pkg) return `${pkg.runner} ${pkg.name ?? "a package from a URL"}`;
@@ -285,14 +293,14 @@ class Reader {
     return true;
   }
 
-  skills(dir: string, prefix = ""): Skill[] {
+  skills(dir: string, from: { here: boolean; hook: boolean }, prefix = ""): Skill[] {
     let names: string[];
     try { names = fs.readdirSync(dir).sort(); } catch { return []; }
     return names.flatMap((name) => {
       const file = path.join(dir, name, "SKILL.md");
       if (!fs.existsSync(file) || !this.first(file)) return [];
       try {
-        return [{ name: prefix + name, file: this.show(file), text: fs.readFileSync(file, "utf8").slice(0, MAX_SKILL) }];
+        return [{ name: prefix + name, file: this.show(file), text: fs.readFileSync(file, "utf8").slice(0, MAX_SKILL), ...from }];
       } catch {
         this.fail(file);
         return [];
@@ -324,7 +332,7 @@ function readServer(entry: unknown): RawServer | undefined {
   };
 }
 
-function readServers(map: unknown, file: string, hook: boolean, project?: string): Server[] {
+function readServers(map: unknown, file: string, from: { here: boolean; hook: boolean }, project?: string): Server[] {
   if (!isObject(map)) return [];
   return Object.entries(map).flatMap(([name, entry]) => {
     const raw = readServer(entry);
@@ -333,9 +341,9 @@ function readServers(map: unknown, file: string, hook: boolean, project?: string
     const coverage: Coverage =
       lelu?.command === "proxy" || lelu?.command === "gateway" ? "proxy"
       : lelu ? "lelu"
-      : hook ? "hook"
+      : from.hook ? "hook"
       : "none";
-    return [{ name, file, ...(project ? { project } : {}), coverage, launch: describeLaunch(raw), raw }];
+    return [{ name, file, ...(project ? { project } : {}), coverage, launch: describeLaunch(raw), here: from.here, raw }];
   });
 }
 
@@ -380,15 +388,15 @@ export function discover(opts: DiscoverOptions = {}): Discovery {
     : platform === "win32" ? env["APPDATA"] || path.join(home, "AppData", "Roaming")
     : env["XDG_CONFIG_HOME"] || path.join(home, ".config");
 
-  /** The servers under `key` in each file that exists. */
+  /** The servers under `key` in each file that exists: the user's, then the project's. */
   const fromFiles = (files: string[], ...keys: string[]) => {
     let found = false;
-    const servers = files.flatMap((file) => {
+    const servers = files.flatMap((file, i) => {
       if (!reader.first(file)) return [];
       const config = reader.object(file);
       if (!config) return [];
       found = true;
-      return keys.flatMap((key) => readServers(config[key], reader.show(file), false));
+      return keys.flatMap((key) => readServers(config[key], reader.show(file), { here: i > 0, hook: false }));
     });
     return { found, servers };
   };
@@ -403,10 +411,13 @@ export function discover(opts: DiscoverOptions = {}): Discovery {
     const mainFile = env["CLAUDE_CONFIG_DIR"] ? path.join(dir, ".claude.json") : path.join(home, ".claude.json");
     const main = reader.object(mainFile);
     const userSettings = reader.object(path.join(dir, "settings.json"));
-    const settings = [userSettings];
-    // In the home directory, the project's settings file is the user's.
-    if (path.resolve(cwd) !== path.resolve(home)) settings.push(reader.object(path.join(cwd, ".claude", "settings.json")));
-    settings.push(reader.object(path.join(cwd, ".claude", "settings.local.json")));
+    const settingsIn = (project: string) => [
+      userSettings,
+      // In the home directory, the project's settings file is the user's.
+      ...(path.resolve(project) !== path.resolve(home) ? [reader.object(path.join(project, ".claude", "settings.json"))] : []),
+      reader.object(path.join(project, ".claude", "settings.local.json")),
+    ];
+    const settings = settingsIn(cwd);
 
     const pluginsOn = (from: (Json | undefined)[]) =>
       Object.assign({}, ...from.map((s) => (isObject(s?.["enabledPlugins"]) ? s["enabledPlugins"] : {}))) as Json;
@@ -417,22 +428,26 @@ export function discover(opts: DiscoverOptions = {}): Discovery {
         from.some((s) => hasLeluHook(s?.["hooks"])));
     // The user's own hook covers every project; a project's settings can add it or turn it off here.
     const hookHere = hookIn(settings);
-    const hookElsewhere = hookIn([userSettings]);
+    const user = { here: false, hook: hookHere && hookIn([userSettings]) };
+    const project = { here: true, hook: hookHere };
 
     const shownMain = reader.show(mainFile);
-    const servers = readServers(main?.["mcpServers"], shownMain, hookHere && hookElsewhere);
-    for (const [project, config] of Object.entries(isObject(main?.["projects"]) ? main["projects"] : {})) {
-      const here = path.resolve(project) === path.resolve(cwd);
-      servers.push(...readServers(isObject(config) ? config["mcpServers"] : undefined, shownMain, here ? hookHere : hookElsewhere, reader.show(project)));
+    const servers = readServers(main?.["mcpServers"], shownMain, user);
+    for (const [dir, config] of Object.entries(isObject(main?.["projects"]) ? main["projects"] : {})) {
+      const map = isObject(config) ? config["mcpServers"] : undefined;
+      if (!isObject(map) || Object.keys(map).length === 0) continue;
+      // This file is read from every directory, so these aren't "here", even the current project's.
+      servers.push(...readServers(map, shownMain, { here: false, hook: hookIn(settingsIn(dir)) }, reader.show(dir)));
     }
     const projectFile = path.join(cwd, ".mcp.json");
-    servers.push(...readServers(reader.object(projectFile)?.["mcpServers"], reader.show(projectFile), hookHere));
+    servers.push(...readServers(reader.object(projectFile)?.["mcpServers"], reader.show(projectFile), project));
 
-    const skills = [...reader.skills(path.join(dir, "skills")), ...reader.skills(path.join(cwd, ".claude", "skills"))];
+    const skills = [...reader.skills(path.join(dir, "skills"), user), ...reader.skills(path.join(cwd, ".claude", "skills"), project)];
     // Plugins bring servers and Skills of their own.
     for (const [id, on] of Object.entries(pluginsOn(settings))) {
       if (on !== true || id === LELU_PLUGIN || !isObject(installed)) continue;
       const plugin = id.split("@")[0]!;
+      const from = pluginsOn([userSettings])[id] === true ? user : project;
       for (const root of new Set(objects(installed[id]).map((p) => str(p["installPath"])).filter((p) => p !== undefined))) {
         const mcpFile = path.join(root, ".mcp.json");
         const mcp = reader.object(mcpFile);
@@ -440,11 +455,11 @@ export function discover(opts: DiscoverOptions = {}): Discovery {
         const manifest = reader.object(manifestFile);
         servers.push(
           ...[
-            ...readServers(mcp?.["mcpServers"] ?? mcp, reader.show(mcpFile), hookHere),
-            ...readServers(manifest?.["mcpServers"], reader.show(manifestFile), hookHere),
+            ...readServers(mcp?.["mcpServers"] ?? mcp, reader.show(mcpFile), from),
+            ...readServers(manifest?.["mcpServers"], reader.show(manifestFile), from),
           ].map((s) => ({ ...s, name: `${plugin}:${s.name}` })),
         );
-        skills.push(...reader.skills(path.join(root, "skills"), `${plugin}:`));
+        skills.push(...reader.skills(path.join(root, "skills"), from, `${plugin}:`));
       }
     }
     add(
@@ -465,12 +480,17 @@ export function discover(opts: DiscoverOptions = {}): Discovery {
     const covered = (l: (typeof layers)[number]) => hasLeluHook(l.hooks?.["hooks"]) || hasLeluHook(l.config?.["hooks"]);
     const hookUser = layers.some((l) => l.user && covered(l));
     const hookHere = layers.some(covered);
+    const user = { here: false, hook: hookUser };
+    const project = { here: true, hook: hookHere };
     add(
       {
         id: "codex",
-        servers: layers.flatMap((l) => readServers(l.config?.["mcp_servers"], reader.show(l.file), l.user ? hookUser : hookHere)),
-        skills: [path.join(dir, "skills"), path.join(home, ".agents", "skills"), path.join(cwd, ".agents", "skills")]
-          .flatMap((d) => reader.skills(d)),
+        servers: layers.flatMap((l) => readServers(l.config?.["mcp_servers"], reader.show(l.file), l.user ? user : project)),
+        skills: [
+          ...reader.skills(path.join(dir, "skills"), user),
+          ...reader.skills(path.join(home, ".agents", "skills"), user),
+          ...reader.skills(path.join(cwd, ".agents", "skills"), project),
+        ],
         hook: hookHere ? mode : "none",
       },
       layers.some((l) => l.config !== undefined || l.hooks !== undefined),
@@ -491,17 +511,18 @@ export function discover(opts: DiscoverOptions = {}): Discovery {
   // OpenCode has its servers right under "mcp"; `lelu-mcp add` writes them under "mcp.servers".
   {
     const config = env["XDG_CONFIG_HOME"] || path.join(home, ".config");
-    const files = [path.join(config, "opencode"), cwd].flatMap((d) => [path.join(d, "opencode.json"), path.join(d, "opencode.jsonc")]);
+    const files = [path.join(config, "opencode"), cwd].flatMap((d, i) =>
+      ["opencode.json", "opencode.jsonc"].map((name) => ({ file: path.join(d, name), from: { here: i > 0, hook: false } })));
     let found = false;
-    const servers = files.flatMap((file) => {
+    const servers = files.flatMap(({ file, from }) => {
       const mcp = reader.first(file) ? reader.object(file)?.["mcp"] : undefined;
       if (!isObject(mcp)) return [];
       found = true;
       const { servers: nested, ...direct } = mcp;
-      return [...readServers(direct, reader.show(file), false), ...readServers(nested, reader.show(file), false)];
+      return [...readServers(direct, reader.show(file), from), ...readServers(nested, reader.show(file), from)];
     });
     add({ id: "opencode", servers, skills: [] }, found);
   }
 
-  return { agents, unreadable: reader.unreadable };
+  return { project: reader.show(cwd), agents, unreadable: reader.unreadable };
 }

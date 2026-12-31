@@ -1239,7 +1239,7 @@ class NHIEntry(BaseModel):
 
     id: str
     tenant_id: str
-    type: str  # "registered_agent" | "shadow_agent" | "credential" | "policy_scope"
+    type: str  # "registered_agent" | "shadow_agent" | "credential" | "policy_scope" | "local_tool"
     name: str
     status: str
     scopes: list[str]
@@ -1253,6 +1253,13 @@ class NHIEntry(BaseModel):
     provider: str | None = None
     request_count: int | None = None
     expires_at: datetime | None = None
+    # local_tool: an MCP server or Skill reported by `lelu-mcp audit --report`
+    host: str | None = None
+    agent: str | None = None
+    kind: str | None = None  # "mcp_server" | "skill"
+    source: str | None = None
+    launch: str | None = None
+    coverage: str | None = None  # "proxy" | "hook" | "hook_shadow" | "lelu" | "none"
 
 
 class NHIScanResult(BaseModel):

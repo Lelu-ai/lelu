@@ -78,6 +78,43 @@
   }
 }
 
+/* Marketing pages are laid out at 1152px in fixed px sizes. On large displays
+   scale the whole layout, so it fills the screen in proportion instead of
+   sitting in a narrow column. The height limits keep the hero on one screen.
+   Divide viewport units by --site-scale inside: zoom multiplies them too. */
+.site-scale {
+  --site-scale: 1;
+}
+/* The shared max-w-6xl column also widens, which keeps the side margins modest. */
+@media (min-width: 1680px) {
+  .site-scale .max-w-6xl {
+    max-width: 1280px;
+  }
+}
+@media (min-width: 1800px) and (min-height: 900px) {
+  .site-scale .max-w-6xl {
+    max-width: 1360px;
+  }
+}
+@media (min-width: 1800px) and (min-height: 900px) {
+  .site-scale {
+    --site-scale: 1.12;
+    zoom: 1.12;
+  }
+}
+@media (min-width: 2200px) and (min-height: 1080px) {
+  .site-scale {
+    --site-scale: 1.3;
+    zoom: 1.3;
+  }
+}
+@media (min-width: 2560px) and (min-height: 1200px) {
+  .site-scale {
+    --site-scale: 1.4;
+    zoom: 1.4;
+  }
+}
+
 @layer utilities {
   .heading {
     @apply font-bold text-4xl md:text-5xl text-center;

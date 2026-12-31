@@ -509,14 +509,36 @@ const (
 	EnforcementModeShadow  EnforcementMode = "shadow"
 )
 
+// ParseEnforcementMode reads LELU_MODE. Anything it doesn't recognise means
+// enforce.
 func ParseEnforcementMode(v string) EnforcementMode {
+	mode, _ := parseEnforcementMode(v)
+	return mode
+}
+
+func parseEnforcementMode(v string) (mode EnforcementMode, recognized bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "shadow", "observe", "observation":
-		return EnforcementModeShadow
+		return EnforcementModeShadow, true
 	case "enforce", "":
-		fallthrough
+		return EnforcementModeEnforce, true
 	default:
-		return EnforcementModeEnforce
+		return EnforcementModeEnforce, false
+	}
+}
+
+// DescribeEnforcementMode is the startup log line for a LELU_MODE value. It
+// warns about a value the engine doesn't recognise, so a typo in "shadow"
+// doesn't enforce unnoticed.
+func DescribeEnforcementMode(v string) string {
+	mode, recognized := parseEnforcementMode(v)
+	switch {
+	case !recognized:
+		return fmt.Sprintf("WARNING: LELU_MODE=%q is not recognised (use enforce or shadow); enforcement mode: %s", v, mode)
+	case mode == EnforcementModeShadow:
+		return "enforcement mode: shadow — decisions are audited with shadow_mode=true and every call is let through"
+	default:
+		return "enforcement mode: enforce"
 	}
 }
 

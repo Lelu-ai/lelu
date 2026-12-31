@@ -107,7 +107,7 @@ OCSF class for API calls.
 | `metadata.uid` | `trace_id` |
 | `metadata.product` | `Lelu`, engine version |
 | `action_id`, `disposition_id`, `severity_id` | from `decision`, below |
-| `unmapped.lelu` | `seq`, `trace_id`, `decision`, `tenant_id`, `policy_digest`, `input_hash`, `output_hash`, `prev_hash`, `signature`, `kid`, confidence fields, `latency_ms` |
+| `unmapped.lelu` | `seq`, `trace_id`, `decision`, `tenant_id`, `policy_digest`, `input_hash`, `output_hash`, `prev_hash`, `signature`, `kid`, `shadow_mode`, `review_id`, confidence fields, `latency_ms` |
 
 | Lelu decision | `action_id` | `disposition_id` | `severity_id` |
 |---|---|---|---|
@@ -116,7 +116,7 @@ OCSF class for API calls.
 | `human_review` | 99 Other | 14 Delayed | 2 Low |
 | `compute` (redirected) | 2 Denied | 7 Custom Action | 1 Informational |
 | `shadow_detected` | 99 Other | 15 Detected | 4 High |
-| `observed`, or any event with `enforced: false` | 99 Other | 17 Logged | 1 Informational |
+| `observed`, any event with `enforced: false`, or anything but `allowed` with `shadow_mode: true` (the call was let through) | 99 Other | 17 Logged | 1 Informational |
 | anything else | 99 Other | 99 Other | 1 Informational |
 
 `disposition_id` numbers follow the OCSF 1.1.0 `security_control` profile.

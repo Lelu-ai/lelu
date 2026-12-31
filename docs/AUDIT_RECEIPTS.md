@@ -322,10 +322,10 @@ guidance, downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
 payload_mode, payload_hash, payload_keys, origin,
 actor_method, actor_issuer, delegation_chain,
-task_alignment, decision_path, source, enforced
+task_alignment, decision_path, source, enforced, shadow_mode, review_id
 ```
 
-All fields are always present except `guidance` and the last thirteen, which are
+All fields are always present except `guidance` and the last fifteen, which are
 left out when empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
@@ -341,6 +341,13 @@ that wrote it; an older one reports bad signatures.
 
 `guidance` is what a deny rule told the agent to do instead
 ([POLICIES.md](POLICIES.md#block-with-guidance-a-nudge)). A log that has it
+needs a `lelu-cli` at least as new as the engine that wrote it.
+
+`shadow_mode` is `true` when the engine ran with `LELU_MODE=shadow`: `decision`
+is what enforcement would have done, and the call was let through. `review_id`
+is the review a held call waited on. The `review:approve` or `review:deny`
+event about it has the same `review_id` in its `resource`, with the
+`payload_fingerprint` of the call that was decided. A log with either field
 needs a `lelu-cli` at least as new as the engine that wrote it.
 
 `actor_method` says how a verified actor was proven: `oidc` (a token from a

@@ -231,6 +231,22 @@ func (h *Handler) handleQueueResolve(w http.ResponseWriter, r *http.Request, app
 	writeJSON(w, status, out)
 }
 
+// reviewAuditResource is the resource of an audit event about a reviewer's
+// decision: which review, which call, and the fingerprint of exactly what was
+// decided on, plus extra.
+func reviewAuditResource(item *queue.ReviewRequest, id string, extra map[string]string) map[string]string {
+	res := map[string]string{
+		"review_id":       id,
+		"reviewed_actor":  item.Actor,
+		"reviewed_action": item.Action,
+	}
+	if item.PayloadFingerprint != "" {
+		res["payload_fingerprint"] = item.PayloadFingerprint
+	}
+	maps.Copy(res, extra)
+	return res
+}
+
 // resolveReview applies an approval or denial by resolvedBy to item and
 // records it: audit log, calibration, reputation, MCP pin registry, metrics
 // and any standing grant. It returns the HTTP status and JSON body for the
@@ -288,13 +304,10 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 	// actually resolved.
 	if approve && !vote.Approved {
 		h.audit.LogEngineDecision(ctx, item.TenantID, "reviewer:"+resolvedBy, "review:approve-vote",
-			map[string]string{
-				"review_id":          id,
-				"reviewed_actor":     item.Actor,
-				"reviewed_action":    item.Action,
+			reviewAuditResource(item, id, map[string]string{
 				"approvals":          strconv.Itoa(vote.Count),
 				"approvals_required": strconv.Itoa(vote.Required),
-			},
+			}),
 			true, fmt.Sprintf("human_review %s: approval %d of %d by %s: %s", id, vote.Count, vote.Required, resolvedBy, req.Note), rawConfidence, 0, req.Note)
 		return http.StatusOK, map[string]any{
 			"success":                true,
@@ -318,12 +331,9 @@ func (h *Handler) resolveReview(ctx context.Context, item *queue.ReviewRequest, 
 		verb, past = "approve", "approved"
 	}
 	h.audit.LogEngineDecision(ctx, item.TenantID, "reviewer:"+resolvedBy, "review:"+verb,
-		map[string]string{
-			"review_id":              id,
-			"reviewed_actor":         item.Actor,
-			"reviewed_action":        item.Action,
+		reviewAuditResource(item, id, map[string]string{
 			"reviewer_authenticated": strconv.FormatBool(reviewerAuthenticated),
-		},
+		}),
 		approve, fmt.Sprintf("human_review %s %s by %s: %s", id, past, resolvedBy, req.Note), rawConfidence, 0, req.Note)
 
 	// The verdict is the outcome signal for the agent's reputation (#74), but

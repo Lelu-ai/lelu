@@ -9,15 +9,26 @@ import (
 	"time"
 )
 
+// applyShadowMode turns a decision into shadow mode's answer: the call may run
+// as requested, and the would_have_* fields say what enforcement would have
+// done. A redirect is moved out of the fields clients act on: they check
+// redirect and compute before allowed, so leaving those set made an
+// observation-only engine swap the tool (#418).
 func (h *Handler) applyShadowMode(resp agentAuthorizeResponse) agentAuthorizeResponse {
 	if h.mode != EnforcementModeShadow {
 		return resp
 	}
-	h.shadow.record(outcomeFrom(resp.Allowed || resp.Redirect != nil, resp.RequiresHumanReview))
+	// A redirect stops the requested call, so it counts as a deny.
+	h.shadow.record(outcomeFrom(resp.Allowed && resp.Redirect == nil, resp.RequiresHumanReview))
 	resp.ShadowMode = true
 	resp.WouldHaveAllowed = boolPtr(resp.Allowed)
 	resp.WouldHaveReason = resp.Reason
 	resp.WouldHaveRequiresHumanReview = boolPtr(resp.RequiresHumanReview)
+	resp.WouldHaveRedirect = resp.Redirect
+	resp.Redirect = nil
+	resp.Compute = false
+	resp.SafeTool = ""
+	resp.SafeArgs = nil
 	resp.Allowed = true
 	resp.RequiresHumanReview = false
 	resp.DowngradedScope = ""
@@ -42,12 +53,13 @@ type shadowBucket struct {
 }
 
 type shadowStats struct {
+	since    time.Time // counts are in memory, so they start with the engine
 	mu       sync.Mutex
 	byMinute map[time.Time]*shadowBucket
 }
 
 func newShadowStats() *shadowStats {
-	return &shadowStats{byMinute: make(map[time.Time]*shadowBucket)}
+	return &shadowStats{since: time.Now().UTC(), byMinute: make(map[time.Time]*shadowBucket)}
 }
 
 func (s *shadowStats) record(outcome shadowOutcome) {
@@ -79,7 +91,10 @@ type shadowSummaryBucket struct {
 }
 
 type shadowSummaryResponse struct {
-	Mode          EnforcementMode       `json:"mode"`
+	Mode EnforcementMode `json:"mode"`
+	// Since is when counting started: the counts are in memory and begin
+	// again when the engine restarts. The audit log keeps every decision.
+	Since         string                `json:"since"`
 	WindowMinutes int                   `json:"window_minutes"`
 	GeneratedAt   string                `json:"generated_at"`
 	Totals        shadowBucket          `json:"totals"`
@@ -99,6 +114,7 @@ func (h *Handler) handleShadowSummary(w http.ResponseWriter, r *http.Request) {
 
 	resp := shadowSummaryResponse{
 		Mode:          h.mode,
+		Since:         h.shadow.since.Format(time.RFC3339),
 		WindowMinutes: windowMinutes,
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 		Totals:        shadowBucket{},

@@ -438,3 +438,30 @@ func TestSIEM_ImportedComplianceEvents(t *testing.T) {
 	require.NotNil(t, m1["lelu.enforced"].BoolValue)
 	assert.Equal(t, false, *m1["lelu.enforced"].BoolValue)
 }
+
+// #418: shadow mode lets a denied or held call through, so a SIEM must not see
+// it as blocked or delayed. The decision and the marker stay in unmapped.lelu.
+func TestToOCSF_ShadowMode(t *testing.T) {
+	for _, decision := range []string{"denied", "human_review", "compute"} {
+		e := sampleEvent(1, decision)
+		e.ShadowMode = true
+		out := ToOCSF(e, product)
+		assert.Equal(t, "Logged", out["disposition"], decision)
+		assert.Equal(t, 99, out["action_id"], decision)
+		lelu := out["unmapped"].(map[string]any)["lelu"].(map[string]any)
+		assert.Equal(t, decision, lelu["decision"])
+		assert.Equal(t, true, lelu["shadow_mode"])
+	}
+
+	allowed := sampleEvent(1, "allowed")
+	allowed.ShadowMode = true
+	assert.Equal(t, "Allowed", ToOCSF(allowed, product)["disposition"])
+
+	held := sampleEvent(1, "human_review")
+	held.ReviewID = "rev-1"
+	out := ToOCSF(held, product)
+	assert.Equal(t, "Delayed", out["disposition"])
+	lelu := out["unmapped"].(map[string]any)["lelu"].(map[string]any)
+	assert.Equal(t, "rev-1", lelu["review_id"])
+	assert.NotContains(t, lelu, "shadow_mode")
+}

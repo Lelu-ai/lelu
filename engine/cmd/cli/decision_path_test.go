@@ -99,7 +99,7 @@ func TestAuditEvidence_DecisionPathCSVColumnOrdering(t *testing.T) {
 		"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
 		"decision", "reason", "confidence", "provider_signal_present", "policy_digest",
 		"input_hash", "trace_id", "origin",
-		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks", "guidance",
+		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks", "guidance", "shadow_mode", "review_id",
 	}
 	assert.Equal(t, wantHeader, rows[0])
 	assert.Equal(t, "origin", rows[0][14])
@@ -182,4 +182,30 @@ func TestAuditVerify_DecisionPathSummaryAndTamperDetection(t *testing.T) {
 	code, out, _ = runVerify(t, tamperedPath, "--jwks", jwksPath)
 	assert.Equal(t, exitFailed, code)
 	assert.True(t, strings.Contains(out, "signature does not match"))
+}
+
+// #418: a denial the engine only recorded must not read as an enforced one.
+func TestAuditEvidence_ShadowModeDecisions(t *testing.T) {
+	logPath, jwksPath := writeSignedDecisionPathLog(t, []audit.Event{
+		{Actor: "bot", Action: "purge", Decision: "denied", ShadowMode: true},
+		{Actor: "bot", Action: "send", Decision: "human_review", ReviewID: "rev-1"},
+	})
+	outDir := t.TempDir()
+	code, stdout, stderr := runEvidence(t, "--audit", logPath, "--jwks", jwksPath, "--high-water", "2", "--out", outDir)
+	require.Equal(t, exitVerified, code, "stdout=%s stderr=%s", stdout, stderr)
+
+	f, err := os.Open(filepath.Join(outDir, "events.csv"))
+	require.NoError(t, err)
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	n := len(rows[0])
+	assert.Equal(t, []string{"shadow_mode", "review_id"}, rows[0][n-2:])
+	assert.Equal(t, []string{"true", ""}, rows[1][n-2:])
+	assert.Equal(t, []string{"false", "rev-1"}, rows[2][n-2:])
+
+	summary, err := os.ReadFile(filepath.Join(outDir, "summary.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(summary), "1 of the authorize decisions were made in shadow mode")
 }

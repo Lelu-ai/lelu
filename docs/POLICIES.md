@@ -103,7 +103,7 @@ When a deny rule with `guidance` matches, the engine returns `guidance` alongsid
 
 ### Audit trail
 
-Whenever a denied call carries `guidance`, Lelu records `guidance` next to `reason` in the audit event and includes it in the signed receipt (`omitempty`, so existing audit chains without `guidance` verify identically). Reviewers inspecting the audit log can see both why the action was blocked and what the agent was instructed to do instead. `lelu-cli audit evidence` writes it in the last column of `events.csv`, and the SIEM exports carry it too.
+Whenever a denied call carries `guidance`, Lelu records `guidance` next to `reason` in the audit event and includes it in the signed receipt (`omitempty`, so existing audit chains without `guidance` verify identically). Reviewers inspecting the audit log can see both why the action was blocked and what the agent was instructed to do instead. `lelu-cli audit evidence` writes it in the `guidance` column of `events.csv`, and the SIEM exports carry it too.
 
 ## Risky tool combinations (`COMBO-01`)
 

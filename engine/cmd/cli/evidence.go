@@ -227,6 +227,9 @@ type evidenceCounts struct {
 	WithoutInputHash int `json:"authorize_without_input_hash"`
 	ActorVerified    int `json:"authorize_actor_verified"`
 	ProviderSignal   int `json:"authorize_provider_signal_present"`
+	// ShadowMode counts authorize decisions made in shadow mode, which were
+	// recorded and not enforced. They are in the other counts too.
+	ShadowMode int `json:"authorize_shadow_mode,omitempty"`
 	// WithoutOrigin counts events from an engine that did not yet sign who
 	// wrote each record (see legacyEngineWritten).
 	WithoutOrigin int `json:"events_without_origin"`
@@ -296,7 +299,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 	dw := csv.NewWriter(&decisionsCSV)
 	_ = dw.Write([]string{"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
 		"decision", "reason", "confidence", "provider_signal_present", "policy_digest", "input_hash", "trace_id", "origin",
-		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks", "guidance"})
+		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks", "guidance", "shadow_mode", "review_id"})
 
 	for _, e := range p.events {
 		if !inWindow(e.Timestamp, o) {
@@ -319,7 +322,7 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 			strconv.FormatBool(e.ActorVerified), e.Action, e.Decision, e.Reason,
 			strconv.FormatFloat(e.ConfidenceScore, 'f', -1, 64), strconv.FormatBool(e.ProviderSignalPresent),
 			e.PolicyDigest, e.InputHash, e.TraceID, e.Origin,
-			matchedRule, dpConfSource, missingMode, dpChecks, e.Guidance})
+			matchedRule, dpConfSource, missingMode, dpChecks, e.Guidance, strconv.FormatBool(e.ShadowMode), e.ReviewID})
 
 		switch kind {
 		case kindAuthorize:
@@ -351,6 +354,9 @@ func buildEvidence(p parsedLog, o evidenceOptions) (evidenceBundle, error) {
 			}
 			if e.ActorVerified {
 				counts.ActorVerified++
+			}
+			if e.ShadowMode {
+				counts.ShadowMode++
 			}
 			if e.ProviderSignalPresent {
 				counts.ProviderSignal++
@@ -672,6 +678,9 @@ func evidenceSummary(o evidenceOptions, verified, complete bool, rep audit.Chain
 	if n := c.ByKind[kindImported]; n > 0 {
 		fmt.Fprintf(&b, "%d event(s) imported from a hosted assistant's compliance log (kind %q in events.csv). Lelu did not decide or enforce them, and they are not counted below.\n\n", n, kindImported)
 	}
+	if c.ShadowMode > 0 {
+		fmt.Fprintf(&b, "%d of the authorize decisions were made in shadow mode (shadow_mode is true in events.csv): Lelu recorded them and let the calls through. They are counted below as decided, not as enforced.\n\n", c.ShadowMode)
+	}
 	b.WriteString("| Decision | Count |\n|---|---|\n")
 	for _, k := range sortedKeys(c.ByDecision) {
 		fmt.Fprintf(&b, "| %s | %d |\n", k, c.ByDecision[k])
@@ -818,9 +827,11 @@ events.csv         Every event in the window, one row each, in log order.
                    decision about a call someone requested, and empty in
                    logs from engines that did not record it. Only engine
                    records become reviews, grants or policy updates.
-                   The final four columns (matched_rule, confidence_source,
-                   missing_signal_mode, decision_checks) record the decision
-                   path when present.
+                   matched_rule, confidence_source, missing_signal_mode and
+                   decision_checks record the decision path when present.
+                   "shadow_mode" is true when the engine only recorded the
+                   decision and let the call through. "review_id" is the
+                   review a held call waited on.
 reviews.json/.csv  One row per human review that has a vote, verdict,
                    redemption or execution receipt in the window: reviewers,
                    whether they were authenticated, quorum votes, redemption

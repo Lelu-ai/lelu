@@ -26,7 +26,15 @@ proposed ──► approved ──► redeemed ──► executed
 4. **Executed.** The agent reports what happened with
    `POST /v1/queue/{id}/executed`.
 
-Each step is written to the signed audit log.
+Each step is written to the signed audit log. The `human_review` decision, the
+verdict, the redemption and the execution all carry the `review_id`, and the
+verdict also carries the `payload_fingerprint` of the call it was about.
+
+The item's `status` holds only the reviewer's side: `pending`, `approved`,
+`denied` or `expired`. It stays `approved` after the call is redeemed and run.
+`execution` on the item shows that the agent reported a result, and so does
+`redeemed_at` for the redemption, except when the queue is in Redis, which
+doesn't show it on the item.
 
 ## Queue limits
 

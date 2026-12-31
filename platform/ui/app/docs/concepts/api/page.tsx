@@ -334,11 +334,12 @@ HTTP/1.1 200 OK
   "status": "ok",
   "service": "lelu-engine",
   "version": "0.2.1",
+  "mode": "enforce",
   "dependencies": {
     "redis": {"status": "ok"},
     "queue": {"status": "ok"},
     "audit": {"status": "ok", "events_dropped": 0, "write_errors": 0},
-    "auth_mode": {"platform_keys": false, "static_admin": true},
+    "auth_mode": {"platform_keys": false, "static_admin": true, "role_keys": false, "strict": false, "dev_insecure": false},
     "rate_limiting": {"enabled": true},
     ...
   }

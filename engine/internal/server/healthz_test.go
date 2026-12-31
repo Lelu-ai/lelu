@@ -145,3 +145,60 @@ func (discard) Write(p []byte) (int, error) { return len(p), nil }
 type failingSink struct{}
 
 func (failingSink) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// #418: an authenticated /healthz names the enforcement mode and the kinds of
+// credential the engine really accepts.
+func TestHealth_ReportsModeAndAuthMode(t *testing.T) {
+	t.Setenv("LELU_REVIEWER_KEYS", "")
+	t.Setenv("LELU_DEV_INSECURE", "")
+	authMode := func(t *testing.T, body map[string]any) map[string]any {
+		t.Helper()
+		deps, _ := body["dependencies"].(map[string]any)
+		m, ok := deps["auth_mode"].(map[string]any)
+		if !ok {
+			t.Fatalf("no auth_mode in %v", body)
+		}
+		return m
+	}
+	check := func(t *testing.T, got map[string]any, want map[string]bool) {
+		t.Helper()
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("auth_mode.%s = %v, want %v", k, got[k], v)
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("auth_mode = %v, want the keys of %v", got, want)
+		}
+	}
+	newServer := func(t *testing.T, apiKey string, mode EnforcementMode) http.Handler {
+		t.Helper()
+		clearRiskEnv(t)
+		h, err := New(evaluator.New(), tokens.New(tokens.Config{SigningKey: "test-signing-key-at-least-32-chars!!"}), confidence.New(), audit.New(audit.Config{Sink: &discard{}}), queue.NewInMemory(), apiKey, ConfidenceConfig{}, mode, nil, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatalf("server.New: %v", err)
+		}
+		return NewHTTPServer(":0", h).Handler
+	}
+
+	t.Run("strict role keys ignore API_KEY", func(t *testing.T) {
+		_, handler := newStrictTestServer(t)
+		_, body := getHealth(t, handler, bearer("admin-secret-1234567890"))
+		if body["mode"] != "enforce" {
+			t.Errorf("mode = %v, want enforce", body["mode"])
+		}
+		check(t, authMode(t, body), map[string]bool{"platform_keys": false, "static_admin": false, "role_keys": true, "strict": true, "dev_insecure": false})
+	})
+	t.Run("legacy API_KEY in shadow mode", func(t *testing.T) {
+		_, body := getHealth(t, newServer(t, "legacy-api-key-123456", EnforcementModeShadow), bearer("legacy-api-key-123456"))
+		if body["mode"] != "shadow" {
+			t.Errorf("mode = %v, want shadow", body["mode"])
+		}
+		check(t, authMode(t, body), map[string]bool{"platform_keys": false, "static_admin": true, "role_keys": false, "strict": false, "dev_insecure": false})
+	})
+	t.Run("dev bypass", func(t *testing.T) {
+		t.Setenv("LELU_DEV_INSECURE", "true")
+		_, body := getHealth(t, newServer(t, "", EnforcementModeEnforce), nil)
+		check(t, authMode(t, body), map[string]bool{"platform_keys": false, "static_admin": false, "role_keys": false, "strict": false, "dev_insecure": true})
+	})
+}

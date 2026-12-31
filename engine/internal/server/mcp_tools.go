@@ -87,6 +87,7 @@ func (h *Handler) evaluateMCPToolForAuthorize(
 			Decision:       "denied",
 			Reason:         res.Reason,
 			LatencyMS:      ms(start),
+			ShadowMode:     h.mode == EnforcementModeShadow,
 		})
 		injectionAttemptsTotal.Inc()
 		observability.RecordAgentRequest(req.Actor, observability.AgentTypeAutonomous, req.Action, "mcp_tool_poisoned")
@@ -139,6 +140,7 @@ func (h *Handler) evaluateMCPToolForAuthorize(
 			EngineResource: true,
 			Decision:       "human_review",
 			Reason:         res.Reason,
+			ShadowMode:     h.mode == EnforcementModeShadow,
 		})
 		h.notifyIncident(ctx, incident.Event{
 			Type:                "mcp.tool.drift_detected",
@@ -163,6 +165,7 @@ func (h *Handler) evaluateMCPToolForAuthorize(
 			EngineResource: true,
 			Decision:       "human_review",
 			Reason:         res.Reason,
+			ShadowMode:     h.mode == EnforcementModeShadow,
 		})
 		h.notifyIncident(ctx, incident.Event{
 			Type:                "mcp.server.typosquat",
@@ -562,6 +565,7 @@ func (h *Handler) handleMCPToolCheck(w http.ResponseWriter, r *http.Request) {
 		Decision:       string(res.Decision),
 		Reason:         res.Reason,
 		LatencyMS:      ms(start),
+		ReviewID:       reviewID,
 	})
 
 	writeJSON(w, http.StatusOK, mcpToolCheckResponse{

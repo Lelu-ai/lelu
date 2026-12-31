@@ -102,6 +102,7 @@ const sections: NavSection[] = [
     items: [
       { href: "/docs/human-in-loop", label: "Routing" },
       { href: "/docs/approvals", label: "Approvals" },
+      { href: "/docs/guides/github-mcp-approval", label: "GitHub MCP Approval" },
     ],
   },
   {

@@ -38,6 +38,7 @@ export const PUBLIC_PAGES = [
   "/docs/databases/postgresql",
   "/docs/databases/redis",
   "/docs/docker",
+  "/docs/guides/github-mcp-approval",
   "/docs/guides/identity-stack",
   "/docs/guides/production",
   "/docs/guides/testing",

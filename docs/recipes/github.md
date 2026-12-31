@@ -3,9 +3,10 @@
 [GitHub's remote MCP server](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
 can merge pull requests, push commits and delete files. Put `lelu-mcp proxy` in
 front of it and most reads go straight through, `merge_pull_request` and
-`push_files` wait until you approve them, and `delete_file` is blocked. One
-write, `create_or_update_file`, still commits without asking until you
-[add a rule](#policy-rules-to-add).
+`push_files` wait until you approve them, and `delete_file` is blocked. The
+preset lets every `create_*` tool run, though, and one of them,
+`create_or_update_file`, commits without asking until you
+[add rules](#policy-rules-to-add).
 
 The proxy runs on your machine and connects to GitHub for you. You need Node.js
 20 or newer.
@@ -63,8 +64,10 @@ If you already have a `github` entry, replace it. With both configured, the
 agent can still use the one that has no proxy.
 
 The first start downloads the Lelu engine, which can take longer than your
-client waits for a server. Run `npx -y lelu-mcp start` once in a terminal first,
-and stop it with Ctrl+C when the engine is running.
+client waits for a server. Run `npx -y lelu-mcp start --preset coding-agent` once
+in a terminal first, and stop it with Ctrl+C when it says `Listening on stdio…`.
+That also creates the policy file, so you can add the rules below before you
+connect an agent.
 
 ## What happens to each tool
 
@@ -73,6 +76,7 @@ and stop it with Ctrl+C when the engine is running.
 | `get_file_contents`, `list_commits`, `list_issues` | runs | the preset allows `get_*` and `list_*` |
 | `create_branch`, `create_pull_request` | runs | the preset allows `create_*` |
 | `create_or_update_file` | **runs, and commits to the branch** | `create_*` matches it too; see below |
+| `create_repository`, and `create_gist` if you turn on the gists toolset | **runs** | `create_*` matches them too; see below |
 | `push_files` | **held for approval** | the preset reviews `*push*` |
 | `merge_pull_request` | **held for approval** | the preset reviews `*merge*` |
 | `get_file_contents` on `.env` | **held for approval** | the preset reviews calls that touch env files |
@@ -86,26 +90,33 @@ can't make those calls stricter.
 
 ## Policy rules to add
 
-`create_or_update_file` can commit to `main` without asking you, and the agent
-can't read a single issue or pull request. To fix both, add this to
-`~/.lelu/policy.coding-agent.yaml` above the `allow-read` rule, then restart your
-MCP client:
+`create_or_update_file` can commit to `main` without asking you, other `create_*`
+tools run too, and the agent can't read a single issue or pull request. To fix
+this, add these rules to `~/.lelu/policy.coding-agent.yaml` above the `allow-read`
+rule, then restart your MCP client:
 
 ```yaml
-  - id: review-create-or-update-file
-    match: "create_or_update_file"
-    decision: human_review
-    reason: "This commits to a branch on GitHub; a human approves it."
   - id: allow-issue-read
     match: "issue_read"
     decision: allow
   - id: allow-pull-request-read
     match: "pull_request_read"
     decision: allow
+  - id: allow-create-branch
+    match: "create_branch"
+    decision: allow
+  - id: allow-create-pull-request
+    match: "create_pull_request"
+    decision: allow
+  - id: review-other-create
+    match: "create_*"
+    decision: human_review
+    reason: "This creates something on GitHub; a human approves it."
 ```
 
-The first rule that matches wins, so the review rule has to come before
-`allow-create`.
+The first rule that matches wins, so these have to come before `allow-create`.
+New branches and pull requests still go through; every other `create_*` tool
+waits for you, including ones GitHub adds later.
 
 ## Approve or deny a held call
 
@@ -126,8 +137,9 @@ Use `deny` to refuse it, or leave out the ID to list the calls waiting. The
 approval covers that exact call. The command refuses to run without a terminal,
 which is what an agent's shell usually lacks.
 
-A call nobody answers is blocked after five minutes. Change that with
-`--review-timeout <ms>`. If your client gives up on a tool call sooner, raise
+A call nobody answers is blocked after five minutes. Approving it after that has
+no effect: ask the agent to try again and approve the new call. Change the limit
+with `--review-timeout <ms>`. If your client gives up on a tool call sooner, raise
 the client's timeout.
 
 ## What this does not protect against
@@ -139,7 +151,8 @@ the client's timeout.
   secret off disk with `npx -y lelu-mcp reviewer-key`, and see
   [Before you trust human review](../../docs/MCP_SERVER.md#before-you-trust-human-review).
 - **New or renamed tools.** GitHub can add tools at any time, and the preset only
-  knows their names. A new `create_*` tool runs without asking unless an earlier
-  rule matches it or GitHub marks it `destructiveHint: true`.
+  knows their names. Without the rules above, a new `create_*` tool runs without
+  asking unless an earlier rule matches it or GitHub marks it
+  `destructiveHint: true`.
 
 More: [all proxy options](../../docs/MCP_SERVER.md#enforce-on-another-mcp-server-lelu-mcp-proxy)

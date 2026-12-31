@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.4...go-sdk-v0.2.5) (2026-12-31)
+
+
+### Features
+
+* generate the default policies from one source, and close the review gaps in the SDKs ([#572](https://github.com/Lelu-ai/lelu/issues/572)) ([e8decb3](https://github.com/Lelu-ai/lelu/commit/e8decb3408b48e1b71bb47691f067bfb76a986a7))
+
 ## [0.2.4](https://github.com/Lelu-ai/lelu/compare/go-sdk-v0.2.3...go-sdk-v0.2.4) (2026-12-22)
 
 

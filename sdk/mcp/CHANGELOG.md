@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.24](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.23...lelu-mcp-v0.1.24) (2026-12-31)
+
+
+### Features
+
+* generate the default policies from one source, and close the review gaps in the SDKs ([#572](https://github.com/Lelu-ai/lelu/issues/572)) ([e8decb3](https://github.com/Lelu-ai/lelu/commit/e8decb3408b48e1b71bb47691f067bfb76a986a7))
+* **mcp:** report a machine's MCP servers and Skills to the engine, and add a Playwright recipe ([#576](https://github.com/Lelu-ai/lelu/issues/576)) ([e22bd12](https://github.com/Lelu-ai/lelu/commit/e22bd128b2db651487046ee5dfd7a445b90876a0)), closes [#475](https://github.com/Lelu-ai/lelu/issues/475)
+
+
+### Bug Fixes
+
+* **mcp:** hold create_* tools for review in the coding-agent policy ([#575](https://github.com/Lelu-ai/lelu/issues/575)) ([b5502a9](https://github.com/Lelu-ai/lelu/commit/b5502a93e3a77a63404867752b98aae2f2530226))
+
 ## [0.1.23](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.22...lelu-mcp-v0.1.23) (2026-12-31)
 
 

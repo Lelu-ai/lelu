@@ -53,7 +53,7 @@ export default function DocsGuidesGitHubMcpApproval() {
 
       <Section title="2. Install Lelu and create the policy file" id="install">
         <P>Run this once in a terminal:</P>
-        <CodeBlock file="terminal">{`npx -y lelu-mcp start --preset coding-agent`}</CodeBlock>
+        <CodeBlock file="terminal">{`npx -y lelu-mcp@latest start --preset coding-agent`}</CodeBlock>
         <P>
           It downloads the Lelu engine (about 16 MB) and writes a starter policy to{" "}
           <C>~/.lelu/policy.coding-agent.yaml</C>. When you see <C>Listening on stdio…</C>, press Ctrl+C. Your AI client
@@ -61,16 +61,21 @@ export default function DocsGuidesGitHubMcpApproval() {
         </P>
       </Section>
 
-      <Section title="3. Add rules for GitHub's tools" id="rules">
+      <Section title="3. Check the rules for GitHub's tools" id="rules">
         <P>
-          The starter policy already holds merges and pushes for approval and blocks deletes. But it also allows every
-          tool whose name starts with <C>create_</C>, and one of those is <C>create_or_update_file</C>, which can commit
-          straight to <C>main</C>. It also blocks <C>issue_read</C> and <C>pull_request_read</C>, so the agent
-          can&apos;t read a single issue or pull request.
+          The starter policy holds merges, pushes and direct file commits for approval, and blocks deletes. Lelu never
+          changes a policy file you already have, so check that yours has the current rules:
+        </P>
+        <CodeBlock file="terminal">{`grep "review-create" ~/.lelu/policy.coding-agent.yaml`}</CodeBlock>
+        <P>
+          If it prints <C>- id: review-create</C>, go to step 4. If it prints nothing, your file is from{" "}
+          <C>lelu-mcp</C> 0.1.23 or older. In those versions, every tool whose name starts with <C>create_</C> runs
+          without asking, and one of them, <C>create_or_update_file</C>, can commit straight to <C>main</C>. The agent
+          also can&apos;t read a single issue or pull request.
         </P>
         <P>
-          To fix both, open <C>~/.lelu/policy.coding-agent.yaml</C>, find the line <C>- id: allow-read</C>, and paste
-          this directly above it. Keep the two spaces at the start of each rule:
+          To fix an older file, open it, find the line <C>- id: allow-read</C>, and paste this directly above it. Keep
+          the two spaces at the start of each rule:
         </P>
         <CodeBlock file="~/.lelu/policy.coding-agent.yaml">{`  - id: allow-issue-read
     match: "issue_read"
@@ -84,10 +89,10 @@ export default function DocsGuidesGitHubMcpApproval() {
   - id: allow-create-pull-request
     match: "create_pull_request"
     decision: allow
-  - id: review-other-create
+  - id: review-create
     match: "create_*"
     decision: human_review
-    reason: "This creates something on GitHub; a human approves it."`}</CodeBlock>
+    reason: "This may create or publish something outside this machine; a human approves it."`}</CodeBlock>
         <P>
           Order matters, because the first rule that matches a tool decides. New branches and pull requests go through,
           and any other <C>create_</C> tool waits for you, including ones GitHub adds later.
@@ -149,7 +154,7 @@ and add a file called hello.md to it.`}</CodeBlock>
         <CodeBlock file="terminal">{`npx -y lelu-mcp approve`}</CodeBlock>
         <P>You see the exact call, with its arguments:</P>
         <CodeBlock file="output">{`2a5cbd4e-ef79-4a2e-93be-2f96d0d24116  create_or_update_file  (asked by mcp_proxy)
-    This creates something on GitHub; a human approves it.
+    This may create or publish something outside this machine; a human approves it.
     Arguments: {
       "branch": "lelu-test",
       "content": "Hello",
@@ -170,7 +175,7 @@ npx -y lelu-mcp deny <review-id> --note "Wait for CI"`}</CodeBlock>
       </Section>
 
       <Section title="What happens to each tool" id="tools">
-        <P>With the starter policy and the rules from step 3:</P>
+        <P>With the rules from step 3:</P>
         <Table
           head={["Tool", "Result"]}
           rows={[

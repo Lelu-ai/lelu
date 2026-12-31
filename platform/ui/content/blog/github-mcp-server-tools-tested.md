@@ -2,8 +2,11 @@
 title: "We tested GitHub's 47 default MCP tools, and our own policy let one commit to main"
 description: "19 of the 47 tools GitHub's MCP server gives an AI agent by default can change things. We ran all of them through Lelu's starter policy, and it missed one that matters."
 date: 2026-12-31
+updated: 2026-12-31
 author: Abenezer Getachew
 ---
+
+> **Update:** we fixed this in `lelu-mcp` 0.1.24. The starter policy now holds `create_or_update_file` until a person approves it. Lelu never changes a policy file you already have, so if yours is from an older version, [add the rules yourself](#the-fix-is-five-short-rules). The rest of this post describes version 0.1.23, the one we tested.
 
 Connect GitHub's MCP server to an AI agent and, with a token that allows it, the agent can merge pull requests, push commits and delete files. Most people know that. What's harder to see is which tools do what, and which ones your safety rules really cover.
 
@@ -68,7 +71,7 @@ Name the tools you trust, and hold the rest of the group:
   - id: allow-create-pull-request
     match: "create_pull_request"
     decision: allow
-  - id: review-other-create
+  - id: review-create
     match: "create_*"
     decision: human_review
 ```
@@ -83,7 +86,7 @@ We ran all 47 tools again with these rules in place:
 
 The two that still run are `create_branch` and `create_pull_request`, which leave `main` alone. The agent can now read issues and pull requests, too. The three release lookups are still held, and one small read tool, `ui_get`, is still blocked.
 
-These rules are not part of the starter policy today. If you use it with GitHub, add them yourself. Our guide shows [how to add human approval to the GitHub MCP server](/docs/guides/github-mcp-approval), step by step.
+Since `lelu-mcp` 0.1.24, the starter policy works this way without any changes: it lets a few everyday `create_` tools run by name and holds the rest. It no longer holds the release lookups either. If your policy file is from an older version, add the five rules above. Our guide shows [how to add human approval to the GitHub MCP server](/docs/guides/github-mcp-approval), step by step.
 
 ## What to take from this, even if you never use Lelu
 
@@ -95,6 +98,6 @@ These rules are not part of the starter policy today. If you use it with GitHub,
 
 ## How we tested
 
-We ran `lelu-mcp` with engine 0.4.17 in front of a local stand-in server that offers GitHub's 47 published tool definitions and records which calls reach it. We didn't run this against real repositories, so the results show what Lelu lets through, not what GitHub does next. GitHub also says its hosted server has some tools that aren't in the public list, so yours may show more.
+We ran `lelu-mcp` 0.1.23 with engine 0.4.17 in front of a local stand-in server that offers GitHub's 47 published tool definitions and records which calls reach it. We didn't run this against real repositories, so the results show what Lelu lets through, not what GitHub does next. GitHub also says its hosted server has some tools that aren't in the public list, so yours may show more.
 
 Lelu is open source, and the starter policy is [on GitHub](https://github.com/Lelu-ai/lelu/blob/main/sdk/mcp/testdata/starter-policy.coding-agent.yaml). If you find another gap in it, please [open an issue](https://github.com/Lelu-ai/lelu/issues).

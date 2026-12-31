@@ -108,21 +108,21 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       <section className="relative overflow-hidden" aria-label="Introduction">
         <GridBackdrop size={56} mask="radial-gradient(ellipse 80% 60% at 50% 0%, black 30%, transparent 75%)" />
         <div
-          className={`${container} relative grid items-center gap-14 pb-20 pt-14 sm:pt-20 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-16 lg:pb-24`}
+          className={`${container} relative grid items-center gap-14 pb-20 pt-14 sm:pt-20 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-16 lg:pb-24 short:!pb-12 short:!pt-10`}
         >
           <div className="min-w-0">
-            <p className={`max-w-[500px] text-pretty text-[18px] font-medium leading-relaxed ${muted}`}>
+            <p className={`max-w-[500px] text-pretty text-[18px] font-medium leading-relaxed short:!text-[16px] ${muted}`}>
               Your agents can push code, send email and delete data. Do you know what they did today?
             </p>
-            <h1 className="mt-5 text-[44px] font-semibold leading-[1.03] tracking-[-0.04em] sm:text-[64px]">
+            <h1 className="mt-5 text-[44px] font-semibold leading-[1.03] tracking-[-0.04em] sm:text-[64px] short:!mt-4 short:!text-[56px]">
               <span className="block text-balance">Stop Claude Code before it runs</span>{" "}
               <span className="block whitespace-nowrap font-mono tracking-[-0.06em] text-[#C62A2F] dark:text-[#F2555A]">rm -rf ~</span>
             </h1>
-            <p className={`mt-6 max-w-[500px] text-pretty text-[18px] leading-relaxed ${muted}`}>
+            <p className={`mt-6 max-w-[500px] text-pretty text-[18px] leading-relaxed short:!mt-4 short:!text-[16px] ${muted}`}>
               One command makes Claude Code and Codex check every tool call with Lelu first. It starts by only recording; you turn blocking on
               when you are ready. The same open-source engine authorizes any AI agent you build.
             </p>
-            <div className="mt-9 flex flex-wrap gap-3">
+            <div className="mt-9 flex flex-wrap gap-3 short:!mt-6">
               <Link href="/docs/quickstart" className={`${primaryBtn} w-full sm:w-auto`}>
                 Get started <Arrow />
               </Link>
@@ -133,7 +133,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
                 <FaGithub className="h-4 w-4" aria-hidden="true" /> View on GitHub
               </a>
             </div>
-            <CopyCommand command={SETUP} className="mt-6 max-w-[360px]" />
+            <CopyCommand command={SETUP} className="mt-6 max-w-[360px] short:!mt-4" />
             <p className="mt-3 text-[14px] text-zinc-500 dark:text-zinc-400">Shows its changes and asks first. Linux and macOS, no account.</p>
             <p className="mt-1.5 max-w-[500px] text-pretty text-[14px] text-zinc-500 dark:text-zinc-400">
               Treat it as a safety net, not a sandbox: it can&apos;t see inside scripts the agent runs.{" "}

@@ -110,7 +110,7 @@ export default function TermsPage() {
           <aside className="hidden lg:block">
             <div className="sticky top-24">
               <p className={ui.eyebrow}>On this page</p>
-              <nav className={`mt-4 max-h-[calc(100vh-220px)] space-y-0.5 overflow-y-auto border-l ${ui.border}`}>
+              <nav className={`mt-4 max-h-[calc(100vh/var(--site-scale,1)-220px)] space-y-0.5 overflow-y-auto border-l ${ui.border}`}>
                 {SECTIONS.map((sec) => (
                   <button
                     type="button"

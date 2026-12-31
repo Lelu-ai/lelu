@@ -675,14 +675,14 @@ const CODING_REVIEW_RULES = `
     ["review-deploy", "*deploy*", "Deploys need human sign-off."],
     ["review-publish", "*publish*", "Publishing needs human sign-off."],
   ].map(([id, match, reason]) => rule({ id: id!, match: match!, decision: "human_review", reason: reason! })).join("")
-  // GitHub's three release lookups only read; the allow rules below take them.
-  + rule({
-    id: "review-release",
-    match: "*release*",
-    except: ["list_releases", "get_latest_release", "get_release_by_tag"],
-    decision: "human_review",
-    reason: "Releases need human sign-off.",
-  });
+  // GitHub's three release lookups only read. Rules of their own, not except on
+  // review-release: engine 0.4.2 (STARTER_POLICY_MIN_ENGINE_VERSION) ignores except.
+  + rules([
+    { id: "allow-list-releases", match: "list_releases", decision: "allow" },
+    { id: "allow-get-latest-release", match: "get_latest_release", decision: "allow" },
+    { id: "allow-get-release-by-tag", match: "get_release_by_tag", decision: "allow" },
+    { id: "review-release", match: "*release*", decision: "human_review", reason: "Releases need human sign-off." },
+  ]);
 
 // "create_*" is not low-risk here: GitHub's create_or_update_file commits to
 // any branch, and create_gist publishes. The everyday names are allowed one by

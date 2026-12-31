@@ -248,9 +248,17 @@ rules:
     match: "*publish*"
     decision: human_review
     reason: "Publishing needs human sign-off."
+  - id: allow-list-releases
+    match: "list_releases"
+    decision: allow
+  - id: allow-get-latest-release
+    match: "get_latest_release"
+    decision: allow
+  - id: allow-get-release-by-tag
+    match: "get_release_by_tag"
+    decision: allow
   - id: review-release
     match: "*release*"
-    except: ["list_releases", "get_latest_release", "get_release_by_tag"]
     decision: human_review
     reason: "Releases need human sign-off."
 

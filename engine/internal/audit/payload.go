@@ -172,6 +172,8 @@ func (p PayloadPolicy) Apply(e Event) Event {
 		}
 		sensitive = append(sensitive, p.sensitiveArgValues(args)...)
 		e.Reason = p.redactText(e.Reason, sensitive)
+		// A Rego policy can build its guidance from the call's arguments.
+		e.Guidance = p.redactText(e.Guidance, sensitive)
 	case PayloadModeHash:
 		e.PayloadMode = string(PayloadModeHash)
 		var values []string
@@ -196,6 +198,7 @@ func (p PayloadPolicy) Apply(e Event) Event {
 			e.Resource = nil
 		}
 		e.Reason = hashText(e.Reason, values, payloadText, e.Actor, e.Action)
+		e.Guidance = hashText(e.Guidance, values, payloadText, e.Actor, e.Action)
 	}
 	return e
 }

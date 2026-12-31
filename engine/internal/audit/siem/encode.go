@@ -201,6 +201,7 @@ func (enc OTLPLogsEncoder) Encode(events []audit.Event) ([]byte, error) {
 		}
 		add("lelu.tenant_id", e.TenantID)
 		add("lelu.reason", e.Reason)
+		add("lelu.guidance", e.Guidance)
 		add("lelu.downgraded_scope", e.DowngradedScope)
 		add("lelu.policy_digest", e.PolicyDigest)
 		add("lelu.input_hash", e.InputHash)

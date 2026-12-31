@@ -141,6 +141,7 @@ export interface ToolCheckResult {
 export interface ProxyEngineDecision {
   allowed: boolean;
   reason: string;
+  guidance?: string;
   trace_id?: string;
   requires_human_review: boolean;
   review_id?: string;
@@ -556,12 +557,14 @@ export interface GateOptions extends OutputScreenOptions {
   resourceFields?: Record<string, string>;
 }
 
-function blocked(tool: string, reason: string, traceId?: string): CallToolResult {
+function blocked(tool: string, reason: string, traceId?: string, guidance?: string): CallToolResult {
+  const hint = guidance?.trim();
+  const base = `Lelu blocked the call to "${tool}": ${reason}${traceId ? ` (trace_id ${traceId})` : ""}`;
   return {
     isError: true,
     content: [{
       type: "text",
-      text: `Lelu blocked the call to "${tool}": ${reason}${traceId ? ` (trace_id ${traceId})` : ""}`,
+      text: hint ? `${base}\nDo this instead: ${hint}` : base,
     }],
   };
 }
@@ -1240,11 +1243,13 @@ export async function gateResourceRead(
   signal?: AbortSignal,
 ): Promise<void> {
   const verdict = await obtainVerdict(READ_RESOURCE_ACTION, resourceAuthorizeBody(uri, opts), engine, opts, signal);
-  const deny = (reason: string, traceId?: string): never => {
+  const deny = (reason: string, traceId?: string, guidance?: string): never => {
+    const hint = guidance?.trim();
+    const base = `Lelu blocked reading the resource "${uri}": ${reason}${traceId ? ` (trace_id ${traceId})` : ""}`;
     // Not an McpError: its message gets an "MCP error" prefix here and again
     // in the client. The server sends this code and message as they are.
     throw Object.assign(
-      new Error(`Lelu blocked reading the resource "${uri}": ${reason}${traceId ? ` (trace_id ${traceId})` : ""}`),
+      new Error(hint ? `${base}\nDo this instead: ${hint}` : base),
       { code: ErrorCode.InvalidRequest },
     );
   };
@@ -1254,7 +1259,7 @@ export async function gateResourceRead(
   // A redirect names a tool to run instead, which can't answer a read. Checked
   // before `allowed`: older engines send compute with allowed=true.
   if (d.redirect || d.compute) return deny(`${d.reason} (a resource read can't be redirected)`, d.trace_id);
-  if (d.allowed !== true) return deny(d.reason, d.trace_id);
+  if (d.allowed !== true) return deny(d.reason, d.trace_id, d.guidance);
 }
 
 export async function gateToolCall(
@@ -1347,7 +1352,7 @@ export async function gateToolCall(
       ...(injected?.secrets ? { redactSecrets: injected.secrets } : {}),
     });
   }
-  return blocked(name, d.reason, d.trace_id);
+  return blocked(name, d.reason, d.trace_id, d.guidance);
 }
 
 // ─── Wiring ───────────────────────────────────────────────────────────────────

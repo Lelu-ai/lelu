@@ -222,9 +222,11 @@ describe("starterPolicy", () => {
   }
 
   it("coding-agent allows the edit/test loop and reviews installs and pushes", () => {
-    const ids = ruleIds(starterPolicy("coding-agent", "x"));
+    const yaml = starterPolicy("coding-agent", "x");
+    const ids = ruleIds(yaml);
     expect(ids).toEqual(expect.arrayContaining(["allow-edit", "allow-run-tests", "review-install", "review-push", "review-deploy"]));
     expect(ids.indexOf("review-push")).toBeLessThan(ids.indexOf("allow-edit"));
+    expect(yaml).toContain('guidance: "Push to a new branch and open a pull request instead."');
   });
 
   it("general does not allow edits or tests", () => {

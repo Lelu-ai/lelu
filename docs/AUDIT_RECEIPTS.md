@@ -318,14 +318,14 @@ encoded as JSON in this order:
 ```
 prev_hash, seq, tenant_id, trace_id, timestamp, actor, action, resource,
 confidence_score, provider_signal_present, actor_verified, decision, reason,
-downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
+guidance, downgraded_scope, latency_ms, input_hash, output_hash, policy_digest,
 external_evidence_ref, external_evidence_receipt_digest,
 payload_mode, payload_hash, payload_keys, origin,
 actor_method, actor_issuer, delegation_chain
 ```
 
-All fields are always present except the last nine, which are left out when
-empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
+All fields are always present except `guidance` and the last nine, which are
+left out when empty. `resource` keys are sorted. This is `receiptCore` in `audit.go`. The
 `payload_*` fields are only set in the `redact` and `hash` payload modes
 (below), so a log written in `full` mode, or before those fields existed,
 signs exactly the same bytes as before.
@@ -337,6 +337,10 @@ trusting an event's `action`: only an `engine` event named `review:approve` is
 an approval. Logs written before the field existed do not have it and verify
 as before. A log that has it needs a `lelu-cli` at least as new as the engine
 that wrote it; an older one reports bad signatures.
+
+`guidance` is what a deny rule told the agent to do instead
+([POLICIES.md](POLICIES.md#block-with-guidance-a-nudge)). A log that has it
+needs a `lelu-cli` at least as new as the engine that wrote it.
 
 `actor_method` says how a verified actor was proven: `oidc` (a token from a
 trusted issuer, whose `iss` is `actor_issuer`), `registry` (an engine agent
@@ -480,6 +484,8 @@ payloads at all, set `LELU_AUDIT_PAYLOAD_MODE`:
 | `full` | As received. | As written. | None. The log is byte-for-byte what it was before modes existed. |
 | `redact` | Every key kept. The value of a key that matches `LELU_AUDIT_REDACT_KEYS` becomes `"[redacted]"`. Every other value is scrubbed of secret shapes (below). | Values of matching keys (in `resource` or `args`, at any depth) are replaced with `[redacted]`, including a quoted snippet taken from one. Secret shapes are scrubbed. | `payload_mode: "redact"` |
 | `hash` | Not stored. | Payload removed: every double-quoted snippet becomes `"[omitted]"` (unless it is just the event's actor or action, which are stored anyway), every argument or resource value repeated in the text becomes `[omitted]`, and so does text written by a person or a tool (a reviewer's note, a tool's error). Secret shapes are scrubbed. | `payload_mode: "hash"`, `payload_hash`, `payload_keys` |
+
+`guidance` is cleaned the same way as `reason`.
 
 Secret shapes scrubbed from resource values and reasons in `redact` and
 `hash` modes:

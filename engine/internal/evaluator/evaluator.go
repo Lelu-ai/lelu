@@ -104,6 +104,7 @@ func (r AgentAuthRequest) policyActor() string {
 type Decision struct {
 	Allowed             bool    `json:"allowed"`
 	Reason              string  `json:"reason"`
+	Guidance            string  `json:"guidance,omitempty"`
 	DowngradedScope     string  `json:"downgraded_scope,omitempty"`
 	RequiresHumanReview bool    `json:"requires_human_review"`
 	ConfidenceUsed      float64 `json:"confidence_used,omitempty"`
@@ -169,9 +170,13 @@ type PatternRule struct {
 	Actor  string   `yaml:"actor,omitempty"` // optional glob on actor
 	// When is an optional CEL condition on the call's arguments and context.
 	// The rule matches only when it holds too. See when.go.
-	When     string                 `yaml:"when,omitempty"`
-	Decision string                 `yaml:"decision"` // allow | deny | human_review | compute
-	Reason   string                 `yaml:"reason,omitempty"`
+	When     string `yaml:"when,omitempty"`
+	Decision string `yaml:"decision"` // allow | deny | human_review | compute
+	Reason   string `yaml:"reason,omitempty"`
+	// Guidance is an optional actionable instruction returned to the agent when
+	// a deny rule blocks a call (e.g. "Push to a new branch and open a pull
+	// request instead."). Only valid on decision: deny.
+	Guidance string                 `yaml:"guidance,omitempty"`
 	SafeTool string                 `yaml:"safe_tool,omitempty"`
 	SafeArgs map[string]interface{} `yaml:"safe_args,omitempty"`
 	// ApprovalsRequired is how many distinct authenticated reviewers must
@@ -230,6 +235,11 @@ type Policy struct {
 	// call is allowed only when the agent's policy and the user's
 	// permissions both allow it. See user_permissions.go.
 	UserPermissions *UserPermissions `yaml:"user_permissions,omitempty"`
+	// ToolCapabilities overrides or extends capability tags for matching tool
+	// patterns, used by NHI posture checks (COMBO-01). Valid keys are
+	// "private_read", "untrusted_input", "egress", "destructive", and "none"
+	// for tools the built-in patterns should not classify.
+	ToolCapabilities map[string][]string `yaml:"tool_capabilities,omitempty"`
 
 	// patterns caches every action pattern above in normalized form, built
 	// once at load time (see normalize.go).
@@ -383,6 +393,9 @@ func validatePolicy(p *Policy) error {
 	if err := validateUserPermissions(p.UserPermissions); err != nil {
 		return err
 	}
+	if err := validateToolCapabilities(p.ToolCapabilities); err != nil {
+		return err
+	}
 	for i, r := range p.Rules {
 		if !validDecisions[r.Decision] {
 			return fmt.Errorf("rules[%d] (%q): decision %q is not one of allow, deny, human_review, compute", i, r.ID, r.Decision)
@@ -405,6 +418,9 @@ func validatePolicy(p *Policy) error {
 		}
 		if r.Decision == "compute" && strings.TrimSpace(r.SafeTool) == "" {
 			return fmt.Errorf("rules[%d] (%q): a compute rule needs safe_tool", i, r.ID)
+		}
+		if strings.TrimSpace(r.Guidance) != "" && r.Decision != "deny" {
+			return fmt.Errorf("rules[%d] (%q): guidance only applies to decision deny", i, r.ID)
 		}
 		if r.ApprovalsRequired < 0 || r.ApprovalsRequired > maxApprovalsRequired {
 			return fmt.Errorf("rules[%d] (%q): approvals_required must be between 1 and %d", i, r.ID, maxApprovalsRequired)
@@ -652,7 +668,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req AuthRequest) (*Decision, e
 		case "allow":
 			return &Decision{Allowed: true, Reason: reason, MatchedRule: matched}, nil
 		case "deny":
-			return &Decision{Allowed: false, Reason: reason, MatchedRule: matched}, nil
+			return &Decision{Allowed: false, Reason: reason, Guidance: strings.TrimSpace(rule.Guidance), MatchedRule: matched}, nil
 		case "human_review":
 			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, MatchedRule: matched}, nil
 		}
@@ -747,7 +763,7 @@ func (e *Evaluator) evaluateAgent(ctx context.Context, req AgentAuthRequest) (*D
 		case "allow":
 			return &Decision{Allowed: true, Reason: reason, PolicyDigest: e.policyDigest, ExplicitAllow: true, MatchedRule: matched}, nil
 		case "deny":
-			return &Decision{Allowed: false, Reason: reason, PolicyDigest: e.policyDigest, MatchedRule: matched}, nil
+			return &Decision{Allowed: false, Reason: reason, Guidance: strings.TrimSpace(rule.Guidance), PolicyDigest: e.policyDigest, MatchedRule: matched}, nil
 		case "human_review":
 			return &Decision{Allowed: false, RequiresHumanReview: true, Reason: reason, PolicyDigest: e.policyDigest, ApprovalsRequired: rule.ApprovalsRequired, ReviewSLA: ruleReviewSLA(rule), AutoApprove: rule.AutoApprove, RuleID: rule.ID, MatchedRule: matched}, nil
 		case "compute":

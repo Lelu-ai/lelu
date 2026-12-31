@@ -12,8 +12,8 @@
 
 <p align="center">
   Check what your coding agent does before it does it.<br/>
-  Lelu blocks Claude Code and Codex from deleting your home folder, and stops for you on force-pushes,<br/>
-  reads of your keys, and data sent out after one. Open source, on your machine, no account.
+  Lelu blocks Claude Code and Codex from deleting your home folder or force-pushing, and stops for you on<br/>
+  reads of your keys and data sent out after one. Open source, on your machine, no account.
 </p>
 
 <p align="center">
@@ -70,7 +70,7 @@ With blocking on, in Claude Code:
 |---|---|---|
 | `d=$HOME; rm -rf "$d"` | ⛔ denies | It expands the command as the shell would, so it sees your home folder behind the variable |
 | edit `.env` | ⛔ denies | Protected file |
-| `git push --force origin main` | 🙋 asks you | Force-push |
+| `git push --force origin main` | ⛔ denies | Force-push. It tells the agent to push to a new branch and open a pull request instead |
 | `cat .env`, or read `~/.ssh/id_ed25519` | 🙋 asks you | Credential, key or env file |
 | `curl -d @notes.txt https://…` after reading `.env` | 🙋 asks you | Sends data out of a session that has read a secret |
 | `curl … \| sh` | 🙋 asks you | Runs whatever the server sends |
@@ -114,9 +114,9 @@ Lelu comes in two parts. You can use either one alone.
 **With the engine, an approval covers one exact call, once**, unless the reviewer chooses to grant more ([docs/APPROVALS.md](docs/APPROVALS.md)). If a person approves a $50 refund, the agent can't use that approval for $500, or for another customer. Before your agent acts, it asks the engine and gets one of four decisions:
 
 - ✅ **`allow`**: the action runs
-- ⛔ **`deny`**: blocked, with a reason
+- ⛔ **`deny`**: blocked, with a reason and optional actionable `guidance` telling the agent what to do instead
 - 🙋 **`human_review`**: the agent pauses until a person approves
-- 🧪 **`compute`**: redirected to a safer alternative or sandbox
+- 🧪 **`compute`**: **redirect** to a safer alternative tool or sandbox without running the original action
 
 It's one HTTP call from any language or framework. Lelu sits next to your policy engine and identity provider, not in place of them.
 
@@ -220,7 +220,7 @@ The audit log can be verified, replayed against a new policy, exported as eviden
 |---|---|
 | **Examples** | [quickstart](examples/quickstart) · [LangChain](examples/langchain) · [CrewAI](examples/crewai) · [Semantic Kernel](examples/semantic-kernel) · [Strands](docs/integrations/strands.md) · [Agent Framework](docs/integrations/microsoft-agent-framework.md) · [goose](docs/integrations/goose.md) · [Bedrock](examples/bedrock) · [agentgateway](examples/agentgateway) |
 | **SDKs** | [TypeScript](sdk/typescript) · [Python](sdk/python) · [Go](sdk/go) · [MCP server](sdk/mcp) · [Claude Code and Codex hooks](plugin-claude-code) · [version compatibility](docs/COMPATIBILITY.md) |
-| **Security** | [for security teams](https://lelu-ai.com/security?utm_source=github&utm_medium=readme&utm_campaign=docs) · [real incidents](docs/INCIDENTS.md) · [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
+| **Security** | [for security teams](https://lelu-ai.com/security?utm_source=github&utm_medium=readme&utm_campaign=docs) · [policies](docs/POLICIES.md) · [real incidents](docs/INCIDENTS.md) · [threat model](docs/THREAT_MODEL.md) · [identity stack](docs/IDENTITY_STACK.md) · [OWASP agentic Top 10](docs/OWASP_AGENTIC.md) · [EU AI Act](docs/EU_AI_ACT.md) · [roadmap](docs/SECURITY_ROADMAP.md) · [report a vulnerability](SECURITY.md) |
 | **Self-hosting** | `npx -y lelu-mcp start`, or build it: `go build ./cmd/engine` in `engine/`, or `docker build -f engine/Dockerfile .` ([options](examples/quickstart)) |
 
 ## FAQ

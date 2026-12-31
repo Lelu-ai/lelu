@@ -15,6 +15,9 @@ It exists in two places:
   or changes it. Other components can taint a session through
   `POST /v1/sessions/{session_id}/taint`. This page covers the engine.
 
+To find agents at risk before they run, from the tools they can reach, see
+[`COMBO-01`](POLICIES.md#risky-tool-combinations-combo-01).
+
 ## Policy
 
 Add a top-level `session_rules` block to the YAML policy. It doesn't change how

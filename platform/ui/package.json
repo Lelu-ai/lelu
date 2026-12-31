@@ -27,7 +27,8 @@
     "test:hosted-review-queue-db": "node scripts/hosted-review-queue-db.test.mjs",
     "test:review-claims": "node scripts/review-claims.test.mjs",
     "test:sandbox-policy": "node scripts/sandbox-policy.test.mjs",
-    "test:dashboard": "node scripts/dashboard.test.mjs"
+    "test:dashboard": "node scripts/dashboard.test.mjs",
+    "test:nhi-scoring": "node scripts/nhi-scoring.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1187.0",

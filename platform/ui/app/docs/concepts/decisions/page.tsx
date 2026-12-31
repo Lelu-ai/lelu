@@ -104,7 +104,8 @@ export default function DecisionsPage() {
             The engine&apos;s raw response to <code className={CODE}>POST /v1/agent/authorize</code> uses snake_case:{" "}
             <code className={CODE}>allowed</code>, <code className={CODE}>requires_human_review</code>,{" "}
             <code className={CODE}>review_id</code>, <code className={CODE}>trace_id</code>,{" "}
-            <code className={CODE}>downgraded_scope</code>, and for compute a{" "}
+            <code className={CODE}>downgraded_scope</code>, for a deny rule that has it{" "}
+            <code className={CODE}>guidance</code> (what the agent should do instead), and for compute a{" "}
             <code className={CODE}>redirect: {"{tool, args}"}</code> object. The older{" "}
             <code className={CODE}>compute</code>, <code className={CODE}>safe_tool</code> and{" "}
             <code className={CODE}>safe_args</code> fields are still sent for now; an engine started with{" "}

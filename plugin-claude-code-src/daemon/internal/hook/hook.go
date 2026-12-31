@@ -177,13 +177,24 @@ func missingDaemonMessage(bin string) string {
 	return "Lelu's checker (" + bin + ") is missing. The plugin downloads it again on the next tool call or session start; if this message keeps coming back, reinstall the plugin with /plugin install lelu@lelu. This action was not checked."
 }
 
+func formatDenyReason(reason, guidance string) string {
+	g := strings.TrimSpace(guidance)
+	if g == "" {
+		return reason
+	}
+	if reason == "" {
+		return "Do this instead: " + g
+	}
+	return reason + "\nDo this instead: " + g
+}
+
 func decisionFor(resp daemon.Response) hookOutput {
 	out := hookSpecificOutput{HookEventName: "PreToolUse"}
 
 	switch resp.Outcome {
 	case daemon.OutcomeDeny:
 		out.PermissionDecision = "deny"
-		out.PermissionDecisionReason = resp.Reason
+		out.PermissionDecisionReason = formatDenyReason(resp.Reason, resp.Guidance)
 	case daemon.OutcomeAsk:
 		out.PermissionDecision = "ask"
 		out.PermissionDecisionReason = resp.Reason

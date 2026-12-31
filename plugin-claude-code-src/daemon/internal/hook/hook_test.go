@@ -255,6 +255,30 @@ func TestDecisionFor_DenyAndAskStayExplicit(t *testing.T) {
 	}
 }
 
+func TestDecisionFor_DenySurfacesGuidance(t *testing.T) {
+	resp := lelu.Response{
+		Outcome:  lelu.OutcomeDeny,
+		Reason:   "Force push is blocked.",
+		Guidance: "Push to a new branch and open a pull request instead.",
+	}
+	out := decisionFor(resp)
+	want := "Force push is blocked.\nDo this instead: Push to a new branch and open a pull request instead."
+	if out.HookSpecificOutput.PermissionDecision != "deny" {
+		t.Fatalf("PermissionDecision = %q, want deny", out.HookSpecificOutput.PermissionDecision)
+	}
+	if out.HookSpecificOutput.PermissionDecisionReason != want {
+		t.Errorf("PermissionDecisionReason = %q, want %q", out.HookSpecificOutput.PermissionDecisionReason, want)
+	}
+
+	codexOut, ok := codexDecisionFor(resp)
+	if !ok || codexOut.HookSpecificOutput.PermissionDecision != "deny" {
+		t.Fatalf("codexDecisionFor = %+v, %v; want deny", codexOut, ok)
+	}
+	if codexOut.HookSpecificOutput.PermissionDecisionReason != want {
+		t.Errorf("codex PermissionDecisionReason = %q, want %q", codexOut.HookSpecificOutput.PermissionDecisionReason, want)
+	}
+}
+
 func TestWarningOutput_FailOpenIsVisibleAndNotAnAllow(t *testing.T) {
 	out := warningOutput("Lelu daemon unreachable")
 	if out.HookSpecificOutput.PermissionDecision != "" {

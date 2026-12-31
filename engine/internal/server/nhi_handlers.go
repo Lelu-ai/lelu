@@ -6,8 +6,30 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lelu-ai/lelu/engine/internal/mcptools"
 	"github.com/lelu-ai/lelu/engine/internal/nhi"
 )
+
+// mcpToolNamesAdapter exposes non-poisoned pinned MCP tool names to the NHI
+// inventory so COMBO-01 posture checks can resolve wildcard agent scopes.
+type mcpToolNamesAdapter struct {
+	reg *mcptools.Registry
+}
+
+func (a mcpToolNamesAdapter) ListToolNames(tenantID string) []string {
+	if a.reg == nil {
+		return nil
+	}
+	pins := a.reg.ListPins(tenantID, tenantID == "")
+	names := make([]string, 0, len(pins))
+	for _, p := range pins {
+		if p.ToolName == "" || p.Status == mcptools.StatusPoisoned {
+			continue
+		}
+		names = append(names, p.ToolName)
+	}
+	return names
+}
 
 // ─── NHI Discovery + ISPM ────────────────────────────────────────────────────
 

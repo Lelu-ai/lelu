@@ -52,8 +52,9 @@ export default function DocsQuickStart() {
           </pre>
         </div>
         <p className="text-[14px] text-zinc-600 dark:text-zinc-400 leading-[1.65]">
-          Recursive deletes of protected paths such as your home folder are then blocked. Force-pushes
-          and reads of <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.env</code>{" "}
+          Recursive deletes of protected paths such as your home folder are then blocked. So is{" "}
+          <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">git push --force</code>,
+          in plugin versions after 0.5.1. Reads of <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">.env</code>{" "}
           files and SSH keys ask you first in Claude Code, and are blocked in Codex, whose hooks cannot
           ask. It does not stop every file delete. Remove it with{" "}
           <code className="font-mono text-[13px] px-1.5 py-0.5 bg-zinc-100 dark:bg-[#0D0E13] border border-zinc-200 dark:border-white/[0.08] rounded">npx -y lelu-mcp setup --uninstall</code>. Full details:{" "}

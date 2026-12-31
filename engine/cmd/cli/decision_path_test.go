@@ -76,8 +76,9 @@ func TestAuditEvidence_DecisionPathCSVColumnOrdering(t *testing.T) {
 			TenantID: "t1",
 			Actor:    "billing_bot",
 			Action:   "legacy_action",
-			Decision: "allowed",
+			Decision: "denied",
 			Reason:   "legacy record without decision_path",
+			Guidance: "Open a pull request instead.",
 		},
 	})
 
@@ -98,7 +99,7 @@ func TestAuditEvidence_DecisionPathCSVColumnOrdering(t *testing.T) {
 		"seq", "timestamp", "kind", "tenant_id", "actor", "actor_verified", "action",
 		"decision", "reason", "confidence", "provider_signal_present", "policy_digest",
 		"input_hash", "trace_id", "origin",
-		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks",
+		"matched_rule", "confidence_source", "missing_signal_mode", "decision_checks", "guidance",
 	}
 	assert.Equal(t, wantHeader, rows[0])
 	assert.Equal(t, "origin", rows[0][14])
@@ -116,6 +117,10 @@ func TestAuditEvidence_DecisionPathCSVColumnOrdering(t *testing.T) {
 	assert.Equal(t, "", rows[2][16])
 	assert.Equal(t, "", rows[2][17])
 	assert.Equal(t, "", rows[2][18])
+
+	// guidance comes last, and is empty when the rule gave none.
+	assert.Equal(t, "", rows[1][19])
+	assert.Equal(t, "Open a pull request instead.", rows[2][19])
 
 	// summary.md includes decision path breakdown
 	summary, err := os.ReadFile(filepath.Join(outDir, "summary.md"))

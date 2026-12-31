@@ -47,12 +47,15 @@ func TestEvaluate_ProtectedFileDeleteDenied(t *testing.T) {
 	}
 }
 
-func TestEvaluate_ForcePushAsksForReview(t *testing.T) {
+func TestEvaluate_ForcePushDeniedWithGuidance(t *testing.T) {
 	ps := loadTestPolicy(t)
 	a := AnalyzeCommand("git push --force origin main", "/home/testuser/project", testEnv("/home/testuser"))
 	d := ps.Evaluate(a, "/home/testuser")
-	if d.Outcome != OutcomeAsk {
-		t.Errorf("outcome = %q, want ask for force-push; decision=%+v", d.Outcome, d)
+	if d.Outcome != OutcomeDeny {
+		t.Errorf("outcome = %q, want deny for force-push; decision=%+v", d.Outcome, d)
+	}
+	if want := "Push to a new branch and open a pull request instead."; d.Guidance != want {
+		t.Errorf("guidance = %q, want %q", d.Guidance, want)
 	}
 }
 

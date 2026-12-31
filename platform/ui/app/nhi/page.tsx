@@ -10,11 +10,13 @@ import { btnSm, Drawer, EmptyState, ErrorState, linkCls, Page, PageHeader, Panel
 import type { ActivityResponse, DashboardEvent } from "@/lib/activity";
 import { classifyDecision, KIND_INFO } from "@/lib/decision-explain";
 import { type NHIEntry, type RiskLevel, scoreNHI } from "@/lib/nhi-scoring";
+import { evaluateRules, type MatchRule } from "@/lib/policy-match";
 import { DECISION_COLOR, ui } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 
 type AgentStatus = "active" | "suspended" | "revoked";
 interface ApiKey { id: string; name: string; keyPrefix: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; revoked: boolean; }
+interface ActivePolicy { rules: MatchRule[]; isActive: boolean; createdAt: string; }
 interface Agent { id: string; name: string; description: string; agentType: string; ownerEmail: string; status: AgentStatus; scopes: string[]; lastSeenAt: string | null; createdAt: string; }
 
 /* Risk levels reuse the decision colours: red is critical, amber needs a
@@ -134,7 +136,10 @@ function NHICard({ entry }: { entry: NHIEntry }) {
 
 const lastEvents = (q: string) => `/api/dashboard/events?calls=1&decision=denied&range=30d&limit=25&q=${encodeURIComponent(q)}`;
 
-function buildEntries(agents: Agent[], keys: ApiKey[], seen: Map<string, string>): NHIEntry[] {
+function buildEntries(agents: Agent[], keys: ApiKey[], seen: Map<string, string>, policies: ActivePolicy[]): NHIEntry[] {
+  // Calls are checked against active policies, oldest first; the first matching rule decides.
+  const rules = policies.filter((p) => p.isActive).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).flatMap((p) => p.rules);
+  const isGated = (tool: string) => (evaluateRules(rules, tool)?.decision ?? "allow") !== "allow";
   const agentEntries = agents.map((a) => ({
     id: a.id,
     type: "registered_agent" as const,
@@ -157,12 +162,13 @@ function buildEntries(agents: Agent[], keys: ApiKey[], seen: Map<string, string>
     keyPrefix: k.keyPrefix,
     expiresAt: k.expiresAt,
   }));
-  return [...agentEntries, ...keyEntries].map((e) => ({ ...e, ...scoreNHI(e) })).sort((a, b) => b.riskScore - a.riskScore);
+  return [...agentEntries, ...keyEntries].map((e) => ({ ...e, ...scoreNHI(e, isGated) })).sort((a, b) => b.riskScore - a.riskScore);
 }
 
 export default function SecurityPage() {
   const agents = useApi<{ agents: Agent[] }>("/api/agents");
   const keys = useApi<{ keys: ApiKey[] }>("/api/dashboard/keys");
+  const policies = useApi<{ policies: ActivePolicy[] }>("/api/policies");
   const activity = useApi<ActivityResponse>("/api/dashboard/activity?range=30d", 30_000);
   const injections = useApi<{ events: DashboardEvent[] }>(lastEvents("prompt injection"), 15_000);
   const destructive = useApi<{ events: DashboardEvent[] }>(lastEvents("destructive"), 15_000);
@@ -170,8 +176,8 @@ export default function SecurityPage() {
   const [selected, setSelected] = useState<DashboardEvent | null>(null);
 
   const entries = useMemo(
-    () => agents.data && keys.data ? buildEntries(agents.data.agents, keys.data.keys, new Map(activity.data?.actors.map((a) => [a.name, a.lastSeen]))) : null,
-    [agents.data, keys.data, activity.data],
+    () => agents.data && keys.data && policies.data ? buildEntries(agents.data.agents, keys.data.keys, new Map(activity.data?.actors.map((a) => [a.name, a.lastSeen])), policies.data.policies) : null,
+    [agents.data, keys.data, policies.data, activity.data],
   );
   const events = useMemo(() => {
     if (!injections.data || !destructive.data) return null;
@@ -182,7 +188,7 @@ export default function SecurityPage() {
       .slice(0, 12);
   }, [injections.data, destructive.data]);
   const eventsError = injections.error || destructive.error;
-  const identityError = agents.error || keys.error;
+  const identityError = agents.error || keys.error || policies.error;
   const count = (k: string) => activity.data?.kinds.find((x) => x.kind === k)?.count ?? 0;
   const shown = entries?.filter((e) => filter === "all" || e.riskLevel === filter) ?? [];
   const levels = (["critical", "high", "medium", "low", "none"] as RiskLevel[]).map((l) => ({ level: l, n: entries?.filter((e) => e.riskLevel === l).length ?? 0 }));
@@ -223,9 +229,9 @@ export default function SecurityPage() {
         )}
       </Panel>
 
-      <Panel flush title="Agents and keys by risk" sub="Scored against four checks from the OWASP non-human identity top 10">
+      <Panel flush title="Agents and keys by risk" sub="Scored against four checks from the OWASP non-human identity top 10, and for tools that together could leak data">
         {entries === null ? (identityError
-          ? <ErrorState message={identityError} onRetry={() => { agents.reload(); keys.reload(); }} />
+          ? <ErrorState message={identityError} onRetry={() => { agents.reload(); keys.reload(); policies.reload(); }} />
           : <SkeletonRows />
         ) : entries.length === 0 ? (
           <EmptyState title="Nothing to score yet" body="Register an agent or create an API key and its risk shows up here.">
@@ -250,6 +256,7 @@ export default function SecurityPage() {
           ["NHI-05", "Wildcard, admin or too many scopes"],
           ["NHI-07", "API keys that never expire"],
           ["NHI-10", "Agents with no owner"],
+          ["COMBO-01", "Can read private data, read untrusted content and send data out without review"],
         ].map(([id, text]) => (
           <div key={id} className="flex gap-3"><dt className="shrink-0 font-mono text-[12px] leading-5 text-zinc-950 dark:text-white">{id}</dt><dd>{text}</dd></div>
         ))}

@@ -285,7 +285,7 @@ func codexDecisionFor(resp daemon.Response) (hookOutput, bool) {
 	switch resp.Outcome {
 	case daemon.OutcomeDeny:
 		out.PermissionDecision = "deny"
-		out.PermissionDecisionReason = resp.Reason
+		out.PermissionDecisionReason = formatDenyReason(resp.Reason, resp.Guidance)
 	case daemon.OutcomeAsk:
 		out.PermissionDecision = "deny"
 		out.PermissionDecisionReason = codexAskPrefix + resp.Reason

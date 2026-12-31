@@ -16,7 +16,9 @@ import (
 
 type Config struct {
 	WebhookURL string
-	Timeout    time.Duration
+	// Timeout caps each attempt to post an event, not the whole send, which
+	// may retry (see Budget).
+	Timeout time.Duration
 	// SlackMode formats the outbound payload as a Slack Block Kit message with
 	// Approve / Deny buttons. Set INCIDENT_WEBHOOK_SLACK_MODE=true to enable.
 	SlackMode bool
@@ -163,6 +165,32 @@ func (n *Notifier) Links() Links {
 // the caller's context ends.
 const maxAttempts = 3
 
+// teamsBotTimeout caps one send through the Teams bot, which has no setting of
+// its own, so a slow bot doesn't use up the webhook's time.
+const teamsBotTimeout = 3 * time.Second
+
+// backoff is the wait after the given failed attempt, counted from 1.
+func (n *Notifier) backoff(attempt int) time.Duration {
+	return n.retryDelay << (attempt - 1)
+}
+
+// Budget is the longest one Notify can need: every attempt running into its
+// timeout, the waits between them and, with a Teams bot, its send. A caller's
+// deadline should allow this much, or INCIDENT_WEBHOOK_TIMEOUT_MS is cut short.
+func (n *Notifier) Budget() time.Duration {
+	if n == nil {
+		return 0
+	}
+	total := maxAttempts * n.client.Timeout
+	for attempt := 1; attempt < maxAttempts; attempt++ {
+		total += n.backoff(attempt)
+	}
+	if n.teamsBot != nil {
+		total += teamsBotTimeout
+	}
+	return total
+}
+
 func New(cfg Config) *Notifier {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 2 * time.Second
@@ -190,7 +218,7 @@ func baseURL(s string) string {
 
 // ConfigFromEnv reads the notifier configuration from environment variables:
 //   - INCIDENT_WEBHOOK_URL
-//   - INCIDENT_WEBHOOK_TIMEOUT_MS   (default 2000; non-positive or invalid uses the default)
+//   - INCIDENT_WEBHOOK_TIMEOUT_MS   (per attempt, of up to 3; default 2000; non-positive or invalid uses the default)
 //   - INCIDENT_WEBHOOK_SLACK_MODE   ("true" / "1" to enable)
 //   - LELU_SLACK_SIGNING_SECRET     (set: Slack buttons post back to the engine)
 //   - INCIDENT_WEBHOOK_TEAMS_MODE   ("true" / "1" to enable)
@@ -292,9 +320,11 @@ func (n *Notifier) Notify(ctx context.Context, event Event) error {
 	}
 	var botErr error
 	if n.teamsBot != nil && event.Type != EventReviewResolved && n.wantsType(event.Type) {
-		if err := n.teamsBot.SendTeamsMessage(ctx, TeamsMessage(TeamsCard(event, n.links, true))); err != nil {
+		botCtx, cancel := context.WithTimeout(ctx, teamsBotTimeout)
+		if err := n.teamsBot.SendTeamsMessage(botCtx, TeamsMessage(TeamsCard(event, n.links, true))); err != nil {
 			botErr = fmt.Errorf("incident notifier: teams bot: %w", err)
 		}
+		cancel()
 	}
 	if !n.webhookOn() || !n.wants(event.Type) {
 		return botErr
@@ -329,7 +359,7 @@ func (n *Notifier) notifyWebhook(ctx context.Context, event Event) error {
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(n.retryDelay << (attempt - 1)):
+		case <-time.After(n.backoff(attempt)):
 		}
 	}
 }

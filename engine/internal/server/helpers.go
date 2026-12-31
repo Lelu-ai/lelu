@@ -118,7 +118,7 @@ func (h *Handler) notifyIncidentWith(_ context.Context, p incidentPayload, evt i
 	}
 	h.scrubIncident(p, &evt)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), h.incident.Budget())
 		defer cancel()
 		if err := h.incident.Notify(ctx, evt); err != nil {
 			log.Printf("incident webhook notify failed: %v", err)

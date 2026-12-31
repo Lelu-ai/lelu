@@ -608,6 +608,32 @@ describe("LeluClient", () => {
       expect(mockFetch.mock.calls.some(([u]) => String(u).includes("/wait?"))).toBe(true);
     });
 
+    it("waitForApproval never asks the engine to wait past timeoutMs", async () => {
+      const random = vi.spyOn(Math, "random").mockReturnValue(0.999);
+      try {
+        for (const [timeoutMs, most] of [[1_000, 1_000], [5_000, 5_000], [120_000, 30_000]] as const) {
+          mockFetch.mockReset();
+          mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: "rv-1", status: "approved" }) });
+          await client.waitForApproval("rv-1", { timeoutMs });
+          const asked = new URL(String(mockFetch.mock.calls[0]![0])).searchParams.get("timeout_ms");
+          expect(asked).toMatch(/^[1-9]\d*$/);
+          expect(Number(asked)).toBeLessThanOrEqual(most);
+          expect(Number(asked)).toBeGreaterThan(most * 0.9);
+        }
+      } finally {
+        random.mockRestore();
+      }
+    });
+
+    it("waitForApproval rethrows the caller's own abort as it is", async () => {
+      mockFetch.mockImplementation((_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason))));
+      const ctrl = new AbortController();
+      const wait = client.waitForApproval("rv-1", { timeoutMs: 5_000, signal: ctrl.signal });
+      ctrl.abort();
+      await expect(wait).rejects.toMatchObject({ name: "AbortError" });
+    });
+
     it("waitAndRedeem returns allowed: false instead of throwing when still pending", async () => {
       engineStillPending();
       const result = await client.waitAndRedeem("rv-1", { tool: "wire_transfer" }, { timeoutMs: 30 });

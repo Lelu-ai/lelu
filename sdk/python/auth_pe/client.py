@@ -58,6 +58,7 @@ from .models import (
     OAuthClient,
     ReviewItem,
     StandingGrant,
+    ApproveResult,
     ExecutionReport,
     ListReviewsResult,
     RedeemResult,
@@ -90,6 +91,26 @@ _REVIEW_POLL_CAP_MS = 30_000
 
 #: Longest piece of a non-JSON body kept on an error.
 _BODY_PREVIEW_CHARS = 100
+
+
+class _EngineHTTPClient(httpx.AsyncClient):
+    """Raises :class:`AuthEngineError` when the engine never answers a request."""
+
+    async def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        try:
+            return await super().send(request, **kwargs)
+        except httpx.RequestError as exc:
+            method, path = request.method, request.url.path
+            why = (
+                "the engine did not answer in time"
+                if isinstance(exc, httpx.TimeoutException)
+                else "could not reach the engine"
+            )
+            # The message leaves out the engine's URL: the ASGI handler passes
+            # messages on to the browser. The original error is __cause__.
+            raise AuthEngineError(
+                f"{method} {path} failed: {why} ({type(exc).__name__})", method=method, path=path
+            ) from exc
 
 
 def _reviewer_headers(reviewer_key: str | None) -> dict[str, str] | None:
@@ -468,7 +489,7 @@ class LeluClient:
         if resolved_key:
             headers["Authorization"] = f"Bearer {resolved_key}"
 
-        self._client = httpx.AsyncClient(
+        self._client = _EngineHTTPClient(
             base_url=resolved_url,
             headers=headers,
             timeout=timeout,
@@ -730,7 +751,32 @@ class LeluClient:
 
         For an item that needs several reviewers, this returns True when your
         approval was recorded; the item stays pending until the last one.
+
+        Use :meth:`approve_review_detail` to get the grant this created.
         """
+        result = await self.approve_review_detail(
+            review_id,
+            resolved_by,
+            note,
+            reviewer_key=reviewer_key,
+            scope=scope,
+            ttl_seconds=ttl_seconds,
+        )
+        return result.success
+
+    async def approve_review_detail(
+        self,
+        review_id: str,
+        resolved_by: str = "",
+        note: str = "",
+        *,
+        reviewer_key: str | None = None,
+        scope: str | None = None,
+        ttl_seconds: int | None = None,
+    ) -> ApproveResult:
+        """:meth:`approve_review`, returning the engine's whole answer: the
+        standing ``grant`` it created, and ``status == "pending"`` while an
+        item that needs several reviewers still waits for more."""
         body: dict[str, Any] = {"resolved_by": resolved_by, "note": note}
         if scope is not None:
             body["scope"] = scope
@@ -741,7 +787,7 @@ class LeluClient:
             body,
             headers=_reviewer_headers(reviewer_key),
         )
-        return bool(data.get("success"))
+        return ApproveResult(**data)
 
     async def list_grants(self, *, active_only: bool = False) -> list[StandingGrant]:
         """List standing grants. ``active_only`` hides expired and revoked ones."""
@@ -1051,7 +1097,7 @@ class LeluClient:
         try:
             resp = await self._client.get("/healthz")
             return resp.is_success
-        except httpx.HTTPError:
+        except AuthEngineError:
             return False
 
     # ── Audit log ─────────────────────────────────────────────────────────────

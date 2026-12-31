@@ -856,8 +856,8 @@ export class LeluClient {
     opts?: { timeoutMs?: number; signal?: AbortSignal }
   ): Promise<ReviewQueueItem> {
     // Server caps each individual long-poll at 60 s. We loop, issuing back-to-back
-    // long-polls with ≤30 s each (plus ≤2 s jitter to stagger reconnects), until
-    // the item resolves or the caller's deadline passes.
+    // long-polls of 28 to 30 s each (varied to stagger reconnects), until the
+    // item resolves or the caller's deadline passes.
     const POLL_CAP_MS = 30_000;
     const totalMs = opts?.timeoutMs ?? 30_000;
     const deadline = Date.now() + totalMs;
@@ -875,21 +875,17 @@ export class LeluClient {
           return this.get<ReviewQueueItem>(`/v1/queue/${encodeURIComponent(reviewId)}`);
         }
 
-        // Add up to 2 s jitter; cap each poll at 30 s or the remaining window.
+        // The jitter shortens a poll, so it never runs past the caller's deadline.
+        // Whole milliseconds: the engine reads anything else as "use the default".
         const jitter = Math.floor(Math.random() * 2_000);
-        const pollMs = Math.min(remaining + jitter, POLL_CAP_MS);
-        const params = new URLSearchParams({ timeout_ms: pollMs.toString() });
-
-        const res = await fetch(
-          `${this.baseUrl}/v1/queue/${encodeURIComponent(reviewId)}/wait?${params}`,
-          { method: "GET", headers: this.headers(), signal: ctrl.signal }
-        );
+        const pollMs = Math.ceil(Math.min(remaining, POLL_CAP_MS - jitter));
+        const path = `/v1/queue/${encodeURIComponent(reviewId)}/wait`;
 
         // The engine answers 408 with the item when it is still pending at the
         // end of the long-poll. That is an answer, not an error: loop, and the
         // deadline check above returns the pending item.
-        const item = await this.parseResponse<ReviewQueueItem>(
-          res, "GET", `/v1/queue/${encodeURIComponent(reviewId)}/wait`, [408],
+        const item = await this.exchange<ReviewQueueItem>(
+          "GET", `${path}?timeout_ms=${pollMs}`, { headers: this.headers() }, ctrl.signal, [408], opts?.signal,
         );
         if (item.status !== "pending") return item;
         // Still pending — loop and issue the next long-poll.
@@ -937,19 +933,10 @@ export class LeluClient {
 
   /** Validate policy bytes without touching the live policy. */
   async validatePolicy(policy: string): Promise<PolicyValidationResult> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}/v1/policy/validate`, {
-        method: "POST",
-        headers: this.headers("application/x-yaml"),
-        body: policy,
-        signal: ctrl.signal,
-      });
-      return await this.parseResponse<PolicyValidationResult>(res, "POST", "/v1/policy/validate");
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.request<PolicyValidationResult>("POST", "/v1/policy/validate", {
+      headers: this.headers("application/x-yaml"),
+      body: policy,
+    });
   }
 
   /**
@@ -958,21 +945,9 @@ export class LeluClient {
    * concurrency — the engine rejects the write if the policy changed.
    */
   async putEnginePolicy(policy: string, ifMatch?: string): Promise<PolicyUpdateResult> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const headers = this.headers("application/x-yaml");
-      if (ifMatch) headers["If-Match"] = ifMatch;
-      const res = await fetch(`${this.baseUrl}/v1/policy`, {
-        method: "PUT",
-        headers,
-        body: policy,
-        signal: ctrl.signal,
-      });
-      return await this.parseResponse<PolicyUpdateResult>(res, "PUT", "/v1/policy");
-    } finally {
-      clearTimeout(timer);
-    }
+    const headers = this.headers("application/x-yaml");
+    if (ifMatch) headers["If-Match"] = ifMatch;
+    return this.request<PolicyUpdateResult>("PUT", "/v1/policy", { headers, body: policy });
   }
 
   // ── Fallback status ────────────────────────────────────────────────────────
@@ -994,66 +969,33 @@ export class LeluClient {
     if (req.from) params.set("from", req.from);
     if (req.to) params.set("to", req.to);
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const url = `${this.baseUrl}/api/v1/audit${params.toString() ? `?${params.toString()}` : ""}`;
-      const res = await fetch(url, { method: "GET", headers: this.headers(), signal: ctrl.signal });
-
-      const data = await this.parseResponse<{
-        events: AuditEvent[];
-        count: number;
-        limit: number;
-        cursor: number;
-        next_cursor: number;
-      }>(res, "GET", "/api/v1/audit");
-
-      return {
-        events: data.events || [],
-        count: data.count,
-        limit: data.limit,
-        cursor: data.cursor,
-        nextCursor: data.next_cursor,
-      };
-    } finally {
-      clearTimeout(timer);
-    }
+    const query = params.toString();
+    const data = await this.get<{
+      events: AuditEvent[];
+      count: number;
+      limit: number;
+      cursor: number;
+      next_cursor: number;
+    }>(`/api/v1/audit${query ? `?${query}` : ""}`);
+    return {
+      events: data.events || [],
+      count: data.count,
+      limit: data.limit,
+      cursor: data.cursor,
+      nextCursor: data.next_cursor,
+    };
   }
 
   // ── Policy management (platform API — only available via lelu-ai.com) ──────
 
   async listPolicies(_req: ListPoliciesRequest = {}): Promise<ListPoliciesResult> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}/api/policies`, {
-        method: "GET",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      const data = await this.parseResponse<{ policies: Policy[]; count: number }>(res, "GET", "/api/policies");
-      return { policies: data.policies || [], count: data.count };
-    } finally {
-      clearTimeout(timer);
-    }
+    const data = await this.get<{ policies: Policy[]; count: number }>("/api/policies");
+    return { policies: data.policies || [], count: data.count };
   }
 
   async getPolicy(req: GetPolicyRequest): Promise<Policy> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}/api/policies/${encodeURIComponent(req.id)}`, {
-        method: "GET",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      const data = await this.parseResponse<{ policy: Policy }>(
-        res, "GET", `/api/policies/${encodeURIComponent(req.id)}`,
-      );
-      return data.policy;
-    } finally {
-      clearTimeout(timer);
-    }
+    const data = await this.get<{ policy: Policy }>(`/api/policies/${encodeURIComponent(req.id)}`);
+    return data.policy;
   }
 
   async upsertPolicy(req: UpsertPolicyRequest): Promise<Policy> {
@@ -1068,20 +1010,7 @@ export class LeluClient {
   }
 
   async deletePolicy(req: DeletePolicyRequest): Promise<DeletePolicyResult> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}/api/policies/${encodeURIComponent(req.id)}`, {
-        method: "DELETE",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      return await this.parseResponse<DeletePolicyResult>(
-        res, "DELETE", `/api/policies/${encodeURIComponent(req.id)}`,
-      );
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.delete<DeletePolicyResult>(`/api/policies/${encodeURIComponent(req.id)}`);
   }
 
   // ── Phase 2: Behavioral Analytics ─────────────────────────────────────────
@@ -1417,55 +1346,67 @@ export class LeluClient {
     return h;
   }
 
+  /**
+   * Sends a request and parses the JSON answer. A request the engine never
+   * answered rejects with an AuthEngineError (no `status`, the original error
+   * as `cause`) instead of a bare "TypeError: fetch failed". Its message
+   * leaves out the engine's URL, because `auth.handler` passes messages on to
+   * the browser. When `callerSignal`, the caller's own, aborted the request,
+   * that abort is rethrown as it is.
+   */
+  private async exchange<T>(
+    method: string,
+    path: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    allowStatuses?: number[],
+    callerSignal?: AbortSignal,
+  ): Promise<T> {
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, { ...init, method, signal });
+      return await this.parseResponse<T>(res, method, path, allowStatuses);
+    } catch (err) {
+      if (err instanceof AuthEngineError || callerSignal?.aborted) throw err;
+      const cleanPath = path.split("?")[0]!;
+      const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+      const why = signal.aborted
+        ? "the engine did not answer in time"
+        : `could not reach the engine${typeof code === "string" ? ` (${code})` : ""}`;
+      throw new AuthEngineError(`${method} ${cleanPath} failed: ${why}`, undefined, undefined, {
+        method,
+        path: cleanPath,
+        cause: err,
+      });
+    }
+  }
+
+  /** exchange() under the client's timeout. */
+  private async request<T>(method: string, path: string, init: RequestInit, allowStatuses?: number[]): Promise<T> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    try {
+      return await this.exchange<T>(method, path, init, ctrl.signal, allowStatuses);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async post<T>(
     path: string,
     body: unknown,
     extraHeaders?: Record<string, string>,
     opts?: { allowStatuses?: number[] },
   ): Promise<T> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method: "POST",
-        headers: { ...this.headers(), ...extraHeaders },
-        body: JSON.stringify(body),
-        signal: ctrl.signal,
-      });
-      return this.parseResponse<T>(res, "POST", path, opts?.allowStatuses);
-    } finally {
-      clearTimeout(timer);
-    }
+    const init = { headers: { ...this.headers(), ...extraHeaders }, body: JSON.stringify(body) };
+    return this.request<T>("POST", path, init, opts?.allowStatuses);
   }
 
   private async delete<T>(path: string): Promise<T> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method: "DELETE",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      return this.parseResponse<T>(res, "DELETE", path);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.request<T>("DELETE", path, { headers: this.headers() });
   }
 
   private async get<T>(path: string): Promise<T> {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
-    try {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method: "GET",
-        headers: this.headers(),
-        signal: ctrl.signal,
-      });
-      return this.parseResponse<T>(res, "GET", path);
-    } finally {
-      clearTimeout(timer);
-    }
+    return this.request<T>("GET", path, { headers: this.headers() });
   }
 
   /**

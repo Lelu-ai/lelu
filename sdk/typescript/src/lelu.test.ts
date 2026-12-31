@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { lelu, LeluClient } from "../src/index.js";
+import { AuthEngineError, lelu, LeluClient } from "../src/index.js";
 
 // ── Mock fetch globally ────────────────────────────────────────────────────────
 
@@ -287,5 +287,76 @@ describe("lelu() factory", () => {
       expect(logged).toHaveBeenCalled();
       logged.mockRestore();
     });
+  });
+});
+
+describe("redeeming on the lelu() instance", () => {
+  const auth = lelu({ baseUrl: "http://localhost:8080", actor: "invoice_bot" });
+  const req = { tool: "invoice:pay", args: { id: 1 } };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+  });
+
+  it("waitAndRedeem sends the default actor, like authorize()", async () => {
+    mockOK({ ...authorizeResponse(false), requires_human_review: true, review_id: "rv-1" });
+    mockOK({ id: "rv-1", status: "approved" });
+    mockOK({ allowed: true, reason: "ok", review_id: "rv-1" });
+    const decision = await auth.authorize(req);
+    const result = await auth.waitAndRedeem(decision, req, { timeoutMs: 1_000 });
+    expect(result.allowed).toBe(true);
+    expect(sentBody(0)["actor"]).toBe("invoice_bot");
+    expect(String(mockFetch.mock.calls[2]![0])).toContain("/v1/queue/rv-1/redeem");
+    expect(sentBody(2)).toEqual(sentBody(0));
+  });
+
+  it("redeemReview sends the default actor, and keeps one the request names", async () => {
+    mockOK({ allowed: true, reason: "ok" });
+    mockOK({ allowed: true, reason: "ok" });
+    await auth.redeemReview("rv-1", req);
+    await auth.redeemReview("rv-1", { ...req, actor: "other_bot" });
+    expect(sentBody(0)["actor"]).toBe("invoice_bot");
+    expect(sentBody(1)["actor"]).toBe("other_bot");
+  });
+});
+
+describe("an engine that does not answer", () => {
+  const auth = lelu({ baseUrl: "http://engine.internal:8080", actor: "bot", timeoutMs: 20, authenticate: () => ({}) });
+  const refused = () => new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 10.0.0.1:8080"), { code: "ECONNREFUSED" }) });
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+  });
+
+  it("rejects with an AuthEngineError that keeps the cause", async () => {
+    const cause = refused();
+    mockFetch.mockRejectedValue(cause);
+    for (const call of [
+      auth.authorize({ tool: "x" }),
+      auth.api.listGrants(),
+      auth.api.revokeGrant("g-1"),
+      auth.api.getEnginePolicy(),
+      auth.api.putEnginePolicy("rules: []"),
+      auth.api.listAuditEvents(),
+      auth.api.waitForApproval("rv-1", { timeoutMs: 50 }),
+    ]) {
+      const err = await call.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AuthEngineError);
+      expect(err).toMatchObject({ status: undefined, cause });
+      expect((err as Error).message).toMatch(/^(GET|POST|PUT|DELETE) \/\S+ failed: could not reach the engine \(ECONNREFUSED\)$/);
+    }
+  });
+
+  it("says so when the request timed out", async () => {
+    mockFetch.mockImplementation((_url: string, init: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason))));
+    await expect(auth.authorize({ tool: "x" })).rejects.toThrow("POST /v1/agent/authorize failed: the engine did not answer in time");
+  });
+
+  it("answers 502 from the handler without the engine's address", async () => {
+    mockFetch.mockRejectedValue(refused());
+    const res = await auth.handler(new Request("http://app/api/lelu/authorize", { method: "POST", body: JSON.stringify({ tool: "x" }) }));
+    expect(res.status).toBe(502);
+    expect(await res.text()).not.toMatch(/engine\.internal|10\.0\.0\.1/);
   });
 });

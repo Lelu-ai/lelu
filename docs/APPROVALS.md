@@ -516,17 +516,21 @@ curl -X POST "$LELU/v1/queue/$REVIEW_ID/executed" \
 This is the agent's own report. It shows what the agent says happened; it
 doesn't prove it.
 
-SDKs: `reportExecution(review, { status, outputHash, error })` in TypeScript and
-`report_execution(review, status, output_hash=..., error=...)` in Python. Call
-it yourself after the action runs: `waitAndRedeem` returns before the action
-does, so it can't report for you.
+SDKs: `reportExecution(review, { status, outputHash, error })` in TypeScript,
+`report_execution(review, status, output_hash=..., error=...)` in Python and
+`ReportExecution(ctx, reviewID, ExecutionReport{...})` in Go. Call it yourself
+after the action runs: `waitAndRedeem` returns before the action does, so it
+can't report for you.
 
-| | TypeScript | Python |
-|---|---|---|
-| Approve with a grant | `approveQueueItem(id, by, note, { reviewerKey, scope, ttlSeconds })` | `approve_review(id, by, note, reviewer_key=..., scope=..., ttl_seconds=...)` |
-| List grants | `listGrants({ activeOnly })` | `list_grants(active_only=...)` |
-| Revoke a grant | `revokeGrant(id)` | `revoke_grant(id)` |
-| Report execution | `reportExecution(review, report)` | `report_execution(review, status, ...)` |
+| | TypeScript | Python | Go |
+|---|---|---|---|
+| Approve with a grant | `approveQueueItem(id, by, note, { reviewerKey, scope, ttlSeconds })` | `approve_review_detail(id, by, note, reviewer_key=..., scope=..., ttl_seconds=...)` | `ApproveReview(ctx, id, ApproveOptions{...})` |
+| List grants | `listGrants({ activeOnly })` | `list_grants(active_only=...)` | `ListGrants(ctx, activeOnly)` |
+| Revoke a grant | `revokeGrant(id)` | `revoke_grant(id)` | `RevokeGrant(ctx, id)` |
+| Report execution | `reportExecution(review, report)` | `report_execution(review, status, ...)` | `ReportExecution(ctx, id, report)` |
+
+Python's `approve_review` takes the same arguments as `approve_review_detail`
+and returns only whether the approval was recorded.
 
 ## Reviewer metrics
 

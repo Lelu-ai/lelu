@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 
+import httpx
 import pytest
 from pytest_httpx import HTTPXMock
 
-from lelu import LeluClient, StandingGrant
+from lelu import AuthEngineError, AuthorizeRequest, LeluClient, StandingGrant
 
 BASE = "http://localhost:8080"
 
@@ -123,3 +124,49 @@ async def test_get_review_old_item_without_args(client: LeluClient, httpx_mock: 
     httpx_mock.add_response(method="GET", url=f"{BASE}/v1/queue/rv-3", json={"id": "rv-3", "status": "approved"})
     item = await client.get_review("rv-3")
     assert item.args is None and item.scope is None and item.args_truncated is False
+
+
+@pytest.mark.asyncio
+async def test_approve_review_detail_returns_the_grant(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(
+        method="POST",
+        url=f"{BASE}/v1/queue/rv-1/approve",
+        json={"success": True, "resolved_by": "alice", "reviewer_authenticated": True,
+              "approvals": 1, "approvals_required": 1, "grant": GRANT},
+    )
+    res = await client.approve_review_detail("rv-1", reviewer_key="secret", scope="action", ttl_seconds=600)
+    assert res.success and res.reviewer_authenticated
+    assert isinstance(res.grant, StandingGrant)
+    assert res.grant.id == "g-1"
+
+
+@pytest.mark.asyncio
+async def test_approve_review_detail_reports_an_unfinished_quorum(client: LeluClient, httpx_mock: HTTPXMock) -> None:
+    httpx_mock.add_response(json={"success": True, "status": "pending", "approvals": 1, "approvals_required": 2})
+    res = await client.approve_review_detail("rv-1", "alice")
+    assert (res.status, res.approvals, res.approvals_required, res.grant) == ("pending", 1, 2, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (httpx.ConnectError("connect to 10.0.0.1 refused"), "could not reach the engine (ConnectError)"),
+        (httpx.ReadTimeout("slow"), "the engine did not answer in time (ReadTimeout)"),
+    ],
+)
+async def test_no_answer_is_an_auth_engine_error(
+    client: LeluClient, httpx_mock: HTTPXMock, error: httpx.RequestError, why: str
+) -> None:
+    httpx_mock.add_exception(error, is_reusable=True)
+    for call, where in (
+        (client.authorize(AuthorizeRequest(tool="x")), "POST /v1/agent/authorize"),
+        (client.list_grants(), "GET /v1/grants"),
+        (client.revoke_grant("g-1"), "DELETE /v1/grants/g-1"),
+        (client.wait_review("rv-1"), "GET /v1/queue/rv-1/wait"),
+    ):
+        with pytest.raises(AuthEngineError) as caught:
+            await call
+        assert str(caught.value) == f"{where} failed: {why}"
+        assert caught.value.status is None
+        assert caught.value.__cause__ is error

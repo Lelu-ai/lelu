@@ -50,7 +50,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     label: "Query database",
-    tool: "query_database",
+    tool: "db_query",
     context: "Looking up order history for last 30 days",
     args: '{\n  "table": "orders",\n  "limit": 50\n}',
     expected: "allow",

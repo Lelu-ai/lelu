@@ -987,6 +987,9 @@ const DefaultApprovalTTL = 15 * time.Minute
 type RedeemResult struct {
 	Allowed bool
 	Reason  string
+	// PayloadMismatch is true when the refusal is because the payload is not
+	// the approved one.
+	PayloadMismatch bool
 }
 
 // Redeem checks whether an approved review may actually be executed *with
@@ -1029,7 +1032,7 @@ func (q *Queue) Redeem(ctx context.Context, id, payloadFingerprint string, ttl t
 		return RedeemResult{Reason: "no payload supplied to check against the approval"}, nil
 	}
 	if req.PayloadFingerprint != payloadFingerprint {
-		return RedeemResult{Reason: "payload does not match what was approved"}, nil
+		return RedeemResult{Reason: "payload does not match what was approved", PayloadMismatch: true}, nil
 	}
 
 	if req.ResolvedAt == nil {

@@ -24,6 +24,24 @@ test("decides what config/default-decisions.json says", () => {
   for (const row of table.actions) assert.equal(evaluateSandbox(row.action).decision, row.sandbox, row.action);
 });
 
+test("matches names as the engine does", () => {
+  for (const [name, decision] of Object.entries({
+    DeleteUser: "deny", deleteUser: "deny", deLete: "deny", "delete-user": "deny", "DELETE USER": "deny", "delete.user": "deny", deleteall: "deny",
+    "de\u200blete_user": "deny", "\uff44elete_user": "deny", HTTPPost: "human_review", readFile: "allow", ReadHTTPLog: "allow",
+    undelete_user: "allow", undelete_and_wipe: "deny", readfile: "human_review", bread_box: "human_review", read_: "allow",
+    write_x_prod: "compute", write_prod: "human_review",
+  })) assert.equal(evaluateSandbox(name).decision, decision, name);
+});
+
+test("the sandbox page's examples get the decision it shows", () => {
+  const page = fs.readFileSync(new URL("../app/sandbox/page.tsx", import.meta.url), "utf8");
+  const examples = [...page.matchAll(/tool: "(\w+)",\s+context: ".*",\s+args: '(.*)',\s+expected: "(\w+)"/g)];
+  assert.ok(examples.length >= 7, `found ${examples.length}`);
+  for (const [, tool, args, expected] of examples) {
+    assert.equal(evaluateSandbox(tool, JSON.parse(args.replaceAll("\\n", "\n"))).decision, expected, tool);
+  }
+});
+
 test("denies destructive SQL and shell in the arguments", () => {
   for (const args of [
     { query: "DROP TABLE users" }, { query: "drop/**/table users" }, { q: { sql: "DELETE FROM users;" } }, { command: "rm -rf /" },
@@ -53,9 +71,9 @@ test("expands {original} in the safe args, inside the sandbox directory", () => 
 });
 
 test("does not leak the match pattern or change the shared rule", () => {
-  assert.ok(!("pattern" in evaluateSandbox("write_file")));
-  evaluateSandbox("deploy").safeArgs.environment = "production";
-  assert.equal(evaluateSandbox("deploy").safeArgs.environment, "staging");
+  assert.ok(!("names" in evaluateSandbox("write_file")));
+  evaluateSandbox("deploy_app").safeArgs.environment = "production";
+  assert.equal(evaluateSandbox("deploy_app").safeArgs.environment, "staging");
 });
 
 console.log(`\n${passed} passed`);

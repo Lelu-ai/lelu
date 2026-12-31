@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -444,6 +445,12 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if res.PayloadMismatch {
+		if fields := redeemMismatch(item, req); len(fields) > 0 {
+			res.Reason += " (different: " + strings.Join(fields, ", ") + ")"
+		}
+	}
+
 	traceID := audit.NewTraceID()
 	decision := "denied"
 	if res.Allowed {
@@ -487,6 +494,39 @@ func (h *Handler) handleQueueRedeem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// redeemMismatch names the fields in which req differs from the request
+// approved in item, never their values. The caller can read the item itself
+// (GET /v1/queue/{id}), so the names tell it nothing new.
+func redeemMismatch(item *queue.ReviewRequest, req agentAuthorizeRequest) []string {
+	var fields []string
+	add := func(name string, differs bool) {
+		if differs {
+			fields = append(fields, name)
+		}
+	}
+	tool := mcpToolRef(req)
+	add("actor", item.Actor != req.Actor)
+	add("tenant_id", item.TenantID != req.TenantID)
+	add("action", item.Action != req.Action)
+	add("resource", !maps.Equal(item.Resource, req.Resource))
+	add("acting_for", item.ActingFor != req.ActingFor)
+	add("scope", item.Scope != req.Scope)
+	add("mcp_tool", (item.MCPTool == nil) != (tool == nil) || (tool != nil && *item.MCPTool != *tool))
+
+	// The stored args can be truncated, redacted or cleared, so they are
+	// compared through the fingerprint: the approved request with these args.
+	// It tells a missing resource from an empty one, which the item does not.
+	argsMatch := false
+	for _, resource := range []map[string]string{item.Resource, nil, {}} {
+		if len(resource) == len(item.Resource) &&
+			effectFingerprintOf(item.Actor, item.TenantID, item.Action, resource, req.Args, item.ActingFor, item.Scope, item.MCPTool) == item.PayloadFingerprint {
+			argsMatch = true
+		}
+	}
+	add("args", !argsMatch)
+	return fields
+}
+
 // handleQueueWait long-polls until the item is resolved or the timeout elapses.
 // Query param: timeout_ms (default 30000, max 60000).
 // Returns 200 when approved/denied, 408 when still pending after timeout.
@@ -518,6 +558,9 @@ func (h *Handler) handleQueueWait(w http.ResponseWriter, r *http.Request) {
 	}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	// Without this, a timeout between two ticks was answered up to 500 ms late.
+	timeout := time.NewTimer(time.Until(deadline))
+	defer timeout.Stop()
 
 	for {
 		item, ok := h.queueItemForCaller(w, r, id)
@@ -528,12 +571,13 @@ func (h *Handler) handleQueueWait(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, item)
 			return
 		}
-		if time.Now().After(deadline) {
+		if !time.Now().Before(deadline) {
 			writeJSON(w, http.StatusRequestTimeout, item)
 			return
 		}
 		select {
 		case <-ticker.C:
+		case <-timeout.C:
 		case <-r.Context().Done():
 			return
 		}

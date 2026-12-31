@@ -47,7 +47,7 @@ if (decision.decision === "allow") {
 } else if (decision.decision === "human_review") {
   // agent pauses — action queued for human approval. The queue item is
   // decision.reviewId (decision.requestId is the trace ID and won't resolve).
-  // See auth.api.waitAndRedeem below to resume once approved.
+  // See auth.waitAndRedeem below to resume once approved.
 } else if (decision.decision === "compute") {
   // run decision.safeTool with decision.safeArgs instead — never the original
   // tool (allowed is false here; check decision before allowed)
@@ -234,7 +234,8 @@ graph.addNode("approve", approveInvoice);
 
 ## All methods
 
-Everything below lives on `auth.api` (a `LeluClient`):
+`auth.authorize`, `auth.waitAndRedeem` and `auth.redeemReview` fill in the instance's
+default `actor`. Everything else lives on `auth.api` (a `LeluClient`), which does not:
 
 ```ts
 // Authorization
@@ -249,7 +250,8 @@ auth.api.revokeToken(tokenId)
 auth.api.delegateScope({ delegator, delegatee, scopedTo?, ttlSeconds?, confidence? })
 
 // Human review queue — ids are decision.reviewId, not decision.requestId (the trace ID)
-auth.api.waitAndRedeem(decision, req, { timeoutMs? })  // wait, then redeem against the same request (actor included)
+auth.waitAndRedeem(decision, req, { timeoutMs? })  // wait, then redeem against the same request; default actor applied
+auth.redeemReview(decision, req)                   // redeem without waiting
 auth.api.getQueueItem(reviewId)
 auth.api.listQueue()
 auth.api.approveQueueItem(id, resolvedBy, note?)

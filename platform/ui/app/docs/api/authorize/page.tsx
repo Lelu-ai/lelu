@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Authorize API: POST /api/v1/authorize",
+  description:
+    "Reference for the hosted cloud's REST endpoint that decides whether an AI agent's action may run.",
+};
+
 export default function DocsApiAuthorize() {
   return (
     <div className="max-w-3xl">

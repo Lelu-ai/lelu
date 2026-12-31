@@ -1,3 +1,10 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "API Keys",
+  description: "How to generate, configure and use API keys to authenticate with the Lelu engine.",
+};
+
 export default function ApiKeysPage() {
   return (
     <div className="w-full">

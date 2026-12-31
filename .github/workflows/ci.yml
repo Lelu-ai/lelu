@@ -488,6 +488,10 @@ jobs:
           npm run test:sandbox-policy
           npm run test:nhi-scoring
 
+      - name: Sitemap, robots.txt and page title checks
+        working-directory: platform/ui
+        run: npm run test:seo
+
       - name: Build UI
         working-directory: platform/ui
         run: npm run build

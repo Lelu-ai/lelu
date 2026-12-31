@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, Note, P, Section } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "React Integration",
+  description:
+    "A React hook that asks Lelu whether an agent may take an action, so your UI can show or hide it.",
+};
 
 export default function DocsIntegrationsReact() {
   return (

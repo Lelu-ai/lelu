@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Audit Query API",
+  description:
+    "Query the audit log by actor, action, decision or trace ID, and page through the results with a cursor.",
+};
+
 export default function DocsAuditQuery() {
   return (
     <div className="max-w-3xl">

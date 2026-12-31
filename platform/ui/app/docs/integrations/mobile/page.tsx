@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "React Native Integration",
+  description:
+    "Authorize AI agent actions from a React Native app by sending Lelu calls through your own backend.",
+};
+
 export default function DocsIntegrationsMobile() {
   return (
     <div className="max-w-3xl">

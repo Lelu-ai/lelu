@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Testing Policies",
+  description:
+    "Unit-test Rego policies, write integration tests against a local engine, and mock Lelu in application tests.",
+};
+
 export default function DocsGuidesTesting() {
   return (
     <div className="max-w-3xl">

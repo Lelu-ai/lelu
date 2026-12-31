@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "PostgreSQL Setup",
+  description:
+    "How the Lelu Platform uses PostgreSQL for policies, audit trails, API tokens and tenant records, and how to connect it.",
+};
+
 export default function DocsAdaptersPostgres() {
   return (
     <div className="max-w-3xl">

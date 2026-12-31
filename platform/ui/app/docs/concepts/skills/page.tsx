@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Policy Skills",
+  description:
+    "Pre-built authorization policy patterns for common agent workflows, to use as starting points.",
+};
+
 export default function DocsConceptSkills() {
   return (
     <div className="max-w-3xl">

@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "SSO and Authentication",
+  description:
+    "Sign in to the dashboard with your identity provider over OpenID Connect, and the credentials the Platform API accepts.",
+};
+
 export default function DocsSso() {
   return (
     <div className="max-w-3xl">

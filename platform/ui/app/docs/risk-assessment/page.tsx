@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Risk Assessment",
+  description:
+    "How Lelu scores risk from action criticality, agent reliability, confidence and anomaly detection.",
+};
+
 export default function DocsRiskAssessment() {
   return (
     <div className="max-w-3xl">

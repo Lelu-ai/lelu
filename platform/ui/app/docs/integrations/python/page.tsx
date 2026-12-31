@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Python SDK",
+  description:
+    "The official Python SDK for Lelu: async-first, built on Pydantic, and usable with LangChain, LangGraph and other async agents.",
+};
+
 export default function DocsPythonSDK() {
   return (
     <div className="max-w-3xl">

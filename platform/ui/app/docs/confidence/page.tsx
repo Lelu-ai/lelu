@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "Confidence Scores",
+  description:
+    "How a confidence signal lets a policy treat an action more strictly when the model is unsure. It never overrides a deny.",
+};
 
 export default function DocsConfidence() {
   return (

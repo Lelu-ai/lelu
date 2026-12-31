@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "Rego Policies",
+  description:
+    "Write Open Policy Agent (OPA) Rego policies for AI agents, in the exact shape the Lelu engine reads.",
+};
 
 export default function DocsPoliciesRego() {
   return (

@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, List, Note, P, Section } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "Prompt-Injection Screen",
+  description:
+    "A fast check for known prompt-injection phrases that runs before the policy. It is an advisory signal, not a defence on its own.",
+};
 
 export default function DocsPromptInjection() {
   return (

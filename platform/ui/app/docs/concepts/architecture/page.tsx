@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Architecture",
+  description:
+    "How Lelu separates the engine that makes decisions from the platform that manages policies and audit data.",
+};
+
 export default function DocsConceptArchitecture() {
   return (
     <div className="max-w-3xl">

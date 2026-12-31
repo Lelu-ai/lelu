@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Next.js Integration",
+  description:
+    "Use Lelu in a Next.js app with Route Handlers or API Routes, and approve reviews from your own admin pages.",
+};
+
 export default function DocsIntegrationsNextjs() {
   return (
     <div className="max-w-3xl">

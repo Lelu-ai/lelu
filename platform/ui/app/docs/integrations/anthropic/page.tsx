@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { TryInSandbox } from "@/components/docs/TryInSandbox";
+
+export const metadata: Metadata = {
+  title: "Authorize Claude Tool Use (Anthropic)",
+  description:
+    "Check Claude's tool calls with Lelu before they run, with the Anthropic SDK, tool_use blocks or the Claude Agent SDK.",
+};
 
 export default function DocsAnthropic() {
   return (

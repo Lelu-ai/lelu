@@ -1,7 +1,16 @@
 import { DocsEnhancements } from "@/components/docs/DocsEnhancements";
 import { DocsSidebar } from "@/components/docs/DocsSidebar";
 import { OnThisPage } from "@/components/docs/OnThisPage";
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
+
+export const metadata: Metadata = {
+  // An object, not a string: a plain string here would drop the "| Lelu" suffix
+  // from every page under /docs.
+  title: { default: "Documentation", template: "%s | Lelu" },
+  description:
+    "Set up Lelu, write policies for AI agents, add human approval, and connect Claude Code, MCP servers and agent frameworks.",
+};
 
 export default function DocsLayout({ children }: { children: ReactNode }) {
   return (

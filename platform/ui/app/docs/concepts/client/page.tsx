@@ -1,3 +1,10 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Client SDKs for TypeScript, Python and Go",
+  description: "The official Lelu SDKs for calling the engine from agents and backend services.",
+};
+
 export default function DocsConceptClient() {
   return (
     <div className="max-w-3xl">

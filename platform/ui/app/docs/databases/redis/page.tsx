@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Redis Setup",
+  description:
+    "Redis is optional. What the Lelu engine keeps in it when REDIS_ADDR is set, and how to configure it.",
+};
+
 export default function DocsAdaptersRedis() {
   return (
     <div className="max-w-3xl">

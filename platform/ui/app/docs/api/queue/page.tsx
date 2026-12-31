@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Review Queue API",
+  description:
+    "List pending human reviews and submit approve or deny decisions for AI agent actions over HTTP.",
+};
+
 export default function DocsApiQueue() {
   return (
     <div className="max-w-3xl">

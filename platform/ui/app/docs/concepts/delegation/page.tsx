@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Delegation Between AI Agents",
+  description:
+    "How a principal grants another agent a subset of its permissions, without the agent being able to go beyond them.",
+};
+
 export default function DocsDelegation() {
   return (
     <div className="max-w-3xl">

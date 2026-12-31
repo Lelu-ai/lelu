@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Backend Integration: Express, FastAPI and Go",
+  description:
+    "Call the Lelu engine's REST API from any backend, with examples for Express, FastAPI and Go.",
+};
+
 export default function DocsIntegrationsBackend() {
   return (
     <div className="max-w-3xl">

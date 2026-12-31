@@ -1,9 +1,11 @@
-// Every page a search engine may list. app/sitemap.ts publishes it, and
+// Every page a search engine may list, except blog posts, which lib/blog.ts
+// finds on its own. app/sitemap.ts publishes it, and
 // scripts/seo.test.mjs fails when a new page is in neither this list nor
 // UNLISTED_PAGES.
 export const PUBLIC_PAGES = [
   "/",
   "/about",
+  "/blog",
   "/demo",
   "/incidents",
   "/pricing",

@@ -189,7 +189,7 @@ type Event struct {
 	// non-decision events and on logs written before this field existed.
 	DecisionPath *DecisionPath `json:"decision_path,omitempty"`
 	// Source identifies an external compliance log source for imported,
-	// non-enforced events (e.g. "claude_compliance", "chatgpt_enterprise").
+	// non-enforced events (SourceClaudeCompliance).
 	// Empty for decisions produced by the Lelu engine itself.
 	Source string `json:"source,omitempty"`
 	// Enforced records whether Lelu enforced this decision inline. Nil
@@ -663,11 +663,9 @@ type receiptCore struct {
 	Enforced *bool  `json:"enforced,omitempty"`
 }
 
-// Well-known Event.Source values for imported compliance logs.
-const (
-	SourceClaudeCompliance  = "claude_compliance"
-	SourceChatGPTEnterprise = "chatgpt_enterprise"
-)
+// SourceClaudeCompliance is the Event.Source of a record imported from the
+// Claude Compliance API.
+const SourceClaudeCompliance = "claude_compliance"
 
 // IsEnforced reports whether the event represents an inline-enforced Lelu
 // decision. Events with Enforced == nil are treated as enforced for backward

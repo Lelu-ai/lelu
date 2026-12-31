@@ -33,6 +33,11 @@ Two exporters, which can run together:
 - **It says who wrote each record.** `origin` (`lelu.origin` in OTLP) is
   `engine` or `caller`. A rule that looks for approvals, grants or policy
   updates should require `engine`.
+- **It says when Lelu did not enforce a record.** An event imported from a
+  hosted assistant's compliance log has `source` and `enforced: false`
+  (`lelu.source` and `lelu.enforced` in OTLP). Neither field is present on
+  Lelu's own decisions. See
+  [HOSTED_ASSISTANT_COMPLIANCE.md](HOSTED_ASSISTANT_COMPLIANCE.md).
 - **It is not evidence on its own.** Because it can drop, a SIEM copy can be
   incomplete. Use it for search and alerting. Use the primary log and
   `lelu-cli audit verify` when you need to show the record is complete. The
@@ -111,6 +116,7 @@ OCSF class for API calls.
 | `human_review` | 99 Other | 14 Delayed | 2 Low |
 | `compute` (redirected) | 2 Denied | 7 Custom Action | 1 Informational |
 | `shadow_detected` | 99 Other | 15 Detected | 4 High |
+| `observed`, or any event with `enforced: false` | 99 Other | 17 Logged | 1 Informational |
 | anything else | 99 Other | 99 Other | 1 Informational |
 
 `disposition_id` numbers follow the OCSF 1.1.0 `security_control` profile.

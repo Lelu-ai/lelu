@@ -1,426 +1,344 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/lelu-ai/lelu/engine/internal/audit"
 )
 
-func decodeJSONLEvents(t *testing.T, data []byte) []audit.Event {
+// The fixtures are the examples in Anthropic's Compliance API reference (the
+// chat one shortened): see the links in import.go.
+func importFixture(name string) string { return filepath.Join("testdata", "import", name) }
+
+func runImp(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	var events []audit.Event
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		var e audit.Event
-		if err := json.Unmarshal(line, &e); err != nil {
-			t.Fatalf("decode event %q: %v", line, err)
-		}
-		events = append(events, e)
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatalf("scan jsonl: %v", err)
-	}
-	return events
+	var out, errb bytes.Buffer
+	code := runImport(append([]string{"--source", "claude"}, args...), &out, &errb)
+	return code, out.String(), errb.String()
 }
 
-func TestImport_ClaudeComplianceJSONAndJSONL(t *testing.T) {
-	t.Setenv(audit.EnvPayloadMode, "")
-	dir := t.TempDir()
-
-	// 1. Claude Compliance API JSON envelope with conversation tool_use blocks.
-	claudeJSON := `{
-  "data": [
-    {
-      "id": "conv_100",
-      "organization_id": "org_acme",
-      "created_at": "2026-12-01T14:20:00Z",
-      "account": {"uuid": "usr_alice", "email_address": "alice@acme.com"},
-      "chat_messages": [
-        {
-          "uuid": "msg_1",
-          "sender": "assistant",
-          "created_at": "2026-12-01T14:22:00Z",
-          "model": "claude-opus-4-6",
-          "content": [
-            {"type": "text", "text": "Issuing refund now."},
-            {
-              "type": "tool_use",
-              "id": "toolu_01",
-              "name": "stripe_refund",
-              "input": {"amount": 2500, "order_id": "ord_99"}
-            }
-          ]
-        }
-      ]
-    }
-  ],
-  "has_more": false
-}`
-	inPath := filepath.Join(dir, "claude.json")
-	outPath := filepath.Join(dir, "claude_audit.jsonl")
-	if err := os.WriteFile(inPath, []byte(claudeJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := runImport([]string{"--source", "claude", "--input", inPath, "--out", outPath}, &stdout, &stderr)
-	if code != importOK {
-		t.Fatalf("expected exit 0, got %d; stderr=%s", code, stderr.String())
-	}
-
-	rawOut, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	events := decodeJSONLEvents(t, rawOut)
-	if len(events) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(events))
-	}
-	ev := events[0]
-	if ev.Source != audit.SourceClaudeCompliance {
-		t.Fatalf("Source = %q, want %q", ev.Source, audit.SourceClaudeCompliance)
-	}
-	if ev.Enforced == nil || *ev.Enforced {
-		t.Fatalf("Enforced = %v, want false", ev.Enforced)
-	}
-	if ev.IsEnforced() {
-		t.Fatal("IsEnforced() must be false for imported event")
-	}
-	if ev.Decision != "observed" {
-		t.Fatalf("Decision = %q, want observed", ev.Decision)
-	}
-	if ev.TenantID != "org_acme" || ev.Actor != "usr_alice" || ev.Action != "stripe_refund" || ev.TraceID != "toolu_01" {
-		t.Fatalf("unexpected event fields: %+v", ev)
-	}
-	if ev.Resource["order_id"] != "ord_99" || ev.Resource["amount"] != "2500" {
-		t.Fatalf("unexpected resource: %+v", ev.Resource)
-	}
-
-	// 2. Claude JSONL activity records.
-	claudeJSONL := strings.Join([]string{
-		`{"id":"evt_1","organization_id":"org_acme","timestamp":"2026-12-01T15:00:00Z","actor":"sales_assistant","tool_name":"crm_read","tool_input":{"account":"a1"}}`,
-		`{"id":"evt_2","organization_id":"org_acme","timestamp":"2026-12-01T15:01:00Z","actor":"sales_assistant","tool_name":"crm_delete","tool_input":{"account":"a2"}}`,
-	}, "\n")
-	jsonlPath := filepath.Join(dir, "claude.jsonl")
-	if err := os.WriteFile(jsonlPath, []byte(claudeJSONL), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	stdout.Reset()
-	stderr.Reset()
-	code = runImport([]string{"--source", "claude", "--input", jsonlPath}, &stdout, &stderr)
-	if code != importOK {
-		t.Fatalf("expected exit 0, got %d; stderr=%s", code, stderr.String())
-	}
-	events = decodeJSONLEvents(t, stdout.Bytes())
-	if len(events) != 2 {
-		t.Fatalf("expected 2 events from JSONL, got %d", len(events))
-	}
-	for i, e := range events {
-		if e.Source != audit.SourceClaudeCompliance || e.Enforced == nil || *e.Enforced {
-			t.Fatalf("event %d missing claude_compliance/enforced=false: %+v", i, e)
-		}
-	}
+func importEvents(t *testing.T, args ...string) []audit.Event {
+	t.Helper()
+	code, out, errOut := runImp(t, args...)
+	require.Equal(t, importOK, code, errOut)
+	log, err := parseAuditLog(strings.NewReader(out))
+	require.NoError(t, err)
+	return log.events
 }
 
-func TestImport_ChatGPTEnterpriseJSONAndJSONL(t *testing.T) {
-	t.Setenv(audit.EnvPayloadMode, "")
-	dir := t.TempDir()
-
-	// 1. ChatGPT Enterprise Compliance API list envelope with stringified function.arguments.
-	chatgptJSON := `{
-  "object": "list",
-  "data": [
-    {
-      "id": "conv_987",
-      "workspace_id": "ws_acme",
-      "user_id": "user-bob",
-      "user_email": "bob@acme.com",
-      "gpt_id": "g-finance-bot",
-      "created_at": 1733062920,
-      "messages": {
-        "data": [
-          {
-            "id": "msg_1",
-            "created_at": 1733062925,
-            "role": "assistant",
-            "model": "gpt-4o",
-            "tool_calls": [
-              {
-                "id": "call_abc",
-                "type": "function",
-                "function": {
-                  "name": "delete_database",
-                  "arguments": "{\"table\":\"customers\",\"region\":\"us-east\"}"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    }
-  ],
-  "has_more": false,
-  "last_id": "conv_987"
-}`
-	inPath := filepath.Join(dir, "chatgpt.json")
-	if err := os.WriteFile(inPath, []byte(chatgptJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	code := runImport([]string{"--source", "chatgpt", "--input", inPath}, &stdout, &stderr)
-	if code != importOK {
-		t.Fatalf("expected exit 0, got %d; stderr=%s", code, stderr.String())
-	}
-	events := decodeJSONLEvents(t, stdout.Bytes())
-	if len(events) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(events))
-	}
-	ev := events[0]
-	if ev.Source != audit.SourceChatGPTEnterprise {
-		t.Fatalf("Source = %q, want %q", ev.Source, audit.SourceChatGPTEnterprise)
-	}
-	if ev.Enforced == nil || *ev.Enforced {
-		t.Fatalf("Enforced = %v, want false", ev.Enforced)
-	}
-	if ev.TenantID != "ws_acme" || ev.Actor != "g-finance-bot" || ev.Action != "delete_database" || ev.TraceID != "call_abc" {
-		t.Fatalf("unexpected event: %+v", ev)
-	}
-	if ev.Resource["table"] != "customers" || ev.Resource["gpt_id"] != "g-finance-bot" {
-		t.Fatalf("unexpected resource: %+v", ev.Resource)
-	}
-	if ev.Timestamp.Unix() != 1733062925 {
-		t.Fatalf("Timestamp = %v, want unix 1733062925", ev.Timestamp)
-	}
-
-	// 2. ChatGPT Enterprise JSONL flat records.
-	chatgptJSONL := `{"id":"evt_456","workspace_id":"ws_acme","user_id":"user-bob","created_at":1733062930,"type":"tool_call","tool_name":"export_customer_pii","arguments":{"region":"eu"}}` + "\n"
-	jsonlPath := filepath.Join(dir, "chatgpt.jsonl")
-	if err := os.WriteFile(jsonlPath, []byte(chatgptJSONL), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	stdout.Reset()
-	stderr.Reset()
-	code = runImport([]string{"--source", "chatgpt", "--input", jsonlPath}, &stdout, &stderr)
-	if code != importOK {
-		t.Fatalf("expected exit 0, got %d; stderr=%s", code, stderr.String())
-	}
-	events = decodeJSONLEvents(t, stdout.Bytes())
-	if len(events) != 1 || events[0].Source != audit.SourceChatGPTEnterprise || events[0].Action != "export_customer_pii" {
-		t.Fatalf("unexpected JSONL events: %+v", events)
-	}
+func tempFile(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	return p
 }
 
-func TestImport_PayloadPrivacyModes(t *testing.T) {
-	dir := t.TempDir()
-	secretAPIKey := "sk-live-supersecret9876543210"
-	secretPassword := "hunter2-super-secret"
-	secretEmail := "vip.customer@example.com"
-
-	input := `{
-  "data": [
-    {
-      "id": "evt_priv_1",
-      "organization_id": "org_acme",
-      "timestamp": "2026-12-01T16:00:00Z",
-      "user": {"id": "usr_alice", "email": "` + secretEmail + `"},
-      "tool_name": "sync_records",
-      "tool_input": {
-        "api_key": "` + secretAPIKey + `",
-        "password": "` + secretPassword + `",
-        "note": "contact ` + secretEmail + ` with token ` + secretAPIKey + `",
-        "table": "invoices"
-      }
-    }
-  ]
-}`
-	inPath := filepath.Join(dir, "sensitive.json")
-	if err := os.WriteFile(inPath, []byte(input), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Mode 1: LELU_AUDIT_PAYLOAD_MODE=redact
-	t.Run("redact", func(t *testing.T) {
-		t.Setenv(audit.EnvPayloadMode, "redact")
-		var stdout, stderr bytes.Buffer
-		code := runImport([]string{"--source", "claude", "--input", inPath}, &stdout, &stderr)
-		if code != importOK {
-			t.Fatalf("exit %d, stderr=%s", code, stderr.String())
-		}
-		raw := stdout.String()
-		for _, leak := range []string{secretAPIKey, secretPassword, secretEmail} {
-			if strings.Contains(raw, leak) {
-				t.Fatalf("redact mode leaked sensitive value %q in output:\n%s", leak, raw)
-			}
-		}
-		events := decodeJSONLEvents(t, stdout.Bytes())
-		if len(events) != 1 {
-			t.Fatalf("expected 1 event, got %d", len(events))
-		}
-		if events[0].PayloadMode != "redact" {
-			t.Fatalf("PayloadMode = %q, want redact", events[0].PayloadMode)
-		}
-		if events[0].Resource["api_key"] != audit.RedactedMarker || events[0].Resource["password"] != audit.RedactedMarker {
-			t.Fatalf("expected sensitive keys redacted, got %+v", events[0].Resource)
-		}
-		if events[0].Resource["table"] != "invoices" {
-			t.Fatalf("expected non-sensitive key preserved, got %+v", events[0].Resource)
-		}
-	})
-
-	// Mode 2: LELU_AUDIT_PAYLOAD_MODE=hash
-	t.Run("hash", func(t *testing.T) {
-		t.Setenv(audit.EnvPayloadMode, "hash")
-		var stdout, stderr bytes.Buffer
-		code := runImport([]string{"--source", "claude", "--input", inPath}, &stdout, &stderr)
-		if code != importOK {
-			t.Fatalf("exit %d, stderr=%s", code, stderr.String())
-		}
-		raw := stdout.String()
-		for _, leak := range []string{secretAPIKey, secretPassword, secretEmail, "invoices"} {
-			if strings.Contains(raw, leak) {
-				t.Fatalf("hash mode leaked payload value %q in output:\n%s", leak, raw)
-			}
-		}
-		events := decodeJSONLEvents(t, stdout.Bytes())
-		if len(events) != 1 {
-			t.Fatalf("expected 1 event, got %d", len(events))
-		}
-		if events[0].PayloadMode != "hash" {
-			t.Fatalf("PayloadMode = %q, want hash", events[0].PayloadMode)
-		}
-		if events[0].PayloadHash == "" || len(events[0].PayloadKeys) == 0 {
-			t.Fatalf("hash mode must populate payload_hash and payload_keys, got %+v", events[0])
-		}
-		if len(events[0].Resource) != 0 {
-			t.Fatalf("hash mode must clear resource, got %+v", events[0].Resource)
-		}
-	})
+// chatWith returns a chat messages response holding one tool_use block.
+func chatWith(tool, input string, truncated bool) string {
+	return fmt.Sprintf(`{"id":"chat_1","organization_uuid":"org-uuid","user":{"id":"user_1","email_address":"u@example.com"},`+
+		`"chat_messages":[{"id":"msg_1","role":"assistant","created_at":"2026-12-01T10:00:00Z","content":[`+
+		`{"type":"tool_use","id":"toolu_1","name":%q,"input":%q,"truncated":%t}]}]}`, tool, input, truncated)
 }
 
-func TestImport_PolicyReplayReportsViolations(t *testing.T) {
-	t.Setenv(audit.EnvPayloadMode, "redact")
-	dir := t.TempDir()
-
-	policyYAML := `version: "1.0"
+const importPolicy = `version: "1.0"
 rules:
-  - id: deny_delete_db
-    match: "delete_*"
+  - id: no-drop
+    match: "run_sql"
+    when: 'has(args.query) && args.query.contains("DROP")'
     decision: deny
-    reason: "database deletions are forbidden from hosted assistants"
-  - id: review_large_refund
-    match: "stripe_refund"
+    reason: "DROP is not allowed"
+  - id: sql
+    match: "run_sql"
+    decision: allow
+  - id: refunds
+    match: "refund"
     when: "args.amount > 1000"
     decision: human_review
-    reason: "refunds over 1000 require human approval"
-  - id: allow_read
-    match: "read_*"
-    decision: allow
+    reason: "large refund"
+agent_scopes:
+  hosted_assistant:
+    inherits: reader
+    constraints: []
 roles:
-  default:
-    allow: ["read_*"]
+  reader:
+    allow: ["search_*"]
 `
-	policyPath := filepath.Join(dir, "policy.yaml")
-	if err := os.WriteFile(policyPath, []byte(policyYAML), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	exportJSONL := strings.Join([]string{
-		`{"id":"evt_1","workspace_id":"ws_acme","user_id":"user-1","created_at":1733062900,"tool_name":"read_orders","arguments":{"limit":10}}`,
-		`{"id":"evt_2","workspace_id":"ws_acme","user_id":"user-1","created_at":1733062910,"tool_name":"stripe_refund","arguments":{"amount":2500,"api_key":"sk-secret1234567890abcd"}}`,
-		`{"id":"evt_3","workspace_id":"ws_acme","user_id":"user-1","created_at":1733062920,"tool_name":"delete_customers","arguments":{"table":"users"}}`,
-	}, "\n")
-	inPath := filepath.Join(dir, "chatgpt.jsonl")
-	outPath := filepath.Join(dir, "out.jsonl")
-	if err := os.WriteFile(inPath, []byte(exportJSONL), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func importReplay(t *testing.T, input string, extra ...string) (int, importReport) {
+	t.Helper()
+	args := append([]string{"--input", tempFile(t, "in.jsonl", input), "--policy", tempFile(t, "p.yaml", importPolicy), "--json"}, extra...)
+	code, out, errOut := runImp(t, args...)
+	require.NotEqual(t, importUsage, code, errOut)
+	var rep importReport
+	require.NoError(t, json.Unmarshal([]byte(out), &rep), out)
+	return code, rep
+}
 
-	var stdout, stderr bytes.Buffer
-	code := runImport([]string{
-		"--source", "chatgpt",
-		"--input", inPath,
-		"--out", outPath,
-		"--policy", policyPath,
-		"--replay",
-		"--json",
-		"--fail-on-violation",
-	}, &stdout, &stderr)
-	if code != importViolation {
-		t.Fatalf("expected exit %d with --fail-on-violation, got %d; stderr=%s", importViolation, code, stderr.String())
-	}
+func TestImport_ClaudeChatExample(t *testing.T) {
+	events := importEvents(t, "--input", importFixture("claude-chat.json"))
+	require.Len(t, events, 1)
+	e := events[0]
+	assert.Equal(t, "abcdef01-2345-6789-abcd-ef0123456789", e.TenantID)
+	assert.Equal(t, "user_xyz456", e.Actor)
+	assert.Equal(t, "search_tickets", e.Action)
+	assert.Equal(t, "toolu_01Abc", e.TraceID)
+	assert.Equal(t, time.Date(2025, 6, 7, 8, 10, 5, 0, time.UTC), e.Timestamp)
+	assert.Equal(t, "observed", e.Decision)
+	assert.Equal(t, audit.SourceClaudeCompliance, e.Source)
+	require.NotNil(t, e.Enforced)
+	assert.False(t, *e.Enforced)
+	assert.Equal(t, map[string]string{
+		"chat_id": "claude_chat_abc123", "message_id": "claude_chat_msg_jkl012", "project_id": "claude_proj_xyz789",
+		"model": "claude-opus-5", "user_email": "user@example.com",
+		"connector": "Example Integration", "mcp_server_url": "https://mcp.example.com",
+	}, e.Resource, "arguments are not copied into the log")
+}
 
-	var rep importReplayReport
-	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
-		t.Fatalf("decode replay report: %v\nstdout=%s", err, stdout.String())
-	}
-	if rep.Enforced {
-		t.Fatal("replay report must report enforced=false")
-	}
-	if rep.Source != audit.SourceChatGPTEnterprise {
-		t.Fatalf("Source = %q, want %q", rep.Source, audit.SourceChatGPTEnterprise)
-	}
-	if rep.Total != 3 || rep.Allowed != 1 || rep.HumanReview != 1 || rep.Denied != 1 {
-		t.Fatalf("unexpected counts: %+v", rep)
-	}
-	if len(rep.Violations) != 2 {
-		t.Fatalf("expected 2 violations, got %d: %+v", len(rep.Violations), rep.Violations)
-	}
-	if rep.Violations[0].Action != "stripe_refund" || rep.Violations[0].Decision != "human_review" {
-		t.Fatalf("violation[0] = %+v, want stripe_refund/human_review", rep.Violations[0])
-	}
-	if rep.Violations[1].Action != "delete_customers" || rep.Violations[1].Decision != "denied" {
-		t.Fatalf("violation[1] = %+v, want delete_customers/denied", rep.Violations[1])
-	}
+func TestImport_ClaudeActivityExample(t *testing.T) {
+	events := importEvents(t, "--input", importFixture("claude-activities.json"))
+	require.Len(t, events, 1)
+	e := events[0]
+	assert.Equal(t, "claude_chat_created", e.Action)
+	assert.Equal(t, "user_01TuVwXyZaBcDeFgH2JkLmN4", e.Actor)
+	assert.Equal(t, "abcdef01-2345-6789-abcd-ef0123456789", e.TenantID)
+	assert.Equal(t, "claude_chat_01CdEfGhJkMnPqRsTuVwXyZa", e.Resource["claude_chat_id"])
+	assert.Equal(t, "user_actor", e.Resource["actor_type"])
+	assert.False(t, e.IsEnforced())
+}
 
-	// Verify the written audit file also respected redact mode and enforced=false.
-	writtenRaw, err := os.ReadFile(outPath)
-	if err != nil {
-		t.Fatal(err)
+func TestImport_ClaudeActorTypes(t *testing.T) {
+	for actor, want := range map[string]string{
+		`{"type":"api_actor","api_key_id":"apikey_1","ip_address":"192.0.2.1"}`:                        "apikey_1",
+		`{"type":"admin_api_key_actor","admin_api_key_id":"admin_1"}`:                                  "admin_1",
+		`{"type":"unauthenticated_user_actor","unauthenticated_email_address":"someone@example.com"}`:  "unauthenticated_user_actor",
+		`{"type":"anthropic_actor","email_address":null}`:                                              "anthropic_actor",
+		`{"type":"system_actor","service":null}`:                                                       "system_actor",
+		`{"type":"system_actor","service":"retention"}`:                                                "retention",
+		`{"type":"scim_directory_sync_actor","directory_id":"directory_1","idp_connection_type":null}`: "directory_1",
+		`{"type":"some_future_actor","n":{"x":1}}`:                                                     "some_future_actor",
+	} {
+		in := `{"id":"activity_1","type":"x","created_at":"2026-12-01T10:00:00Z","actor":` + actor + `}`
+		events := importEvents(t, "--input", tempFile(t, "in.json", in))
+		require.Len(t, events, 1, actor)
+		assert.Equal(t, want, events[0].Actor, actor)
 	}
-	if strings.Contains(string(writtenRaw), "sk-secret1234567890abcd") {
-		t.Fatalf("written audit log leaked secret api_key")
-	}
-	writtenEvents := decodeJSONLEvents(t, writtenRaw)
-	if len(writtenEvents) != 3 {
-		t.Fatalf("expected 3 written events, got %d", len(writtenEvents))
-	}
-	for i, e := range writtenEvents {
-		if e.Enforced == nil || *e.Enforced {
-			t.Fatalf("written event %d must have enforced=false", i)
+}
+
+// Pages, arrays, JSONL and responses saved one after another all import, and
+// --tenant only fills in a missing organization.
+func TestImport_InputShapes(t *testing.T) {
+	a := `{"id":"a1","type":"x","created_at":"2026-12-01T10:00:00Z","actor":{"type":"system_actor"}}`
+	page := `{"data":[` + a + `],"has_more":true}`
+	pretty, err := os.ReadFile(importFixture("claude-chat.json"))
+	require.NoError(t, err)
+	for name, c := range map[string]struct {
+		in   string
+		want int
+	}{
+		"array": {`[` + a + `,` + a + `]`, 2},
+		"jsonl": {a + "\n\n" + a + "\n", 2},
+		"pages": {page + "\n" + page, 2},
+		"mixed": {string(pretty) + "\n" + page, 2},
+		"empty": {`{"data":[],"has_more":false}`, 0},
+	} {
+		events := importEvents(t, "--tenant", "acme", "--input", tempFile(t, "in", c.in))
+		assert.Len(t, events, c.want, name)
+		if name == "mixed" {
+			assert.Equal(t, "abcdef01-2345-6789-abcd-ef0123456789", events[0].TenantID)
+			assert.Equal(t, "acme", events[1].TenantID)
 		}
 	}
+}
+
+func TestImport_BadInputImportsNothing(t *testing.T) {
+	good := chatWith("run_sql", `{}`, false)
+	for name, c := range map[string]struct{ in, want string }{
+		"bad chat time":     {strings.Replace(good, "2026-12-01T10:00:00Z", "yesterday", 1), `"yesterday" is not an RFC 3339 time`},
+		"no activity time":  {`{"id":"a1","type":"x","actor":{"type":"system_actor"}}`, "not an RFC 3339 time"},
+		"chat list":         {`{"data":[{"id":"chat_1","name":"no messages here"}]}`, "neither a chat messages response"},
+		"not an object":     {`[1]`, "not a JSON object"},
+		"cut off":           {good + "\n" + good[:40], "after 1 record(s)"},
+		"tool without name": {chatWith("", `{}`, false), "without a name"},
+	} {
+		out := filepath.Join(t.TempDir(), "out.jsonl")
+		code, stdout, errOut := runImp(t, "--input", tempFile(t, "in", c.in), "--out", out)
+		assert.Equal(t, importUsage, code, name)
+		assert.Contains(t, errOut, c.want, name)
+		assert.Empty(t, stdout, name)
+		assert.NoFileExists(t, out, name)
+	}
+}
+
+func TestImport_ReplayListsViolations(t *testing.T) {
+	activities, err := os.ReadFile(importFixture("claude-activities.json"))
+	require.NoError(t, err)
+	in := strings.Join([]string{
+		chatWith("run_sql", `{"query":"SELECT 1"}`, false),
+		chatWith("run_sql", `{"query":"DROP TABLE users"}`, false),
+		chatWith("refund", `{"amount":2500}`, false),
+		string(activities),
+	}, "\n")
+	code, rep := importReplay(t, in, "--fail-on-violation")
+	assert.Equal(t, importViolation, code)
+	assert.False(t, rep.Enforced)
+	assert.Equal(t, 4, rep.Events)
+	assert.Equal(t, 3, rep.ToolCalls)
+	assert.Equal(t, 1, rep.Skipped)
+	assert.Equal(t, 1, rep.Allow)
+	require.Len(t, rep.Violations, 2)
+	assert.Equal(t, "deny", rep.Violations[0].Outcome)
+	assert.Contains(t, rep.Violations[0].Reason, "DROP is not allowed")
+	assert.Equal(t, "review", rep.Violations[1].Outcome)
+	assert.Equal(t, "refund", rep.Violations[1].Action)
+}
+
+// A call whose arguments are missing must not pass as allowed: the full
+// record of the first one is denied above.
+func TestImport_UnknownArgumentsAreNotEvaluable(t *testing.T) {
+	for name, in := range map[string]string{
+		"truncated":              chatWith("run_sql", `{"query":"SELECT 1; DR`, true),
+		"truncated but parses":   chatWith("run_sql", `{}`, true),
+		"unparseable, unflagged": chatWith("run_sql", `{"query":"DR`, false),
+		"not an object":          chatWith("run_sql", `["DROP"]`, false),
+		"null":                   chatWith("run_sql", `null`, false),
+		"absent":                 strings.Replace(chatWith("run_sql", `{}`, false), `"input":"{}",`, "", 1),
+	} {
+		code, rep := importReplay(t, in, "--fail-on-violation")
+		assert.Equal(t, importViolation, code, name)
+		assert.Equal(t, 1, rep.NotEvaluable, name)
+		assert.Zero(t, rep.Allow, name)
+		assert.Empty(t, rep.Violations, name)
+		require.Len(t, rep.NotEvaluated, 1, name)
+
+		_, out, _ := runImp(t, "--input", tempFile(t, "in", in), "--policy", tempFile(t, "p.yaml", importPolicy))
+		assert.NotContains(t, out, "No policy violations found", name)
+		assert.Contains(t, importEvents(t, "--input", tempFile(t, "in", in))[0].Reason, "tool input", name)
+	}
+}
+
+func TestImport_ChatWithoutToolCallIsNotAViolation(t *testing.T) {
+	in := `{"id":"chat_1","user":{"id":"user_1"},"chat_messages":[{"id":"m","role":"user","created_at":"2026-12-01T10:00:00Z","content":[{"type":"text","text":"hello"}]}]}`
+	code, rep := importReplay(t, in, "--fail-on-violation")
+	assert.Equal(t, importOK, code)
+	assert.Zero(t, rep.Events)
+	_, _, errOut := runImp(t, "--input", tempFile(t, "in", in))
+	assert.Contains(t, errOut, "1 chat response(s) held no tool call")
+}
+
+func TestImport_ActorFlag(t *testing.T) {
+	in := chatWith("search_tickets", `{}`, false)
+	_, rep := importReplay(t, in)
+	require.Len(t, rep.Violations, 1)
+	assert.Contains(t, rep.Violations[0].Reason, "unknown agent scope")
+
+	_, rep = importReplay(t, in, "--actor", "hosted_assistant")
+	assert.Equal(t, 1, rep.Allow)
+	assert.Empty(t, rep.Violations)
+}
+
+func TestImport_OutIsNewPrivateFile(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out.jsonl")
+	in := importFixture("claude-chat.json")
+	code, stdout, errOut := runImp(t, "--input", in, "--out", out)
+	require.Equal(t, importOK, code, errOut)
+	assert.Empty(t, stdout)
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(out)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
+	}
+
+	require.NoError(t, os.WriteFile(out, []byte("an engine's log\n"), 0o600))
+	code, _, errOut = runImp(t, "--input", in, "--out", out)
+	assert.Equal(t, importUsage, code)
+	assert.Contains(t, errOut, "does not overwrite")
+	assert.Equal(t, "an engine's log\n", mustRead(t, out))
+}
+
+func TestImport_PayloadModes(t *testing.T) {
+	const query = `{"query":"DROP TABLE payroll","password":"hunter2-secret"}`
+	in := tempFile(t, "in", chatWith("run_sql", query, false))
+	pol := tempFile(t, "p.yaml", importPolicy)
+	for mode, absent := range map[string][]string{
+		"full":   {"payroll", "hunter2-secret"}, // arguments are never stored
+		"redact": {"payroll", "hunter2-secret", "u@example.com"},
+		"hash":   {"payroll", "hunter2-secret", "u@example.com", "chat_1"},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv(audit.EnvPayloadMode, mode)
+			out := filepath.Join(t.TempDir(), "out.jsonl")
+			code, report, errOut := runImp(t, "--input", in, "--out", out, "--policy", pol)
+			require.Equal(t, importOK, code, errOut)
+			written := mustRead(t, out)
+			for _, s := range absent {
+				assert.NotContains(t, written, s)
+				assert.NotContains(t, report, s)
+			}
+			assert.Contains(t, report, "deny")
+			if mode == "hash" {
+				var e audit.Event
+				require.NoError(t, json.Unmarshal([]byte(written), &e))
+				assert.NotEmpty(t, e.PayloadHash)
+				assert.Contains(t, e.PayloadKeys, "args.query")
+			}
+		})
+	}
+	t.Setenv(audit.EnvPayloadMode, "bogus")
+	code, _, _ := runImp(t, "--input", in)
+	assert.Equal(t, importUsage, code)
+}
+
+// The rest of the CLI must not count an imported event as a Lelu decision,
+// even one whose decision says "allowed".
+func TestImport_OtherCommandsDoNotCountImportedEvents(t *testing.T) {
+	e := audit.Event{Seq: 1, Actor: "user_1", Action: "run_sql", Decision: "allowed", Origin: audit.OriginCaller, InputHash: "x",
+		Source: audit.SourceClaudeCompliance, Enforced: audit.BoolPtr(false), Timestamp: time.Unix(1700000000, 0).UTC()}
+	assert.Equal(t, kindImported, classifyEvent(e))
+
+	line, err := json.Marshal(e)
+	require.NoError(t, err)
+	code, rep := runReplayJSON(t, "--audit", tempFile(t, "a.jsonl", string(line)), "--policy", tempFile(t, "p.yaml", importPolicy))
+	assert.Equal(t, replayOK, code)
+	assert.Zero(t, rep.Summary.Decisions)
+	assert.Equal(t, 1, rep.Summary.NotDecisions)
 }
 
 func TestImport_UsageErrors(t *testing.T) {
-	var stdout, stderr bytes.Buffer
+	in := importFixture("claude-chat.json")
+	pol := tempFile(t, "p.yaml", importPolicy)
+	for _, args := range [][]string{
+		{},
+		{"--source", "claude"},
+		{"--input", in},
+		{"--source", "chatgpt", "--input", in},
+		{"--source", "other", "--input", in},
+		{"--source", "claude", "--input", in, "extra"},
+		{"--source", "claude", "--input", "missing.json"},
+		{"--source", "claude", "--input", in, "--fail-on-violation"},
+		{"--source", "claude", "--input", in, "--json"},
+		{"--source", "claude", "--input", in, "--actor", "x"},
+		{"--source", "claude", "--input", in, "--policy", pol, "--out", "-"},
+	} {
+		var out, errb bytes.Buffer
+		assert.Equal(t, importUsage, runImport(args, &out, &errb), "%v", args)
+		assert.Empty(t, out.String(), "%v", args)
+		assert.NotEmpty(t, errb.String(), "%v", args)
+	}
 
-	if code := runImport([]string{"--input", "x.json"}, &stdout, &stderr); code != importUsage {
-		t.Fatalf("missing --source: got %d, want %d", code, importUsage)
-	}
-	if code := runImport([]string{"--source", "unknown", "--input", "x.json"}, &stdout, &stderr); code != importUsage {
-		t.Fatalf("unknown --source: got %d, want %d", code, importUsage)
-	}
-	if code := runImport([]string{"--source", "claude"}, &stdout, &stderr); code != importUsage {
-		t.Fatalf("missing --input: got %d, want %d", code, importUsage)
-	}
-	if code := runImport([]string{"--source", "claude", "--input", "x.json", "--replay"}, &stdout, &stderr); code != importUsage {
-		t.Fatalf("--replay without --policy: got %d, want %d", code, importUsage)
-	}
-	t.Setenv(audit.EnvPayloadMode, "bogus")
-	if code := runImport([]string{"--source", "claude", "--input", "x.json"}, &stdout, &stderr); code != importUsage {
-		t.Fatalf("invalid LELU_AUDIT_PAYLOAD_MODE: got %d, want %d", code, importUsage)
-	}
+	// A policy that does not load leaves no --out file behind.
+	out := filepath.Join(t.TempDir(), "out.jsonl")
+	code, _, _ := runImp(t, "--input", in, "--out", out, "--policy", "missing.yaml")
+	assert.Equal(t, importUsage, code)
+	assert.NoFileExists(t, out)
 }

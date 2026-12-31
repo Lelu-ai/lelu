@@ -67,6 +67,9 @@ const (
 )
 
 func classify(e audit.Event) (eventKind, string) {
+	if !e.IsEnforced() {
+		return kindNotADecision, "" // imported from another system (#478)
+	}
 	switch e.Decision {
 	case "allowed", "denied", "human_review", "compute":
 	default:

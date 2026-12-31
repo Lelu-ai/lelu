@@ -20,7 +20,7 @@ Usage:
   lelu-cli audit evidence --audit <audit.jsonl> --out <dir|bundle.zip>   (see: lelu-cli audit help)
   lelu-cli policy replay --audit <audit.jsonl> --policy <proposed>   (see: lelu-cli policy help)
   lelu-cli policy test --policy <policy> --cases <cases.yaml>   (see: lelu-cli policy test --help)
-  lelu-cli import --source <claude|chatgpt> --input <file.json|jsonl> [--out <audit.jsonl>] [--policy <policy.yaml>] [--replay]   (see: lelu-cli import --help)
+  lelu-cli import --source claude --input <export> [--out <audit.jsonl>] [--policy <policy>]   (see: lelu-cli import --help)
 
 Options:
   -policy string

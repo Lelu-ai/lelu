@@ -96,7 +96,7 @@ func TestVerifyChain_ImportedComplianceEventDetectsForgery(t *testing.T) {
 			Actor:    "alice@acme.com",
 			Action:   "stripe_refund",
 			Decision: "observed",
-			Source:   SourceChatGPTEnterprise,
+			Source:   SourceClaudeCompliance,
 			Enforced: BoolPtr(false),
 		},
 	}
@@ -108,8 +108,8 @@ func TestVerifyChain_ImportedComplianceEventDetectsForgery(t *testing.T) {
 	if !written[0].IsEnforced() {
 		t.Fatal("first event should remain enforced")
 	}
-	if written[1].IsEnforced() || written[1].Source != SourceChatGPTEnterprise {
-		t.Fatalf("second event should be non-enforced chatgpt_enterprise, got %+v", written[1])
+	if written[1].IsEnforced() || written[1].Source != SourceClaudeCompliance {
+		t.Fatalf("second event should be non-enforced claude_compliance, got %+v", written[1])
 	}
 
 	// Attempting to pass off an imported event as enforced must break the signature.

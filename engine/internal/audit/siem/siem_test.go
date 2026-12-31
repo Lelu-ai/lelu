@@ -397,7 +397,7 @@ func TestSIEM_ImportedComplianceEvents(t *testing.T) {
 	// Even if an imported event carries decision="allowed", enforced=false
 	// must prevent it from being exported as an enforced Allow.
 	importedAllowed := sampleEvent(3, "allowed")
-	importedAllowed.Source = audit.SourceChatGPTEnterprise
+	importedAllowed.Source = audit.SourceClaudeCompliance
 	importedAllowed.Enforced = audit.BoolPtr(false)
 	ocsfImportedAllowed := ToOCSF(importedAllowed, product)
 	assert.Equal(t, 99, ocsfImportedAllowed["action_id"])

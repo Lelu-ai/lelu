@@ -67,6 +67,7 @@ const (
 	kindPolicyUpdate     = "policy_update"
 	kindMCP              = "mcp"
 	kindSecurity         = "security"
+	kindImported         = "imported"
 )
 
 var (
@@ -75,6 +76,9 @@ var (
 )
 
 func classifyEvent(e audit.Event) string {
+	if !e.IsEnforced() {
+		return kindImported // observed in another system, not decided here (#478)
+	}
 	if !engineWritten(e) {
 		if redeemReasonRE.MatchString(e.Reason) {
 			return kindRedemption
@@ -665,6 +669,9 @@ func evidenceSummary(o evidenceOptions, verified, complete bool, rep audit.Chain
 	if n := c.ByKind[kindSecurity]; n > 0 {
 		fmt.Fprintf(&b, "%d security event(s): failed authentication, rate-limit rejections, token mints, agent registry and vault access (kind %q in events.csv). They are not authorize decisions and are not counted below.\n\n", n, kindSecurity)
 	}
+	if n := c.ByKind[kindImported]; n > 0 {
+		fmt.Fprintf(&b, "%d event(s) imported from a hosted assistant's compliance log (kind %q in events.csv). Lelu did not decide or enforce them, and they are not counted below.\n\n", n, kindImported)
+	}
 	b.WriteString("| Decision | Count |\n|---|---|\n")
 	for _, k := range sortedKeys(c.ByDecision) {
 		fmt.Fprintf(&b, "| %s | %d |\n", k, c.ByDecision[k])
@@ -805,7 +812,8 @@ counts.json        Counts of events in the window by kind, and of authorize
 events.csv         Every event in the window, one row each, in log order.
                    "kind" is authorize, review_vote, review_resolution,
                    redemption, execution, grant_create, grant_revoke,
-                   policy_update, security or mcp. "origin" is engine for
+                   policy_update, security, mcp or imported (a hosted
+                   assistant's record that Lelu did not decide). "origin" is engine for
                    a record the engine wrote about itself, caller for a
                    decision about a call someone requested, and empty in
                    logs from engines that did not record it. Only engine

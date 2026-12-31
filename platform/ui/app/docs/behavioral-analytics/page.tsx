@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Behavioral Analytics",
+  description:
+    "Track agent behavior over time with reputation scoring, anomaly detection, baselines and alerts.",
+};
+
 export default function DocsBehavioralAnalytics() {
   return (
     <div className="max-w-3xl">

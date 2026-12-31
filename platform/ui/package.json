@@ -28,7 +28,8 @@
     "test:review-claims": "node scripts/review-claims.test.mjs",
     "test:sandbox-policy": "node scripts/sandbox-policy.test.mjs",
     "test:dashboard": "node scripts/dashboard.test.mjs",
-    "test:nhi-scoring": "node scripts/nhi-scoring.test.mjs"
+    "test:nhi-scoring": "node scripts/nhi-scoring.test.mjs",
+    "test:seo": "node scripts/seo.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1187.0",

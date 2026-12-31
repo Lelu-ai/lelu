@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Database Migrations",
+  description:
+    "How Lelu manages its schema at Platform startup, how to apply manual changes, and how to roll back.",
+};
+
 export default function DocsMigrations() {
   return (
     <div className="max-w-3xl">

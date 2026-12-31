@@ -1,3 +1,10 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Human-in-the-Loop for AI Agents",
+  description: "How Lelu pauses an AI agent's action and queues it for a person to review.",
+};
+
 export default function DocsHumanInLoop() {
   return (
     <div className="max-w-3xl">

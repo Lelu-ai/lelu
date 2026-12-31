@@ -1,4 +1,10 @@
+import type { Metadata } from "next";
 import { TryInSandbox } from "@/components/docs/TryInSandbox";
+
+export const metadata: Metadata = {
+  title: "Authorize OpenAI Tool Calls",
+  description: "Check OpenAI function calls and tool-use requests with Lelu before they run.",
+};
 
 export default function DocsOpenAI() {
   return (

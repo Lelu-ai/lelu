@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { TryInSandbox } from "@/components/docs/TryInSandbox";
+
+export const metadata: Metadata = {
+  title: "MCP Tool Call Authorization and Proxy",
+  description:
+    "Check Model Context Protocol tool calls with Lelu: as a tool, as an enforcing proxy in front of any MCP server, or inside your own server.",
+};
 
 export default function DocsMCP() {
   return (

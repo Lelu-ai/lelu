@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "API Overview",
+  description:
+    "Lelu's two HTTP APIs: the Engine API for runtime authorization and tokens, and the Platform API for policies and audit.",
+};
+
 export default function DocsConceptApi() {
   return (
     <div className="max-w-3xl">

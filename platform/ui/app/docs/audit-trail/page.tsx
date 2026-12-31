@@ -1,6 +1,13 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
 import { connection } from "next/server";
 import { signingStatus } from "@/lib/audit-chain";
+
+export const metadata: Metadata = {
+  title: "Signed Audit Trail for AI Agents",
+  description:
+    "The engine writes every decision as a signed, hash-chained event. Verify a log, replay it against a new policy, or package it as evidence.",
+};
 
 export default async function DocsAuditTrail() {
   // The hosted section says events are signed only while this deployment has a

@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Strands Agents Integration",
+  description:
+    "Authorize every Strands tool call before it runs, with Lelu registered as an intervention handler.",
+};
+
 export default function DocsStrands() {
   return (
     <div className="max-w-3xl">

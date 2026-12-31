@@ -9,7 +9,7 @@ import { ui } from "@/lib/ui";
 // Paddle tells buyers and is linked from the terms, pricing page and footer.
 
 export const metadata = {
-  title: "Refund Policy · Lelu",
+  title: "Refund Policy",
   description: "How refunds work for Lelu's hosted cloud plans, sold through Paddle.",
 };
 

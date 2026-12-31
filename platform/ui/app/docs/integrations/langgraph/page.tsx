@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "LangGraph Authorization and Human Approval",
+  description:
+    "Gate LangGraph tool nodes, interrupt for human review, and resume the graph after approval.",
+};
+
 export default function DocsLangGraph() {
   return (
     <div className="max-w-3xl">

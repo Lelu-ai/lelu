@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import { connection } from "next/server";
 import { hostedReviewQueueEnabled } from "@/lib/hosted-review-queue";
+
+export const metadata: Metadata = {
+  title: "Human Approvals for AI Agent Actions",
+  description:
+    "When a policy returns human_review, Lelu holds the action until a person approves or denies it. How the approval flow works and how to set it up.",
+};
 
 export default async function DocsApprovals() {
   // The hosted-cloud section describes the hosted queue only once it is live

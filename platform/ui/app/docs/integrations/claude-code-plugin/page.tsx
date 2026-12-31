@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Claude Code Plugin",
+  description:
+    "Check Claude Code's tool calls before they run with a PreToolUse hook, so protection doesn't depend on the agent choosing to ask.",
+};
+
 export default function DocsClaudeCodePlugin() {
   return (
     <div className="max-w-3xl">

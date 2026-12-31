@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { TryInSandbox } from "@/components/docs/TryInSandbox";
+
+export const metadata: Metadata = {
+  title: "LangChain Tool Authorization",
+  description:
+    "Check LangChain tool calls with Lelu before they run, in LangChain.js and LangChain for Python.",
+};
 
 export default function DocsLangChain() {
   return (

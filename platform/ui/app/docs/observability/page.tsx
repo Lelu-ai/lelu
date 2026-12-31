@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Observability and Tracing",
+  description:
+    "Trace AI agent authorization with OpenTelemetry, distributed tracing and AI-specific semantic conventions.",
+};
+
 export default function DocsObservability() {
   return (
     <div className="max-w-3xl">

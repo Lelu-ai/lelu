@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Quickstart",
+  description:
+    "Authorize your first AI agent action in under 2 minutes, with no account, no Docker and no server setup.",
+};
+
 const CLOUD_URL = "https://lelu-ai.com";
 
 export default function DocsQuickStart() {

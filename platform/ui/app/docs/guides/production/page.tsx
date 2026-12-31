@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "Self-Hosting in Production",
+  description:
+    "A checklist of the settings that decide whether Lelu's guarantees hold when you host it yourself.",
+};
 
 export default function DocsGuidesProduction() {
   return (

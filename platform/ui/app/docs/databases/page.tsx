@@ -1,3 +1,10 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Databases",
+  description: "The data stores Lelu uses, and how to configure, connect to and tune them.",
+};
+
 export default function DocsDatabases() {
   return (
     <div className="max-w-3xl">

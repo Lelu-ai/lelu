@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section, Table } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "SIEM Export for AI Agent Audit Logs",
+  description:
+    "Send a copy of every audit event to Splunk, Elastic or any HTTPS collector as OCSF events, or as OpenTelemetry logs.",
+};
 
 export default function DocsAuditSiem() {
   return (

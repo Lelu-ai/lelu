@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Docker Deployment Guide",
+  description:
+    "Run Lelu with Docker in development and production, using the published engine image.",
+};
+
 export default function DocsDocker() {
   return (
     <div className="max-w-3xl">

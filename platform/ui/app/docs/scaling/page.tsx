@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { A, C, CodeBlock, DocPage, GITHUB, List, Note, P, Section } from "@/components/docs/DocsContent";
+
+export const metadata: Metadata = {
+  title: "High Availability Status",
+  description:
+    "The self-hosted engine runs as a single process. What that means for availability, and how to run one engine reliably.",
+};
 
 export default function DocsScaling() {
   return (

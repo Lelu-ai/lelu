@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Multi-Agent Coordination",
+  description:
+    "Track workflows across several AI agents with delegation chains, swarm operations and trace correlation.",
+};
+
 export default function DocsMultiAgent() {
   return (
     <div className="max-w-3xl">

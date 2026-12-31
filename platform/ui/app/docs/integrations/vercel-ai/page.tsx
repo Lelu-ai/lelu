@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Vercel AI SDK Integration",
+  description:
+    "Authorize Vercel AI SDK tool calls with streamText, generateText and the tool() helper.",
+};
+
 export default function DocsVercelAI() {
   return (
     <div className="max-w-3xl">

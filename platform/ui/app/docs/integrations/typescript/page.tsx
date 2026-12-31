@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "TypeScript SDK",
+  description:
+    "The official TypeScript SDK for Lelu, for Node.js, Deno, Bun, edge runtimes and AI frameworks that call tools.",
+};
+
 export default function DocsTypeScriptSDK() {
   return (
     <div className="max-w-3xl">

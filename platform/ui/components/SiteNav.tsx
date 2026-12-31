@@ -20,6 +20,7 @@ const SITE_LINKS = [
   { name: "Security", href: "/security" },
   { name: "Pricing", href: "/pricing" },
   { name: "Sandbox", href: "/sandbox" },
+  { name: "Blog", href: "/blog" },
   { name: "About", href: "/about" },
 ];
 

@@ -20,6 +20,7 @@ Lelu is an authorization engine for AI agents with confidence-aware policy enfor
 - Skills: /docs/concepts/skills
 - For security teams: /security
 - Real incidents with AI agents: /incidents
+- Blog: /blog
 
 ## Product Summary
 - Policy (YAML rules or Rego) for human and AI actors; decisions are allow, deny, human_review or compute.

@@ -194,6 +194,7 @@ const config = {
   },
   plugins: [
     require("tailwindcss-animate"),
+    require("@tailwindcss/typography"),
     addVariablesForColors,
     // Laptop-height windows, such as a MacBook with the browser toolbar showing.
     // Screen variants sort after this one, so override them with `short:!`.

@@ -14,7 +14,7 @@ const COLUMNS: { h: string; l: [string, string][] }[] = [
   },
   {
     h: "Company",
-    l: [["About", "/about"], ["Discussions", `${GITHUB}/discussions`], ["Terms", "/terms"], ["Privacy", "/privacy"], ["Refund Policy", "/refund-policy"]],
+    l: [["About", "/about"], ["Blog", "/blog"], ["Discussions", `${GITHUB}/discussions`], ["Terms", "/terms"], ["Privacy", "/privacy"], ["Refund Policy", "/refund-policy"]],
   },
   { h: "Social", l: [["GitHub", GITHUB], ["X / Twitter", "https://x.com/LeluAuth"]] },
 ];

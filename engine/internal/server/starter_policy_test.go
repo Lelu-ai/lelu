@@ -153,6 +153,24 @@ func TestStarterPolicy_SecretPaths(t *testing.T) {
 	}
 }
 
+// The coding-agent preset lets everyday names run and holds other create_*
+// tools: GitHub's create_or_update_file commits to any branch (blog post
+// github-mcp-server-tools-tested).
+func TestStarterCodingAgentPolicy_GitHubTools(t *testing.T) {
+	h := newShippedPolicyHandler(t, "../../../sdk/mcp/testdata/starter-policy.coding-agent.yaml")
+	for want, actions := range map[string][]string{
+		"human_review": {"create_or_update_file", "create_repository", "create_gist", "create_release", "gist:create", "push_files", "merge_pull_request"},
+		"allow": {"create_branch", "create_pull_request", "create_file", "create_directory", "issue_read", "pull_request_read",
+			"list_releases", "get_latest_release", "get_release_by_tag", "get_file_contents"},
+		"deny": {"delete_file", "issue_write"},
+	} {
+		for _, action := range actions {
+			got, reason := decide(t, h, map[string]interface{}{"actor": "bot", "action": action, "confidence": 0.99})
+			assert.Equal(t, want, got, "%s: %s", action, reason)
+		}
+	}
+}
+
 // config/default-decisions.json records what each default policy decides for
 // common actions; platform/ui/scripts/sandbox-policy.test.mjs checks its
 // sandbox column.

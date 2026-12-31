@@ -250,8 +250,31 @@ rules:
     reason: "Publishing needs human sign-off."
   - id: review-release
     match: "*release*"
+    except: ["list_releases", "get_latest_release", "get_release_by_tag"]
     decision: human_review
     reason: "Releases need human sign-off."
+
+  # ── Creating things: the everyday ones run, a human decides on the rest ───
+  - id: allow-create-file
+    match: "create_file"
+    decision: allow
+  - id: allow-create-directory
+    match: "create_directory"
+    decision: allow
+  - id: allow-create-branch
+    match: "create_branch"
+    decision: allow
+  - id: allow-create-pull-request
+    match: "create_pull_request"
+    decision: allow
+  - id: review-create
+    match: "create_*"
+    decision: human_review
+    reason: "This may create or publish something outside this machine; a human approves it."
+  - id: review-create-verb
+    match: "*:create"
+    decision: human_review
+    reason: "This may create or publish something outside this machine; a human approves it."
 
   # ── Risky writes are redirected to a sandbox instead of blocked ───────────
   - id: compute-prod-writes
@@ -335,9 +358,6 @@ rules:
   - id: allow-view
     match: "view_*"
     decision: allow
-  - id: allow-create
-    match: "create_*"
-    decision: allow
   - id: allow-read-verb
     match: "*:read"
     decision: allow
@@ -353,8 +373,11 @@ rules:
   - id: allow-view-verb
     match: "*:view"
     decision: allow
-  - id: allow-create-verb
-    match: "*:create"
+  - id: allow-issue-read
+    match: "issue_read"
+    decision: allow
+  - id: allow-pull-request-read
+    match: "pull_request_read"
     decision: allow
 
   # ── Everything else: default deny ──────────────────────────────────────────

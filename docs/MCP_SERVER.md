@@ -29,7 +29,7 @@ Each `lelu-mcp` version downloads the engine release it was tested with. The dow
 claude mcp add lelu -- npx -y lelu-mcp start --transport stdio --preset coding-agent
 ```
 
-`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds and local git are allowed; package installs, pushes, merges, deploys and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. The check covers path arguments such as `path`, `filePath` or `files`, lists, and objects one level down; a path nested deeper, in an argument with another kind of name, or inside free text is not checked. A call with a very long list of paths (about 25 or more) goes to review too. A policy file written by an earlier version keeps its old rules: to get new ones, move it aside and restart. Omit it for the general starter policy.
+`--preset coding-agent` writes `~/.lelu/policy.coding-agent.yaml`: editing files, running tests, builds, local git, new branches and new pull requests are allowed; package installs, pushes, merges, deploys, most other `create_*` tools and anything touching secrets or env files go to human review; destructive and execution actions stay denied. Reads and edits of secret files, by path (`.env`, `~/.ssh/`, `*.pem`, `~/.lelu/`, …), go to review even though `read_*` and `edit_*` are allowed. The check covers path arguments such as `path`, `filePath` or `files`, lists, and objects one level down; a path nested deeper, in an argument with another kind of name, or inside free text is not checked. A call with a very long list of paths (about 25 or more) goes to review too. A policy file written by an earlier version keeps its old rules: to get new ones, move it aside and restart. Omit it for the general starter policy.
 
 **Claude Desktop / Cursor** (`claude_desktop_config.json` / `.cursor/mcp.json`):
 
@@ -495,7 +495,7 @@ What to know:
 
 - The action name the policy sees is the tool's name, such as `write_file`.
   With the `coding-agent` preset, the filesystem server's `read_*`, `list_*`,
-  `search_*`, `get_*` and `create_*` tools are allowed, and anything no rule
+  `search_*`, `get_*` and `create_directory` tools are allowed, and anything no rule
   names (`move_file`, `directory_tree`) is denied until you add a rule to
   `~/.lelu/policy.coding-agent.yaml`.
 - A tool the server marks `destructiveHint: true` is held for review even when

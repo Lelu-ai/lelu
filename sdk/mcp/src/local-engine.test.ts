@@ -229,6 +229,22 @@ describe("starterPolicy", () => {
     expect(yaml).toContain('guidance: "Push to a new branch and open a pull request instead."');
   });
 
+  // GitHub's create_or_update_file commits to any branch, so "create_*" must
+  // not run by default. scripts/check-starter-policy.mjs asks the real engine.
+  it("coding-agent reviews create_* apart from the everyday names", () => {
+    const yaml = starterPolicy("coding-agent", "x");
+    const ids = ruleIds(yaml);
+    for (const id of ["allow-create-file", "allow-create-directory", "allow-create-branch", "allow-create-pull-request"]) {
+      expect(ids, id).toContain(id);
+      expect(ids.indexOf(id), id).toBeLessThan(ids.indexOf("review-create"));
+    }
+    expect(yaml).toContain(`- id: review-create\n    match: "create_*"\n    decision: human_review\n`);
+    expect(ids).not.toContain("allow-create");
+    expect(ids).not.toContain("allow-create-verb");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ruleIds(starterPolicy("general", "x"))).toContain("allow-create");
+  });
+
   it("general does not allow edits or tests", () => {
     const ids = ruleIds(starterPolicy("general", "x"));
     expect(ids).not.toContain("allow-edit");

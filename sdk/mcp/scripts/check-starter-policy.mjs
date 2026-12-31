@@ -27,9 +27,19 @@ const argumentCases = [
   { action: "read_file", args: { path: "/app/README.md" }, want: "allow" },
   { action: "read_file", args: { path: "/app/.env" }, want: "human_review" },
 ];
+// GitHub's MCP tools: commits and new repositories wait for a person, and
+// reading issues, pull requests and releases does not.
+const githubCases = [
+  ...["create_or_update_file", "create_repository", "create_gist", "create_release", "gist:create", "push_files", "merge_pull_request"]
+    .map((action) => ({ action, want: "human_review" })),
+  ...["create_branch", "create_pull_request", "create_file", "create_directory", "issue_read", "pull_request_read",
+    "list_releases", "get_latest_release", "get_release_by_tag", "get_file_contents"]
+    .map((action) => ({ action, want: "allow" })),
+  ...["delete_file", "issue_write"].map((action) => ({ action, want: "deny" })),
+];
 const CASES = {
   general: [...table.actions.map((row) => ({ action: row.action, want: row.starter })), ...argumentCases],
-  "coding-agent": argumentCases,
+  "coding-agent": [...argumentCases, ...githubCases],
 };
 
 function decisionOf(body) {

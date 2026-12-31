@@ -43,7 +43,7 @@ and stop it with Ctrl+C when the engine is running.
 | Tool | Result | Why |
 |---|---|---|
 | `read_text_file`, `list_directory` | runs | the preset allows `read_*` and `list_*` |
-| `create_directory` | runs | the preset allows `create_*`, and the server marks it non-destructive |
+| `create_directory` | runs | the preset allows it, and the server marks it non-destructive |
 | `write_file`, `edit_file` | **held for approval** | the server marks them `destructiveHint: true` |
 | `read_text_file` on `.env` | **held for approval** | the preset reviews calls that touch env files |
 | `move_file`, `directory_tree` | blocked | no rule in the preset names them |

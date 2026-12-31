@@ -15,7 +15,7 @@ repair an old SDK.
 | Component | Version | Where |
 |---|---|---|
 | Engine | 0.4.20 | tag `engine-v0.4.20` |
-| MCP server (`lelu-mcp`) | 0.1.24 | npm (runs the engine release it was tested with) |
+| MCP server (`lelu-mcp`) | 0.1.25 | npm (runs the engine release it was tested with) |
 | TypeScript SDK (`lelu-agent-auth`) | 0.3.10 | npm |
 | Python SDK (`lelu-agent-auth-sdk`) | 0.5.11 | PyPI |
 | Go SDK | 0.2.5 | tags `go-sdk-v0.2.5` and `sdk/go/v0.2.5` (the Go module proxy serves the second) |

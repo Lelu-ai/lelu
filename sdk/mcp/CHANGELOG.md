@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.23](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.22...lelu-mcp-v0.1.23) (2026-12-31)
+
+
+### Features
+
+* **mcp:** add lelu-mcp audit, a read-only report on local agent configs ([#480](https://github.com/Lelu-ai/lelu/issues/480)) ([#552](https://github.com/Lelu-ai/lelu/issues/552)) ([f041277](https://github.com/Lelu-ai/lelu/commit/f041277239681b383a177a63280f1a49767f82f5))
+* tell agents what to do after a deny, and flag risky tool combinations ([#566](https://github.com/Lelu-ai/lelu/issues/566)) ([8049468](https://github.com/Lelu-ai/lelu/commit/8049468fe78e00419786b50479b6ef834a171d3e))
+
+
+### Bug Fixes
+
+* let slow incident webhooks answer, and repair old Windows policies ([#567](https://github.com/Lelu-ai/lelu/issues/567)) ([613110a](https://github.com/Lelu-ai/lelu/commit/613110a3a404d9d9110a6a829f01653761a46e36))
+
 ## [0.1.22](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.21...lelu-mcp-v0.1.22) (2026-12-29)
 
 

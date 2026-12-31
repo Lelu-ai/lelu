@@ -36,6 +36,23 @@
 * **Review waits longer than 10 seconds return a response.** `GET /v1/queue/{id}/wait` accepts `timeout_ms` up to 60000 and extends its own write deadline past the server's 10 s `WriteTimeout`, but the extension never took effect, so any wait that ran past 10 s, whether approved, denied or timed out with 408, reached the client as an empty reply on a closed connection while the engine logged a response. Waits now last up to their `timeout_ms` and deliver the response.
 * **A compute rule without `safe_tool` under an agent scope is refused at policy load.** A top-level compute rule with no `safe_tool` was already refused, but the same rule under `agent_scopes.<name>.compute` loaded, and a matching action got a compute decision naming no tool. Loading now fails with an error naming the rule, such as `agent_scopes.deploy_bot.compute[1] (action "write_*_prod"): a compute rule needs safe_tool`. A blank `safe_tool` counts as missing in both styles. Should a compute decision without a safe tool ever be produced anyway, the engine denies the request instead. Fix any such policy before upgrading: the engine will refuse to load it.
 
+## [0.4.19](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.18...engine-v0.4.19) (2026-12-31)
+
+
+### Features
+
+* tell agents what to do after a deny, and flag risky tool combinations ([#566](https://github.com/Lelu-ai/lelu/issues/566)) ([8049468](https://github.com/Lelu-ai/lelu/commit/8049468fe78e00419786b50479b6ef834a171d3e))
+
+
+### Bug Fixes
+
+* let slow incident webhooks answer, and repair old Windows policies ([#567](https://github.com/Lelu-ai/lelu/issues/567)) ([613110a](https://github.com/Lelu-ai/lelu/commit/613110a3a404d9d9110a6a829f01653761a46e36))
+
+
+### Documentation
+
+* **site:** lead with the problem, add incidents and security pages ([#553](https://github.com/Lelu-ai/lelu/issues/553)) ([3939814](https://github.com/Lelu-ai/lelu/commit/3939814274653cde53364af9025d80a32521820b)), closes [#479](https://github.com/Lelu-ai/lelu/issues/479)
+
 ## [0.4.18](https://github.com/Lelu-ai/lelu/compare/engine-v0.4.17...engine-v0.4.18) (2026-12-30)
 
 

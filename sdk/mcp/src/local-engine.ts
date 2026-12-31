@@ -642,9 +642,9 @@ const COMPUTE_RULES = `
   # ── Risky writes are redirected to a sandbox instead of blocked ───────────
 ` + rules(DEFAULT_RULES.redirects);
 
-const READ_ALLOW_RULES = `
+const READ_ALLOW_RULES = (allowed: readonly StarterRule[]) => `
   # ── Read-only and low-risk operations are allowed ─────────────────────────
-` + rules(DEFAULT_RULES.allowed);
+` + rules(allowed);
 
 const DEFAULT_DENY = (file: string) => `
   # ── Everything else: default deny ──────────────────────────────────────────
@@ -656,8 +656,8 @@ const DEFAULT_DENY = (file: string) => `
 });
 
 // The coding-agent preset is for Claude Code and similar: the everyday loop
-// (edit, test, build, local git) is allowed, anything that leaves the
-// machine or changes dependencies goes to a human, and the destructive,
+// (edit, test, build, local git, branches and pull requests) is allowed, most
+// of what leaves the machine or changes dependencies goes to a human, and the destructive,
 // execution and secret rules above still apply first.
 const CODING_REVIEW_RULES = `
   # ── Leaves the machine or changes dependencies: a human decides ───────────
@@ -674,8 +674,36 @@ const CODING_REVIEW_RULES = `
     ["review-merge", "*merge*", "Merges change shared branches; a human approves them."],
     ["review-deploy", "*deploy*", "Deploys need human sign-off."],
     ["review-publish", "*publish*", "Publishing needs human sign-off."],
-    ["review-release", "*release*", "Releases need human sign-off."],
-  ].map(([id, match, reason]) => rule({ id: id!, match: match!, decision: "human_review", reason: reason! })).join("");
+  ].map(([id, match, reason]) => rule({ id: id!, match: match!, decision: "human_review", reason: reason! })).join("")
+  // GitHub's three release lookups only read; the allow rules below take them.
+  + rule({
+    id: "review-release",
+    match: "*release*",
+    except: ["list_releases", "get_latest_release", "get_release_by_tag"],
+    decision: "human_review",
+    reason: "Releases need human sign-off.",
+  });
+
+// "create_*" is not low-risk here: GitHub's create_or_update_file commits to
+// any branch, and create_gist publishes. The everyday names are allowed one by
+// one, so a tool a server adds later waits for a person.
+const CODING_CREATE_RULES = `
+  # ── Creating things: the everyday ones run, a human decides on the rest ───
+` + rules([
+  { id: "allow-create-file", match: "create_file", decision: "allow" },
+  { id: "allow-create-directory", match: "create_directory", decision: "allow" },
+  { id: "allow-create-branch", match: "create_branch", decision: "allow" },
+  { id: "allow-create-pull-request", match: "create_pull_request", decision: "allow" },
+  { id: "review-create", match: "create_*", decision: "human_review", reason: "This may create or publish something outside this machine; a human approves it." },
+  { id: "review-create-verb", match: "*:create", decision: "human_review", reason: "This may create or publish something outside this machine; a human approves it." },
+]);
+
+const CODING_READ_RULES: readonly StarterRule[] = [
+  ...DEFAULT_RULES.allowed.filter(({ id }) => id !== "allow-create" && id !== "allow-create-verb"),
+  // GitHub's names for reading one issue or pull request.
+  { id: "allow-issue-read", match: "issue_read", decision: "allow" },
+  { id: "allow-pull-request-read", match: "pull_request_read", decision: "allow" },
+];
 
 const CODING_ALLOW_RULES = `
   # ── The everyday coding loop is allowed ───────────────────────────────────
@@ -693,9 +721,10 @@ const CODING_ALLOW_RULES = `
 export function starterPolicy(preset: PolicyPreset, file: string): string {
   const head = POLICY_HEADER(preset) + DESTRUCTIVE_RULES + EXEC_RULES + SECRET_RULES + OUTBOUND_RULES;
   if (preset === "coding-agent") {
-    return head + CODING_REVIEW_RULES + COMPUTE_RULES + CODING_ALLOW_RULES + READ_ALLOW_RULES + DEFAULT_DENY(file);
+    return head + CODING_REVIEW_RULES + CODING_CREATE_RULES + COMPUTE_RULES + CODING_ALLOW_RULES
+      + READ_ALLOW_RULES(CODING_READ_RULES) + DEFAULT_DENY(file);
   }
-  return head + COMPUTE_RULES + READ_ALLOW_RULES + DEFAULT_DENY(file);
+  return head + COMPUTE_RULES + READ_ALLOW_RULES(DEFAULT_RULES.allowed) + DEFAULT_DENY(file);
 }
 
 /** Resolves the preset from an explicit value or LELU_POLICY_PRESET (default: general). */

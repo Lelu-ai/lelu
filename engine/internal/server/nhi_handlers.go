@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -67,9 +70,51 @@ func (h *Handler) handleNHIList(w http.ResponseWriter, r *http.Request) {
 		entries = []*nhi.NHIEntry{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"nhis":  entries,
-		"count": len(entries),
+		"nhis":    entries,
+		"count":   len(entries),
+		"by_host": nhi.CountByHost(entries),
 	})
+}
+
+// handleNHIReport stores what `lelu-mcp audit --report` found on a machine.
+func (h *Handler) handleNHIReport(w http.ResponseWriter, r *http.Request) {
+	if h.nhiInventory == nil {
+		writeError(w, http.StatusServiceUnavailable, "NHI inventory not configured")
+		return
+	}
+	tenantID, ok := nhiTenant(w, r)
+	if !ok {
+		return
+	}
+	// Strict, so that a client that sends environment values or headers is
+	// refused rather than half accepted. The decoder's error can quote the body,
+	// which may hold a secret then, so it isn't sent back.
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	var report nhi.LocalToolReport
+	if err := dec.Decode(&report); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid inventory report: not the expected JSON, or an unknown field")
+		return
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid inventory report: data after the JSON object")
+		return
+	}
+	summary, err := h.nhiInventory.ReportLocalTools(r.Context(), tenantID, &report)
+	if errors.Is(err, nhi.ErrInvalidReport) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (h *Handler) handleNHIGet(w http.ResponseWriter, r *http.Request) {

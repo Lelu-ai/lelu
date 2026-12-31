@@ -86,7 +86,7 @@ npx -y lelu-mcp audit --json               # for scripts
 npx -y lelu-mcp audit --html > audit.html  # one self-contained page to share
 ```
 
-It reads the config files of Claude Code, Codex CLI, Cursor, Claude Desktop, Gemini CLI, VS Code and OpenCode: yours, and those of the project you run it in. It changes nothing, starts no engine, MCP server or other program, and makes no network request (`npx` itself downloads `lelu-mcp` the first time).
+It reads the config files of Claude Code, Codex CLI, Cursor, Claude Desktop, Gemini CLI, VS Code and OpenCode: yours, and those of the project you run it in. It changes nothing, starts no engine, MCP server or other program, and, without [`--report`](#send-it-to-your-engine---report), makes no network request (`npx` itself downloads `lelu-mcp` the first time).
 
 | Finding | Severity | Reported when |
 |---|---|---|
@@ -110,6 +110,38 @@ What it can't tell you:
 - `lelu-mcp` without a version isn't reported, since that is how these docs run it. Pin it too if you pin the rest.
 
 The exit code is 0 whether or not there are findings.
+
+#### Send it to your engine: `--report`
+
+The engine only sees agents that call it. To list the MCP servers and Skills on a machine that nothing checks yet, send them to an engine you host:
+
+```bash
+export LELU_API_KEY=…   # the engine's admin key
+npx -y lelu-mcp audit --report --engine-url https://lelu.example.com
+npx -y lelu-mcp audit --report --dry-run    # print what would be sent, and send nothing
+```
+
+`GET /v1/nhi` then lists each one with type `local_tool`, and `by_host` counts them per machine:
+
+| Status | What checks it (`coverage`) |
+|---|---|
+| `enforced` | `proxy` (or the gateway), `hook` in enforce mode, or `lelu` for Lelu's own server |
+| `unenforced` | `none`, or `hook_shadow`: the hook is installed but only records. These get a `LOCAL-01` finding |
+| `stale` | Not in any report for 30 days, so its state isn't known |
+
+`enforced` with `hook` is weaker than with `proxy` for an MCP server, as described above.
+
+**What is sent:** the machine's name (its hostname, or `--host <name>`), the directory you ran it in, and for each server and Skill its name, agent, config file and coverage, and what a server launches: the package, program or URL origin. Arguments, environment values, headers, URL paths and the text of a Skill are never sent. The engine refuses a report with any other field, and drops a launch that isn't in that form.
+
+**Each report replaces the last one** for that machine and that project, so running it again updates entries, and servers you removed disappear. Servers found only in a project's own config stay until you run it in that project again. If a config file can't be read, nothing is removed.
+
+Things to know:
+
+- **It needs the engine's admin key**, which can do everything on the engine. Run it where that key may be, for example from your device setup scripts, and don't hand the key to every developer.
+- **It is what the machine says.** Whoever holds the key can report anything, and a config can change right after a report.
+- **Servers behind a gateway** aren't listed one by one, only the gateway.
+- **The hosted cloud** doesn't take reports.
+- On a self-hosted dashboard, `LELU_DASHBOARD_LOCAL_TOOLS=on` shows the list to admins on the Security page.
 
 ### Engine version and updates
 

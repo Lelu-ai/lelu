@@ -12,7 +12,7 @@ const BOOLEAN = {
   "reviewer-key": ["stdin", "allow-pipe"],
   gateway: ["no-scan-output", "approve-in-chat"],
   setup: ["claude", "codex", "uninstall", "yes", "dry-run"],
-  audit: ["json", "html"],
+  audit: ["json", "html", "report", "dry-run", "allow-insecure-engine"],
   approve: [],
   deny: [],
 } as const;
@@ -28,7 +28,7 @@ const VALUE = {
   "reviewer-key": ["format"],
   gateway: ["config", "host", "actor", "confidence", "review-timeout", "allow-image-hosts", "redact-output", "user-id", "filter-tools"],
   setup: [],
-  audit: [],
+  audit: ["engine-url", "api-key", "timeout", "host"],
   approve: ["note"],
   deny: ["note"],
 } as const;

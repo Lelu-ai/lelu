@@ -215,6 +215,8 @@ services:
       # LELU_REVIEWER_KEYS to decide with, and who may open it.
       LELU_DASHBOARD_REVIEW_QUEUE: "${LELU_DASHBOARD_REVIEW_QUEUE:-}"
       LELU_DASHBOARD_REVIEWER_KEY: "${LELU_DASHBOARD_REVIEWER_KEY:-}"
+      # "on" lists what machines sent with `lelu-mcp audit --report` on /nhi, for admins.
+      LELU_DASHBOARD_LOCAL_TOOLS: "${LELU_DASHBOARD_LOCAL_TOOLS:-}"
       ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
     depends_on:
       platform:

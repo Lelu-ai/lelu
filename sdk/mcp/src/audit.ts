@@ -1,7 +1,8 @@
 /**
  * `lelu-mcp audit` — a report on what the coding agents on this machine can
  * reach and what checks it. Read-only and offline: it reads config files, and
- * starts no engine, no MCP server and no other program.
+ * starts no engine, no MCP server and no other program. (`--report`, which
+ * sends the inventory to an engine, is in report.ts.)
  *
  * The configs hold secrets. A report is built only from names (of agents,
  * servers, packages, variables, headers), file paths and URL origins. Argument
@@ -364,7 +365,7 @@ function countLine(report: Report): string {
 }
 
 /** Names come from config files, which may hold escape codes that would rewrite the terminal. */
-const printable = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
+export const printable = (s: string) => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
 
 function wrap(text: string, indent: string, width = 96): string {
   const lines: string[] = [];

@@ -657,8 +657,8 @@ export interface OAuthClient {
 
 // ─── NHI Discovery + ISPM ────────────────────────────────────────────────────
 
-export type NHIType = "registered_agent" | "shadow_agent" | "credential" | "policy_scope";
-export type NHIStatus = "active" | "shadow" | "suspended" | "revoked" | "stale";
+export type NHIType = "registered_agent" | "shadow_agent" | "credential" | "policy_scope" | "local_tool";
+export type NHIStatus = "active" | "shadow" | "suspended" | "revoked" | "stale" | "enforced" | "unenforced";
 export type NHIRiskLevel = "critical" | "high" | "medium" | "low" | "none";
 
 export interface OWASPFinding {
@@ -687,6 +687,13 @@ export interface NHIEntry {
   provider?: string;
   requestCount?: number;
   expiresAt?: string;
+  // local_tool: an MCP server or Skill reported by `lelu-mcp audit --report`
+  host?: string;
+  agent?: string;
+  kind?: "mcp_server" | "skill";
+  source?: string;
+  launch?: string;
+  coverage?: "proxy" | "hook" | "hook_shadow" | "lelu" | "none";
 }
 
 export interface NHIListResult {

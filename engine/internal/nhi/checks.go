@@ -48,7 +48,7 @@ func RunChecks(ctx context.Context, db *sql.DB, e *NHIEntry) []OWASPFinding {
 // posture checks (including COMBO-01) using the active policy snapshot and any
 // pinned MCP tool names.
 func RunChecksWithPolicy(ctx context.Context, db *sql.DB, e *NHIEntry, policy *evaluator.PosturePolicy, mcpTools []string) []OWASPFinding {
-	var findings []OWASPFinding
+	findings := []OWASPFinding{} // [] rather than null in JSON: the SDKs expect a list
 
 	findings = append(findings, checkNHI01ImproperOffboarding(e)...)
 	findings = append(findings, checkNHI05Overprivileged(e)...)
@@ -59,6 +59,7 @@ func RunChecksWithPolicy(ctx context.Context, db *sql.DB, e *NHIEntry, policy *e
 	}
 	findings = append(findings, checkNHI10HumanAccess(e)...)
 	findings = append(findings, checkCOMBO01(e, policy, mcpTools)...)
+	findings = append(findings, checkLOCAL01(e)...)
 
 	return findings
 }

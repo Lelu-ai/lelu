@@ -64,6 +64,7 @@ import { runReviewerKey } from "./reviewer-key.js";
 import { runReview } from "./review.js";
 import { runSetup } from "./setup.js";
 import { runAudit } from "./audit.js";
+import { reportOptionError, runReport } from "./report.js";
 import { chooseEngineApiKey } from "./engine-key.js";
 
 // ─── Repeatable options ───────────────────────────────────────────────────────
@@ -92,6 +93,7 @@ Usage:
   npx lelu-mcp start [options]
   npx lelu-mcp setup [--claude] [--codex] [--uninstall] [--yes] [--dry-run]
   npx lelu-mcp audit [--json | --html]
+  npx lelu-mcp audit --report --engine-url <url> [--host <name>] [--dry-run]
   npx lelu-mcp add [target] [options]
   npx lelu-mcp proxy [options] -- <mcp server command> [args...]
   npx lelu-mcp proxy [options] --url https://host/mcp [--header 'Name: value' ...]
@@ -147,10 +149,16 @@ first. Starts in shadow mode, which records and blocks nothing. Linux and macOS.
 
 Audit command: reports what the coding agents on this machine can reach and what
 nothing checks, with a fix for each finding. Reads their config files only: it
-changes nothing, starts nothing and makes no network request, and it never
-prints a secret's value.
+changes nothing, starts nothing and, without --report, makes no network request.
+It never prints or sends a secret's value.
   --json               Print the report as JSON
   --html               Print it as one self-contained page: audit --html > audit.html
+  --report             Instead, send the MCP servers and Skills it finds to the engine
+                       at --engine-url (or LELU_ENGINE_URL), which lists them in
+                       GET /v1/nhi as enforced or unenforced. Needs the engine's
+                       admin key (--api-key or LELU_API_KEY)
+  --host <name>        Name to report this machine under (default: its hostname)
+  --dry-run            With --report: print what would be sent, and send nothing
 
 Add command options (prints the config; notes on where it goes go to stderr):
   --cursor             Cursor config (.cursor/mcp.json)
@@ -576,8 +584,13 @@ async function main() {
   if (command === "setup") process.exit(await runSetup(flags));
 
   if (command === "audit") {
+    const bad = reportOptionError(flags);
+    if (bad) {
+      console.error(bad);
+      process.exit(1);
+    }
     // Not process.exit(): it could cut off a long report going into a pipe.
-    process.exitCode = runAudit(flags);
+    process.exitCode = flags["report"] === "true" ? await runReport(flags) : runAudit(flags);
     return;
   }
 

@@ -14,6 +14,15 @@ on:
         required: true
         default: all
 
+# One run at a time: every run rewrites the same release pull request branch,
+# so when two overlapped, the second push was rejected and the run failed.
+# "queue: max" makes later runs wait. The default keeps only the newest waiting
+# run and cancels the others, which could drop a manual publish.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+  queue: max
+
 permissions:
   contents: read
 

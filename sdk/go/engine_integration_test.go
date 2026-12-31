@@ -334,6 +334,110 @@ func TestRealEngine_AuthorizeAndReview(t *testing.T) {
 	}
 }
 
+func TestRealEngine_ReviewerCalls(t *testing.T) {
+	e := startEngine(t)
+	ctx := context.Background()
+	agent := NewClient(ClientConfig{BaseURL: e.URL, APIKey: itAgentKey})
+	reviewer := NewClient(ClientConfig{BaseURL: e.URL, APIKey: itReviewerKey})
+	hold := func(branch string) (AuthorizeRequest, string) {
+		t.Helper()
+		req := AuthorizeRequest{Tool: "git_push", Actor: itActor, Args: map[string]interface{}{"branch": branch}, Confidence: ptr(0.95)}
+		d, err := agent.Authorize(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.RequiresHumanReview() || d.ReviewID == "" {
+			t.Fatalf("want human_review, got %+v", d)
+		}
+		return req, d.ReviewID
+	}
+
+	// Denied: listed, then not redeemable.
+	req, id := hold("one")
+	page, err := reviewer.ListPendingReviews(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != id {
+		t.Fatalf("want the held review, got %+v", page)
+	}
+	if err := reviewer.DenyReview(ctx, id, ResolveOptions{Note: "no"}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := agent.WaitAndRedeem(ctx, id, req, time.Second); err != nil || res.Allowed {
+		t.Fatalf("a denied review must not redeem, got %+v, %v", res, err)
+	}
+
+	// The agent's own key can do none of this.
+	req, id = hold("two")
+	var engErr *EngineError
+	if _, err := agent.ApproveReview(ctx, id, ApproveOptions{ResolveOptions: ResolveOptions{ResolvedBy: "alice"}}); !errors.As(err, &engErr) || engErr.Status != http.StatusForbidden {
+		t.Fatalf("the agent key approved its own review: %v", err)
+	}
+	if _, err := agent.ListPendingReviews(ctx); !errors.As(err, &engErr) || engErr.Status != http.StatusForbidden {
+		t.Fatalf("the agent key listed the queue: %v", err)
+	}
+
+	// Approved with a standing grant, by a reviewer key beside the client's own.
+	res, err := agent.ApproveReview(ctx, id, ApproveOptions{
+		ResolveOptions: ResolveOptions{ReviewerKey: itReviewerKey, Note: "ok"},
+		Scope:          ApproveSameCall, TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Success || !res.ReviewerAuthenticated || res.ResolvedBy != "alice" || res.Grant == nil || res.Grant.ReviewID != id {
+		t.Fatalf("want an approval with a grant, got %+v", res)
+	}
+
+	// A changed request is refused, and the reason names what changed.
+	changed := req
+	changed.Actor = "other_bot"
+	refused, err := agent.RedeemReview(ctx, id, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused.Allowed || !strings.HasSuffix(refused.Reason, "(different: actor)") {
+		t.Fatalf("got %+v", refused)
+	}
+
+	if ok, err := agent.WaitAndRedeem(ctx, id, req, time.Second); err != nil || !ok.Allowed {
+		t.Fatalf("redeem: got %+v, %v", ok, err)
+	}
+	report, err := agent.ReportExecution(ctx, id, ExecutionReport{Status: ExecutionSucceeded, OutputHash: "sha256:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Status != ExecutionSucceeded || report.OutputHash != "sha256:1" || report.ReportedAt == nil {
+		t.Fatalf("got %+v", report)
+	}
+
+	// The grant covers the same call until it is revoked.
+	if d, err := agent.Authorize(ctx, req); err != nil || !d.Allowed() {
+		t.Fatalf("want the grant to allow the same call, got %+v, %v", d, err)
+	}
+	grants, err := reviewer.ListGrants(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 || grants[0].ID != res.Grant.ID {
+		t.Fatalf("want the one grant, got %+v", grants)
+	}
+	revoked, err := reviewer.RevokeGrant(ctx, res.Grant.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.RevokedAt == nil {
+		t.Fatalf("want a revoked grant, got %+v", revoked)
+	}
+	if grants, err := reviewer.ListGrants(ctx, true); err != nil || len(grants) != 0 {
+		t.Fatalf("want no active grant, got %+v, %v", grants, err)
+	}
+	if d, err := agent.Authorize(ctx, req); err != nil || !d.RequiresHumanReview() {
+		t.Fatalf("want human_review after the revoke, got %+v, %v", d, err)
+	}
+}
+
 func TestRealEngine_WrongKeyIsAnEngineError(t *testing.T) {
 	e := startEngine(t)
 	c := NewClient(ClientConfig{BaseURL: e.URL, APIKey: "not-a-key"})

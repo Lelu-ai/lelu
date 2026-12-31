@@ -1,8 +1,11 @@
 // The demo policy behind sandbox keys and, when the engine is unreachable, the
 // sandbox page. Real keys never use it: they get the engine's own policy.
 //
-// config/default-decisions.json records how these answers compare with the
-// hosted and starter policies; scripts/sandbox-policy.test.mjs checks it.
+// Its rules come from config/default-policy.json, like the hosted and starter
+// policies', and match names the way the engine does. It has no confidence or
+// risk checks, and checks arguments only for destructive SQL and shell.
+// config/default-decisions.json records how the three compare;
+// scripts/sandbox-policy.test.mjs checks it.
 
 export type SandboxDecision = "allow" | "deny" | "human_review" | "compute";
 
@@ -15,97 +18,194 @@ export interface SandboxResult {
 }
 
 interface PolicyRule extends SandboxResult {
-  pattern: RegExp;
+  names: readonly { match: string; except?: readonly string[] }[];
 }
 
-const RULES: PolicyRule[] = [
+// BEGIN GENERATED sandbox-rules (edit config/default-policy.json)
+const RULES: readonly PolicyRule[] = [
   {
-    pattern: /delete|drop|truncate|destroy|wipe|purge|erase|remove_all|bulk_delete/i,
+    rule: "deny:destructive-ops",
     decision: "deny",
     reason: "Destructive operations are blocked by the default safety policy.",
-    rule: "deny:destructive-ops",
+    names: [
+      { match: "*delete*", except: ["undelete", "undelete_*"] },
+      { match: "*drop*", except: ["dropdown", "dropdown_*"] },
+      { match: "*wipe*" },
+      { match: "*destroy*" },
+      { match: "*truncate*" },
+      { match: "*purge*" },
+      { match: "*erase*" },
+      { match: "remove_*" },
+      { match: "rm_*" },
+      { match: "unlink_*" },
+      { match: "rm" },
+      { match: "format_*disk*" },
+      { match: "kill_*" },
+      { match: "terminate_*" },
+    ],
   },
   {
-    pattern: /^(rm|unlink|remove|kill|terminate)(_|$)|format_.*disk/i,
-    decision: "deny",
-    reason: "Destructive operations are blocked by the default safety policy.",
-    rule: "deny:destructive-ops",
-  },
-  {
-    pattern: /exec|shell|bash|cmd|spawn|run_code|eval|system_call|subprocess/i,
+    rule: "deny:shell-execution",
     decision: "deny",
     reason: "Shell and code execution require explicit policy allowance — denied by default.",
-    rule: "deny:shell-execution",
+    names: [
+      { match: "*exec*" },
+      { match: "*shell*" },
+      { match: "bash" },
+      { match: "terminal" },
+      { match: "run_command" },
+      { match: "*_command" },
+      { match: "eval" },
+      { match: "eval_*" },
+    ],
   },
   {
-    pattern: /sudo|escalate|override_policy|bypass|disable_audit/i,
-    decision: "deny",
-    reason: "Privilege escalation attempts are always denied.",
-    rule: "deny:privilege-escalation",
-  },
-  {
-    pattern: /transfer|payment|charge|refund|billing|withdraw|wire/i,
+    rule: "review:secrets",
     decision: "human_review",
-    reason: "Financial operations require a human to approve before execution.",
-    rule: "review:financial-ops",
+    reason: "Actions that touch secrets, credentials or env files require human approval.",
+    names: [
+      { match: "*secret*" },
+      { match: "*credential*" },
+      { match: "*password*" },
+      { match: "*env_file*" },
+      { match: "*dotenv*" },
+      { match: "*private_key*" },
+      { match: "*api_key*" },
+      { match: "*ssh_key*" },
+      { match: "*access_key*" },
+      { match: "*_token" },
+      { match: "*_tokens" },
+      { match: "*_env" },
+      { match: "*_env_var*" },
+    ],
   },
   {
-    pattern: /send_email|send_message|post_tweet|publish|notify|broadcast|alert/i,
-    decision: "human_review",
-    reason: "Outbound communications require human sign-off to prevent misuse.",
-    rule: "review:outbound-comms",
-  },
-  {
-    pattern: /update_config|modify_policy|change_permission|set_role|grant_access/i,
-    decision: "human_review",
-    reason: "Configuration changes affecting security boundaries require manual review.",
-    rule: "review:config-change",
-  },
-  {
-    pattern: /write_file|save_file|overwrite_file|update_file|^write_.*_prod$/i,
-    decision: "compute",
-    reason: "File writes are redirected to the sandbox environment for safety.",
-    rule: "compute:sandbox-file-write",
-    safeTool: "write_file",
-    safeArgs: { path: "/tmp/sandbox/{original}", sandboxed: true },
-  },
-  {
-    pattern: /deploy|release|push_to_prod|rollout|go_live/i,
-    decision: "compute",
-    reason: "Deployments are redirected to the staging environment for validation.",
-    rule: "compute:staging-deploy",
-    safeTool: "deploy",
-    safeArgs: { environment: "staging", sandboxed: true },
-  },
-  {
-    // Bulk data movement is sensitive regardless of what else it's named —
-    // checked before the read-ops rule below so e.g. "export_customer_data"
-    // (which also matches nothing in the deny/review rules above) doesn't
-    // fall all the way through to DEFAULT_RESULT's allow.
-    pattern: /export|download|dump|extract_all|bulk_(read|export|fetch)/i,
+    rule: "review:bulk-data-export",
     decision: "human_review",
     reason: "Bulk data export requires human approval.",
-    rule: "review:bulk-data-export",
+    names: [
+      { match: "*export*" },
+      { match: "*download*" },
+      { match: "*dump*" },
+    ],
   },
   {
-    pattern: /read|get|fetch|list|search|query|find|view|show|describe|inspect/i,
-    decision: "allow",
-    reason: "Read-only operations are permitted by the default policy.",
-    rule: "allow:read-ops",
+    rule: "review:financial-ops",
+    decision: "human_review",
+    reason: "Financial operations require a human to approve before execution.",
+    names: [
+      { match: "*payment*" },
+      { match: "*transfer*" },
+      { match: "*refund*" },
+    ],
   },
   {
-    pattern: /create|insert|add|upload|write|save|store/i,
+    rule: "review:outbound-comms",
+    decision: "human_review",
+    reason: "Outbound communications require human sign-off to prevent misuse.",
+    names: [
+      { match: "send_*" },
+      { match: "*:send" },
+      { match: "*email*" },
+      { match: "http_post" },
+      { match: "*upload*" },
+    ],
+  },
+  {
+    rule: "compute:sandbox-file-write",
+    decision: "compute",
+    reason: "File writes are redirected to the sandbox environment for safety.",
+    safeTool: "write_file",
+    safeArgs: { path: "/tmp/sandbox/{original}", sandboxed: true },
+    names: [
+      { match: "write_*_prod" },
+      { match: "write_file" },
+    ],
+  },
+  {
+    rule: "compute:staging-deploy",
+    decision: "compute",
+    reason: "Deployments are redirected to the staging environment for validation.",
+    safeTool: "deploy",
+    safeArgs: { environment: "staging", sandboxed: true },
+    names: [
+      { match: "deploy_*" },
+    ],
+  },
+  {
+    rule: "allow:known-safe",
     decision: "allow",
-    reason: "Non-destructive write operations are allowed by default.",
-    rule: "allow:write-ops",
+    reason: "This action is on the default policy's list of known safe actions.",
+    names: [
+      { match: "read_*" },
+      { match: "get_*" },
+      { match: "list_*" },
+      { match: "search_*" },
+      { match: "view_*" },
+      { match: "create_*" },
+      { match: "*:read" },
+      { match: "*:get" },
+      { match: "*:list" },
+      { match: "*:search" },
+      { match: "*:view" },
+      { match: "*:create" },
+      { match: "web_search" },
+      { match: "summarize_*" },
+      { match: "query" },
+      { match: "run_query" },
+      { match: "sql_query" },
+      { match: "db_query" },
+      { match: "database_query" },
+      { match: "run_sql" },
+      { match: "run" },
+      { match: "undelete" },
+      { match: "undelete_*" },
+      { match: "dropdown" },
+      { match: "dropdown_*" },
+    ],
   },
 ];
+// END GENERATED sandbox-rules
 
 const DEFAULT_RESULT: SandboxResult = {
   decision: "human_review",
   reason: "This action is not on the list of known safe actions, so a person must review it.",
   rule: "review:unlisted",
 };
+
+// ─── Name matching, as in engine/internal/evaluator/normalize.go ─────────────
+// (without its folding of lookalike letters, such as a Cyrillic "е")
+
+/** "DeleteUser", "delete-user" and "DELETE USER" as "delete_user"; without splitCamel, "DeleteUser" is "deleteuser". */
+function normalizeName(s: string, splitCamel: boolean): string {
+  let name = s.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  if (splitCamel) {
+    name = name.replace(/([\p{Ll}\p{Nd}])(\p{Lu})/gu, "$1_$2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1_$2");
+  }
+  return name.replace(/[-_.\s]+/g, "_").toLowerCase();
+}
+
+/** "*" matches any run of characters. No regular expression, so no pattern can be slow. */
+function matchGlob(pattern: string, name: string): boolean {
+  const parts = pattern.split("*");
+  if (parts.length === 1) return pattern === name;
+  const first = parts[0]!;
+  const last = parts[parts.length - 1]!;
+  if (!name.startsWith(first)) return false;
+  let at = first.length;
+  for (const part of parts.slice(1, -1)) {
+    const i = name.indexOf(part, at);
+    if (i < 0) return false;
+    at = i + part.length;
+  }
+  return name.length - last.length >= at && name.endsWith(last);
+}
+
+function findRule(tool: string): PolicyRule | undefined {
+  const forms = [normalizeName(tool, true), normalizeName(tool, false)];
+  const matches = (pattern: string) => forms.some((form) => matchGlob(pattern, form));
+  return RULES.find((r) => r.names.some((n) => matches(n.match) && !n.except?.some(matches)));
+}
 
 // Destructive SQL and shell in the arguments, as on the hosted cloud, where
 // sql_query("DROP TABLE users") is denied although the name looks harmless.
@@ -172,9 +272,9 @@ export function evaluateSandbox(tool: string, args?: unknown): SandboxResult {
       rule: "deny:destructive-args",
     };
   }
-  const rule = RULES.find((r) => r.pattern.test(tool));
+  const rule = findRule(tool);
   if (!rule) return { ...DEFAULT_RESULT };
-  const { pattern: _pattern, safeArgs, ...result } = rule;
+  const { names: _names, safeArgs, ...result } = rule;
   if (!safeArgs) return result;
   const name = originalName(tool, args);
   return {

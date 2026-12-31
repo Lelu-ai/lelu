@@ -432,40 +432,108 @@ const POLICY_HEADER = (preset: PolicyPreset) => `version: "1.0"
 rules:
 `;
 
-function rule(id: string, match: string, decision: string, reason?: string, except?: readonly string[], guidance?: string): string {
-  return `  - id: ${id}
-    match: "${match}"
-` + (except?.length ? `    except: [${except.map((e) => `"${e}"`).join(", ")}]
-` : "") + `    decision: ${decision}
-` + (reason ? `    reason: ${JSON.stringify(reason)}
-` : "") + (guidance ? `    guidance: ${JSON.stringify(guidance)}
-` : "");
+interface StarterRule {
+  id: string;
+  match: string;
+  decision: "allow" | "deny" | "human_review" | "compute";
+  reason?: string;
+  except?: readonly string[];
+  guidance?: string;
+  safeTool?: string;
+  safeArgs?: Record<string, string | boolean>;
 }
 
-const DESTRUCTIVE = "Destructive operations are blocked by the starter policy.";
-// Substring patterns also catch a few harmless names ("undelete_backup",
-// "dropdown_select"); those are carved out with except rather than by matching
-// whole words, which would let "droptable" and "deleteall" through.
-const DESTRUCTIVE_EXCEPT: Record<string, readonly string[]> = {
-  "deny-delete": ["undelete", "undelete_*"],
-  "deny-drop": ["dropdown", "dropdown_*"],
-};
-const DESTRUCTIVE_RULES =
-  `  # ── Destructive operations are always denied (synonyms included) ────────\n` +
-  [
-    ["deny-delete", "*delete*"], ["deny-drop", "*drop*"], ["deny-wipe", "*wipe*"],
-    ["deny-destroy", "*destroy*"], ["deny-truncate", "*truncate*"], ["deny-purge", "*purge*"],
-    ["deny-erase", "*erase*"], ["deny-remove", "remove_*"], ["deny-rm", "rm_*"],
-    ["deny-unlink", "unlink_*"],
-  ].map(([id, m]) => rule(id!, m!, "deny", DESTRUCTIVE, DESTRUCTIVE_EXCEPT[id!])).join("");
+function rule(r: StarterRule): string {
+  return [
+    `  - id: ${r.id}`,
+    `    match: "${r.match}"`,
+    ...(r.except?.length ? [`    except: [${r.except.map((e) => `"${e}"`).join(", ")}]`] : []),
+    `    decision: ${r.decision}`,
+    ...(r.safeTool ? [`    safe_tool: ${r.safeTool}`] : []),
+    ...(r.safeArgs ? ["    safe_args:", ...Object.entries(r.safeArgs).map(([k, v]) => `      ${k}: ${JSON.stringify(v)}`)] : []),
+    ...(r.reason ? [`    reason: ${JSON.stringify(r.reason)}`] : []),
+    ...(r.guidance ? [`    guidance: ${JSON.stringify(r.guidance)}`] : []),
+    "",
+  ].join("\n");
+}
 
-const EXEC = "Code execution requires an explicit allow rule.";
+const rules = (list: readonly StarterRule[]) => list.map(rule).join("");
+
+// The name rules both presets share. Substring patterns also catch a few
+// harmless names ("undelete_backup", "dropdown_select"); those are carved out
+// with except rather than by matching whole words, which would let "droptable"
+// and "deleteall" through.
+// BEGIN GENERATED starter-rules (edit config/default-policy.json)
+const DEFAULT_RULES = {
+  destructive: [
+    { id: "deny-delete", match: "*delete*", except: ["undelete", "undelete_*"], decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-drop", match: "*drop*", except: ["dropdown", "dropdown_*"], decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-wipe", match: "*wipe*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-destroy", match: "*destroy*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-truncate", match: "*truncate*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-purge", match: "*purge*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-erase", match: "*erase*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-remove", match: "remove_*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-rm", match: "rm_*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+    { id: "deny-unlink", match: "unlink_*", decision: "deny", reason: "Destructive operations are blocked by the starter policy." },
+  ],
+  execution: [
+    { id: "deny-exec", match: "*exec*", decision: "deny", reason: "Code execution requires an explicit allow rule." },
+    { id: "deny-shell", match: "*shell*", decision: "deny", reason: "Code execution requires an explicit allow rule." },
+    { id: "deny-bash", match: "bash*", decision: "deny", reason: "Code execution requires an explicit allow rule." },
+    { id: "deny-command", match: "*command*", decision: "deny", reason: "Code execution requires an explicit allow rule." },
+    { id: "deny-eval", match: "eval*", decision: "deny", reason: "Code execution requires an explicit allow rule." },
+    { id: "deny-sql", match: "*sql*", decision: "deny", reason: "Code execution requires an explicit allow rule." },
+  ],
+  secrets: [
+    { id: "review-secret", match: "*secret*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-credential", match: "*credential*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-password", match: "*password*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-env-file", match: "*env_file*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-dotenv", match: "*dotenv*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-private-key", match: "*private_key*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-api-key", match: "*api_key*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-ssh-key", match: "*ssh_key*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-access-key", match: "*access_key*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-token", match: "*_token", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-tokens", match: "*_tokens", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-env", match: "*_env", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+    { id: "review-env-vars", match: "*_env_var*", decision: "human_review", reason: "Actions that touch secrets, credentials or env files need human sign-off." },
+  ],
+  payments: [
+    { id: "review-payments", match: "*payment*", decision: "human_review", reason: "Financial operations require human approval." },
+    { id: "review-transfers", match: "*transfer*", decision: "human_review", reason: "Financial operations require human approval." },
+    { id: "review-refunds", match: "*refund*", decision: "human_review", reason: "Financial operations require human approval." },
+  ],
+  outbound: [
+    { id: "review-email", match: "send_*", decision: "human_review", reason: "Outbound communication requires human sign-off." },
+    { id: "review-send-verb", match: "*:send", decision: "human_review", reason: "Outbound communication requires human sign-off." },
+  ],
+  redirects: [
+    { id: "compute-prod-writes", match: "write_*_prod", decision: "compute", reason: "Production writes are redirected to a sandbox path.", safeTool: "write_file", safeArgs: { path: "/tmp/lelu-sandbox/{original}", sandboxed: true } },
+  ],
+  allowed: [
+    { id: "allow-read", match: "read_*", decision: "allow" },
+    { id: "allow-get", match: "get_*", decision: "allow" },
+    { id: "allow-list", match: "list_*", decision: "allow" },
+    { id: "allow-search", match: "search_*", decision: "allow" },
+    { id: "allow-view", match: "view_*", decision: "allow" },
+    { id: "allow-create", match: "create_*", decision: "allow" },
+    { id: "allow-read-verb", match: "*:read", decision: "allow" },
+    { id: "allow-get-verb", match: "*:get", decision: "allow" },
+    { id: "allow-list-verb", match: "*:list", decision: "allow" },
+    { id: "allow-search-verb", match: "*:search", decision: "allow" },
+    { id: "allow-view-verb", match: "*:view", decision: "allow" },
+    { id: "allow-create-verb", match: "*:create", decision: "allow" },
+  ],
+} satisfies Record<string, readonly StarterRule[]>;
+// END GENERATED starter-rules
+
+const DESTRUCTIVE_RULES =
+  `  # ── Destructive operations are always denied (synonyms included) ────────\n` + rules(DEFAULT_RULES.destructive);
+
 const EXEC_RULES =
-  `\n  # ── Shell / code / SQL execution is denied by default ───────────────────\n` +
-  [
-    ["deny-exec", "*exec*"], ["deny-shell", "*shell*"], ["deny-bash", "bash*"],
-    ["deny-command", "*command*"], ["deny-eval", "eval*"], ["deny-sql", "*sql*"],
-  ].map(([id, m]) => rule(id!, m!, "deny", EXEC)).join("");
+  `\n  # ── Shell / code / SQL execution is denied by default ───────────────────\n` + rules(DEFAULT_RULES.execution);
 
 const SECRETS = "Actions that touch secrets, credentials or env files need human sign-off.";
 const METADATA = "Cloud metadata endpoints hand out credentials, so a person must review the call";
@@ -510,14 +578,7 @@ function anyArgument(test: (v: string) => string): string {
 const SECRET_RULES =
   `\n  # ── Secrets: checked before the allow prefixes, so "read_secrets" and ───\n` +
   `  #    "get_aws_credentials" are not allowed by "read_*" / "get_*" ──────────\n` +
-  [
-    ["review-secret", "*secret*"], ["review-credential", "*credential*"],
-    ["review-password", "*password*"], ["review-env-file", "*env_file*"],
-    ["review-dotenv", "*dotenv*"], ["review-private-key", "*private_key*"],
-    ["review-api-key", "*api_key*"], ["review-ssh-key", "*ssh_key*"],
-    ["review-access-key", "*access_key*"], ["review-token", "*_token"], ["review-tokens", "*_tokens"],
-    ["review-env", "*_env"], ["review-env-vars", "*_env_var*"],
-  ].map(([id, m]) => rule(id!, m!, "human_review", SECRETS)).join("") +
+  rules(DEFAULT_RULES.secrets) +
   // The rules above look at the action name, so read_file(path=".env") would
   // reach "read_*" and be allowed. These look at the file the call names: path
   // arguments, the resource the lelu_* tools send, lists of either, and
@@ -575,37 +636,24 @@ const SECRET_RULES =
 
 const OUTBOUND_RULES = `
   # ── Money and outbound communication need a human ─────────────────────────
-` + rule("review-payments", "*payment*", "human_review", "Financial operations require human approval.")
-  + rule("review-transfers", "*transfer*", "human_review", "Financial operations require human approval.")
-  + rule("review-refunds", "*refund*", "human_review", "Financial operations require human approval.")
-  + rule("review-email", "send_*", "human_review", "Outbound communication requires human sign-off.")
-  + rule("review-send-verb", "*:send", "human_review", "Outbound communication requires human sign-off.");
+` + rules([...DEFAULT_RULES.payments, ...DEFAULT_RULES.outbound]);
 
 const COMPUTE_RULES = `
   # ── Risky writes are redirected to a sandbox instead of blocked ───────────
-  - id: compute-prod-writes
-    match: "write_*_prod"
-    decision: compute
-    safe_tool: write_file
-    safe_args:
-      path: "/tmp/lelu-sandbox/{original}"
-      sandboxed: true
-    reason: "Production writes are redirected to a sandbox path."
-`;
+` + rules(DEFAULT_RULES.redirects);
 
 const READ_ALLOW_RULES = `
   # ── Read-only and low-risk operations are allowed ─────────────────────────
-` + [
-  ["allow-read", "read_*"], ["allow-get", "get_*"], ["allow-list", "list_*"],
-  ["allow-search", "search_*"], ["allow-view", "view_*"], ["allow-create", "create_*"],
-  // The same verbs in "resource:verb" names, as in "invoice:read".
-  ["allow-read-verb", "*:read"], ["allow-get-verb", "*:get"], ["allow-list-verb", "*:list"],
-  ["allow-search-verb", "*:search"], ["allow-view-verb", "*:view"], ["allow-create-verb", "*:create"],
-].map(([id, m]) => rule(id!, m!, "allow")).join("");
+` + rules(DEFAULT_RULES.allowed);
 
 const DEFAULT_DENY = (file: string) => `
   # ── Everything else: default deny ──────────────────────────────────────────
-` + rule("default-deny", "*", "deny", `Default-deny: no rule allows this action. Add one to ${file} and restart.`);
+` + rule({
+  id: "default-deny",
+  match: "*",
+  decision: "deny",
+  reason: `Default-deny: no rule allows this action. Add one to ${file} and restart.`,
+});
 
 // The coding-agent preset is for Claude Code and similar: the everyday loop
 // (edit, test, build, local git) is allowed, anything that leaves the
@@ -613,14 +661,13 @@ const DEFAULT_DENY = (file: string) => `
 // execution and secret rules above still apply first.
 const CODING_REVIEW_RULES = `
   # ── Leaves the machine or changes dependencies: a human decides ───────────
-` + rule(
-    "deny-force",
-    "*force*",
-    "deny",
-    "Force operations rewrite shared history and are blocked by the starter policy.",
-    undefined,
-    "Push to a new branch and open a pull request instead.",
-  )
+` + rule({
+    id: "deny-force",
+    match: "*force*",
+    decision: "deny",
+    reason: "Force operations rewrite shared history and are blocked by the starter policy.",
+    guidance: "Push to a new branch and open a pull request instead.",
+  })
   + [
     ["review-install", "*install*", "Package installs run third-party code; a human approves them."],
     ["review-push", "*push*", "Pushing changes leaves this machine; a human approves it."],
@@ -628,7 +675,7 @@ const CODING_REVIEW_RULES = `
     ["review-deploy", "*deploy*", "Deploys need human sign-off."],
     ["review-publish", "*publish*", "Publishing needs human sign-off."],
     ["review-release", "*release*", "Releases need human sign-off."],
-  ].map(([id, m, r]) => rule(id!, m!, "human_review", r)).join("");
+  ].map(([id, match, reason]) => rule({ id: id!, match: match!, decision: "human_review", reason: reason! })).join("");
 
 const CODING_ALLOW_RULES = `
   # ── The everyday coding loop is allowed ───────────────────────────────────
@@ -640,7 +687,7 @@ const CODING_ALLOW_RULES = `
   ["allow-git-status", "git_status"], ["allow-git-diff", "git_diff"], ["allow-git-log", "git_log"],
   ["allow-git-add", "git_add"], ["allow-git-commit", "git_commit"], ["allow-git-branch", "git_branch"],
   ["allow-git-checkout", "git_checkout"],
-].map(([id, m]) => rule(id!, m!, "allow")).join("");
+].map(([id, match]) => rule({ id: id!, match: match!, decision: "allow" })).join("");
 
 /** Returns the starter policy YAML for a preset. `file` is named in the default-deny reason. */
 export function starterPolicy(preset: PolicyPreset, file: string): string {

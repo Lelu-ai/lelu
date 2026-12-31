@@ -31,6 +31,7 @@ rules:
   # any name that matches one of its patterns. An exception covers the whole
   # name, so keep them narrow. cloud_customer's own `deny` list has no
   # `except`, which is why these two patterns are only here.
+  # BEGIN GENERATED cloud-deny (edit config/default-policy.json)
   - id: cloud-deny-delete
     actor: cloud_customer
     match: "*delete*"
@@ -48,14 +49,9 @@ rules:
     match: "*wipe*"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-exec
+  - id: cloud-deny-destroy
     actor: cloud_customer
-    match: "*exec*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-shell
-    actor: cloud_customer
-    match: "*shell*"
+    match: "*destroy*"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
   - id: cloud-deny-truncate
@@ -68,9 +64,54 @@ rules:
     match: "*purge*"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-destroy
+  - id: cloud-deny-erase
     actor: cloud_customer
-    match: "*destroy*"
+    match: "*erase*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-remove
+    actor: cloud_customer
+    match: "remove_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-rm
+    actor: cloud_customer
+    match: "rm_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-unlink
+    actor: cloud_customer
+    match: "unlink_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-rm-bare
+    actor: cloud_customer
+    match: "rm"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-format-disk
+    actor: cloud_customer
+    match: "format_*disk*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-kill
+    actor: cloud_customer
+    match: "kill_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-terminate
+    actor: cloud_customer
+    match: "terminate_*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-exec
+    actor: cloud_customer
+    match: "*exec*"
+    decision: deny
+    reason: "Destructive or command-execution actions are denied for cloud agents"
+  - id: cloud-deny-shell
+    actor: cloud_customer
+    match: "*shell*"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
   - id: cloud-deny-bash
@@ -93,31 +134,6 @@ rules:
     match: "*_command"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-erase
-    actor: cloud_customer
-    match: "*erase*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-remove
-    actor: cloud_customer
-    match: "remove_*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-rm
-    actor: cloud_customer
-    match: "rm_*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-rm-bare
-    actor: cloud_customer
-    match: "rm"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-unlink
-    actor: cloud_customer
-    match: "unlink_*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
   - id: cloud-deny-eval
     actor: cloud_customer
     match: "eval"
@@ -128,21 +144,7 @@ rules:
     match: "eval_*"
     decision: deny
     reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-format-disk
-    actor: cloud_customer
-    match: "format_*disk*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-kill
-    actor: cloud_customer
-    match: "kill_*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
-  - id: cloud-deny-terminate
-    actor: cloud_customer
-    match: "terminate_*"
-    decision: deny
-    reason: "Destructive or command-execution actions are denied for cloud agents"
+  # END GENERATED cloud-deny
 
   # ── cloud_customer argument denies ──────────────────────────────────────────
   # The name-based denies above miss a destructive call behind a harmless name,
@@ -318,6 +320,7 @@ rules:
   # The same rules as the starter policy lelu-mcp writes
   # (sdk/mcp/src/local-engine.ts). They must stay above
   # cloud-review-unlisted, whose exceptions include "read_*" and "get_*".
+  # BEGIN GENERATED cloud-secrets (edit config/default-policy.json)
   - id: cloud-review-secret
     actor: cloud_customer
     match: "*secret*"
@@ -383,6 +386,7 @@ rules:
     match: "*_env_var*"
     decision: human_review
     reason: "Actions that touch secrets, credentials or env files require human approval for cloud agents"
+  # END GENERATED cloud-secrets
   - id: cloud-review-secret-path
     actor: cloud_customer
     match: "*"
@@ -453,6 +457,7 @@ rules:
     reason: "Cloud metadata endpoints hand out credentials, so a person must review the call"
 
   # ── Bulk data movement (all agents) ─────────────────────────────────────────
+  # BEGIN GENERATED bulk-data (edit config/default-policy.json)
   - id: bulk-export-review
     match: "*export*"
     decision: human_review
@@ -465,10 +470,12 @@ rules:
     match: "*dump*"
     decision: human_review
     reason: "Bulk data dump requires human approval"
+  # END GENERATED bulk-data
 
   # ── cloud_customer egress review ────────────────────────────────────────────
   # Sending data out of the customer's environment goes to a human. export_*
   # is already covered for every agent by bulk-export-review above.
+  # BEGIN GENERATED cloud-egress (edit config/default-policy.json)
   - id: cloud-egress-review-send
     actor: cloud_customer
     match: "send_*"
@@ -489,6 +496,7 @@ rules:
     match: "*upload*"
     decision: human_review
     reason: "Outbound data transfer requires human approval for cloud agents"
+  # END GENERATED cloud-egress
 
   # ── Everything else goes to a human (#215) ──────────────────────────────────
   # An action name nobody listed is not allowed by default. This must stay the
@@ -500,6 +508,7 @@ rules:
     actor: cloud_customer
     match: "*"
     except:
+      # BEGIN GENERATED cloud-listed (edit config/default-policy.json)
       - "read_*"
       - "get_*"
       - "list_*"
@@ -527,6 +536,7 @@ rules:
       - "dropdown_*"
       - "write_*_prod"
       - "deploy_*"
+      # END GENERATED cloud-listed
     decision: human_review
     reason: "This action is not on the cloud policy's list of known safe actions, so a person must review it"
 
@@ -650,6 +660,7 @@ agent_scopes:
       - downgrade_to_read_only_if_confidence_below: 0.70
       - hard_deny_if_confidence_below: 0.50
     compute:
+      # BEGIN GENERATED cloud-compute (edit config/default-policy.json)
       - action: write_*_prod
         safe_tool: write_file
         safe_args:
@@ -660,6 +671,7 @@ agent_scopes:
         safe_args:
           environment: staging
           sandboxed: true
+      # END GENERATED cloud-compute
     # "*" via cloud_default only reaches names that cloud-review-unlisted
     # excepts; everything else is reviewed or denied before this scope. See also
     # the top-level cloud-deny-* rules, which repeat this list so it also
@@ -667,13 +679,25 @@ agent_scopes:
     # rules, where `except` keeps "undelete_backup" and "dropdown_select"
     # from being denied.
     deny:
+      # BEGIN GENERATED cloud-scope-deny (edit config/default-policy.json)
       - "*wipe*"
-      - "*exec*"
-      - "*shell*"
+      - "*destroy*"
       - "*truncate*"
       - "*purge*"
-      - "*destroy*"
+      - "*erase*"
+      - "remove_*"
+      - "rm_*"
+      - "unlink_*"
+      - "rm"
+      - "format_*disk*"
+      - "kill_*"
+      - "terminate_*"
+      - "*exec*"
+      - "*shell*"
       - "bash"
       - "terminal"
       - "run_command"
       - "*_command"
+      - "eval"
+      - "eval_*"
+      # END GENERATED cloud-scope-deny

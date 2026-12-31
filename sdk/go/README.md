@@ -106,11 +106,23 @@ client := lelu.NewClient(lelu.ClientConfig{
 - `RedeemReview(ctx, reviewID, req)` — check an approval against the request about to run (`POST /v1/queue/{id}/redeem`). Pass the same `AuthorizeRequest`; a request that differs from the approved one, or a second redemption, is refused with `Allowed: false`, not an error.
 - `WaitAndRedeem(ctx, reviewID, req, timeout)` — both of the above; the call to make after a `human_review` decision.
 - `GetReview(ctx, reviewID)` — fetch a review item.
+- `ReportExecution(ctx, reviewID, report)` — after running a redeemed call, record whether it succeeded or failed (`POST /v1/queue/{id}/executed`). Once per review.
 - `DiscoverLocalEngine()` — the running `lelu-mcp` engine recorded in `LELU_HOME`, if any.
 - `AgentAuthorize(ctx, req)` — deprecated wrapper around `Authorize`.
 - `MintToken(ctx, req)` — mint JIT tokens via `/v1/tokens/mint`
 - `RevokeToken(ctx, tokenID)` — revoke token via `DELETE /v1/tokens/{tokenID}`
 - `IsHealthy(ctx)` — reachability check via the engine's `GET /healthz`, falling back to the hosted platform's `GET /api/config-check` when `/healthz` is not found
+
+### For the reviewer's side
+
+These are for the program a reviewer uses, not for the agent. Never give an
+agent a reviewer key: the engine refuses these calls for an agent's own API
+key, so that an agent cannot approve its own actions.
+
+- `ListPendingReviews(ctx)` — the newest pending reviews, and the total. Needs a client whose `APIKey` is a reviewer or admin key.
+- `ApproveReview(ctx, reviewID, ApproveOptions{...})` — approve. `ReviewerKey` is one of the engine's `LELU_REVIEWER_KEYS` secrets; leave it empty when the client's `APIKey` already is one. `Scope` (`ApproveSameCall` or `ApproveAction`) with `TTL` also creates a standing grant, returned as `Grant`.
+- `DenyReview(ctx, reviewID, ResolveOptions{...})` — deny.
+- `ListGrants(ctx, activeOnly)` / `RevokeGrant(ctx, grantID)` — standing grants. Reviewer or admin key, as for `ListPendingReviews`.
 
 ## Tests
 

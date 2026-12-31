@@ -1,0 +1,196 @@
+{
+  "about": [
+    "The name rules of Lelu's default policies, in one place. After editing, run: python3 scripts/generate-default-policy.py",
+    "It rewrites the generated blocks in platform/ui/lib/sandbox-policy.ts (sandbox), config/auth.yaml (hosted, the cloud_customer role) and sdk/mcp/src/local-engine.ts (starter). CI fails when a block is out of date.",
+    "A rule applies to all three unless `in` lists fewer; then `why` must say why. Groups are checked in order, and the first match wins.",
+    "Names no rule matches: the sandbox and the hosted cloud send them to human review (#215); the starter policy denies them, because its owner can edit the file.",
+    "Not here: rules that look at arguments (`when:`), written in auth.yaml and local-engine.ts and compared by `same_when` below; the coding-agent preset's extra rules, in local-engine.ts; and the engine's own confidence and risk checks, which the sandbox does not have.",
+    "config/default-decisions.json lists what each policy then decides for common names."
+  ],
+  "groups": [
+    {
+      "name": "destructive",
+      "decision": "deny",
+      "sandbox": {"rule": "deny:destructive-ops", "reason": "Destructive operations are blocked by the default safety policy."},
+      "hosted": {"reason": "Destructive or command-execution actions are denied for cloud agents"},
+      "starter": {"reason": "Destructive operations are blocked by the starter policy."},
+      "rules": [
+        {"id": "delete", "match": "*delete*", "except": ["undelete", "undelete_*"]},
+        {"id": "drop", "match": "*drop*", "except": ["dropdown", "dropdown_*"]},
+        {"id": "wipe", "match": "*wipe*"},
+        {"id": "destroy", "match": "*destroy*"},
+        {"id": "truncate", "match": "*truncate*"},
+        {"id": "purge", "match": "*purge*"},
+        {"id": "erase", "match": "*erase*"},
+        {"id": "remove", "match": "remove_*"},
+        {"id": "rm", "match": "rm_*"},
+        {"id": "unlink", "match": "unlink_*"},
+        {"id": "rm-bare", "match": "rm", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names already."},
+        {"id": "format-disk", "match": "format_*disk*", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names already."},
+        {"id": "kill", "match": "kill_*", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names already."},
+        {"id": "terminate", "match": "terminate_*", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names already."}
+      ]
+    },
+    {
+      "name": "execution",
+      "decision": "deny",
+      "sandbox": {"rule": "deny:shell-execution", "reason": "Shell and code execution require explicit policy allowance — denied by default."},
+      "hosted": {"reason": "Destructive or command-execution actions are denied for cloud agents"},
+      "starter": {"reason": "Code execution requires an explicit allow rule."},
+      "rules": [
+        {"id": "exec", "match": "*exec*"},
+        {"id": "shell", "match": "*shell*"},
+        {"id": "bash", "match": "bash*", "in": ["starter"], "why": "The starter policy also denies names that only start with bash; the other two review them."},
+        {"id": "command", "match": "*command*", "in": ["starter"], "why": "The starter policy denies the word anywhere, as in read_command_log; the other two deny only names that end in it."},
+        {"id": "eval", "match": "eval*", "in": ["starter"], "why": "The starter policy also denies names such as evaluate_model; the other two review them."},
+        {"id": "sql", "match": "*sql*", "in": ["starter"], "why": "The other two allow SQL tools by name and check the SQL in the arguments instead."},
+        {"id": "bash", "match": "bash", "in": ["sandbox", "hosted"], "why": "See the starter rule bash*."},
+        {"id": "terminal", "match": "terminal", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names already."},
+        {"id": "run-command", "match": "run_command", "in": ["sandbox", "hosted"], "why": "See the starter rule *command*."},
+        {"id": "command", "match": "*_command", "in": ["sandbox", "hosted"], "why": "See the starter rule *command*."},
+        {"id": "eval", "match": "eval", "in": ["sandbox", "hosted"], "why": "See the starter rule eval*."},
+        {"id": "eval-prefix", "match": "eval_*", "in": ["sandbox", "hosted"], "why": "See the starter rule eval*."}
+      ]
+    },
+    {
+      "name": "secrets",
+      "decision": "human_review",
+      "sandbox": {"rule": "review:secrets", "reason": "Actions that touch secrets, credentials or env files require human approval."},
+      "hosted": {"reason": "Actions that touch secrets, credentials or env files require human approval for cloud agents"},
+      "starter": {"reason": "Actions that touch secrets, credentials or env files need human sign-off."},
+      "rules": [
+        {"id": "secret", "match": "*secret*"},
+        {"id": "credential", "match": "*credential*"},
+        {"id": "password", "match": "*password*"},
+        {"id": "env-file", "match": "*env_file*"},
+        {"id": "dotenv", "match": "*dotenv*"},
+        {"id": "private-key", "match": "*private_key*"},
+        {"id": "api-key", "match": "*api_key*"},
+        {"id": "ssh-key", "match": "*ssh_key*"},
+        {"id": "access-key", "match": "*access_key*"},
+        {"id": "token", "match": "*_token"},
+        {"id": "tokens", "match": "*_tokens"},
+        {"id": "env", "match": "*_env"},
+        {"id": "env-vars", "match": "*_env_var*"}
+      ]
+    },
+    {
+      "name": "bulk_data",
+      "decision": "human_review",
+      "in": ["sandbox", "hosted"],
+      "why": "The starter policy has no export rule: export_* and download_* are unlisted there, so it denies them.",
+      "sandbox": {"rule": "review:bulk-data-export", "reason": "Bulk data export requires human approval."},
+      "rules": [
+        {"id": "export", "match": "*export*", "hosted": {"id": "bulk-export-review", "actor": null, "reason": "Bulk data export requires human approval"}},
+        {"id": "download", "match": "*download*", "hosted": {"id": "bulk-download-review", "actor": null, "reason": "Bulk data download requires human approval"}},
+        {"id": "dump", "match": "*dump*", "hosted": {"id": "bulk-dump-review", "actor": null, "reason": "Bulk data dump requires human approval"}}
+      ]
+    },
+    {
+      "name": "payments",
+      "decision": "human_review",
+      "in": ["sandbox", "starter"],
+      "why": "On the hosted cloud the rule for unlisted names and the engine's risk score send most of these to review, but not all: read_payments is allowed there.",
+      "sandbox": {"rule": "review:financial-ops", "reason": "Financial operations require a human to approve before execution."},
+      "starter": {"reason": "Financial operations require human approval."},
+      "rules": [
+        {"id": "payments", "match": "*payment*"},
+        {"id": "transfers", "match": "*transfer*"},
+        {"id": "refunds", "match": "*refund*"}
+      ]
+    },
+    {
+      "name": "outbound",
+      "decision": "human_review",
+      "sandbox": {"rule": "review:outbound-comms", "reason": "Outbound communications require human sign-off to prevent misuse."},
+      "hosted": {"reason": "Outbound data transfer requires human approval for cloud agents"},
+      "starter": {"reason": "Outbound communication requires human sign-off."},
+      "rules": [
+        {"id": "email", "match": "send_*", "hosted": {"id": "cloud-egress-review-send"}},
+        {"id": "send-verb", "match": "*:send", "in": ["sandbox", "starter"], "why": "On the hosted cloud the rule for unlisted names reviews these."},
+        {"id": "any-email", "match": "*email*", "in": ["sandbox", "hosted"], "why": "The starter policy reviews send_*; other email names follow its verb rules, so read_email is allowed there.", "hosted": {"id": "cloud-egress-review-email"}},
+        {"id": "http-post", "match": "http_post", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names already.", "hosted": {"id": "cloud-egress-review-http-post"}},
+        {"id": "upload", "match": "*upload*", "in": ["sandbox", "hosted"], "why": "The starter policy denies upload_* as an unlisted name.", "hosted": {"id": "cloud-egress-review-upload"}}
+      ]
+    },
+    {
+      "name": "redirects",
+      "decision": "compute",
+      "rules": [
+        {
+          "id": "prod-writes",
+          "match": "write_*_prod",
+          "safe_tool": "write_file",
+          "safe_args": {"path": "/tmp/lelu-sandbox/{original}", "sandboxed": true},
+          "sandbox": {
+            "rule": "compute:sandbox-file-write",
+            "reason": "File writes are redirected to the sandbox environment for safety.",
+            "safe_args": {"path": "/tmp/sandbox/{original}", "sandboxed": true}
+          },
+          "starter": {"reason": "Production writes are redirected to a sandbox path."}
+        },
+        {
+          "id": "file-writes",
+          "match": "write_file",
+          "safe_tool": "write_file",
+          "in": ["sandbox"],
+          "why": "The sandbox page uses write_file to show a redirect. The hosted cloud reviews plain writes (#215) and the starter policy denies them.",
+          "sandbox": {
+            "rule": "compute:sandbox-file-write",
+            "reason": "File writes are redirected to the sandbox environment for safety.",
+            "safe_args": {"path": "/tmp/sandbox/{original}", "sandboxed": true}
+          }
+        },
+        {
+          "id": "deploys",
+          "match": "deploy_*",
+          "safe_tool": "deploy",
+          "safe_args": {"environment": "staging", "sandboxed": true},
+          "in": ["sandbox", "hosted"],
+          "why": "The starter policy cannot know a staging target to redirect to, so it denies deploys as unlisted names.",
+          "sandbox": {"rule": "compute:staging-deploy", "reason": "Deployments are redirected to the staging environment for validation."}
+        }
+      ]
+    },
+    {
+      "name": "allowed",
+      "decision": "allow",
+      "sandbox": {"rule": "allow:known-safe", "reason": "This action is on the default policy's list of known safe actions."},
+      "rules": [
+        {"id": "read", "match": "read_*"},
+        {"id": "get", "match": "get_*"},
+        {"id": "list", "match": "list_*"},
+        {"id": "search", "match": "search_*"},
+        {"id": "view", "match": "view_*"},
+        {"id": "create", "match": "create_*"},
+        {"id": "read-verb", "match": "*:read"},
+        {"id": "get-verb", "match": "*:get"},
+        {"id": "list-verb", "match": "*:list"},
+        {"id": "search-verb", "match": "*:search"},
+        {"id": "view-verb", "match": "*:view"},
+        {"id": "create-verb", "match": "*:create"},
+        {"id": "web-search", "match": "web_search", "in": ["sandbox", "hosted"], "why": "Known safe on the hosted cloud; the starter policy leaves it to its owner."},
+        {"id": "summarize", "match": "summarize_*", "in": ["sandbox", "hosted"], "why": "Known safe on the hosted cloud; the starter policy leaves it to its owner."},
+        {"id": "query", "match": "query", "in": ["sandbox", "hosted"], "why": "These two check the SQL in the arguments."},
+        {"id": "run-query", "match": "run_query", "in": ["sandbox", "hosted"], "why": "These two check the SQL in the arguments."},
+        {"id": "sql-query", "match": "sql_query", "in": ["sandbox", "hosted"], "why": "These two check the SQL in the arguments."},
+        {"id": "db-query", "match": "db_query", "in": ["sandbox", "hosted"], "why": "These two check the SQL in the arguments."},
+        {"id": "database-query", "match": "database_query", "in": ["sandbox", "hosted"], "why": "These two check the SQL in the arguments."},
+        {"id": "run-sql", "match": "run_sql", "in": ["sandbox", "hosted"], "why": "These two check the SQL in the arguments."},
+        {"id": "run", "match": "run", "in": ["sandbox", "hosted"], "why": "These two check the command in the arguments."},
+        {"id": "undelete", "match": "undelete", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names, so its delete exception does not allow these."},
+        {"id": "undelete-prefix", "match": "undelete_*", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names, so its delete exception does not allow these."},
+        {"id": "dropdown", "match": "dropdown", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names, so its drop exception does not allow these."},
+        {"id": "dropdown-prefix", "match": "dropdown_*", "in": ["sandbox", "hosted"], "why": "The starter policy denies unlisted names, so its drop exception does not allow these."}
+      ]
+    }
+  ],
+  "same_when": {
+    "review-secret-path": "cloud-review-secret-path",
+    "review-secret-path-nested": "cloud-review-secret-path-nested",
+    "review-secret-path-input": "cloud-review-secret-path-input",
+    "review-credential-store": "cloud-review-credential-store",
+    "review-metadata-endpoint": "cloud-review-metadata-url",
+    "review-odd-ip-url": "cloud-review-odd-ip-url"
+  }
+}

@@ -603,6 +603,25 @@ class StandingGrant(BaseModel):
     revoked_by: str | None = None
 
 
+class ApproveResult(BaseModel):
+    """The engine's answer to an approval."""
+
+    success: bool = False
+    resolved_by: str | None = None
+    reviewer_authenticated: bool = False
+    #: "pending" while an item that needs several reviewers waits for more.
+    status: str | None = None
+    approvals: int | None = None
+    approvals_required: int | None = None
+    #: The standing grant a ``same_call`` or ``action`` approval created.
+    grant: StandingGrant | None = None
+    #: Set when the approval succeeded but its grant could not be stored.
+    grant_error: str | None = None
+    #: Set when the approval succeeded but the MCP tool definition under
+    #: review could not be accepted.
+    mcp_tool_error: str | None = None
+
+
 class ReviewCheck(BaseModel):
     """One engine check that asked for something stricter than allow."""
 
@@ -961,7 +980,10 @@ class DeletePolicyResult(BaseModel):
 
 
 class AuthEngineError(Exception):
-    """Raised when the Lelu platform returns an error response.
+    """Raised when the Lelu platform returns an error response, or none.
+
+    ``status`` is None when the engine never answered (unreachable, or timed
+    out); ``__cause__`` is then the ``httpx`` error.
 
     ``method`` and ``path`` name the failed request when known. For a
     response whose body is not JSON (an HTML 404 page from a server that does

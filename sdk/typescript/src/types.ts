@@ -402,8 +402,15 @@ export interface AuthEngineErrorInfo {
   contentType?: string;
   /** At most the first 100 characters of a non-JSON response body. */
   bodyPreview?: string;
+  /** The underlying error, for a request the engine never answered. */
+  cause?: unknown;
 }
 
+/**
+ * A request to the engine failed. `status` is the HTTP status, or undefined
+ * when the engine never answered (unreachable, or timed out); `cause` is then
+ * the underlying error.
+ */
 export class AuthEngineError extends Error {
   public readonly method?: string;
   public readonly path?: string;
@@ -416,7 +423,7 @@ export class AuthEngineError extends Error {
     public readonly details?: unknown,
     info: AuthEngineErrorInfo = {}
   ) {
-    super(message);
+    super(message, info.cause !== undefined ? { cause: info.cause } : undefined);
     this.name = "AuthEngineError";
     if (info.method !== undefined) this.method = info.method;
     if (info.path !== undefined) this.path = info.path;

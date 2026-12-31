@@ -139,6 +139,8 @@ app.mount("/api/lelu", auth.handler)               # FastAPI / Starlette
 - When the engine sets `LELU_REVIEWER_KEYS`, approvals need `reviewer_key`. To
   approve or deny from your own code, pass it directly:
   `await client.approve_review(review_id, "alice", reviewer_key=...)`.
+  `approve_review_detail(...)` returns the whole answer, with the standing
+  grant when `scope` asked for one.
 
 ## API
 

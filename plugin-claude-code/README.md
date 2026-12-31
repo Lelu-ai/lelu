@@ -13,7 +13,7 @@ Claude Code is fast, and sometimes it is fast at the wrong thing. Lelu checks ev
   `--dry-run` forms are left alone. `find … -delete` and `find … -exec rm` follow the same rule as `rm -rf`. To add a tool, add an entry to `irreversible.rules` in `policy.local.json`: `{"irreversible": {"rules": [{"name": "acme", "what": "deletes an Acme site", "commands": ["acme"], "args": ["site delete"]}]}}`. Lelu does not see inside script files, `npm run` scripts, `ssh host '…'`, or SQL loaded with `psql -f`.
 - **Your secrets**: reading, searching or copying `~/.ssh`, `~/.aws/credentials`, `.env` and similar files asks you first, and editing protected files is blocked. Rules match whole file and folder names, so `app.environment.ts`, `docs/setup.ssh.md` and `.env.example` are left alone ([details](#which-paths-are-checked)).
 - **Data leaving your machine**: `WebFetch` to a site you haven't approved asks you first, and so does piping a download straight into a shell (`curl … | sh`).
-- **Runaway sessions**: the same action repeated in a loop, or a session running for hours, gets a check-in.
+- **Runaway sessions**: the same command, URL or edit repeated 5 times within 5 minutes, or a session running for hours, gets a check-in. In versions after 0.5.1, different edits to one file no longer count as a repeat, and a loop asks once every 5 repeats instead of on each one.
 - **Switching Lelu off**: changes to Lelu's own files or Claude Code's settings ask you first, in shadow mode too.
 
 It starts in **shadow mode**: it only records what it would have done, and Claude Code works exactly as before, except that changes to Lelu's own files still ask ([why](#lelu-protects-its-own-files)). Run `/lelu:status` to see what it caught, then `/lelu:enforce` when you want it to act. Lelu never answers "allow" itself, so Claude Code's own permission prompts and rules keep working as they do today.
@@ -30,6 +30,23 @@ Inside Claude Code:
 Or from a terminal, for Claude Code and Codex CLI together: `npx -y lelu-mcp setup`. It downloads only the plugin's folders rather than the whole repository, so it is quicker on a slow connection.
 
 That's all. No account and no cloud service: decisions are made and logged on your machine, in about 20 ms per tool call.
+
+## Uninstall
+
+Inside Claude Code:
+
+```
+/plugin uninstall lelu@lelu
+```
+
+That removes the hook, but not the background daemon or the data directory. To remove those too, in your own terminal:
+
+```bash
+pkill -x lelu-daemon
+rm -r ~/.lelu/claude-plugin    # or the folder LELU_DATA_DIR points to
+```
+
+The data directory holds the ledger and your own rules (`policy.local.json`), so copy them first if you want to keep them. Leave the rest of `~/.lelu` alone if you use `lelu-mcp`, and skip this step if [Codex](#use-lelu-with-codex-cli) uses Lelu too: it runs the same daemon and checker.
 
 ## Commands
 
@@ -56,6 +73,8 @@ The checker is a compiled Go program, so it is not in the plugin folder. When a 
 
   The separate `lelu-daemon-<os>-<arch>` and `lelu-hook-<os>-<arch>` files on the release, which `plugin-claude-code-src/install.sh` uses, are attested too and can be verified directly.
 - If the download fails, it retries after 10 minutes. It needs `curl` or `wget`, `sha256sum` or `shasum`, and `gzip`.
+
+In versions after 0.5.1, `lelu-hook --version` and `lelu-daemon --version` in that folder print the release they were built for. The two must match.
 
 The plugin stores its ledger, mode, socket, daemon log, your own rules (`policy.local.json`) and the downloaded checker in
 `$HOME/.lelu/claude-plugin` by default. Set `LELU_DATA_DIR` to use another

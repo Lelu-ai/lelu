@@ -241,8 +241,41 @@ func TestDecisionFor_NeverEmitsAllow(t *testing.T) {
 			t.Errorf("%s: output must not contain permissionDecision at all, got %s", name, raw)
 		}
 	}
-	if got := decisionFor(lelu.Response{Outcome: lelu.OutcomeAllow, Shadow: true, Reason: "r"}).HookSpecificOutput.AdditionalContext; got != "r" {
-		t.Errorf("shadow reason should still reach the model, got %q", got)
+}
+
+// Shadow mode must not steer the model, or what it records doesn't predict
+// what enforce mode will do (#417).
+func TestDecisionFor_ShadowCatchLooksLikeNoRuleMatched(t *testing.T) {
+	plain, _ := json.Marshal(decisionFor(lelu.Response{Outcome: lelu.OutcomeAllow}))
+	caught, _ := json.Marshal(decisionFor(lelu.Response{Outcome: lelu.OutcomeAllow, Shadow: true, Rule: "x", Reason: "[shadow mode] would have been deny: x"}))
+	if string(plain) != string(caught) {
+		t.Errorf("shadow catch printed %s, want the same as an unmatched call: %s", caught, plain)
+	}
+}
+
+// Six different edits to one file must not look like a loop, whichever edit
+// tool makes them, including the ones whose text isn't sent to the daemon.
+func TestRequestFrom_DifferentEditsHaveDifferentLoopKeys(t *testing.T) {
+	key := func(tool, input string) string {
+		in, err := parseHookInput([]byte(`{"session_id":"s","tool_name":"` + tool + `","tool_input":` + input + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lelu.LoopKey(requestFrom(in))
+	}
+	cases := map[string][2]string{
+		"Edit":         {`{"file_path":"/p/a","old_string":"1","new_string":"2"}`, `{"file_path":"/p/a","old_string":"2","new_string":"3"}`},
+		"Write":        {`{"file_path":"/p/a","content":"1"}`, `{"file_path":"/p/a","content":"2"}`},
+		"MultiEdit":    {`{"file_path":"/p/a","edits":[{"old_string":"1","new_string":"2"}]}`, `{"file_path":"/p/a","edits":[{"old_string":"2","new_string":"3"}]}`},
+		"NotebookEdit": {`{"notebook_path":"/p/a.ipynb","new_source":"1"}`, `{"notebook_path":"/p/a.ipynb","new_source":"2"}`},
+	}
+	for tool, c := range cases {
+		if key(tool, c[0]) == key(tool, c[1]) {
+			t.Errorf("%s: two different edits share a loop key", tool)
+		}
+		if key(tool, c[0]) != key(tool, c[0]) {
+			t.Errorf("%s: the same edit must keep its loop key", tool)
+		}
 	}
 }
 

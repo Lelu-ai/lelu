@@ -25,7 +25,7 @@ export default function BlogPage() {
                 {formatDay(post.date)}
               </time>
               <h2 className="mt-2 text-balance text-[22px] font-semibold leading-snug tracking-tight">
-                <Link href={`/blog/${post.slug}`} className="underline-offset-4 hover:underline">
+                <Link href={`/blog/${encodeURIComponent(post.slug)}`} className="underline-offset-4 hover:underline">
                   {post.title}
                 </Link>
               </h2>

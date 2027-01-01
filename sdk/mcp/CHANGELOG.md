@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.26](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.25...lelu-mcp-v0.1.26) (2027-01-01)
+
+
+### Features
+
+* **mcp:** follow tool output into later calls with canaries and value labels ([#219](https://github.com/Lelu-ai/lelu/issues/219)) ([#584](https://github.com/Lelu-ai/lelu/issues/584)) ([5054ceb](https://github.com/Lelu-ai/lelu/commit/5054cebabecb110d4e6a5ea38d88175348ce4895))
+
+
+### Bug Fixes
+
+* log an unregistered agent once a day, and say why a lookalike server has no tools ([#585](https://github.com/Lelu-ai/lelu/issues/585)) ([605bd89](https://github.com/Lelu-ai/lelu/commit/605bd89ee3db4a40f59e814a01e1abf9142b5c20))
+
 ## [0.1.25](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.24...lelu-mcp-v0.1.25) (2026-12-31)
 
 

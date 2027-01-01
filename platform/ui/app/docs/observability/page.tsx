@@ -101,8 +101,7 @@ export default function DocsObservability() {
                 Multi-Agent Correlation
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                Track delegation chains and swarm operations across multiple agents with correlation
-                context.
+                See which agent asked to delegate to which. Each delegation request is its own span.
               </p>
             </div>
           </div>
@@ -289,8 +288,8 @@ const decision = await lelu.agentAuthorize({
                 Track Multi-Agent Workflows
               </h3>
               <p className="text-sm text-zinc-600 dark:text-zinc-400">
-                Follow delegation chains across multiple agents to understand complex authorization
-                flows.
+                Delegation spans name the delegating agent and the sub-agent. The sub-agent&apos;s
+                later calls are not linked to them.
               </p>
             </div>
 

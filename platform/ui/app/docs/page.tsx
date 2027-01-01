@@ -343,8 +343,8 @@ export default function DocsPage() {
             desc: "OpenTelemetry integration with AI agent semantic conventions. Every authorization decision is a traced span with full context.",
           },
           {
-            title: "Multi-Agent Coordination",
-            desc: "Parent agents delegate to sub-agents with scoped, time-limited permissions. Enforces least-privilege across swarms.",
+            title: "Multi-Agent Policies",
+            desc: "Give each agent its own policy, and say which agents may delegate to which. Delegated scope is not enforced on a sub-agent's calls yet.",
           },
         ].map((f) => (
           <div key={f.title} className="flex gap-3">

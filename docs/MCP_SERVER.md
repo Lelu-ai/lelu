@@ -423,7 +423,8 @@ server sends before the model sees it:
   checked again after a minute (each check of a changed tool queues a review,
   so it isn't checked on every listing); once someone accepts the change it
   reappears. If the server's tool list changes under the proxy, the proxy
-  sends `notifications/tools/list_changed` so the client lists again.
+  sends `notifications/tools/list_changed` so the client lists again. A server
+  whose name is held shows [one notice instead](#only-lelu_server_held-is-listed).
 - **Server instructions.** The server's `instructions`, which clients put in
   the model's context, are scanned once at startup. If they are flagged, or
   can't be scanned, the client gets a short notice saying they were withheld.
@@ -606,6 +607,28 @@ What to know:
   the engine's API key from its environment. A server that can read files
   (such as the filesystem server) can still read `~/.lelu`, so don't give it
   access to your home directory.
+
+## Only `lelu_server_held` is listed
+
+The engine holds a new server whose name is almost the same as one it already
+knows: one letter or digit apart (`notes` and `notes2`), or differing only in
+case, separators or look-alike characters. That is how a fake server passes
+for a real one, so none of its tools are shown until a person decides. The
+client lists a single tool, `lelu_server_held` (`<server>__lelu_server_held`
+behind the gateway), whose description names both servers. Calling it only
+repeats that text.
+
+If both servers are yours, do one of these:
+
+- **Give one a more different name**, such as `work-notes` and `home-notes`:
+  `--server-name` for the proxy, the server's name or `pinName` for the
+  gateway. Then restart it. Its tools are pinned again under the new name.
+- **Approve the held tools.** `npx -y lelu-mcp approve` lists them, one review
+  per tool. They appear the next time the client lists tools, a minute or more
+  after the last check.
+
+If you don't recognise the server, deny the reviews and remove it from your
+client's config.
 
 ## Several servers behind one endpoint: `lelu-mcp gateway`
 

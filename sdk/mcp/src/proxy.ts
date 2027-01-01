@@ -143,6 +143,8 @@ export interface ToolCheckResult {
   decision?: string;
   reason: string;
   changed_fields?: string[];
+  /** typosquat_pending_review: the known server this one's name is too close to. */
+  matched_server?: string;
 }
 
 /** The fields of the engine's authorize response the proxy acts on. */
@@ -326,11 +328,13 @@ export function httpEngine(engineUrl: string, apiKey: string | undefined, timeou
       const r = await request("POST", "/v1/mcp/tools/check", { actor, tool }, timeoutMs);
       if (r.status !== 200 || r.nonJson) throw failure("POST", "/v1/mcp/tools/check", r);
       const json = r.json;
+      const typosquat = json["typosquat"] as { matched_trusted_server?: unknown } | null | undefined;
       return {
         status: String(json["status"] ?? ""),
         ...(typeof json["decision"] === "string" ? { decision: json["decision"] } : {}),
         reason: String(json["reason"] ?? ""),
         ...(Array.isArray(json["changed_fields"]) ? { changed_fields: json["changed_fields"].map(String) } : {}),
+        ...(typeof typosquat?.matched_trusted_server === "string" ? { matched_server: typosquat.matched_trusted_server } : {}),
       };
     },
     async visibleTools(actor, server, tools) {
@@ -961,6 +965,8 @@ const VISIBLE_STATUSES = new Set(["pinned", "first_sight_pinned"]);
 export interface ToolScreenOptions {
   actor: string;
   serverName: string;
+  /** The setting that changes serverName, for the log. Default "--server-name". */
+  nameSetting?: string;
   log?: (msg: string) => void;
   /**
    * How long a hidden tool's verdict is reused before it is checked again.
@@ -978,6 +984,54 @@ interface Verdict {
   visible: boolean;
   reason: string;
   at: number;
+  /** Set when the tool is held because its server's name is too close to this one. */
+  lookalikeOf?: string;
+}
+
+/** A tool tools/list leaves out, and why. */
+export interface HiddenTool {
+  name: string;
+  reason: string;
+  lookalikeOf?: string;
+}
+
+/** The tool listed in place of a server's own when its name is held as a lookalike. */
+export const SERVER_HELD_TOOL = "lelu_server_held";
+const SERVER_HELD_DOCS = "https://github.com/Lelu-ai/lelu/blob/main/docs/MCP_SERVER.md#only-lelu_server_held-is-listed";
+
+/**
+ * What the client is told when every tool of a server is hidden because the
+ * server's name is too close to another's: without it, the client just shows
+ * an empty tool list (#418). Undefined when that isn't what happened. It gives
+ * the model no remedy, since renaming or approving is the user's decision;
+ * the log and the docs have the steps.
+ */
+export function serverHeldNotice(
+  serverName: string,
+  screened: { visible: Tool[]; hidden: HiddenTool[] },
+): string | undefined {
+  if (screened.visible.length > 0) return undefined;
+  const other = screened.hidden.find((h) => h.lookalikeOf !== undefined)?.lookalikeOf;
+  if (other === undefined) return undefined;
+  return `Lelu is holding this MCP server's tools for human review, because its name ${JSON.stringify(serverName)} ` +
+    `is almost the same as another server's, ${JSON.stringify(other)}. Tell the user: if both servers are theirs, ` +
+    `the steps to show the tools are in the lelu-mcp log and at ${SERVER_HELD_DOCS}. ` +
+    "Don't change the setup or approve the review yourself.";
+}
+
+/** The tools/list entry that carries serverHeldNotice. */
+export function serverHeldTool(notice: string, name = SERVER_HELD_TOOL): Tool {
+  return {
+    name,
+    description: notice,
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  };
+}
+
+/** The answer to a call of that entry. It never reaches the server. */
+export function serverHeldResult(notice: string): CallToolResult {
+  return { isError: true, content: [{ type: "text", text: notice }] };
 }
 
 /**
@@ -1077,6 +1131,7 @@ export class PolicyToolFilter {
 
 export class ToolScreen {
   private verdicts = new Map<string, Verdict>();
+  private explainedLookalike = false;
   constructor(private readonly engine: ProxyEngine, private readonly opts: ToolScreenOptions) {}
 
   private async verdict(tool: Tool): Promise<Verdict> {
@@ -1091,7 +1146,10 @@ export class ToolScreen {
     let v: Verdict;
     try {
       const res = await this.engine.checkTool(this.opts.actor, def);
-      v = { key, visible: VISIBLE_STATUSES.has(res.status), reason: res.reason || res.status, at: now };
+      v = {
+        key, visible: VISIBLE_STATUSES.has(res.status), reason: res.reason || res.status, at: now,
+        ...(res.status === "typosquat_pending_review" && res.matched_server ? { lookalikeOf: res.matched_server } : {}),
+      };
       this.verdicts.set(tool.name, v);
     } catch (err) {
       v = { key, visible: false, reason: `the Lelu engine could not check it (${err instanceof Error ? err.message : err})`, at: now };
@@ -1102,11 +1160,16 @@ export class ToolScreen {
     } else if (v.visible && cached && !cached.visible) {
       log(`tools/list: showing "${tool.name}" again: ${v.reason}`);
     }
+    if (v.lookalikeOf !== undefined && !this.explainedLookalike) {
+      this.explainedLookalike = true;
+      log(`the server name ${JSON.stringify(this.opts.serverName)} is almost the same as ${JSON.stringify(v.lookalikeOf)}, so its tools are held. ` +
+        `If both are yours, give this one a more different name (${this.opts.nameSetting ?? "--server-name"}), or run "lelu-mcp approve" to see and approve the held tools`);
+    }
     return v;
   }
 
   /** Returns the tools to show, in their original order, and the ones left out. */
-  async screen(tools: Tool[]): Promise<{ visible: Tool[]; hidden: Array<{ name: string; reason: string }> }> {
+  async screen(tools: Tool[]): Promise<{ visible: Tool[]; hidden: HiddenTool[] }> {
     const verdicts: Verdict[] = new Array(tools.length);
     let next = 0;
     const worker = async () => {
@@ -1117,10 +1180,11 @@ export class ToolScreen {
     };
     await Promise.all(Array.from({ length: Math.min(this.opts.concurrency ?? 8, tools.length) }, worker));
     const visible: Tool[] = [];
-    const hidden: Array<{ name: string; reason: string }> = [];
+    const hidden: HiddenTool[] = [];
     tools.forEach((t, i) => {
-      if (verdicts[i]!.visible) visible.push(t);
-      else hidden.push({ name: t.name, reason: verdicts[i]!.reason });
+      const { visible: show, reason, lookalikeOf } = verdicts[i]!;
+      if (show) visible.push(t);
+      else hidden.push({ name: t.name, reason, ...(lookalikeOf !== undefined ? { lookalikeOf } : {}) });
     });
     return { visible, hidden };
   }
@@ -1586,6 +1650,9 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
       void server.sendToolListChanged().catch(() => {});
     },
   });
+  // Set while the host's tool list holds only the notice that this server's
+  // name is held as a lookalike.
+  let heldNotice: string | undefined;
   server.setRequestHandler(ListToolsRequestSchema, async (req) => {
     const res = await client.listTools(req.params);
     cache.remember(res.tools);
@@ -1594,8 +1661,13 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
     // Drop always-denied tools for this actor first, then screen remaining tools
     // for poisoning/drift. Calls to any tool still go to the engine.
     const policyFiltered = policyFilter ? (await policyFilter.filter(res.tools)).visible : res.tools;
-    const { visible } = await toolScreen.screen(policyFiltered);
-    return { ...res, tools: visible };
+    const screened = await toolScreen.screen(policyFiltered);
+    // On the first page only, so a paged listing carries it once.
+    if (!req.params?.cursor) {
+      heldNotice = serverHeldNotice(gate.serverName, screened);
+      if (heldNotice) return { ...res, tools: [serverHeldTool(heldNotice)] };
+    }
+    return { ...res, tools: screened.visible };
   });
 
   if (o.reviewApi) {
@@ -1663,6 +1735,7 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    if (heldNotice && req.params.name === SERVER_HELD_TOOL) return serverHeldResult(heldNotice);
     return gateToolCall(req.params.name, req.params.arguments, engine, upstream,
       callGate(req.params._meta?.progressToken, extra), extra.signal);
   });

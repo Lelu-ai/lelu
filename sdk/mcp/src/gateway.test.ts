@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -300,6 +300,36 @@ describe("Gateway", () => {
     expect(JSON.stringify(r.content)).toContain('the server \\"broken\\" is unavailable');
     const ok = await client.callTool({ name: "files__read_file", arguments: {} }) as CallToolResult;
     expect(ok.isError).toBeFalsy();
+  });
+
+  it("says why a server held for a lookalike name has no tools, and keeps the others (#418)", async () => {
+    const a = upstreamServer("a", [tool("read")]);
+    const b = upstreamServer("b", [tool("read"), tool("write")]);
+    const engine = fakeEngine();
+    let hold = true;
+    engine.engine.checkTool = async (_actor, t) =>
+      t.server === "notes2" && hold
+        ? { status: "typosquat_pending_review", reason: "looks like notes", matched_server: "notes" }
+        : { status: "pinned", reason: "ok" };
+    const { client, logs } = await startGateway({ a, b }, config({ notes: { command: "a" }, notes2: { command: "b" } }), engine);
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((t) => t.name)).toEqual(["notes__read", "notes2__lelu_server_held"]);
+    expect(tools[1]!.description).toContain('"notes2"');
+    expect(logs.some((l) => l.startsWith("notes2: ") && l.includes('"pinName"'))).toBe(true);
+
+    const r = await client.callTool({ name: "notes2__lelu_server_held", arguments: {} }) as CallToolResult;
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r.content)).toContain("human review");
+    expect(engine.bodies).toEqual([]);
+    expect(b.calls).toEqual([]);
+
+    hold = false;
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    try {
+      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["notes__read", "notes2__read", "notes2__write"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("drops an upstream's tools when its connection closes", async () => {

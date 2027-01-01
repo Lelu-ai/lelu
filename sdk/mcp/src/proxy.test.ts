@@ -7,6 +7,7 @@ import {
   httpEngine,
   newProxySession,
   screenInstructions,
+  serverHeldNotice,
   screenPromptResult,
   screenResourceResult,
   screenToolResult,
@@ -634,6 +635,40 @@ describe("ToolScreen", () => {
     expect((await screen.screen([listed[0]!])).visible).toEqual([]);
     fail = false;
     expect((await screen.screen([listed[0]!])).visible).toEqual([listed[0]]);
+  });
+});
+
+describe("a server held for a lookalike name (#418)", () => {
+  const listed: Tool[] = ["read", "write"].map((name) => ({ name, inputSchema: { type: "object" as const } }));
+  const held: ToolCheckResult = {
+    status: "typosquat_pending_review", decision: "human_review", reason: 'looks like trusted server "notes"', matched_server: "notes",
+  };
+  const screenWith = async (check: (n: string) => ToolCheckResult, list = listed) => {
+    const logs: string[] = [];
+    const screen = new ToolScreen(fakeEngine(decision({}), { check: async (n) => check(n) }), { actor: "a", serverName: "notes2", log: (m) => logs.push(m) });
+    return { screened: await screen.screen(list), logs };
+  };
+
+  it("names both servers in the notice, and logs the steps once", async () => {
+    const { screened, logs } = await screenWith(() => held);
+    const notice = serverHeldNotice("notes2", screened)!;
+    expect(notice).toContain('"notes2"');
+    expect(notice).toContain('"notes"');
+    // The steps are for the user, not the model.
+    expect(notice).not.toContain("--server-name");
+    expect(notice).not.toContain("lelu-mcp approve");
+    const steps = logs.filter((l) => l.includes("--server-name"));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toContain("lelu-mcp approve");
+  });
+
+  it("gives no notice when a tool is visible, nothing is listed, or the tools are hidden for another reason", async () => {
+    const pinned: ToolCheckResult = { status: "pinned", reason: "ok" };
+    expect(serverHeldNotice("notes2", (await screenWith((n) => (n === "read" ? pinned : held))).screened)).toBeUndefined();
+    expect(serverHeldNotice("notes2", (await screenWith(() => held, [])).screened)).toBeUndefined();
+    const poisoned = await screenWith(() => ({ status: "poisoned", reason: "prompt injection detected" }));
+    expect(serverHeldNotice("notes2", poisoned.screened)).toBeUndefined();
+    expect(poisoned.logs.join()).not.toContain("--server-name");
   });
 });
 

@@ -69,6 +69,17 @@ type AgentAuthRequest struct {
 	// human_review. Policies read it as context.injection_score (when: and
 	// Cedar, a decimal there) or input.injection_score (Rego). See #217.
 	InjectionScore float64 `json:"injection_score,omitempty"`
+	// ValueLabels says what the MCP proxy recognized in the call's
+	// arguments: "secret" (a secret it saw a server return, or injected) or
+	// "untrusted" (text from tool output). Policies read it as
+	// context.value_labels (when: and Cedar, a set there) or
+	// input.value_labels (Rego). It is a claim by the caller, and an empty
+	// list doesn't prove the arguments are clean. See #219.
+	ValueLabels []string `json:"value_labels,omitempty"`
+	// CanaryTriggered is true when the arguments hold a canary token the MCP
+	// proxy planted in tool output. The engine sends such a call to review
+	// whatever the policy says; this lets a rule deny it instead (#219).
+	CanaryTriggered bool `json:"canary_triggered,omitempty"`
 	// Agent is the verified identity of the caller (#230), exposed to
 	// policy as agent (when:), input.agent (Rego) and context.agent
 	// (Cedar). See identity.go.

@@ -51,6 +51,8 @@ Cases file:
       confidence_source: logprobs    # optional: logprobs | consistency | self_reported
       injection_score: 0.3           # optional, 0-1: what policies read as
                                      # injection_score (the screen does not run)
+      value_labels: [secret]         # optional: secret | untrusted
+      canary_triggered: true         # optional, default false
       expect: allow                  # allow | review | deny | compute | read_only
     - name: big refunds need a human
       actor: billing_bot
@@ -90,6 +92,8 @@ type policyTestCase struct {
 	ProviderSignalPresent bool                   `yaml:"provider_signal_present,omitempty" json:"provider_signal_present"`
 	ConfidenceSource      string                 `yaml:"confidence_source,omitempty" json:"confidence_source,omitempty"`
 	InjectionScore        float64                `yaml:"injection_score,omitempty" json:"injection_score,omitempty"`
+	ValueLabels           []string               `yaml:"value_labels,omitempty" json:"value_labels,omitempty"`
+	CanaryTriggered       bool                   `yaml:"canary_triggered,omitempty" json:"canary_triggered,omitempty"`
 	Expect                string                 `yaml:"expect" json:"expect"`
 	ReasonContains        string                 `yaml:"reason_contains,omitempty" json:"reason_contains"`
 }
@@ -253,6 +257,11 @@ func readPolicyTestCases(path string) ([]policyTestCase, error) {
 		if !(c.InjectionScore >= 0 && c.InjectionScore <= 1) {
 			return nil, fmt.Errorf("%s: injection_score must be between 0 and 1", label)
 		}
+		for _, l := range c.ValueLabels {
+			if l != "secret" && l != "untrusted" {
+				return nil, fmt.Errorf("%s: value_labels may hold secret and untrusted (got %q)", label, l)
+			}
+		}
 		args, err := asJSONArgs(c.Args)
 		if err != nil {
 			return nil, fmt.Errorf("%s: args: %w", label, err)
@@ -284,6 +293,8 @@ func runPolicyTestCase(ctx context.Context, sim *simulate.Evaluator, eval *evalu
 		ProviderSignalPresent: c.ProviderSignalPresent,
 		ConfidenceSource:      c.ConfidenceSource,
 		InjectionScore:        c.InjectionScore,
+		ValueLabels:           c.ValueLabels,
+		CanaryTriggered:       c.CanaryTriggered,
 	}
 	if kind == "agent" {
 		conf := 1.0

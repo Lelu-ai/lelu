@@ -35,6 +35,9 @@ import (
 //	           confidence_source ("logprobs", "consistency", "self_reported";
 //	           "none" for humans), injection_score (decimal, the
 //	           prompt-injection screen's 0–1 score; 0.0 for humans),
+//	           value_labels (set of "secret" and "untrusted") and
+//	           canary_triggered (see AgentAuthRequest; empty and false for
+//	           humans),
 //	           args, code_tool, code_args, code_args_size, and agent (the
 //	           caller's verified identity and claims, a record; see
 //	           identity.go), user (the verified user it acts for, the same
@@ -199,6 +202,8 @@ func (c *cedarPolicy) EvaluateHuman(_ context.Context, req AuthRequest) (*Decisi
 		"provider_signal_present": types.False,
 		"confidence_source":       types.String("none"),
 		"injection_score":         cedarConfidence(0),
+		"value_labels":            types.NewSet(),
+		"canary_triggered":        types.False,
 	}
 	return c.authorize(types.NewEntityUID("User", types.String(req.UserID)), req.Action, req.Resource, ctx), nil
 }
@@ -209,6 +214,10 @@ func (c *cedarPolicy) EvaluateAgent(_ context.Context, req AgentAuthRequest) (*D
 	codeSet := make([]types.Value, 0, len(code))
 	for _, s := range code {
 		codeSet = append(codeSet, types.String(s))
+	}
+	labels := make([]types.Value, 0, len(req.ValueLabels))
+	for _, l := range req.ValueLabels {
+		labels = append(labels, types.String(l))
 	}
 	tier := req.TrustTier
 	if tier == "" {
@@ -229,6 +238,8 @@ func (c *cedarPolicy) EvaluateAgent(_ context.Context, req AgentAuthRequest) (*D
 		"provider_signal_present": types.Boolean(req.ProviderSignalPresent),
 		"confidence_source":       types.String(req.confidenceSource()),
 		"injection_score":         cedarConfidence(req.InjectionScore),
+		"value_labels":            types.NewSet(labels...),
+		"canary_triggered":        types.Boolean(req.CanaryTriggered),
 		"args":                    cedarRecord(req.Args),
 		"code_tool":               types.Boolean(codeTool),
 		"code_args":               types.NewSet(codeSet...),

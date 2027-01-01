@@ -43,6 +43,7 @@ const (
 	excludeQuorum                 = "quorum"
 	excludeRecentDenials          = "recent_denials"
 	excludeActorUnverified        = "actor_unverified"
+	excludeDataflow               = "dataflow"
 )
 
 // autoApproveFacts is everything the exclusions read, gathered from the
@@ -66,6 +67,9 @@ type autoApproveFacts struct {
 	// actorUnverified: LELU_REQUIRE_VERIFIED_ACTOR=review held the call
 	// because no token proved who the agent is (#230).
 	actorUnverified bool
+	// dataflow: the MCP proxy recognized a canary token, a secret or text
+	// from tool output in the arguments (#219).
+	dataflow bool
 }
 
 // autoApproveExclusions lists every cause that rules auto-approval out. An
@@ -97,6 +101,7 @@ func autoApproveExclusions(f autoApproveFacts) []string {
 	add(f.approvalsRequired > 1, excludeQuorum)
 	add(f.recentDenials > 0, excludeRecentDenials)
 	add(f.actorUnverified, excludeActorUnverified)
+	add(f.dataflow, excludeDataflow)
 	return out
 }
 

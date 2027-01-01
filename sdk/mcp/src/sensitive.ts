@@ -98,10 +98,11 @@ interface Rule {
   type: string;
   re: RegExp;
   /**
-   * What to put in place of a match, or undefined to leave it. `hide` makes the
-   * placeholder. Default: hide the whole match.
+   * What to put in place of a match, or undefined to leave it. `hide` takes
+   * the sensitive part of the match and makes the placeholder. Default: hide
+   * the whole match.
    */
-  replace?: (m: string[], hide: () => string) => string | undefined;
+  replace?: (m: string[], hide: (value: string) => string) => string | undefined;
 }
 
 /**
@@ -124,7 +125,7 @@ const SECRET_RULES: Rule[] = [
   {
     type: "aws_secret_key",
     re: new RegExp(`((?:secret_?access_?key|session_?token)(?:${QUOTE})?\\s{0,3}[=:]\\s{0,3}(?:${QUOTE})?)([A-Za-z0-9/+=]{40,4096})`, "gi"),
-    replace: (m, hide) => m[1] + hide(),
+    replace: (m, hide) => m[1] + hide(m[2]!),
   },
   token("github_token", "gh[pousr]_", "[A-Za-z0-9]{36,255}"),
   token("github_token", "github_pat_", "[A-Za-z0-9_]{40,255}"),
@@ -148,7 +149,7 @@ const SECRET_RULES: Rule[] = [
     // class ("sk-loading-indicator-container"), so a digit is needed too.
     type: "api_key",
     re: new RegExp(at(START_WORD, "sk-") + String.raw`[A-Za-z0-9_\-]{20,512}`, "g"),
-    replace: (m, hide) => (hasLetterAndDigit(m[0]!.slice(3)) ? hide() : undefined),
+    replace: (m, hide) => (hasLetterAndDigit(m[0]!.slice(3)) ? hide(m[0]!) : undefined),
   },
   {
     type: "jwt",
@@ -157,17 +158,17 @@ const SECRET_RULES: Rule[] = [
   {
     type: "auth_header",
     re: new RegExp(`(authorization(?:${QUOTE})?\\s{0,3}[:=]\\s{0,3}(?:${QUOTE})?(?:basic|token|bearer)[ \\t]{1,3})([^\\s"'\\\\]{8,8192})`, "gi"),
-    replace: (m, hide) => (isStandIn(m[2]!) ? undefined : m[1] + hide()),
+    replace: (m, hide) => (isStandIn(m[2]!) ? undefined : m[1] + hide(m[2]!)),
   },
   {
     type: "bearer_token",
     re: new RegExp(`(${at(START, "bearer")}[ \\t]{1,3})([A-Za-z0-9._~+/=\\-]{20,8192})`, "gi"),
-    replace: (m, hide) => (hasLetterAndDigit(m[2]!) ? m[1] + hide() : undefined),
+    replace: (m, hide) => (hasLetterAndDigit(m[2]!) ? m[1] + hide(m[2]!) : undefined),
   },
   {
     type: "url_password",
     re: /((?<=[a-z0-9]):\/\/[^\s/:@"'\\]{0,128}:)([^\s/@"'\\]{3,256})(?=@)/gi,
-    replace: (m, hide) => (isStandIn(m[2]!) ? undefined : m[1] + hide()),
+    replace: (m, hide) => (isStandIn(m[2]!) ? undefined : m[1] + hide(m[2]!)),
   },
   {
     // DB_PASSWORD=…, export API_KEY="…", POSTGRES_PASSWORD: …
@@ -182,7 +183,7 @@ const SECRET_RULES: Rule[] = [
       if (isStandIn(value) || isSameWord(name!, value) || (sep === ":" && /^[-?+=]/.test(value))) return undefined;
       // `TOKEN = SomeName` with spaces is code; `TOKEN=SomeName` is an env file.
       if (bare !== undefined && (isCode(bare) || (/\s/.test(sep!) && /^[A-Za-z_]+[;,]?$/.test(bare) && sep!.includes("=")))) return undefined;
-      return `${name}${sep}${quote ?? ""}${hide()}${quote ?? ""}`;
+      return `${name}${sep}${quote ?? ""}${hide(value)}${quote ?? ""}`;
     },
   },
   {
@@ -191,7 +192,7 @@ const SECRET_RULES: Rule[] = [
     re: new RegExp(`(\\\\?"[A-Za-z0-9_.\\-]{1,64}\\\\?"\\s{0,3}:\\s{0,3}\\\\?")([^"\\\\\\s]{6,8192})(?=\\\\?")`, "g"),
     replace: (m, hide) => {
       const field = /"([^"\\]+)/.exec(m[1]!)![1]!;
-      return SECRET_FIELD_RE.test(field) && !isStandIn(m[2]!) ? m[1] + hide() : undefined;
+      return SECRET_FIELD_RE.test(field) && !isStandIn(m[2]!) ? m[1] + hide(m[2]!) : undefined;
     },
   },
 ];
@@ -207,7 +208,7 @@ const MAX_PEM = 64 * 1024;
  * END line that never comes would rescan the text for every BEGIN. A BEGIN
  * line with no key after it (source code, docs) is left alone.
  */
-function redactPrivateKeys(text: string, hide: (type: string) => string): string {
+function redactPrivateKeys(text: string, hide: (type: string, value: string) => string): string {
   let out = "";
   let pos = 0;
   let nextEnd: { at: number; after: number } | undefined;
@@ -228,7 +229,7 @@ function redactPrivateKeys(text: string, hide: (type: string) => string): string
       if (!b) continue;
       stop = body + b[0].length;
     }
-    out += text.slice(pos, m.index) + hide("private_key");
+    out += text.slice(pos, m.index) + hide("private_key", text.slice(m.index, stop));
     pos = stop;
     PEM_BEGIN_RE.lastIndex = stop;
   }
@@ -273,7 +274,7 @@ function longest(minLength: number, valid: (s: string) => boolean): Rule["replac
   return (m, hide) => {
     let s = m[0]!;
     while (s.length >= minLength) {
-      if (valid(s)) return hide() + m[0]!.slice(s.length);
+      if (valid(s)) return hide(s) + m[0]!.slice(s.length);
       s = s.slice(0, Math.max(s.lastIndexOf(" "), s.lastIndexOf("-"), 0));
     }
     return undefined;
@@ -291,23 +292,27 @@ const PII_RULES: Rule[] = [
       `(?:(?<![\\w+\\\\])|${AFTER_ESCAPE})(?:\\+[1-9]\\d{0,2}(?:[ .\\-]?\\(?\\d{1,4}\\)?){2,6}|\\(\\d{3}\\) ?\\d{3}[\\-. ]\\d{4}|\\d{3}[\\-.]\\d{3}[\\-.]\\d{4})(?![\\w\\-])`, "g"),
     replace: (m, hide) => {
       const n = m[0]!.replace(/\D/g, "").length;
-      return n >= 8 && n <= 15 ? hide() : undefined;
+      return n >= 8 && n <= 15 ? hide(m[0]!) : undefined;
     },
   },
 ];
 
 // ─── Entry points ────────────────────────────────────────────────────────────
 
-function redact(text: string, mode: RedactMode, counts: RedactionCounts): string {
+/** Called with each value as it is replaced. */
+type OnFound = (value: string) => void;
+
+function redact(text: string, mode: RedactMode, counts: RedactionCounts, found?: OnFound): string {
   if (mode === "off" || text === "") return text;
-  const hide = (type: string): string => {
+  const hide = (type: string, value: string): string => {
     counts[type] = (counts[type] ?? 0) + 1;
+    found?.(value);
     return placeholder(type);
   };
   let out = redactPrivateKeys(text, hide);
   for (const rule of mode === "all" ? [...SECRET_RULES, ...PII_RULES] : SECRET_RULES) {
     out = out.replace(rule.re, (...m: string[]) =>
-      (rule.replace ? rule.replace(m, () => hide(rule.type)) : hide(rule.type)) ?? m[0]!);
+      (rule.replace ? rule.replace(m, (value) => hide(rule.type, value)) : hide(rule.type, m[0]!)) ?? m[0]!);
   }
   return out;
 }
@@ -319,16 +324,19 @@ export function redactSensitive(text: string, mode: RedactMode): { text: string;
 }
 
 /** The same for every string in a JSON value. A field's name counts too: {"password": "…"}. */
-export function redactSensitiveDeep(value: unknown, mode: RedactMode): { value: unknown; counts: RedactionCounts } {
+export function redactSensitiveDeep(
+  value: unknown, mode: RedactMode, found?: OnFound,
+): { value: unknown; counts: RedactionCounts } {
   const counts: RedactionCounts = {};
   const walk = (v: unknown, field?: string): unknown => {
     if (typeof v === "string") {
       if (field !== undefined && v.length >= 6 && !/\s/.test(v) && !isStandIn(v) &&
           (SECRET_FIELD_RE.test(field) || new RegExp(`^(?:[A-Z][A-Z0-9_]*_)?(?:${SECRET_NAME})$`).test(field))) {
         counts["secret_value"] = (counts["secret_value"] ?? 0) + 1;
+        found?.(v);
         return placeholder("secret_value");
       }
-      return redact(v, mode, counts);
+      return redact(v, mode, counts, found);
     }
     if (Array.isArray(v)) return v.map((item) => walk(item));
     if (v && typeof v === "object") {
@@ -337,6 +345,20 @@ export function redactSensitiveDeep(value: unknown, mode: RedactMode): { value: 
     return v;
   };
   return { value: mode === "off" ? value : walk(value), counts };
+}
+
+/** The secrets "secrets" mode would replace in `text`, whatever mode is in use. */
+export function findSecrets(text: string): string[] {
+  const out: string[] = [];
+  redact(text, "secrets", {}, (value) => out.push(value));
+  return out;
+}
+
+/** The same for a JSON value. */
+export function findSecretsDeep(value: unknown): string[] {
+  const out: string[] = [];
+  redactSensitiveDeep(value, "secrets", (v) => out.push(v));
+  return out;
 }
 
 /** "3 values (email ×2, jwt)", or undefined when nothing was replaced. */

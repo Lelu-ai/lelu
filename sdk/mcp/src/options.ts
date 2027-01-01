@@ -7,10 +7,10 @@
 /** Options that take no value. */
 const BOOLEAN = {
   engine: ["no-local", "allow-insecure-engine"],
-  proxy: ["allow-insecure-http", "no-scan-output", "approve-in-chat"],
+  proxy: ["allow-insecure-http", "no-scan-output", "no-canaries", "no-value-labels", "approve-in-chat"],
   add: ["cursor", "claude", "open-code", "vscode", "manual", "write"],
   "reviewer-key": ["stdin", "allow-pipe"],
-  gateway: ["no-scan-output", "approve-in-chat"],
+  gateway: ["no-scan-output", "no-canaries", "no-value-labels", "approve-in-chat"],
   setup: ["claude", "codex", "uninstall", "yes", "dry-run"],
   audit: ["json", "html", "report", "dry-run", "allow-insecure-engine"],
   approve: [],

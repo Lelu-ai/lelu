@@ -25,6 +25,27 @@ var knownAgentAuthorizeFields = map[string]bool{
 	"args":              true,
 	"mcp_tool":          true,
 	"original_request":  true,
+	"value_labels":      true,
+	"canary_triggered":  true,
+}
+
+// knownValueLabels are the labels the MCP proxy sends (#219). Anything else
+// is refused, so a typo can't leave a policy rule silently unmatched.
+var knownValueLabels = map[string]bool{"secret": true, "untrusted": true}
+
+const maxValueLabels = 32
+
+// valueLabelsError says what is wrong with a request's value_labels, or "".
+func valueLabelsError(labels []string) string {
+	if len(labels) > maxValueLabels {
+		return fmt.Sprintf(`"value_labels" may contain at most %d entries`, maxValueLabels)
+	}
+	for _, l := range labels {
+		if !knownValueLabels[l] {
+			return fmt.Sprintf(`invalid "value_labels" entry %.64q: must be "secret" or "untrusted"`, l)
+		}
+	}
+	return ""
 }
 
 // reservedActionError explains why a request naming an engine-only action was
@@ -92,6 +113,9 @@ func decodeAndValidateAgentAuthorizeRequest(r *http.Request, hasIdentityReg bool
 	}
 	if audit.IsReservedAction(req.Action) {
 		return agentAuthorizeRequest{}, reservedActionError(req.Action)
+	}
+	if msg := valueLabelsError(req.ValueLabels); msg != "" {
+		return agentAuthorizeRequest{}, msg
 	}
 
 	return req, ""

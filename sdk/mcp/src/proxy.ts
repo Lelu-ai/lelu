@@ -34,6 +34,9 @@
  *                   pointing at hosts that aren't allowlisted
  *   resources       resource text, once the read is authorized, is handled like
  *                   tool output
+ *   dataflow        each wrapper carries a canary, and what comes back is
+ *                   fingerprinted, so a later call that repeats it is reported
+ *                   to the engine (dataflow.ts)
  *   prompts         prompt text is scanned and stripped of images, and wrapped
  *                   with a warning only when flagged
  */
@@ -63,6 +66,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { askInChat, httpReviewApi, type ReviewApi } from "./chat-approval.js";
 import { EngineHttpError, engineStatusError, nonJsonError, readEngineBody } from "./engine-http.js";
+import { DataflowTracker, type ValueLabel } from "./dataflow.js";
 import { stripImages, stripImagesDeep, wrapUntrusted, type UntrustedTag } from "./sanitize.js";
 import { containsPlaceholder, describeRedactions, redactSensitive, redactSensitiveDeep, type RedactMode } from "./sensitive.js";
 import { connectUpstream, normalizeServerUrl, withInjectedHeaders, type UpstreamSpec } from "./upstream.js";
@@ -93,6 +97,10 @@ export interface ProxyAuthorizeBody {
   mcp_tool?: McpToolDefinition;
   /** Set for a resource read, so the audit event names what was read. */
   resource?: Record<string, string>;
+  /** What the arguments repeat from earlier output (dataflow.ts). Absent when nothing was recognized. */
+  value_labels?: ValueLabel[];
+  /** Set when the arguments hold a canary from wrapped output. */
+  canary_triggered?: true;
 }
 
 /** The body of POST /v1/scan/output. */
@@ -395,10 +403,18 @@ export interface ProxySession {
   taintReportState?: "pending" | "sent" | "unsupported" | "failed";
   /** Whether a failed round has been logged, so later failures stay quiet. */
   taintReportFailureLogged?: boolean;
+  /** Follows output into later arguments. Unset when canaries and value labels are both off. */
+  dataflow?: DataflowTracker;
 }
 
 export function newProxySession(): ProxySession {
   return { id: randomUUID() };
+}
+
+/** Gives the session a dataflow tracker, unless it has one or both mechanisms are off. */
+export function trackDataflow(session: ProxySession, o: { canaries?: boolean; valueLabels?: boolean }): void {
+  if (session.dataflow || (o.canaries === false && o.valueLabels === false)) return;
+  session.dataflow = new DataflowTracker(o);
 }
 
 /** The source the proxy's taint reports carry. */
@@ -549,6 +565,10 @@ export interface GateOptions extends OutputScreenOptions {
   injectCredentials?: InjectCredentialSpec[];
   /** User/tenant ID for vault credential lookup (default "default"). */
   userId?: string;
+  /** Put a canary in each output wrapper and look for it in arguments. Default true. */
+  canaries?: boolean;
+  /** Label arguments that repeat a secret or text from earlier output. Default true. */
+  valueLabels?: boolean;
   /**
    * Extra fields sent as the authorize request's `resource` map (policy sees
    * them as context.resource). The gateway sets mcp_server and mcp_label_* so
@@ -582,6 +602,25 @@ export function mcpToolDefinition(def: Tool, serverName: string): McpToolDefinit
   };
 }
 
+/** The authorize fields that say what `args` repeats from earlier output. */
+function dataflowFields(
+  action: string,
+  args: unknown,
+  opts: GateOptions,
+): Pick<ProxyAuthorizeBody, "value_labels" | "canary_triggered"> {
+  const found = opts.session?.dataflow?.inspect(args);
+  if (!found) return {};
+  const log = opts.log ?? (() => {});
+  if (found.canarySources.length > 0) {
+    log(`${action}: the arguments contain a canary from ${found.canarySources.join(", ")}`);
+  }
+  if (found.labels.includes("secret")) log(`${action}: the arguments contain a secret from earlier output`);
+  return {
+    ...(found.labels.length > 0 ? { value_labels: found.labels } : {}),
+    ...(found.canarySources.length > 0 ? { canary_triggered: true as const } : {}),
+  };
+}
+
 export function authorizeBody(def: Tool, args: Record<string, unknown>, opts: GateOptions): ProxyAuthorizeBody {
   const actingFor = opts.userId ?? (opts.injectCredentials?.length ? "default" : undefined);
   return {
@@ -593,6 +632,7 @@ export function authorizeBody(def: Tool, args: Record<string, unknown>, opts: Ga
     ...(opts.session ? { session_id: opts.session.id } : {}),
     ...(opts.resourceFields && Object.keys(opts.resourceFields).length > 0 ? { resource: { ...opts.resourceFields } } : {}),
     mcp_tool: mcpToolDefinition(def, opts.serverName),
+    ...dataflowFields(def.name, args, opts),
   };
 }
 
@@ -621,14 +661,16 @@ export function resourceArgs(uri: string): Record<string, string> {
 }
 
 export function resourceAuthorizeBody(uri: string, opts: GateOptions): ProxyAuthorizeBody {
+  const args = resourceArgs(uri);
   return {
     actor: opts.actor,
     action: READ_RESOURCE_ACTION,
     resource: { ...(opts.resourceFields ?? {}), uri, server: opts.serverName },
-    args: resourceArgs(uri),
+    args,
     ...(opts.userId ? { acting_for: opts.userId } : {}),
     ...(opts.confidence !== undefined ? { confidence: opts.confidence } : {}),
     ...(opts.session ? { session_id: opts.session.id } : {}),
+    ...dataflowFields(READ_RESOURCE_ACTION, args, opts),
   };
 }
 
@@ -696,6 +738,8 @@ const DEFAULT_REDACT: RedactMode = "secrets";
  */
 async function screenText(original: string, target: ScreenTarget, engine: ProxyEngine, opts: OutputScreenOptions): Promise<Screened> {
   const log = opts.log ?? (() => {});
+  const dataflow = opts.session?.dataflow;
+  dataflow?.recordSecrets(original, opts.redactSecrets);
   const { text, counts } = redactSensitive(redactTextSecrets(original, opts.redactSecrets), opts.redactOutput ?? DEFAULT_REDACT);
   const redacted = describeRedactions(counts);
   if (redacted) log(`${target.source}: replaced ${redacted}`);
@@ -725,7 +769,9 @@ async function screenText(original: string, target: ScreenTarget, engine: ProxyE
     notices.push(`[Lelu note: ${redacted} replaced with [lelu-redacted:…] placeholders. The real values are not shown; do not write the placeholders back.]`);
   }
   if (!target.alwaysWrap && !detected) return { text: stripped.text, detected };
-  return { text: wrapUntrusted(target.tag, target.attrs, stripped.text, notices), detected };
+  dataflow?.recordUntrusted(stripped.text);
+  const attrs = { ...target.attrs, canary: dataflow?.plantCanary(target.source) };
+  return { text: wrapUntrusted(target.tag, attrs, stripped.text, notices), detected };
 }
 
 type ContentBlock = CallToolResult["content"][number];
@@ -799,6 +845,7 @@ export async function screenToolResult(
 
   if (result.structuredContent !== undefined) {
     const log = opts.log ?? (() => {});
+    opts.session?.dataflow?.recordSecrets(result.structuredContent, opts.redactSecrets);
     const { value: structured, counts } = redactSensitiveDeep(
       redactDeepSecrets(result.structuredContent, opts.redactSecrets), opts.redactOutput ?? DEFAULT_REDACT);
     const redacted = describeRedactions(counts);
@@ -821,6 +868,8 @@ export async function screenToolResult(
     } else {
       const removed: string[] = [];
       out.structuredContent = stripImagesDeep(structured, opts.imageAllowlist ?? [], removed) as Record<string, unknown>;
+      // No canary here: an extra field could break the tool's outputSchema.
+      opts.session?.dataflow?.recordUntrusted(out.structuredContent);
       if (removed.length) log(`tool "${tool}": removed images from ${[...new Set(removed)].join(", ")} in structured output`);
     }
   }
@@ -1229,6 +1278,14 @@ async function obtainVerdict(
     log(`${name}: approved in review ${d.review_id}; forwarding`);
     return { decision: d, approved: true };
   }
+  // An engine that knows canary_triggered never just allows the call. One that
+  // doesn't ignores the field, and there is no review to wait for. In shadow
+  // mode everything is let through, and a redirect runs the policy's arguments.
+  if (body.canary_triggered && d.allowed === true && !d.shadow_mode && !d.redirect && !d.compute) {
+    log(`${name}: blocked, the engine allowed a call whose arguments contain a canary; it may be too old to hold one`);
+    return refuse("the arguments contain a canary from untrusted tool output, which needs human review, " +
+      "and this Lelu engine is too old to hold the call for one", d.trace_id);
+  }
   return { decision: d, approved: false };
 }
 
@@ -1459,6 +1516,7 @@ export async function createProxyServer(client: Client, o: ProxyServerOptions): 
   const upstreamInfo = client.getServerVersion();
 
   const session = o.session ?? newProxySession();
+  trackDataflow(session, o.gate);
   log(`session_id ${session.id}`);
   const gate: Omit<GateOptions, "log" | "onWaiting"> = { ...o.gate, session };
   const screenOpts: OutputScreenOptions = { ...gate, log };

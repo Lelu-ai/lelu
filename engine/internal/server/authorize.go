@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,6 +169,11 @@ type agentAuthorizeRequest struct {
 	// auto_approve: task_aligned (#380), and it is a claim by the caller:
 	// see docs/TASK_ALIGNED_AUTO_APPROVE.md.
 	OriginalRequest string `json:"original_request,omitempty"`
+	// ValueLabels ("secret", "untrusted") and CanaryTriggered say what the
+	// MCP proxy recognized in the arguments as coming from tool output
+	// (#219). Labels are for policy to act on; a canary always needs a human.
+	ValueLabels     []string `json:"value_labels,omitempty"`
+	CanaryTriggered bool     `json:"canary_triggered,omitempty"`
 
 	// injectionReview is set by checkPromptInjection when the screen found a
 	// low-confidence injection signal. The request still goes through the
@@ -195,6 +201,13 @@ type agentAuthorizeRequest struct {
 	// unverifiedReview: the actor is not verified and
 	// LELU_REQUIRE_VERIFIED_ACTOR=review, so the call needs a human.
 	unverifiedReview bool
+}
+
+// carriesSecret reports whether the MCP proxy recognized a secret in the
+// arguments (#219). A standing grant doesn't cover such a call: it was given
+// for the action, not for sending this out.
+func (r agentAuthorizeRequest) carriesSecret() bool {
+	return slices.Contains(r.ValueLabels, "secret")
 }
 
 type agentAuthorizeResponse struct {
@@ -654,6 +667,10 @@ func (h *Handler) checkPromptInjection(w http.ResponseWriter, r *http.Request, r
 	return true, nil, score
 }
 
+// canaryReviewReason is the decision reason for a call whose arguments hold a
+// canary token the MCP proxy planted in tool output (#219).
+const canaryReviewReason = "the arguments contain a canary token from untrusted tool output, so data from that output is being sent on; human review required"
+
 // injectionReviewReason is the decision reason for a low-confidence
 // injection hit routed to review.
 func injectionReviewReason(hit injection.Result) string {
@@ -897,6 +914,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		ConfidenceSource:      string(confSource),
 		// Lets a rule act on a score below the screen's review band (#217).
 		InjectionScore: req.injectionScore,
+		// Where the argument values came from, as the MCP proxy saw it (#219).
+		ValueLabels:     req.ValueLabels,
+		CanaryTriggered: req.CanaryTriggered,
 	})
 	policyLatency := ms(policyStart)
 	if err != nil {
@@ -1012,6 +1032,15 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		}
 		mcpEscalated = true
 	}
+	// A canary token in the arguments shows that untrusted tool output was
+	// copied into this call (#219), so it needs a human in the same way.
+	if req.CanaryTriggered {
+		if merged := moreRestrictive(finalOutcome, outcomeReview); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = canaryReviewReason
+		}
+		mcpEscalated = true
+	}
 	// The same holds when the injection score is what raised the risk
 	// outcome (#217).
 	if riskDec.InjectionRaised {
@@ -1039,6 +1068,9 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if req.injectionReview != nil {
 		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 	}
+	if req.CanaryTriggered {
+		whyChecks.add("canary", outcomeReview, canaryReviewReason)
+	}
 	if req.unverifiedReview {
 		whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
 	}
@@ -1050,7 +1082,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || riskDec.InjectionRaised || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || riskDec.InjectionRaised || req.CanaryTriggered || req.carriesSecret() || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
 	grantApplied := false
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
@@ -1083,6 +1115,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			requestInjection:  reqInjection,
 			requestUnscreened: reqUnscreened,
 			actorUnverified:   req.unverifiedReview,
+			dataflow:          req.CanaryTriggered || len(req.ValueLabels) > 0,
 		})
 		if taskAlign.AutoApproved && finalOutcome == outcomeReview {
 			finalOutcome = outcomeAllow
@@ -1528,6 +1561,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if req.injectionReview != nil {
 			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 		}
+		if req.CanaryTriggered {
+			whyChecks.add("canary", outcomeReview, canaryReviewReason)
+		}
 		if req.unverifiedReview {
 			whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
 		}
@@ -1605,6 +1641,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
 	}
+	// So does a canary token in the arguments (#219).
+	if req.CanaryTriggered && mcpOut.severity() < outcomeReview.severity() {
+		mcpOut, mcpReason = outcomeReview, canaryReviewReason
+	}
 	// So does LELU_REQUIRE_VERIFIED_ACTOR=review for an unverified actor.
 	if req.unverifiedReview && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, unverifiedActorReviewReason
@@ -1654,6 +1694,9 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if req.injectionReview != nil {
 		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
 	}
+	if req.CanaryTriggered {
+		whyChecks.add("canary", outcomeReview, canaryReviewReason)
+	}
 	whyChecks.add("session_taint", taintOut, taintReason)
 	if req.unverifiedReview {
 		whyChecks.add("actor_verification", outcomeReview, unverifiedActorReviewReason)
@@ -1662,13 +1705,13 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		whyChecks.add("read_only_write", outcomeDeny, readOnlyWriteBlockedReason(req.Action))
 	}
 
-	// Same standing-grant rule as the main path. A tainted egress is never
-	// covered by a standing grant.
+	// Same standing-grant rule as the main path. A tainted egress, or a call
+	// that carries a secret, is never covered by a standing grant.
 	approvalsRequired := 0
 	if policyReview {
 		approvalsRequired = policyApprovals
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
+	grantEligible := grantableReview(mcpOut != outcomeAllow || req.carriesSecret() || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
 	if requiresReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, req.actorVerified); g != nil {
 			requiresReview = false
@@ -1766,6 +1809,8 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		// No confidence was supplied (#378).
 		ConfidenceSource: string(confidence.SourceNone),
 		InjectionScore:   req.injectionScore,
+		ValueLabels:      req.ValueLabels,
+		CanaryTriggered:  req.CanaryTriggered,
 	})
 	if err != nil || dec == nil {
 		return false, false, "", "", 0, false, 0, ""

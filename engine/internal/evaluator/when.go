@@ -38,7 +38,11 @@ import (
 //	                               "self_reported" or "none"; "none" on
 //	                               the human path) and injection_score
 //	                               (double: the prompt-injection screen's
-//	                               0–1 score; 0 on the human path)
+//	                               0–1 score; 0 on the human path),
+//	                               value_labels (list(string): "secret"
+//	                               and "untrusted", what the MCP proxy
+//	                               recognized in the arguments; [] when
+//	                               none) and canary_triggered (bool)
 //
 // agent (map(string, dyn)), the caller's verified identity: verified,
 // method, id, issuer, issuer_name, subject, tenant and claims (see
@@ -164,6 +168,11 @@ func agentWhenInput(req AgentAuthRequest) whenInput {
 			// The prompt-injection screen's 0–1 score, e.g. when:
 			// 'context.injection_score > 0.2' → human_review (#217).
 			"injection_score": req.InjectionScore,
+			// Where the argument values came from, as the MCP proxy saw
+			// it, e.g. when: '"secret" in context.value_labels' →
+			// human_review (#219).
+			"value_labels":     codeArgsOrEmpty(req.ValueLabels),
+			"canary_triggered": req.CanaryTriggered,
 			// No verified user came with the call: the agent runs in the
 			// background (#231), e.g. when: 'context.user_absent' →
 			// human_review.
@@ -184,6 +193,8 @@ func humanWhenInput(req AuthRequest) whenInput {
 			"provider_signal_present": false,
 			"confidence_source":       "none",
 			"injection_score":         0.0,
+			"value_labels":            []string{},
+			"canary_triggered":        false,
 		},
 	}
 }

@@ -146,7 +146,8 @@ func (h *Handler) createGrantFromApproval(ctx context.Context, item *queue.Revie
 
 // grantableReview reports whether a human_review decision may be satisfied by
 // a standing grant. It may not when an MCP tool check flagged the call (drift,
-// typosquatting, a destructive annotation, an injected description), when the
+// typosquatting, a destructive annotation, an injected description) or its
+// arguments carry a canary or a secret from earlier output, when the
 // actor is in a denial spike, or when the matched rule needs more than one
 // approval: each of those is a reason a person should look at this call, not
 // one they approved earlier.

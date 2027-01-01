@@ -122,6 +122,8 @@ with `delegator_verified`. Two things differ:
   `/v1/agent/authorize` would use the token's agent instead. The
   `can_delegate` rules used are those of the policy scope, if there is one.
 
+What the token it returns does is in [DELEGATION.md](DELEGATION.md).
+
 ## Verified claims in policy: `agent.*`
 
 Every policy language sees the same identity:

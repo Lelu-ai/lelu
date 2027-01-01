@@ -358,9 +358,12 @@ without a verified identity sign the same bytes as before
 
 `delegation_chain` lists who a call was made for and through whom: the user
 (from a verified `X-Lelu-User-Token` or the claimed `acting_for`), the agents
-named in the user token's `act` claim, and the calling agent, each with
-`role`, `id`, `issuer`, `verified` and `source`. It is left out when the call
-names no user ([ON_BEHALF_OF.md](ON_BEHALF_OF.md)).
+named in the user token's `act` claim, the agents that delegated the call, and
+the calling agent, each with `role`, `id`, `issuer`, `verified` and `source`.
+An agent that delegated the call also has the `token_id` of the delegation
+([DELEGATION.md](DELEGATION.md)); a log with one needs a `lelu-cli` at least as
+new as the engine that wrote it. The chain is left out when the call names no
+user and isn't delegated ([ON_BEHALF_OF.md](ON_BEHALF_OF.md)).
 
 `source` and `enforced: false` mark an event imported from another system's
 log ([HOSTED_ASSISTANT_COMPLIANCE.md](HOSTED_ASSISTANT_COMPLIANCE.md)). Both

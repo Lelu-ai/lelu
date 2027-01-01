@@ -169,6 +169,9 @@ and through whom, as `delegation_chain`:
   false`).
 - Then the agents the user token's RFC 8693 `act` claim names, first delegate
   first (`source: act`: asserted by the user token's issuer).
+- Then, for a call made with a delegation token, the agents that delegated it,
+  first delegator first (`source: delegation`, with the `token_id` each one
+  issued); see [DELEGATION.md](DELEGATION.md).
 - Last, the calling agent, with how it was proven (`token`, `registry`,
   `agent_key`, or `claimed`). An `act` entry naming the caller itself is
   merged into this link.
@@ -176,7 +179,7 @@ and through whom, as `delegation_chain`:
 
 The chain is part of the signed receipt
 ([AUDIT_RECEIPTS.md](AUDIT_RECEIPTS.md)). It is left out when the call names
-no user, so those events are unchanged.
+no user and isn't delegated, so those events are unchanged.
 
 ## Related
 

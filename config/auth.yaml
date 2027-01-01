@@ -620,8 +620,9 @@ agent_scopes:
 
   # ── Multi-agent delegation example ──────────────────────────────────────────
   # orchestrator_agent can delegate a constrained sub-scope to research_agent.
-  # research_agent receives a child JIT token capped to: [research, read_reports]
-  # and capped to 300 s TTL, only when orchestrator's confidence ≥ 85%.
+  # Calls research_agent makes with the token (X-Lelu-Delegation-Token) are held
+  # to scoped_to and to what orchestrator_agent may do itself, for at most 300 s.
+  # Delegating needs a confidence of at least 85%. See docs/DELEGATION.md.
   orchestrator_agent:
     inherits: finance_manager
     constraints:
@@ -630,8 +631,7 @@ agent_scopes:
     can_delegate:
       - to: research_agent
         scoped_to:
-          - research
-          - read_reports
+          - view_invoices
         max_ttl_seconds: 300
         require_confidence_above: 0.85
     deny:

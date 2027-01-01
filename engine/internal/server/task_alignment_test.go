@@ -319,6 +319,7 @@ func TestAutoApproveExclusions(t *testing.T) {
 		excludeOriginalRequestScreen: func(f *autoApproveFacts) { f.requestUnscreened = true },
 		excludeActorUnverified:       func(f *autoApproveFacts) { f.actorUnverified = true },
 		excludeDataflow:              func(f *autoApproveFacts) { f.dataflow = true },
+		excludeDelegation:            func(f *autoApproveFacts) { f.delegation = true },
 	} {
 		f := clean
 		mutate(&f)

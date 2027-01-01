@@ -115,6 +115,9 @@ when the audit record doesn't hold what the decision depended on:
 - **Other request fields.** `acting_for` and `scope` are not in the audit
   record. Replay evaluates without them, so a policy keyed on a scope name
   rather than the actor name may replay differently.
+- **Delegations.** A call made with a delegation token is replayed under the
+  calling agent's own policy only, so one the delegation denied may replay as
+  allowed ([DELEGATION.md](DELEGATION.md)).
 
 Review resolutions, redemptions, policy updates, delegation checks and
 shadow-agent records are not authorization decisions and are skipped. So are

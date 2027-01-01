@@ -44,6 +44,7 @@ const (
 	excludeRecentDenials          = "recent_denials"
 	excludeActorUnverified        = "actor_unverified"
 	excludeDataflow               = "dataflow"
+	excludeDelegation             = "delegation"
 )
 
 // autoApproveFacts is everything the exclusions read, gathered from the
@@ -70,6 +71,9 @@ type autoApproveFacts struct {
 	// dataflow: the MCP proxy recognized a canary token, a secret or text
 	// from tool output in the arguments (#219).
 	dataflow bool
+	// delegation: the policy of an agent that delegated this call asks for
+	// more than the agent's own does.
+	delegation bool
 }
 
 // autoApproveExclusions lists every cause that rules auto-approval out. An
@@ -102,6 +106,7 @@ func autoApproveExclusions(f autoApproveFacts) []string {
 	add(f.recentDenials > 0, excludeRecentDenials)
 	add(f.actorUnverified, excludeActorUnverified)
 	add(f.dataflow, excludeDataflow)
+	add(f.delegation, excludeDelegation)
 	return out
 }
 

@@ -182,6 +182,23 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	delegation, refusal := nextDelegation(ident, req.Delegatee, dec.GrantedScopes)
+	if refusal != "" {
+		traceID := audit.NewTraceID()
+		h.auditDelegation(req, ident, map[string]string{"delegatee": req.Delegatee},
+			traceID, false, refusal, ms(start))
+		observability.RecordDelegation(req.Delegator, req.Delegatee, "denied")
+		if h.agentTracer != nil && span != nil {
+			h.agentTracer.RecordDecision(span, false, false, req.Confidence, 0, "delegation_denied")
+		}
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"allowed":  false,
+			"reason":   refusal,
+			"trace_id": traceID,
+		})
+		return
+	}
+
 	// Cap TTL to policy maximum.
 	ttl := time.Duration(req.TTLSeconds) * time.Second
 	if dec.MaxTTL > 0 {
@@ -193,21 +210,30 @@ func (h *Handler) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	if ttl <= 0 {
 		ttl = 60 * time.Second // fallback
 	}
-
-	// Mint a child JIT token scoped to granted actions.
-	scope := req.Delegatee
-	if len(dec.GrantedScopes) > 0 {
-		scope = strings.Join(dec.GrantedScopes, ",")
+	// A delegation ends no later than the one it was made from.
+	if ident.delegation != nil {
+		if left := time.Until(ident.delegation.ExpiresAt.Time); ttl > left {
+			ttl = left
+		}
 	}
-	minted, err := h.tokenSvc.MintAgentToken(r.Context(), scope, req.ActingFor, ttl)
+
+	// Mint the token the sub-agent sends in X-Lelu-Delegation-Token.
+	minted, err := h.tokenSvc.MintDelegationToken(r.Context(), delegation, req.ActingFor, ttl)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// So the agent that delegated can revoke it (DELETE /v1/tokens/{id}).
+	if p, ok := principalFromContext(r.Context()); ok && p.EffectiveClass() == ClassAgent && p.CredentialID != "" {
+		h.recordTokenOwner(minted.TokenID, p.CredentialID)
+	}
 
 	traceID := audit.NewTraceID()
-	h.auditDelegation(req, ident, map[string]string{"delegatee": req.Delegatee, "scope": scope},
-		traceID, true, dec.Reason, ms(start))
+	h.auditDelegation(req, ident, map[string]string{
+		"delegatee": req.Delegatee,
+		"scope":     strings.Join(dec.GrantedScopes, ","),
+		"token_id":  minted.TokenID,
+	}, traceID, true, dec.Reason, ms(start))
 
 	// Record successful delegation metrics
 	observability.RecordDelegation(req.Delegator, req.Delegatee, "allowed")

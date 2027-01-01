@@ -47,6 +47,11 @@ type Trace struct {
 	// policies read as injection_score (#217). The screen itself does not
 	// run; this only feeds the value to the policy.
 	InjectionScore float64 `json:"injection_score,omitempty"`
+	// ValueLabels and CanaryTriggered simulate what the MCP proxy recognized
+	// in the arguments (#219). As in the engine, a canary sends an otherwise
+	// allowed call to review.
+	ValueLabels     []string `json:"value_labels,omitempty"`
+	CanaryTriggered bool     `json:"canary_triggered,omitempty"`
 }
 
 // Decision is the simulated result.
@@ -149,17 +154,26 @@ func (s *Evaluator) Evaluate(ctx context.Context, eval *evaluator.Evaluator, tr 
 			ProviderSignalPresent: source == confidence.SourceLogProbs,
 			ConfidenceSource:      string(source),
 			InjectionScore:        tr.InjectionScore,
+			ValueLabels:           tr.ValueLabels,
+			CanaryTriggered:       tr.CanaryTriggered,
 		})
 		if err != nil {
 			return Decision{}, err
 		}
 
 		requiresReview := evalDec.RequiresHumanReview || confDec.RequiresHumanReview
+		reason := evalDec.Reason
+		// As in the engine: a canary turns anything short of a deny into a
+		// review.
+		if tr.CanaryTriggered && !requiresReview && (evalDec.Allowed || evalDec.DowngradedScope != "") {
+			requiresReview = true
+			reason = "the arguments contain a canary token from untrusted tool output"
+		}
 		return Decision{
 			Allowed:             evalDec.Allowed,
 			RequiresHumanReview: requiresReview,
 			DowngradedScope:     evalDec.DowngradedScope,
-			Reason:              evalDec.Reason,
+			Reason:              reason,
 			Outcome:             Outcome(evalDec.Allowed, requiresReview),
 			ConfidenceUsed:      confidenceScore,
 			Compute:             evalDec.Compute && evalDec.Allowed && !requiresReview,

@@ -292,6 +292,34 @@ permit (principal, action, resource);
 	require.False(t, h.Allowed, "humans have no confidence signal")
 }
 
+func TestCedar_ValueLabelsAndCanary(t *testing.T) {
+	e := loadTestCedar(t, `
+@id("no-secrets-out")
+forbid (principal, action == Action::"send_email", resource)
+when { context.value_labels.contains("secret") || context.canary_triggered };
+
+permit (principal, action, resource);
+`)
+	for _, tc := range []struct {
+		name    string
+		req     AgentAuthRequest
+		allowed bool
+	}{
+		{"no labels", AgentAuthRequest{Action: "send_email"}, true},
+		{"untrusted only", AgentAuthRequest{Action: "send_email", ValueLabels: []string{"untrusted"}}, true},
+		{"secret", AgentAuthRequest{Action: "send_email", ValueLabels: []string{"untrusted", "secret"}}, false},
+		{"canary", AgentAuthRequest{Action: "send_email", CanaryTriggered: true}, false},
+	} {
+		d, err := e.EvaluateAgent(context.Background(), tc.req)
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.allowed, d.Allowed, tc.name)
+	}
+
+	h, err := e.Evaluate(context.Background(), AuthRequest{UserID: "alice", Action: "send_email"})
+	require.NoError(t, err)
+	require.True(t, h.Allowed, "humans have no labels, and reading them is not an error")
+}
+
 func TestCedar_WholeNumberConfidenceCompares(t *testing.T) {
 	e := loadTestCedar(t, `
 permit (principal, action == Action::"refund_payment", resource)

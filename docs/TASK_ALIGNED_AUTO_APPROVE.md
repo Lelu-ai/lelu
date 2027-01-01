@@ -135,7 +135,9 @@ brackets:
     roles don't allow it, or no user is present), the rule's `auto_approve`
     is dropped and the call is held as before; see
     [ON_BEHALF_OF.md](ON_BEHALF_OF.md).
-12. The judge finds the call aligned with the original request.
+12. The MCP proxy recognized nothing from earlier tool output in the
+    arguments: no canary and no value label [`dataflow`].
+13. The judge finds the call aligned with the original request.
 
 Otherwise the call is held as before, and the review item's `why` carries the
 `task_alignment` record so the reviewer sees what ruled it out.

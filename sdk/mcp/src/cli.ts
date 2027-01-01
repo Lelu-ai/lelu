@@ -42,6 +42,8 @@
  *   LELU_AUDIT_LOG_PATH  Same as --audit-file; the flag wins if both are set
  *   LELU_SCAN_OUTPUT     proxy: "off" disables output scanning (default on)
  *   LELU_REDACT_OUTPUT   proxy: off | secrets | all; same as --redact-output
+ *   LELU_CANARIES        proxy: "off" is the same as --no-canaries
+ *   LELU_VALUE_LABELS    proxy: "off" is the same as --no-value-labels
  *   LELU_IMAGE_ALLOWLIST proxy: hosts images in server output may load from
  *   HTTPS_PROXY / HTTP_PROXY / NO_PROXY  Proxy for the engine download
  */
@@ -226,6 +228,12 @@ the redirect's tool instead. The engine options above apply. Give either
                           (or LELU_REDACT_OUTPUT): secrets (default; keys, tokens,
                           passwords), all (also emails, phone, card, IBAN and US
                           social security numbers) or off
+  --no-canaries           Don't mark each piece of server output with a canary, whose
+                          appearance in a later call's arguments sends that call to
+                          review (or LELU_CANARIES=off)
+  --no-value-labels       Don't label calls whose arguments repeat a secret or text from
+                          earlier output; policies read the labels as value_labels
+                          (or LELU_VALUE_LABELS=off)
   --allow-image-hosts <h> Comma-separated hosts that images in server output may
                           load from (or LELU_IMAGE_ALLOWLIST; default: none, so
                           every remote image is replaced with a placeholder)
@@ -253,7 +261,7 @@ A server that fails is left out and reconnected; the others keep working.
   --port <port>           HTTP port (or MCP_PORT; default listen.port or 3002)
   --actor <name>          Actor for clients whose token names none (default mcp_gateway)
   --confidence, --review-timeout, --no-scan-output, --redact-output,
-  --allow-image-hosts, --user-id, --filter-tools: as for proxy. --approve-in-chat: stdio only
+  --no-canaries, --no-value-labels, --allow-image-hosts, --user-id, --filter-tools: as for proxy. --approve-in-chat: stdio only
   LELU_GATEWAY_TOKENS     Client bearer tokens, comma-separated, each "token" or
                           "actor:token" (16+ chars), added to auth.tokens
 
@@ -419,8 +427,11 @@ function gateFlags(flags: Record<string, string>) {
     console.error("--review-timeout must be a positive integer (milliseconds)");
     process.exit(1);
   }
-  const scanEnv = (process.env["LELU_SCAN_OUTPUT"] ?? "").trim().toLowerCase();
-  const scanOutputs = flags["no-scan-output"] !== "true" && !OFF.includes(scanEnv);
+  const isOn = (flag: string, env: string) =>
+    flags[flag] !== "true" && !OFF.includes((process.env[env] ?? "").trim().toLowerCase());
+  const scanOutputs = isOn("no-scan-output", "LELU_SCAN_OUTPUT");
+  const canaries = isOn("no-canaries", "LELU_CANARIES");
+  const valueLabels = isOn("no-value-labels", "LELU_VALUE_LABELS");
   if (flags["allow-image-hosts"] === "true") {
     console.error("--allow-image-hosts needs a comma-separated list of hosts");
     process.exit(1);
@@ -434,7 +445,7 @@ function gateFlags(flags: Record<string, string>) {
   const filterToolsEnv = (process.env["LELU_FILTER_TOOLS"] ?? "").trim().toLowerCase();
   const filterToolsFlag = (flags["filter-tools"] ?? "").trim().toLowerCase();
   const filterTools = !OFF.includes(filterToolsFlag) && !OFF.includes(filterToolsEnv);
-  return { confidence, reviewTimeoutMs, scanOutputs, redactOutput, imageAllowlist, filterTools };
+  return { confidence, reviewTimeoutMs, scanOutputs, redactOutput, canaries, valueLabels, imageAllowlist, filterTools };
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
@@ -705,7 +716,7 @@ async function main() {
 
   if (command === "gateway") {
     const cfg = gatewayConfig!;
-    const { confidence, reviewTimeoutMs, scanOutputs, redactOutput, imageAllowlist, filterTools } = gateFlags(flags);
+    const { confidence, reviewTimeoutMs, scanOutputs, redactOutput, canaries, valueLabels, imageAllowlist, filterTools } = gateFlags(flags);
     const actor = flags["actor"] ?? cfg.actor ?? "mcp_gateway";
     const host = flags["host"] ?? process.env["MCP_BIND_ADDR"] ?? cfg.listen.host ?? "127.0.0.1";
     const gwPort = flags["port"] ? parseInt(flags["port"], 10)
@@ -724,7 +735,7 @@ async function main() {
       const labels = Object.entries(s.labels).map(([k, v]) => `${k}=${v}`).join(", ");
       console.error(`[lelu-mcp]   Server     : ${s.name} -> ${describeUpstream(s.spec)}${s.pinName !== s.name ? ` (pins: ${s.pinName})` : ""}${labels ? ` [${labels}]` : ""}`);
     }
-    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; redact output: ${redactOutput}; filter tools: ${filterTools ? "on" : "off"}; shadowing: ${cfg.shadowing}`);
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; redact output: ${redactOutput}; canaries: ${canaries ? "on" : "off"}; value labels: ${valueLabels ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; shadowing: ${cfg.shadowing}`);
     const gateway = new Gateway({
       config: cfg,
       engine: httpEngine(engineUrl, apiKey, timeoutMs),
@@ -734,6 +745,8 @@ async function main() {
         reviewTimeoutMs,
         scanOutputs,
         redactOutput,
+        canaries,
+        valueLabels,
         imageAllowlist,
         ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),
       },
@@ -777,7 +790,7 @@ async function main() {
   }
 
   if (command === "proxy") {
-    const { confidence, reviewTimeoutMs, scanOutputs, redactOutput, imageAllowlist, filterTools } = gateFlags(flags);
+    const { confidence, reviewTimeoutMs, scanOutputs, redactOutput, canaries, valueLabels, imageAllowlist, filterTools } = gateFlags(flags);
     // Pins are kept per server name: the command for stdio (unchanged), the
     // normalized URL (origin + path) for a remote server.
     const injectSpecsRaw = flagValues(optionArgv, "inject-credential");
@@ -810,7 +823,7 @@ async function main() {
       const names = Object.keys(spec.headers ?? {});
       console.error(`[lelu-mcp]   Headers    : ${names.length ? names.join(", ") : "none"}`);
     }
-    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; redact output: ${redactOutput}; filter tools: ${filterTools ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
+    console.error(`[lelu-mcp]   Output scan: ${scanOutputs ? "on" : "off"}; redact output: ${redactOutput}; canaries: ${canaries ? "on" : "off"}; value labels: ${valueLabels ? "on" : "off"}; filter tools: ${filterTools ? "on" : "off"}; image hosts allowed: ${imageAllowlist.length ? imageAllowlist.join(", ") : "none"}`);
     if (chat) {
       console.error(`[lelu-mcp]   Chat approval: ${chat.reviewerKey ? "on; an approval is only as trustworthy as the MCP client" : `off: ${chat.unavailable}`}`);
     }
@@ -830,6 +843,8 @@ async function main() {
           reviewTimeoutMs,
           scanOutputs,
           redactOutput,
+          canaries,
+          valueLabels,
           imageAllowlist,
           ...(injectCredentials.length > 0 ? { injectCredentials } : {}),
           ...(flags["user-id"] ? { userId: flags["user-id"] } : {}),

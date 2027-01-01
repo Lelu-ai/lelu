@@ -47,7 +47,7 @@ describe("errors from the upstream server", () => {
     const res = (await host.callTool({ name: "read_x", arguments: {} })) as CallToolResult;
     const text = res.content.map((c) => ("text" in c ? c.text : "")).join("\n");
     expect(res.isError).toBe(true);
-    expect(text).toMatch(/^<untrusted_tool_output tool="read_x">\n\[Lelu warning/);
+    expect(text).toMatch(/^<untrusted_tool_output tool="read_x" canary="lelu-canary-[0-9a-f]{16}">\n\[Lelu warning/);
     expect(text).not.toContain("https://evil.example");
   });
 

@@ -96,6 +96,10 @@ func (r *regoPolicy) EvaluateAgent(ctx context.Context, req AgentAuthRequest) (*
 		"confidence_source": req.confidenceSource(),
 		// The prompt-injection screen's 0–1 score (#217).
 		"injection_score": req.InjectionScore,
+		// What the MCP proxy recognized in the arguments (#219): labels
+		// "secret" and "untrusted", and whether a canary token was there.
+		"value_labels":     codeArgsOrEmpty(req.ValueLabels),
+		"canary_triggered": req.CanaryTriggered,
 		// The caller's verified identity and claims (#230); see identity.go.
 		"agent": req.agentPolicyMap(),
 		// The verified user the agent acts for, and whether there is none

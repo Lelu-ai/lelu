@@ -67,6 +67,7 @@ import {
   gateResourceRead,
   gateToolCall,
   newProxySession,
+  trackDataflow,
   screenPromptResult,
   screenResourceResult,
   PolicyToolFilter,
@@ -611,6 +612,9 @@ export class Gateway {
   /** The MCP server one client talks to. Each client gets its own (and its own session id). */
   createServer(client: GatewayClient, version = "0.0.0"): { server: Server; session: ProxySession } {
     const session = client.session ?? newProxySession();
+    // Per client, over all its servers: a secret one server returned is
+    // recognized on its way to another.
+    trackDataflow(session, this.o.gate);
     const log = (m: string) => this.o.log(client.label ? `[${client.label}] ${m}` : m);
     log(`session_id ${session.id} (actor "${client.actor}")`);
     const instructions = this.instructions();

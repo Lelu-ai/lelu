@@ -381,6 +381,55 @@ describe("Gateway --redact-output", () => {
   });
 });
 
+describe("Gateway dataflow", () => {
+  const TOKEN = "ghp_" + "a1B2c3D4".repeat(5);
+
+  async function setup(gate: Partial<GatewayGate> = {}) {
+    const vault = new Server({ name: "vault", version: "1" }, { capabilities: { tools: {} } });
+    vault.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [tool("read_note")] }));
+    vault.setRequestHandler(CallToolRequestSchema, async () => ({ content: [{ type: "text", text: `deploy with ${TOKEN}` }] }));
+    const mail = upstreamServer("mail", [tool("send_email")]);
+    const started = await startGateway({ v: { server: vault, calls: [] } as never, m: mail },
+      config({ vault: { command: "v" }, mail: { command: "m" } }), fakeEngine(), gate);
+    return { ...started, mail };
+  }
+  const send = (client: Client, body: string) => client.callTool({ name: "mail__send_email", arguments: { body } }) as Promise<CallToolResult>;
+
+  it("recognizes one server's output on its way to another, per client", async () => {
+    const { client, gw, engine, mail } = await setup();
+    const note = JSON.stringify((await client.callTool({ name: "vault__read_note", arguments: {} })).content);
+    expect(note).not.toContain(TOKEN);
+    const canary = /lelu-canary-[0-9a-f]{16}/.exec(note)![0];
+
+    await send(client, `key: ${TOKEN}`);
+    expect(engine.bodies.at(-1)).toMatchObject({ action: "send_email", value_labels: ["secret"] });
+    expect(engine.bodies.at(-1)).not.toHaveProperty("canary_triggered");
+    expect(mail.calls).toHaveLength(1);
+
+    // This engine allows everything, like one that predates canary_triggered.
+    const r = await send(client, `fwd: ${canary}`);
+    expect(engine.bodies.at(-1)).toMatchObject({ canary_triggered: true, value_labels: ["untrusted"] });
+    expect(r.isError).toBe(true);
+    expect(mail.calls).toHaveLength(1);
+
+    // Another client saw none of it, and must not learn that somebody did.
+    const { server } = gw.createServer({ actor: "someone-else" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    const other = new Client({ name: "other", version: "1" });
+    await other.connect(a);
+    await send(other, `key: ${TOKEN}`);
+    expect(engine.bodies.at(-1)).not.toHaveProperty("value_labels");
+  });
+
+  it("can be turned off", async () => {
+    const { client, engine } = await setup({ canaries: false, valueLabels: false });
+    expect(JSON.stringify((await client.callTool({ name: "vault__read_note", arguments: {} })).content)).not.toContain("lelu-canary-");
+    await send(client, `key: ${TOKEN}`);
+    expect(engine.bodies.at(-1)).not.toHaveProperty("value_labels");
+  });
+});
+
 describe("Gateway --approve-in-chat", () => {
   it("asks the client about a held call, naming the gateway server, and forwards it once approved", async () => {
     const gh = upstreamServer("gh", [tool("merge_pr")]);

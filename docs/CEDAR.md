@@ -41,6 +41,7 @@ files are not loaded.
 | `provider_signal_present` | Bool | confidence came from a provider signal (#253); always `false` for humans |
 | `confidence_source` | String | where the confidence came from: `logprobs`, `consistency` (lower assurance, see [CONFIDENCE_AUDITOR.md](CONFIDENCE_AUDITOR.md)) or `self_reported`; `none` for humans |
 | `injection_score` | decimal | the prompt-injection screen's 0–1 score, `decimal("0.0")` when nothing was found and for humans. Scores at or above `LELU_INJECTION_REVIEW_SCORE` already go to review; use this to act on lower ones, e.g. `context.injection_score.greaterThan(decimal("0.2"))` |
+| `value_labels`, `canary_triggered` | Set of String, Bool | what the MCP proxy recognized in the arguments as coming from earlier tool output: `"secret"`, `"untrusted"`, and whether a canary was there ([MCP_SERVER.md](MCP_SERVER.md#following-output-into-later-calls-canaries-and-value-labels)); empty and `false` for humans. E.g. `context.value_labels.contains("secret")` |
 | `user_id` | String | humans only |
 | `actor` | String | agents: the caller's actor (registry ID) |
 | `policy_scope` | String | agents: the registry scope, or `""` |

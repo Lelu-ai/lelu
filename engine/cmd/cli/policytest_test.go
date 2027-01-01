@@ -421,3 +421,64 @@ cases:
 		t.Fatalf("exit %d, stderr %q", code, errs)
 	}
 }
+
+func TestPolicyTest_ValueLabelsAndCanary(t *testing.T) {
+	policy := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(policy, []byte(`
+version: "1.0"
+rules:
+  - id: secrets-stay-in
+    match: "send_*"
+    when: '"secret" in context.value_labels'
+    decision: human_review
+    reason: secret on its way out
+roles:
+  mailer:
+    allow: [send_email]
+agent_scopes:
+  mail_bot:
+    inherits: mailer
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := writeCases(t, `
+cases:
+  - name: an ordinary mail goes through
+    actor: mail_bot
+    action: send_email
+    value_labels: [untrusted]
+    expect: allow
+  - name: a secret needs a human
+    actor: mail_bot
+    action: send_email
+    value_labels: [secret]
+    expect: review
+    reason_contains: secret on its way out
+  - name: a canary needs a human
+    actor: mail_bot
+    action: send_email
+    canary_triggered: true
+    expect: review
+    reason_contains: canary token
+  - name: a canary never loosens a deny
+    actor: mail_bot
+    action: delete_mailbox
+    canary_triggered: true
+    expect: deny
+`)
+	code, out, errs := runPT(t, "--policy", policy, "--cases", cases)
+	if code != policyTestOK {
+		t.Fatalf("exit %d, want 0\nstdout:\n%s\nstderr:\n%s", code, out, errs)
+	}
+
+	bad := writeCases(t, `
+cases:
+  - actor: mail_bot
+    action: send_email
+    value_labels: [secrets]
+    expect: review
+`)
+	if code, _, errs := runPT(t, "--policy", policy, "--cases", bad); code == policyTestOK || !strings.Contains(errs, "value_labels") {
+		t.Fatalf("a mistyped label must fail the run: exit %d, stderr:\n%s", code, errs)
+	}
+}

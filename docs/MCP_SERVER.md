@@ -313,6 +313,8 @@ The engine options of `start` apply (`--engine-url`, `--api-key`, `--preset`,
 | `--approve-in-chat` | off | Also ask about a held call in the MCP client; see [Approve in the chat](#approve-in-the-chat---approve-in-chat) |
 | `--no-scan-output` | scanning on | Don't send tool output, resource text and prompt text to the engine's injection scan (`/v1/scan/output`). Also `LELU_SCAN_OUTPUT=off`. Output is still wrapped and image-stripped |
 | `--redact-output <mode>` | `secrets` | What to replace with a placeholder in server output: `secrets`, `all` (adds personal data) or `off`; see [Secrets and personal data](#secrets-and-personal-data---redact-output). Also `LELU_REDACT_OUTPUT` |
+| `--no-canaries` | canaries on | Don't put a canary in output wrappers or look for one in arguments; see [Following output into later calls](#following-output-into-later-calls-canaries-and-value-labels). Also `LELU_CANARIES=off` |
+| `--no-value-labels` | labels on | Don't label calls whose arguments repeat a secret or text from earlier output; same section. Also `LELU_VALUE_LABELS=off` |
 | `--allow-image-hosts <hosts>` | none | Comma-separated hosts that images in server output may load from; subdomains match too. Also `LELU_IMAGE_ALLOWLIST`. Every other remote image is replaced |
 | `--inject-credential <spec>` | | Inject a stored vault credential into upstream `Authorization`/custom headers (`provider:header=Name[:raw]`) or stdio env (`provider:env=VAR`) only after the call is allowed, using `LELU_PROXY_KEY` (`--proxy-api-key`). **Security boundary:** if `lelu-mcp proxy` runs as the same OS user as an agent with shell access, the agent can read `LELU_PROXY_KEYS` from the proxy's config or environment and fetch tokens for its own allowed calls. To keep raw tokens fully away from the agent, run the proxy as a separate OS user or on another host |
 | `--user-id <id>` | `default` | User identity for `--inject-credential` (also sent as `acting_for` on authorize requests) |
@@ -493,6 +495,64 @@ in plain text (`password = …`), and anything encoded, such as base64, a binary
 resource or an image. A malicious server can always encode what it returns.
 Resource and prompt listings, and the server's instructions, are not covered.
 To keep a file's secrets away from the agent, deny the read in your policy.
+
+#### Following output into later calls (canaries and value labels)
+
+The injection scan can be talked around. These two checks don't judge what text
+means; they compare bytes, to tell whether something a server returned is being
+sent on in a later call. They need no session id from the client.
+
+- **Canaries.** Each `<untrusted_…>` wrapper carries a random marker:
+  `<untrusted_tool_output tool="fetch" canary="lelu-canary-5f0c…">`. If a later
+  call's arguments contain a canary, wrapped output was copied into that call.
+  The proxy sends `canary_triggered: true` and the engine holds the call for
+  review, whatever the policy allows. A standing grant doesn't cover it. Any
+  canary counts, so output from a server behind one proxy is recognized in a
+  call through another.
+- **Value labels.** The proxy remembers fingerprints of what servers return,
+  never the values, and sends `value_labels` when a later call's arguments
+  repeat one:
+  - `secret`: a credential of the kinds `--redact-output secrets` replaces, or
+    one the proxy injected. It is recognized even though the model was shown a
+    placeholder, for example when the agent read the same file another way.
+  - `untrusted`: five words in a row (20+ characters), a long word (24+
+    characters), an email address or a URL from earlier output.
+
+A label doesn't hold a call by itself. (The engine does one thing on its own: a
+standing grant never approves a call labelled `secret`.) Use labels in your
+policy, for example to keep secrets from leaving without a person's approval:
+
+```yaml
+rules:
+  - id: secrets-need-approval-to-leave
+    match: "send_*"
+    when: '"secret" in context.value_labels'
+    decision: human_review
+    reason: a secret is about to leave
+```
+
+`untrusted` is common in ordinary work (reading an issue, then commenting on
+it), so combine it with a narrow `match`. Rego reads `input.value_labels` and
+`input.canary_triggered`, Cedar `context.value_labels` (a set) and
+`context.canary_triggered`. `lelu-cli policy test` cases take both fields.
+
+**What it misses.** Only copies are recognized: not text that was paraphrased,
+translated, or split over several arguments. Percent-encoding, base64 and hex
+are undone once; other encodings are not. Canaries mark wrapped text only, so a
+call that copies just the content, or `structuredContent`, carries none; value
+labels cover those. Secrets shorter than 8 characters, and shorter than 16
+without a digit, are not remembered. Only the first 1 MB of one output is
+remembered as `untrusted`. Labels last as long as the proxy process (in the
+gateway, one client's session), and separate proxies don't share them; use the
+[gateway](#several-servers-behind-one-endpoint-lelu-mcp-gateway) to follow
+values between servers. A missing label is not proof that the arguments are
+clean.
+
+**Older engines.** Engine 0.4.20 and older don't know these fields. They ignore
+`value_labels`, and since they can't hold a canary call for review, the proxy
+blocks it. An older engine with `LELU_STRICT_REQUEST_FIELDS=true` rejects every
+request that carries them, so those calls are blocked too: upgrade the engine
+first, or turn both checks off until you have.
 
 **Resource reads are authorized too.** Each `resources/read` goes to the
 engine before it is forwarded, as the action `read_resource`. The call's
@@ -735,7 +795,8 @@ upstream secrets in `secrets.mcpGateway.env`; it talks to the chart's engine
 with the engine API key.
 
 Gateway options (the engine options and `--confidence`, `--review-timeout`,
-`--no-scan-output`, `--redact-output`, `--allow-image-hosts`, `--user-id`,
+`--no-scan-output`, `--redact-output`, `--no-canaries`, `--no-value-labels`,
+`--allow-image-hosts`, `--user-id`,
 `--filter-tools` work as for `proxy`):
 
 | Option | Default | Meaning |

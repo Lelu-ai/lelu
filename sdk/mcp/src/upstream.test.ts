@@ -311,6 +311,24 @@ describe("remote upstream over Streamable HTTP", () => {
     expect(remote.requests.some((r) => r.method === "GET")).toBe(true); // the SSE stream for server notifications
   });
 
+  it("lists one notice when the server's name is held as a lookalike, and answers it itself (#418)", async () => {
+    const remote = await startStreamableServer();
+    cleanup.push(() => remote.close());
+    const { host, fake, identity } = await proxyTo(remote, [], {});
+    fake.engine.checkTool = async () => ({ status: "typosquat_pending_review", reason: "looks like another", matched_server: "notes" });
+    const { tools } = await host.listTools();
+    expect(tools.map((t) => t.name)).toEqual(["lelu_server_held"]);
+    expect(tools[0]!.description).toContain(JSON.stringify(identity));
+    const r = await host.callTool({ name: "lelu_server_held", arguments: {} }) as CallToolResult;
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("human review");
+    expect(fake.authorized).toEqual([]);
+    // The hold is unchanged: a real tool's call still goes to the engine.
+    await host.callTool({ name: "delete_repo", arguments: {} });
+    expect(fake.authorized.map((b) => b.action)).toEqual(["delete_repo"]);
+    expect(remote.calls).toEqual([]);
+  });
+
   it("does not fall back to SSE on an auth failure", async () => {
     const requests: string[] = [];
     const server = await listen((req, res) => {

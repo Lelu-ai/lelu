@@ -72,6 +72,10 @@ import {
   screenResourceResult,
   PolicyToolFilter,
   screenInstructions,
+  SERVER_HELD_TOOL,
+  serverHeldNotice,
+  serverHeldResult,
+  serverHeldTool,
   ToolScreen,
   type GateOptions,
   type ProxyEngine,
@@ -123,6 +127,8 @@ class Upstream {
   instructions: string | undefined;
   attempt = 0;
   timer: NodeJS.Timeout | undefined;
+  /** Set while the listing holds only the notice that this server's name is held as a lookalike. */
+  heldNotice: string | undefined;
   readonly toolScreen: ToolScreen;
   readonly filters = new Map<string, PolicyToolFilter>();
   constructor(readonly cfg: GatewayServerConfig, toolScreen: ToolScreen) {
@@ -228,6 +234,7 @@ export class Gateway {
     this.upstreams = o.config.servers.map((cfg) => new Upstream(cfg, new ToolScreen(o.engine, {
       actor: o.gate.actor,
       serverName: cfg.pinName,
+      nameSetting: `its name or "pinName" in the gateway config`,
       log: (m) => o.log(`${cfg.name}: ${m}`),
     })));
     for (const u of this.upstreams) this.byName.set(u.cfg.name, u);
@@ -417,8 +424,12 @@ export class Gateway {
       const mine = a.exposed.filter((e) => e.server === u.cfg.name).map((e) => e.tool);
       const filter = this.policyFilter(u, actor);
       const allowed = filter ? (await filter.filter(mine)).visible : mine;
-      const { visible } = await u.toolScreen.screen(allowed);
-      return visible.map((t) => ({ ...t, name: namespacedName(u.cfg.name, t.name) }));
+      const screened = await u.toolScreen.screen(allowed);
+      const notice = serverHeldNotice(u.cfg.pinName, screened);
+      // A client whose policy hides every tool says nothing about the name.
+      if (allowed.length > 0) u.heldNotice = notice;
+      if (notice) return [serverHeldTool(notice, namespacedName(u.cfg.name, SERVER_HELD_TOOL))];
+      return screened.visible.map((t) => ({ ...t, name: namespacedName(u.cfg.name, t.name) }));
     }));
     return perServer.flat();
   }
@@ -436,6 +447,7 @@ export class Gateway {
       return refused(name, `no configured server offers it (tool names look like server${"__"}tool; servers: ${[...this.byName.keys()].join(", ")})`);
     }
     if (u.status !== "up" || !u.conn) return unavailable(name, u.cfg.name, u.lastError);
+    if (u.heldNotice && split.tool === SERVER_HELD_TOOL) return serverHeldResult(u.heldNotice);
 
     // Refuse what the listing leaves out for collisions or shadowing, even
     // if the client never listed.

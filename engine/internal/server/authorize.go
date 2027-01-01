@@ -517,8 +517,11 @@ func (h *Handler) checkShadowAgent(w http.ResponseWriter, r *http.Request, req a
 
 	if res.IsShadow {
 		shadowAgentsDetectedTotal.Inc()
+	}
+	if res.IsShadow && res.Announce {
 		// Monitoring event, not an authorization decision — the policy pipeline
-		// still runs and emits its own decision record for this request.
+		// still runs and emits its own decision record for this request. Once
+		// per agent and day, not per call: see shadow.DetectionResult.Announce.
 		h.audit.Log(audit.Event{
 			TenantID: req.TenantID,
 			Actor:    req.Actor,

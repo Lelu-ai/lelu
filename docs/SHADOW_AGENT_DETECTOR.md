@@ -34,7 +34,8 @@ Incoming /v1/agent/authorize request
                │
                ▼
      result.IsShadow = true
-     audit log + Prometheus counter
+     Prometheus counter, and an audit event
+     the first time and then once a day
      (request continues — detection is advisory)
 ```
 
@@ -111,8 +112,11 @@ if h.shadowDetector != nil {
         "endpoint":       r.URL.Path,
     })
     if res.IsShadow {
-        shadowAgentsDetectedTotal.Inc()          // Prometheus
-        h.audit.LogDecision(…)                   // Audit trail
+        shadowAgentsDetectedTotal.Inc()          // Prometheus: every call
+    }
+    if res.IsShadow && res.Announce {
+        h.audit.Log(…)                           // Audit trail: once a day
+        h.notifyIncident(…)                      // Alert: once a day
     }
 }
 ```
@@ -123,8 +127,16 @@ Detection is **advisory** — a shadow agent is logged and counted but the reque
 
 | Signal | Name |
 |--------|------|
-| Prometheus counter | `lelu_shadow_agents_detected_total` |
-| Audit log | Decision with reason `"shadow agent detected: unregistered fingerprint: <hash>"` |
+| Prometheus counter | `lelu_shadow_agents_detected_total`, one per call |
+| Audit log | `shadow_detected` event with reason `"shadow agent detected: unregistered fingerprint: <hash>"` |
+| Alert | `shadow.agent.detected` |
+
+The audit event and the alert are sent on an agent's first call in a tenant
+after the engine starts, then at most once every 24 hours while it keeps
+calling. Every call still has its own decision record with the `actor`, and
+`request_count` in `shadow_agents` counts them all. The engine remembers up to
+10,000 agents for this; past that, agents it can't remember are logged on
+every call.
 
 ## Security notes
 

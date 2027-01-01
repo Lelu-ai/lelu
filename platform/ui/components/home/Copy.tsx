@@ -38,7 +38,7 @@ export function CopyCommand({ command, className = "" }: { command: string; clas
   const { copied, copy } = useCopy();
   return (
     <div
-      className={`flex h-12 min-w-0 items-center rounded-lg border border-zinc-200 bg-white pl-4 pr-1.5 font-mono text-[13.5px] dark:border-white/[0.1] dark:bg-white/[0.03] ${className}`}
+      className={`flex h-12 min-w-0 items-center rounded-lg border border-zinc-200 bg-white pl-4 pr-1.5 font-mono text-[13px] dark:border-white/[0.1] dark:bg-white/[0.03] ${className}`}
     >
       <span aria-hidden="true" className="mr-3 select-none text-zinc-400 dark:text-zinc-500">
         $

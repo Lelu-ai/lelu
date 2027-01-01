@@ -118,7 +118,7 @@ export default function CodeTabs() {
               aria-selected={active === i}
               tabIndex={active === i ? 0 : -1}
               onClick={() => setActive(i)}
-              className={`relative whitespace-nowrap px-3 py-3.5 text-[13.5px] transition-colors ${
+              className={`relative whitespace-nowrap px-3 py-3.5 text-[13px] transition-colors ${
                 active === i
                   ? "font-medium text-zinc-950 dark:text-white"
                   : "text-zinc-500 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-white"

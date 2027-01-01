@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { LeluMark } from "@/components/ui/LeluMark";
+import { ui } from "@/lib/ui";
 
 const GITHUB = "https://github.com/lelu-ai/lelu";
 
@@ -19,10 +20,10 @@ const COLUMNS: { h: string; l: [string, string][] }[] = [
   { h: "Social", l: [["GitHub", GITHUB], ["X / Twitter", "https://x.com/LeluAuth"]] },
 ];
 
-export function SiteFooter() {
+export function SiteFooter({ home = false }: { home?: boolean }) {
   return (
     <footer className="border-t border-zinc-200 py-14 dark:border-white/[0.06]" aria-label="Footer">
-      <div className="mx-auto max-w-6xl px-5">
+      <div className={home ? ui.containerHome : ui.container}>
         <div className="flex flex-col gap-12 lg:flex-row lg:justify-between">
           <div>
             <Link href="/" className="flex items-center gap-2.5" aria-label="Lelu home">

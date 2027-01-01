@@ -26,6 +26,7 @@ import {
   muted,
   primaryBtn,
   secondaryBtn,
+  section,
   textLink,
 } from "@/components/home/parts";
 import { Reveal } from "@/components/home/Reveal";
@@ -134,7 +135,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               </a>
             </div>
             <CopyCommand command={SETUP} className="mt-6 max-w-[360px] short:!mt-4" />
-            <p className="mt-3 text-[14px] text-zinc-500 dark:text-zinc-400">Shows its changes and asks first. Linux and macOS, no account.</p>
+            <p className="mt-3 text-pretty text-[14px] text-zinc-500 dark:text-zinc-400">Shows its changes and asks first. Linux and macOS, no account.</p>
             <p className="mt-1.5 max-w-[500px] text-pretty text-[14px] text-zinc-500 dark:text-zinc-400">
               Treat it as a safety net, not a sandbox: it can&apos;t see inside scripts the agent runs.{" "}
               <Link href="/docs/security/limits" className="font-medium text-zinc-950 underline underline-offset-4 dark:text-white">
@@ -169,7 +170,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── Why ── */}
-      <section className="py-20 sm:py-28" aria-label="Why Lelu">
+      <section className={section} aria-label="Why Lelu">
         <div className={container}>
           <SectionHead
             title="A prompt is not a permission."
@@ -189,12 +190,12 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
                   key={row.question}
                   className="grid border-b border-zinc-200 last:border-b-0 md:grid-cols-[1fr_1.2fr_1.2fr] dark:border-white/[0.08]"
                 >
-                  <h3 className="px-6 pt-6 text-[16px] font-semibold tracking-tight md:py-7">{row.question}</h3>
-                  <p className="px-6 py-4 text-[15.5px] leading-relaxed text-zinc-500 md:py-7 dark:text-zinc-400">
+                  <h3 className="px-6 pt-6 text-[15px] font-semibold tracking-tight md:py-7">{row.question}</h3>
+                  <p className="px-6 py-4 text-pretty text-[15px] leading-relaxed text-zinc-500 md:py-7 dark:text-zinc-400">
                     <span className="mb-1 block text-[13px] font-medium md:hidden">Rules in the prompt</span>
                     {row.prompt}
                   </p>
-                  <p className="bg-zinc-50 px-6 py-4 text-[15.5px] leading-relaxed md:py-7 dark:bg-white/[0.03]">
+                  <p className="bg-zinc-50 px-6 py-4 text-pretty text-[15px] leading-relaxed md:py-7 dark:bg-white/[0.03]">
                     <span className="mb-1 block text-[13px] font-medium md:hidden">Rules in Lelu</span>
                     {row.lelu}
                   </p>
@@ -206,7 +207,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── How it works, live ── */}
-      <section id="try" className="scroll-mt-16 border-t border-zinc-200 py-20 sm:py-28 dark:border-white/[0.06]" aria-label="How it works">
+      <section id="try" className={`scroll-mt-16 border-t border-zinc-200 ${section} dark:border-white/[0.06]`} aria-label="How it works">
         <div className={container}>
           <SectionHead
             title="One call in. One of four answers out."
@@ -219,7 +220,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── Demo video ── */}
-      <section id="watch" className="scroll-mt-16 border-t border-zinc-200 py-20 sm:py-28 dark:border-white/[0.06]" aria-label="Product demo">
+      <section id="watch" className={`scroll-mt-16 border-t border-zinc-200 ${section} dark:border-white/[0.06]`} aria-label="Product demo">
         <div className={container}>
           <SectionHead
             center
@@ -233,7 +234,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── Features ── */}
-      <section className="border-t border-zinc-200 py-20 sm:py-28 dark:border-white/[0.06]" aria-label="Features">
+      <section className={`border-t border-zinc-200 ${section} dark:border-white/[0.06]`} aria-label="Features">
         <div className={container}>
           <SectionHead
             title="The checks run outside the model."
@@ -247,17 +248,21 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
                 className={`min-w-0 ${f.layout === "full" ? "md:col-span-2 lg:col-span-3" : f.layout === "wide" ? "md:col-span-2" : ""}`}
               >
                 <article
-                  className={`${card} group relative flex h-full flex-col gap-6 p-6 transition-colors hover:border-zinc-400 sm:p-7 dark:hover:border-white/25 ${
+                  className={`${card} group relative flex h-full flex-col gap-6 p-6 transition-colors hover:border-zinc-400 dark:hover:border-white/25 ${
                     f.layout === "full" ? "lg:grid lg:grid-cols-2 lg:items-center lg:gap-12" : ""
                   }`}
                 >
                   <div>
-                    <h3 className="text-[19px] font-semibold tracking-tight">
-                      <Link href={f.href} className="after:absolute after:inset-0 after:rounded-2xl [&>svg]:ml-1 [&>svg]:inline-block">
-                        {f.title} <Arrow />
+                    <h3 className="text-[18px] font-semibold tracking-tight">
+                      <Link href={f.href} className="after:absolute after:inset-0 after:rounded-2xl [&_svg]:ml-1 [&_svg]:inline-block">
+                        {f.title.slice(0, f.title.lastIndexOf(" ") + 1)}
+                        {/* The last word and the arrow wrap together. */}
+                        <span className="whitespace-nowrap">
+                          {f.title.slice(f.title.lastIndexOf(" ") + 1)} <Arrow />
+                        </span>
                       </Link>
                     </h3>
-                    <p className={`mt-2 text-[15px] leading-relaxed ${muted}`}>{f.body}</p>
+                    <p className={`mt-2 text-pretty text-[15px] leading-relaxed ${muted}`}>{f.body}</p>
                   </div>
                   <div className={`min-w-0 ${f.layout === "full" ? "" : "mt-auto"}`}>{f.visual}</div>
                 </article>
@@ -268,7 +273,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── Quickstart ── */}
-      <section className="border-t border-zinc-200 py-20 sm:py-28 dark:border-white/[0.06]" aria-label="Quickstart">
+      <section className={`border-t border-zinc-200 ${section} dark:border-white/[0.06]`} aria-label="Quickstart">
         <div className={`${container} grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-16`}>
           <div className="min-w-0">
             <SectionHead title="Add it to your own agent." sub="Three steps. The engine, a starter policy and the audit log all live on your machine." />
@@ -283,7 +288,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
                     {i + 1}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <h3 className="pt-0.5 text-[16px] font-medium">{s.title}</h3>
+                    <h3 className="pt-0.5 text-[15px] font-medium">{s.title}</h3>
                     {s.command ? (
                       <CopyCommand command={s.command} className="mt-3" />
                     ) : (
@@ -306,17 +311,17 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── Self-host or cloud ── */}
-      <section className="border-t border-zinc-200 py-20 sm:py-28 dark:border-white/[0.06]" aria-label="Ways to run Lelu">
+      <section className={`border-t border-zinc-200 ${section} dark:border-white/[0.06]`} aria-label="Ways to run Lelu">
         <div className={container}>
           <SectionHead title="Run it yourself, or let us." sub="Both use the same open-source engine." />
           <div className="mt-12 grid gap-4 md:grid-cols-2">
             <Reveal>
-              <div className={`${card} flex h-full flex-col p-7 sm:p-9`}>
+              <div className={`${card} flex h-full flex-col p-6 sm:p-8`}>
                 <h3 className="text-[22px] font-semibold tracking-tight">Self-host</h3>
-                <p className={`mt-2 text-[15.5px] leading-relaxed ${muted}`}>
+                <p className={`mt-2 text-pretty text-[15px] leading-relaxed ${muted}`}>
                   For local agents, air-gapped setups and full control. Everything stays on your infrastructure.
                 </p>
-                <p className="mt-6 text-[15.5px] font-medium">Free forever, MIT licensed</p>
+                <p className="mt-6 text-pretty text-[15px] font-medium">Free forever, MIT licensed</p>
                 <div className="mt-auto pt-8">
                   <Link href="/docs/installation" className={`${secondaryBtn} w-full sm:w-auto`}>
                     Install Lelu <Arrow />
@@ -325,12 +330,12 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               </div>
             </Reveal>
             <Reveal delay={0.06}>
-              <div className={`${card} flex h-full flex-col p-7 sm:p-9`}>
+              <div className={`${card} flex h-full flex-col p-6 sm:p-8`}>
                 <h3 className="text-[22px] font-semibold tracking-tight">Lelu Cloud</h3>
-                <p className={`mt-2 text-[15.5px] leading-relaxed ${muted}`}>
+                <p className={`mt-2 text-pretty text-[15px] leading-relaxed ${muted}`}>
                   For teams that want a hosted engine and a shared dashboard. Slack approvals and custom policies need a self-hosted engine for now.
                 </p>
-                <p className="mt-6 text-[15.5px] font-medium">
+                <p className="mt-6 text-pretty text-[15px] font-medium">
                   {PLANS.free.includedCalls.toLocaleString("en-US")} calls a month free, no card needed
                 </p>
                 <div className="mt-auto flex flex-wrap items-center gap-x-6 gap-y-4 pt-8">
@@ -348,7 +353,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── FAQ ── */}
-      <section className="border-t border-zinc-200 py-20 sm:py-28 dark:border-white/[0.06]" aria-label="Questions">
+      <section className={`border-t border-zinc-200 ${section} dark:border-white/[0.06]`} aria-label="Questions">
         <div className={`${container} grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] lg:gap-16`}>
           <SectionHead title="Fair questions." />
           <div className="divide-y divide-zinc-200 border-y border-zinc-200 dark:divide-white/[0.08] dark:border-white/[0.08]">
@@ -369,7 +374,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
                     <path d="M12 5v14M5 12h14" />
                   </svg>
                 </summary>
-                <p className={`max-w-[62ch] pb-6 text-[15.5px] leading-relaxed ${muted}`}>{f.a}</p>
+                <p className={`max-w-[62ch] pb-6 text-pretty text-[15px] leading-relaxed ${muted}`}>{f.a}</p>
               </details>
             ))}
           </div>
@@ -377,7 +382,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
       </section>
 
       {/* ── Closing call to action ── */}
-      <section className="pb-20 sm:pb-28" aria-label="Get started">
+      <section className="pb-16 sm:pb-24" aria-label="Get started">
         <div className={container}>
           <Reveal>
             <div className="relative overflow-hidden rounded-3xl bg-zinc-950 px-6 py-16 text-center text-white sm:px-16 sm:py-20 dark:bg-white dark:text-zinc-950">
@@ -385,7 +390,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
               <h2 className="mx-auto mt-8 max-w-xl text-balance text-[32px] font-semibold leading-[1.1] tracking-[-0.03em] sm:text-[44px]">
                 Put a check in front of your agent.
               </h2>
-              <p className="mx-auto mt-4 max-w-md text-[17px] leading-relaxed text-zinc-300 dark:text-zinc-600">
+              <p className="mx-auto mt-4 max-w-md text-pretty text-[17px] leading-relaxed text-zinc-300 dark:text-zinc-600">
                 Start with one command, or help build it. Lelu is open source and contributions of every size are welcome.
               </p>
               <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
@@ -408,7 +413,7 @@ export default function HomeView({ hostedReviews }: { hostedReviews: boolean }) 
                 href={`${GITHUB}/labels/good%20first%20issue`}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-7 inline-block text-[14.5px] text-zinc-300 underline underline-offset-4 hover:text-white dark:text-zinc-600 dark:hover:text-zinc-950"
+                className="mt-7 inline-block text-[14px] text-zinc-300 underline underline-offset-4 hover:text-white dark:text-zinc-600 dark:hover:text-zinc-950"
               >
                 Pick up a good first issue
               </a>

@@ -76,6 +76,14 @@
   button {
     @apply active:outline-none;
   }
+  /* JetBrains Mono joins "--" and "===" into one glyph. Show code as typed. */
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    font-variant-ligatures: none;
+  }
 }
 
 /* Marketing pages are laid out at 1152px in fixed px sizes. On large displays

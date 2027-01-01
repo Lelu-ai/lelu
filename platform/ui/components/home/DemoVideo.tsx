@@ -68,7 +68,7 @@ export default function DemoVideo() {
           >
             {c.color && <span className="h-1.5 w-1.5 rounded-full" style={{ background: c.color }} />}
             {c.label}
-            <span className="font-mono text-[11px] opacity-50">{stamp(c.t)}</span>
+            <span className="font-mono text-[12px] opacity-50">{stamp(c.t)}</span>
           </button>
         ))}
       </div>

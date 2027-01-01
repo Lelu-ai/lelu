@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 import { Reveal } from "@/components/home/Reveal";
+import { ui } from "@/lib/ui";
 
 /* Homepage building blocks. Same system as lib/ui.ts: monochrome, with colour
    reserved for the four decisions. Everything sits on the nav's grid
-   (max-w-6xl with px-5 inside), so left edges line up down the page. */
+   (ui.containerHome), so left edges line up down the page. Text sizes stay on
+   the lib/ui.ts scale: 12, 13, 14, 15, 17, 18 and 22, plus the headings. */
 
-export const container = "mx-auto w-full max-w-6xl px-5";
+export const container = ui.containerHome;
+export const section = "py-16 sm:py-24";
 export const card = "rounded-2xl border border-zinc-200 bg-white dark:border-white/[0.08] dark:bg-white/[0.02]";
 export const inset = "rounded-xl border border-zinc-200 bg-zinc-50 dark:border-white/[0.06] dark:bg-black/30";
 export const muted = "text-zinc-600 dark:text-zinc-400";
@@ -52,11 +55,11 @@ export function GridBackdrop({ size, mask }: { size: number; mask: string }) {
 
 export function SectionHead({ title, sub, center = false }: { title: ReactNode; sub?: ReactNode; center?: boolean }) {
   return (
-    <Reveal className={center ? "mx-auto max-w-2xl text-center" : "max-w-2xl"}>
+    <Reveal className={center ? "mx-auto max-w-3xl text-center" : "max-w-3xl"}>
       <h2 className="text-balance text-[32px] font-semibold leading-[1.1] tracking-[-0.03em] text-zinc-950 sm:text-[44px] dark:text-white">
         {title}
       </h2>
-      {sub && <p className={`mt-4 text-pretty text-[17px] leading-relaxed ${muted}`}>{sub}</p>}
+      {sub && <p className={`mt-4 max-w-2xl text-pretty text-[17px] leading-relaxed ${center ? "mx-auto" : ""} ${muted}`}>{sub}</p>}
     </Reveal>
   );
 }

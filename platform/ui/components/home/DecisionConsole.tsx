@@ -21,7 +21,7 @@ export function DecisionPill({ decision, size = "md", label }: { decision: Decis
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full font-mono font-medium ${DECISION_TEXT[decision]} ${
-        size === "sm" ? "px-2 py-0.5 text-[11px]" : "px-2.5 py-1 text-[12px]"
+        size === "sm" ? "px-2 py-0.5 text-[12px]" : "px-2.5 py-1 text-[12px]"
       }`}
       style={{ background: `${color}1A`, boxShadow: `inset 0 0 0 1px ${color}33` }}
     >
@@ -146,14 +146,14 @@ export default function DecisionConsole() {
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5 p-3" role="group" aria-label="Choose an example">
+        <div className="grid grid-cols-2 gap-1.5 px-2 py-3" role="group" aria-label="Choose an example">
           {EXAMPLES.map((e, i) => (
             <button
               key={e.call}
               type="button"
               aria-pressed={i === index}
               onClick={() => select(i)}
-              className={`truncate rounded-lg px-3 py-2 text-left font-mono text-[12.5px] transition-colors ${
+              className={`truncate rounded-lg px-3 py-2 text-left font-mono text-[13px] transition-colors ${
                 i === index
                   ? "bg-zinc-100 text-zinc-950 dark:bg-white/[0.08] dark:text-white"
                   : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-white"
@@ -201,9 +201,9 @@ export default function DecisionConsole() {
           <div className={`transition-opacity duration-300 ${decided ? "opacity-100" : "opacity-0"}`}>
             <div className="flex items-center justify-between gap-3">
               <DecisionPill decision={ex.decision} label={ex.label} />
-              <span className="text-[12.5px] text-zinc-500 dark:text-zinc-400">Written to your local log</span>
+              <span className="text-[13px] text-zinc-500 dark:text-zinc-400">Written to your local log</span>
             </div>
-            <p className="mt-2.5 text-[14.5px] text-zinc-800 dark:text-zinc-200">{ex.outcome}</p>
+            <p className="mt-2.5 text-[15px] text-zinc-800 dark:text-zinc-200">{ex.outcome}</p>
           </div>
         </div>
       </div>

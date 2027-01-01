@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { LeluMark } from "@/components/ui/LeluMark";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ui } from "@/lib/ui";
 
 interface User {
   name: string;
@@ -106,7 +107,7 @@ export function SiteNav() {
 
   return (
     <header className="sticky top-0 z-[5000] border-b border-zinc-200/80 bg-[#FAFAFA]/80 backdrop-blur-xl dark:border-white/[0.06] dark:bg-[#0A0B10]/75">
-      <nav className="relative mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
+      <nav className={`${pathname === "/" ? ui.containerHome : ui.container} relative flex h-16 items-center justify-between`}>
         <Link href="/" className="flex items-center gap-2.5" aria-label="Lelu home">
           <LeluMark size={20} />
           <span className="text-[15px] font-bold uppercase tracking-[0.08em] text-zinc-950 dark:text-white">Lelu</span>

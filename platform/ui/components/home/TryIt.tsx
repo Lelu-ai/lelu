@@ -146,7 +146,7 @@ export default function TryIt({ reviewCopy }: { reviewCopy: string }) {
               {loading ? "Asking…" : "Ask Lelu"}
             </button>
           </div>
-          <p className="mt-4 text-[13.5px] text-zinc-500 dark:text-zinc-400">No account needed. Nothing is executed.</p>
+          <p className="mt-4 text-[14px] text-zinc-500 dark:text-zinc-400">No account needed. Nothing is executed.</p>
         </form>
 
         <div
@@ -173,11 +173,11 @@ export default function TryIt({ reviewCopy }: { reviewCopy: string }) {
                   </>
                 )}
               </dl>
-              <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-6 text-[13.5px]">
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-6 text-[14px]">
                 <span className="text-zinc-500 dark:text-zinc-400">
                   {result.engineUsed ? `Answered by the engine in ${result.latencyMs} ms` : "Answered by the sandbox's built-in rules"}
                 </span>
-                <Link href="/sandbox" className={`${textLink} !text-[13.5px]`}>
+                <Link href="/sandbox" className={`${textLink} !text-[14px]`}>
                   Open the full sandbox <Arrow />
                 </Link>
               </div>
@@ -187,7 +187,7 @@ export default function TryIt({ reviewCopy }: { reviewCopy: string }) {
               <pre className={`${inset} overflow-x-auto p-4 font-mono text-[13px] leading-[1.7] text-zinc-700 dark:text-zinc-300`}>
                 {JSON.stringify(call, null, 2)}
               </pre>
-              <p className={`mt-4 text-[14.5px] ${muted}`}>
+              <p className={`mt-4 text-[15px] ${muted}`}>
                 {loading ? "Checking…" : "This is the request. Ask Lelu to see the decision."}
               </p>
             </div>
@@ -204,7 +204,7 @@ export default function TryIt({ reviewCopy }: { reviewCopy: string }) {
           >
             <DecisionPill decision={o.decision} size="sm" label={pillLabel(o.decision)} />
             <h3 className="mt-3.5 text-[18px] font-semibold tracking-tight">{o.title}</h3>
-            <p className={`mt-1.5 text-[15px] leading-relaxed ${muted}`}>{o.decision === "human_review" ? reviewCopy : o.body}</p>
+            <p className={`mt-1.5 text-pretty text-[15px] leading-relaxed ${muted}`}>{o.decision === "human_review" ? reviewCopy : o.body}</p>
           </li>
         ))}
       </ul>

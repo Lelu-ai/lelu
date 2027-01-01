@@ -18,6 +18,9 @@ export const DECISION_COLOR = {
 export const ui = {
   page: "min-h-screen bg-[#FAFAFA] text-zinc-950 antialiased dark:bg-[#0A0B10] dark:text-white",
   container: "mx-auto w-full max-w-6xl px-5",
+  /* The homepage's column: a wider gutter between phone and desktop widths, and
+     the same edges as container elsewhere. The nav and footer match it there. */
+  containerHome: "mx-auto w-full max-w-6xl px-5 sm:px-8 xl:px-5",
 
   eyebrow: "font-mono text-[12px] font-medium uppercase tracking-[0.14em] text-zinc-500",
   h1: "text-[36px] font-semibold leading-[1.05] tracking-[-0.04em] text-zinc-950 sm:text-[52px] dark:text-white",

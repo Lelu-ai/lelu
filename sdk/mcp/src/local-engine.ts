@@ -782,7 +782,7 @@ function assetName(): string {
  * scripts/check-engine-pin.mjs checks that before each publish, and warns when
  * a newer engine is out.
  */
-export const ENGINE_VERSION = "0.4.17";
+export const ENGINE_VERSION = "0.4.21";
 
 const ENGINE_RELEASE_TAG_PREFIX = "engine-v";
 const CHECKSUMS_FILE = "SHA256SUMS.txt";

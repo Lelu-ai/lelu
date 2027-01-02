@@ -260,7 +260,7 @@ const SAMPLE_LOG: { action: string; decision: keyof typeof DECISION_COLOR; reaso
   { action: "read_invoices", decision: "allow", reason: "Allowed by role refunds_agent" },
   { action: "approve_refunds", decision: "human_review", reason: "Low confidence, sent for review" },
   { action: "delete_invoices", decision: "deny", reason: "Denied by policy" },
-  { action: "deploy_app", decision: "compute", reason: "Rerouted to staging" },
+  { action: "deploy_app", decision: "compute", reason: "Redirected to staging" },
 ];
 
 function BrandPanel() {
@@ -272,7 +272,7 @@ function BrandPanel() {
           Every agent action, checked before it runs.
         </p>
         <p className={`mt-4 ${ui.body}`}>
-          Allow, deny, send to a person, or reroute — with a reason and a trace for every call.
+          Allow, deny, send to a person, or redirect — with a reason and a trace for every call.
         </p>
 
         <div className={`mt-10 ${ui.inset} p-4`}>

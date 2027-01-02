@@ -210,7 +210,7 @@ export function ConnectView() {
             <p className="text-[13.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">MCP calls are decided and logged by the local engine, so they don&apos;t appear in this dashboard and don&apos;t use your monthly calls. No account or API key is needed.</p>
           ) : (
             <dl className="space-y-4 text-[13.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
-              {([["allow", "Run the tool."], ["deny", "Don't run it. The reason says why."], ["human_review", queue?.enabled ? "Wait. It runs only after you approve it on the Reviews page." : "Don't run it. There is no review queue here, so treat it as a no."], ["compute", "Run the safe tool in the response instead."]] as const).map(([d, text]) => (
+              {([["allow", "Run the tool."], ["deny", "Don't run it. The reason says why."], ["human_review", queue?.enabled ? "Wait. It runs only after you approve it on the Reviews page." : "Don't run it. There is no review queue here, so treat it as a no."], ["compute", "Run the safe tool in the response instead. In code, this decision is \"compute\"."]] as const).map(([d, text]) => (
                 <div key={d}><dt><Badge decision={d} /></dt><dd className="mt-1.5">{text}</dd></div>
               ))}
             </dl>

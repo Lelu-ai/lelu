@@ -6,7 +6,7 @@ import { engineNote, type MatchRule, patternError, type RuleDecision } from "@/l
 import { DECISION_COLOR, ui } from "@/lib/ui";
 import { cn } from "@/lib/utils";
 
-export const DECISION_LABEL: Record<RuleDecision, string> = { allow: "Allow", deny: "Deny", human_review: "Human review", compute: "Sandbox" };
+export const DECISION_LABEL: Record<RuleDecision, string> = { allow: "Allow", deny: "Deny", human_review: "Human review", compute: "Redirect" };
 export const newRule = (r: Partial<MatchRule> = {}): MatchRule => ({ id: Math.random().toString(36).slice(2, 10), pattern: "", decision: "deny", reason: "", ...r });
 export const rulesInvalid = (rules: readonly MatchRule[]) => rules.some((r) => patternError(r.pattern));
 

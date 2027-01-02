@@ -4,7 +4,7 @@ import { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { DecisionPill } from "@/components/home/DecisionConsole";
-import { DECISION_COLOR, ui } from "@/lib/ui";
+import { DECISION_COLOR, decisionName, ui } from "@/lib/ui";
 
 type Decision = "allow" | "deny" | "human_review" | "compute";
 
@@ -514,7 +514,7 @@ function SandboxContent() {
                       <li key={h.requestId} className="flex items-center gap-3 font-mono text-[12px]">
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: DECISION_COLOR[h.decision] }} />
                         <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-300">{h.tool}</span>
-                        <span className="shrink-0" style={{ color: DECISION_COLOR[h.decision] }}>{h.decision}</span>
+                        <span className="shrink-0" style={{ color: DECISION_COLOR[h.decision] }}>{decisionName(h.decision)}</span>
                       </li>
                     ))}
                   </ul>

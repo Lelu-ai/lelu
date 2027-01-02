@@ -8,7 +8,7 @@ import { DECISION_COLOR } from "@/lib/ui";
 // Order keeps red and green apart: side by side they are hard to tell apart when colour-blind.
 export const SERIES = [
   { key: "allowed", label: "Allowed", color: DECISION_COLOR.allow },
-  { key: "compute", label: "Compute", color: DECISION_COLOR.compute },
+  { key: "compute", label: "Redirected", color: DECISION_COLOR.compute },
   { key: "humanReview", label: "Human review", color: DECISION_COLOR.human_review },
   { key: "denied", label: "Denied", color: DECISION_COLOR.deny },
 ] as const;

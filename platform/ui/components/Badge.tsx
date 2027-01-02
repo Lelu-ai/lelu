@@ -1,8 +1,8 @@
-import { DECISION_COLOR } from "@/lib/ui";
+import { DECISION_COLOR, decisionName } from "@/lib/ui";
 
 /* Decision pill for the product pages. The app stores decisions as
    "allowed" / "denied" / "human_review" / "compute"; the design system
-   names them allow / deny / human_review / compute. Same look as the
+   names them allow / deny / human_review / redirect. Same look as the
    homepage DecisionPill, but safe to render from server components. */
 
 type DecisionKey = keyof typeof DECISION_COLOR;
@@ -41,7 +41,7 @@ export function Badge({ decision, size = "sm" }: { decision: string; size?: "sm"
       style={{ color, background: `${color}1A`, boxShadow: `inset 0 0 0 1px ${color}33` }}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
-      {key}
+      {decisionName(key)}
     </span>
   );
 }

@@ -15,6 +15,9 @@ export const DECISION_COLOR = {
   compute: "#8E7CF0",
 } as const;
 
+/** The name people see for a decision. "compute" is only the API's value for a redirect. */
+export const decisionName = (decision: keyof typeof DECISION_COLOR) => (decision === "compute" ? "redirect" : decision);
+
 export const ui = {
   page: "min-h-screen bg-[#FAFAFA] text-zinc-950 antialiased dark:bg-[#0A0B10] dark:text-white",
   container: "mx-auto w-full max-w-6xl px-5",

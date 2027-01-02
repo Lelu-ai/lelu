@@ -39,11 +39,8 @@ const OUTCOMES: { decision: Decision; title: string; body: string }[] = [
   { decision: "allow", title: "It runs", body: "The action is within policy, so the agent carries on." },
   { decision: "human_review", title: "It waits", body: "" },
   { decision: "deny", title: "It's blocked", body: "The agent gets a reason it can act on, not a silent failure." },
-  { decision: "compute", title: "It's rerouted", body: "The agent gets a safer alternative, like staging instead of production. The API calls this compute." },
+  { decision: "compute", title: "It's redirected", body: "The agent gets a safer alternative, like staging instead of production. The API calls this compute." },
 ];
-
-/* "compute" is the API's name for this answer. "reroute" says what it does. */
-const pillLabel = (decision: Decision) => (decision === "compute" ? "reroute" : undefined);
 
 /* Sends real requests to the public sandbox endpoint the /sandbox page uses.
    reviewCopy comes from lib/review-claims: it depends on the hosted queue (#427). */
@@ -158,7 +155,7 @@ export default function TryIt({ reviewCopy }: { reviewCopy: string }) {
           ) : result ? (
             <div className={`flex flex-1 flex-col transition-opacity ${loading ? "opacity-50" : ""}`}>
               <div>
-                <DecisionPill decision={result.decision} label={pillLabel(result.decision)} />
+                <DecisionPill decision={result.decision} />
               </div>
               <p className="mt-4 break-words text-[18px] font-medium leading-snug">{result.reason}</p>
               <dl className="mt-6 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 font-mono text-[13px]">
@@ -202,7 +199,7 @@ export default function TryIt({ reviewCopy }: { reviewCopy: string }) {
             className={`border-t-2 pt-5 transition-opacity duration-300 ${result && result.decision !== o.decision ? "opacity-50" : ""}`}
             style={{ borderColor: DECISION_COLOR[o.decision] }}
           >
-            <DecisionPill decision={o.decision} size="sm" label={pillLabel(o.decision)} />
+            <DecisionPill decision={o.decision} size="sm" />
             <h3 className="mt-3.5 text-[18px] font-semibold tracking-tight">{o.title}</h3>
             <p className={`mt-1.5 text-pretty text-[15px] leading-relaxed ${muted}`}>{o.decision === "human_review" ? reviewCopy : o.body}</p>
           </li>

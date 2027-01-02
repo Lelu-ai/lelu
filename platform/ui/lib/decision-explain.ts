@@ -90,7 +90,7 @@ export const KIND_INFO: Record<DecisionKind, KindInfo> = {
     security: false,
   },
   redirect: {
-    label: "Sent to a sandbox",
+    label: "Redirected to a safer tool",
     what: "The action was swapped for a safer one, which the response names along with its arguments.",
     next: "Run the safe tool from the response instead of the original call.",
     docs: "/docs/concepts/decisions",

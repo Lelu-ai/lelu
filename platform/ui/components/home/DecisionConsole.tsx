@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "framer-motion";
-import { DECISION_COLOR } from "@/lib/ui";
+import { DECISION_COLOR, decisionName } from "@/lib/ui";
 
 export { DECISION_COLOR };
 
@@ -26,7 +26,7 @@ export function DecisionPill({ decision, size = "md", label }: { decision: Decis
       style={{ background: `${color}1A`, boxShadow: `inset 0 0 0 1px ${color}33` }}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
-      {label ?? decision}
+      {label ?? decisionName(decision)}
     </span>
   );
 }

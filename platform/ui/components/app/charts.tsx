@@ -9,7 +9,7 @@ import type { ActivityBucket, Counts } from "@/lib/activity";
    can't tell allowed from denied. Compute and review sit between them. */
 export const SERIES = [
   { key: "allowed", label: "Allowed", filter: "allowed", color: DECISION_COLOR.allow },
-  { key: "compute", label: "Sandboxed", filter: "compute", color: DECISION_COLOR.compute },
+  { key: "compute", label: "Redirected", filter: "compute", color: DECISION_COLOR.compute },
   { key: "humanReview", label: "Needs review", filter: "human_review", color: DECISION_COLOR.human_review },
   { key: "denied", label: "Denied", filter: "denied", color: DECISION_COLOR.deny },
 ] as const;

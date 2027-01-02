@@ -1,6 +1,6 @@
 <svg width="760" height="330" viewBox="0 0 760 330" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lf-title lf-desc">
   <title id="lf-title">How Lelu works</title>
-  <desc id="lf-desc">Agents built with LangChain, CrewAI, Claude Code (MCP), or plain REST call the Lelu authorization engine and receive one of four decisions — allow, deny, human_review, or compute — and every decision is written to the audit log.</desc>
+  <desc id="lf-desc">Agents built with LangChain, CrewAI, Claude Code (MCP), or plain REST call the Lelu authorization engine and receive one of four decisions — allow, deny, human_review, or redirect (compute in the API) — and every decision is written to the audit log.</desc>
 
   <defs>
     <linearGradient id="lf-lg" x1="0" y1="0" x2="1" y2="1">
@@ -174,7 +174,7 @@
 
   <rect x="584" y="174" width="152" height="40" rx="9" fill="#F8F8F7" stroke="#DEDBD8"/>
   <g class="icon"><path d="M603.5 188v4l-4.6 8a1.7 1.7 0 0 0 1.5 2.5h11.2a1.7 1.7 0 0 0 1.5-2.5l-4.6-8v-4"/><line x1="601.5" y1="188" x2="610.5" y2="188"/></g>
-  <text x="622" y="198" class="t-chip">compute</text>
+  <text x="622" y="198" class="t-chip">redirect</text>
 
   <!-- decision chips (active overlays) -->
   <g class="c1" opacity="0">
@@ -199,7 +199,7 @@
     <rect x="584" y="174" width="152" height="40" rx="9" stroke="#8B5CF6" stroke-opacity="0.18" stroke-width="6"/>
     <rect x="584" y="174" width="152" height="40" rx="9" fill="#8B5CF6" fill-opacity="0.07" stroke="#8B5CF6" stroke-width="1.5"/>
     <g class="icon" style="stroke:#8B5CF6"><path d="M603.5 188v4l-4.6 8a1.7 1.7 0 0 0 1.5 2.5h11.2a1.7 1.7 0 0 0 1.5-2.5l-4.6-8v-4"/><line x1="601.5" y1="188" x2="610.5" y2="188"/></g>
-    <text x="622" y="198" class="t-chip" fill="#8B5CF6">compute</text>
+    <text x="622" y="198" class="t-chip" fill="#8B5CF6">redirect</text>
   </g>
 
   <!-- audit log -->
@@ -209,5 +209,5 @@
   <text x="52" y="298" class="t-log a1" opacity="0"><tspan fill="#10B981">ALLOW</tspan> read_record · langchain support-bot · policy crud-read</text>
   <text x="52" y="298" class="t-log a2" opacity="1"><tspan fill="#EF4444">DENY</tspan> delete_all_records · crewai billing-crew · destructive action blocked</text>
   <text x="52" y="298" class="t-log a3" opacity="0"><tspan fill="#D97706">PAUSE</tspan> send_refund $500 · claude-code · awaiting human approval (Slack)</text>
-  <text x="52" y="298" class="t-log a4" opacity="0"><tspan fill="#8B5CF6">REDIR</tspan> write prod_db · rest client · rerouted to sandbox_db (compute)</text>
+  <text x="52" y="298" class="t-log a4" opacity="0"><tspan fill="#8B5CF6">REDIR</tspan> write prod_db · rest client · redirected to sandbox_db (compute)</text>
 </svg>

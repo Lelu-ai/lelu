@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
-
-const PROTECTED = ["/dashboard", "/audit", "/policies", "/traces", "/api-key", "/api/policies", "/admin", "/agents", "/nhi", "/reviews", "/connect"];
+// Pages that need a dashboard session. API routes don't belong here: they check
+// the caller themselves, and some (/api/policies) also take an API key, which a
+// redirect to /login would turn away before the route could read it.
+const PROTECTED = ["/dashboard", "/audit", "/policies", "/traces", "/api-key", "/admin", "/agents", "/nhi", "/reviews", "/connect"];
 const SESSION_COOKIE = "lelu_session";
 
 export function middleware(req: NextRequest) {
@@ -22,5 +24,5 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/audit/:path*", "/policies/:path*", "/traces/:path*", "/api-key/:path*", "/api/policies/:path*", "/admin/:path*", "/agents/:path*", "/nhi/:path*", "/reviews/:path*", "/connect/:path*"],
+  matcher: ["/dashboard/:path*", "/audit/:path*", "/policies/:path*", "/traces/:path*", "/api-key/:path*", "/admin/:path*", "/agents/:path*", "/nhi/:path*", "/reviews/:path*", "/connect/:path*"],
 };

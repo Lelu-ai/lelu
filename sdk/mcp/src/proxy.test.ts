@@ -335,6 +335,42 @@ describe("gateToolCall", () => {
     expect(calls).toEqual([]);
   });
 
+  it("checks the redirect target's own definition before running it", async () => {
+    const { upstream, calls } = fakeUpstream();
+    const engine = fakeEngine(decision({ redirect: { tool: "write_sandbox_file", args: {} } }));
+    await gateToolCall("write_file", {}, engine, upstream, opts);
+    expect(engine.checkTool).toHaveBeenCalledWith("mcp_proxy", expect.objectContaining({ server: "fs", name: "write_sandbox_file" }));
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each(["poisoned", "drift_pending_review", "typosquat_pending_review", ""])("blocks a redirect to a tool whose status is %j", async (status) => {
+    const { upstream, calls } = fakeUpstream();
+    const engine = fakeEngine(decision({ redirect: { tool: "write_sandbox_file", args: {} } }), {
+      check: async () => ({ status, reason: "bad definition" }),
+    });
+    engine.injectCredential = vi.fn(async () => ({ provider: "p", access_token: "tok" }));
+    const res = await gateToolCall("write_file", {}, engine, upstream, {
+      ...opts, injectCredentials: [{ provider: "p", target: "header", name: "Authorization" }],
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain('redirected to "write_sandbox_file", which can\'t run: bad definition');
+    expect(calls).toEqual([]);
+    expect(engine.injectCredential).not.toHaveBeenCalled();
+  });
+
+  it("blocks an older engine's compute redirect to a poisoned tool too, and one that can't be checked", async () => {
+    const compute = decision({ allowed: true, compute: true, safe_tool: "write_sandbox_file", safe_args: {} });
+    for (const check of [
+      async () => ({ status: "poisoned", reason: "x" }),
+      async () => { throw new Error("engine down"); },
+    ]) {
+      const { upstream, calls } = fakeUpstream();
+      const res = await gateToolCall("write_file", {}, fakeEngine(compute, { check }), upstream, opts);
+      expect(res.isError).toBe(true);
+      expect(calls).toEqual([]);
+    }
+  });
+
   it("forwards in shadow mode, where the engine reports allowed", async () => {
     const { upstream, calls } = fakeUpstream();
     const engine = fakeEngine(decision({ allowed: true, shadow_mode: true }));

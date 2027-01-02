@@ -275,7 +275,8 @@ a remote one, see [Remote servers](#remote-servers---url)). Every
 
 The model can't skip this step: it reaches the server only through the proxy.
 If the engine can't be reached, a review isn't resolved in time, or a redirect
-names a tool the server doesn't offer, the call is blocked.
+names a tool the server doesn't offer or whose definition is flagged or waiting
+for approval, the call is blocked.
 
 Example, Claude Code with the filesystem server:
 

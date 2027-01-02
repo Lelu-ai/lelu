@@ -1383,6 +1383,20 @@ export async function gateResourceRead(
   if (d.allowed !== true) return deny(d.reason, d.trace_id, d.guidance);
 }
 
+/**
+ * Why a redirect may not run `def`, or undefined if it may. Authorizing the
+ * call only checked the definition of the tool it was redirected from.
+ */
+async function redirectTargetProblem(def: Tool, engine: ProxyEngine, opts: GateOptions): Promise<string | undefined> {
+  try {
+    const res = await engine.checkTool(opts.actor, mcpToolDefinition(def, opts.serverName));
+    return VISIBLE_STATUSES.has(res.status) ? undefined : res.reason || res.status || "its definition is not approved";
+  } catch (err) {
+    opts.log?.(`checking redirect target ${def.name} failed: ${err instanceof Error ? err.message : err}; failing closed`);
+    return "the Lelu engine could not check its definition";
+  }
+}
+
 export async function gateToolCall(
   name: string,
   rawArgs: Record<string, unknown> | undefined,
@@ -1435,8 +1449,14 @@ export async function gateToolCall(
   if (redirect) {
     const safeTool = typeof redirect.tool === "string" ? redirect.tool.trim() : "";
     if (!safeTool) return blocked(name, `${d.reason} (the redirect names no tool)`, d.trace_id);
-    if (!(await upstream.toolDefinition(safeTool))) {
+    const safeDef = await upstream.toolDefinition(safeTool);
+    if (!safeDef) {
       return blocked(name, `redirected to "${safeTool}", which this server does not offer`, d.trace_id);
+    }
+    const problem = await redirectTargetProblem(safeDef, engine, opts);
+    if (problem !== undefined) {
+      log(`${name}: blocked, redirect target ${safeTool} failed its definition check: ${problem}`);
+      return blocked(name, `redirected to "${safeTool}", which can't run: ${problem}`, d.trace_id);
     }
     log(`${name}: redirected to ${safeTool}`);
     let injected: InjectedCredentials | undefined;

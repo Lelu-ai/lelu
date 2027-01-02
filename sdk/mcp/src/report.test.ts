@@ -173,6 +173,23 @@ describe("sending it", () => {
     expect(text).toContain(message);
   });
 
+  it.each([301, 302, 307, 308])("does not follow an HTTP %i redirect or take its target's answer", async (status) => {
+    const redirector = http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(status, { location: `${url}/v1/nhi/inventory` }).end();
+    });
+    await new Promise<void>((r) => redirector.listen(0, "127.0.0.1", r));
+    try {
+      const { code, text } = await run({ "engine-url": `http://127.0.0.1:${(redirector.address() as AddressInfo).port}`, "api-key": "admin" });
+      expect(code).toBe(1);
+      expect(text).toContain(`redirects (HTTP ${status})`);
+      expect(seen.path).toBeUndefined();
+    } finally {
+      redirector.closeAllConnections();
+      await new Promise((r) => redirector.close(r));
+    }
+  });
+
   it("refuses to send without an engine, over plain http to a public host, or to the hosted cloud", async () => {
     expect((await run({})).text).toContain("--engine-url");
     expect((await run({ "engine-url": "http://engine.example.com" })).text).toContain("https://");

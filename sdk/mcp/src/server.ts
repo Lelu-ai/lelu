@@ -637,7 +637,9 @@ function safeEqual(a: string, b: string): boolean {
  * spawned this one, which is a different trust situation entirely.
  */
 export async function runHttp(cfg?: LeluMcpConfig, port = 3001): Promise<void> {
-  const transports: Record<string, SSEServerTransport> = {};
+  // A Map, not an object: the session id comes from the URL, and "constructor"
+  // would find an inherited property.
+  const transports = new Map<string, SSEServerTransport>();
 
   const authToken = (process.env["MCP_AUTH_TOKEN"] ?? "").trim();
   if (!authToken) {
@@ -664,7 +666,7 @@ export async function runHttp(cfg?: LeluMcpConfig, port = 3001): Promise<void> {
     return typeof alt === "string" ? alt.trim() : "";
   };
 
-  const httpServer = http.createServer(async (req, res) => {
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     // CORS. Credentials are never reflected and the allowed origin stays
     // wildcard only because no cookie or credentialed request is involved —
     // authentication here is an explicit header the caller must supply.
@@ -696,8 +698,8 @@ export async function runHttp(cfg?: LeluMcpConfig, port = 3001): Promise<void> {
     if (req.url === "/sse" && req.method === "GET") {
       const server    = createLeluMcpServer(cfg);
       const transport = new SSEServerTransport("/messages", res);
-      transports[transport.sessionId] = transport;
-      res.on("close", () => { delete transports[transport.sessionId]; });
+      transports.set(transport.sessionId, transport);
+      res.on("close", () => { transports.delete(transport.sessionId); });
       await server.connect(transport);
       return;
     }
@@ -705,7 +707,7 @@ export async function runHttp(cfg?: LeluMcpConfig, port = 3001): Promise<void> {
     // Messages endpoint — agent POSTs to /messages?sessionId=<id>
     if (req.url?.startsWith("/messages") && req.method === "POST") {
       const sessionId = new URL(req.url, "http://x").searchParams.get("sessionId") ?? "";
-      const transport = transports[sessionId];
+      const transport = transports.get(sessionId);
       if (!transport) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "session not found" }));
@@ -717,6 +719,16 @@ export async function runHttp(cfg?: LeluMcpConfig, port = 3001): Promise<void> {
 
     res.writeHead(404);
     res.end();
+  };
+
+  const httpServer = http.createServer((req, res) => {
+    // An unhandled rejection would end the process, and every session with it.
+    handle(req, res).catch((err) => {
+      console.error(`[lelu-mcp] HTTP request failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (res.headersSent) { res.end(); return; }
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "internal error" }));
+    });
   });
 
   await new Promise<void>((resolve) => httpServer.listen(port, bindAddr, resolve));

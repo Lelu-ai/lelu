@@ -120,6 +120,9 @@ export async function runReport(
       method: "POST",
       headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
       body: JSON.stringify(report),
+      // The engine never redirects. Following one could hand the inventory to
+      // another server and take its answer as the engine's.
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     status = res.status;
@@ -128,6 +131,7 @@ export async function runReport(
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     return fail(`Nothing was recorded: the engine ${timedOut ? `did not answer within ${timeoutMs} ms` : "could not be reached"}.`);
   }
+  if (status >= 300 && status < 400) return fail(`Nothing was recorded: the engine URL redirects (HTTP ${status}), and a report is never sent on to another address. Point --engine-url at the engine itself.`);
   if (status === 401 || status === 403) return fail(`The engine refused the report (HTTP ${status}). It takes the engine's admin key: pass --api-key or set LELU_API_KEY.`);
   if (status === 404 || status === 405) return fail(`This engine doesn't take inventory reports (HTTP ${status}). It may be older than this lelu-mcp.`);
   const said = body.ok && typeof body.json["error"] === "string" ? `: ${printable(body.json["error"])}` : "";

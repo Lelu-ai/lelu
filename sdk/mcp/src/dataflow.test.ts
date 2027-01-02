@@ -169,6 +169,7 @@ function setup(d: Partial<ProxyEngineDecision> = { allowed: true }, gate: Partia
     waitReview: vi.fn(async () => ({ status: "approved" })),
     redeem: vi.fn(async () => ({ allowed: true, reason: "ok" })),
     scanOutput: vi.fn(async () => ({ detected: false })),
+    checkTool: vi.fn(async () => ({ status: "pinned", reason: "ok" })),
   } as unknown as ProxyEngine & { redeem: ReturnType<typeof vi.fn> };
   const upstream: UpstreamTools = {
     toolDefinition: async (name) => ({ name, inputSchema: { type: "object" } }),

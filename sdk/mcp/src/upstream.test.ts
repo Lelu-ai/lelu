@@ -16,6 +16,7 @@ import {
 import { createProxyServer, type ProxyEngine, type ProxyAuthorizeBody, type TaintReportBody } from "./proxy.js";
 import {
   connectUpstream,
+  withInjectedHeaders,
   expandEnvRefs,
   normalizeServerUrl,
   parseHeaders,
@@ -339,6 +340,50 @@ describe("remote upstream over Streamable HTTP", () => {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
     await expect(connectUpstream({ kind: "http", url, headers: {} })).rejects.toThrow();
     expect(requests).toEqual(["POST /mcp"]);
+  });
+});
+
+// The MCP SDK does this (redirectPolicy "same-origin"). The headers carry
+// credentials, so check it still holds when the SDK or our fetch changes.
+describe("redirects from a remote upstream", () => {
+  const headers = { "X-Api-Key": "configured" };
+  const origin = (s: http.Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  async function serve(handler: http.RequestListener) {
+    const s = await listen(handler);
+    cleanup.push(async () => { s.closeAllConnections(); await new Promise((r) => s.close(r)); });
+    return s;
+  }
+  const connect = (url: string) =>
+    withInjectedHeaders({ "X-Injected": "vault" }, () => connectUpstream({ kind: "http", url, headers }));
+
+  it.each([
+    [301, "POST"], [302, "POST"], [307, "POST"], [308, "POST"],
+    [302, "GET"], [307, "GET"],
+  ])("sends nothing to another origin on HTTP %i to a %s", async (status, method) => {
+    const reached: string[] = [];
+    const other = await serve((req, res) => { reached.push(req.method!); res.writeHead(500).end(); });
+    const first = await serve((req, res) => {
+      req.resume();
+      // A 405 to the POST makes the client try the SSE transport's GET.
+      if (req.method !== method) { res.writeHead(405).end(); return; }
+      res.writeHead(status, { location: `${origin(other)}/mcp` }).end();
+    });
+    await expect(connect(`${origin(first)}/mcp`)).rejects.toThrow(/not followed/);
+    expect(reached).toEqual([]);
+  });
+
+  it("follows one within the origin, such as /mcp to /mcp/", async () => {
+    const mcp = makeUpstreamServer([]);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
+    await mcp.connect(transport);
+    cleanup.push(() => mcp.close());
+    const s = await serve((req, res) => {
+      if (req.url === "/mcp") { req.resume(); res.writeHead(307, { location: "/mcp/" }).end(); return; }
+      void transport.handleRequest(req, res);
+    });
+    const up = await connect(`${origin(s)}/mcp`);
+    cleanup.push(() => up.close());
+    expect((await up.client.listTools()).tools).toHaveLength(upstreamTools.length);
   });
 });
 

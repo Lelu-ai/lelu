@@ -130,8 +130,8 @@ type Event struct {
 	ActorIssuer string `json:"actor_issuer,omitempty"`
 	// DelegationChain records who the call was made for and through whom
 	// (#231): the user first, then any agents named in the user token's
-	// RFC 8693 act claim, then the calling agent. Empty when the call names
-	// no user, as before.
+	// RFC 8693 act claim, then the agents that delegated the call, then the
+	// calling agent. Empty when the call names no user and is not delegated.
 	DelegationChain []DelegationLink `json:"delegation_chain,omitempty"`
 	Decision        string           `json:"decision"` // "allowed" | "denied" | "human_review" | "compute" | "shadow_detected"
 	Reason          string           `json:"reason,omitempty"`
@@ -700,8 +700,12 @@ type DelegationLink struct {
 	Verified bool `json:"verified"`
 	// Source says how: "token" (its own verified token), "act" (named in
 	// the act claim of the verified user token), "registry", "agent_key",
-	// or "claimed" (only the request body says so).
+	// "delegation" (delegated the call to the next agent, with the token
+	// TokenID), or "claimed" (only the request body says so).
 	Source string `json:"source"`
+	// TokenID is the delegation token this principal issued. Set only for
+	// source "delegation", so other links sign the same bytes as before.
+	TokenID string `json:"token_id,omitempty"`
 }
 
 func canonicalizeReceipt(e Event, prevHash string) ([]byte, error) {

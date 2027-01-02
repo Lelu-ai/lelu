@@ -27,6 +27,8 @@ type AgentClaims struct {
 	ActingFor   string         `json:"acting_for"`
 	Permissions []string       `json:"permissions,omitempty"`
 	Constraints map[string]any `json:"constraints,omitempty"`
+	// Delegation is set on delegation tokens only (delegation.go).
+	Delegation *Delegation `json:"delegation,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -98,6 +100,11 @@ type MintResult struct {
 
 // MintAgentToken creates a signed JWT for the given scope and optional TTL.
 func (s *Service) MintAgentToken(ctx context.Context, scope, actingFor string, ttl time.Duration) (*MintResult, error) {
+	return s.mint(ctx, AgentClaims{Scope: scope, ActingFor: actingFor}, ttl)
+}
+
+// mint fills in the registered claims, signs the token and records its ID.
+func (s *Service) mint(ctx context.Context, claims AgentClaims, ttl time.Duration) (*MintResult, error) {
 	if ttl <= 0 {
 		ttl = s.defaultTTL
 	}
@@ -105,15 +112,11 @@ func (s *Service) MintAgentToken(ctx context.Context, scope, actingFor string, t
 	now := time.Now().UTC()
 	exp := now.Add(ttl)
 
-	claims := AgentClaims{
-		Scope:     scope,
-		ActingFor: actingFor,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   "agent/" + scope,
-			ID:        tokenID,
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(exp),
-		},
+	claims.RegisteredClaims = jwt.RegisteredClaims{
+		Subject:   "agent/" + claims.Scope,
+		ID:        tokenID,
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(exp),
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -167,48 +170,56 @@ func (s *Service) ValidateToken(ctx context.Context, raw string) (*AgentClaims, 
 		return nil, fmt.Errorf("tokens: validate: %w", err)
 	}
 
-	// Check revocation list.
+	if err := s.checkLive(ctx, claims.ID); err != nil {
+		return nil, err
+	}
+
+	return &claims, nil
+}
+
+// checkLive reports an error unless the token ID was issued here and is
+// neither revoked nor expired.
+func (s *Service) checkLive(ctx context.Context, tokenID string) error {
 	if s.rdb != nil {
-		exists, err := s.rdb.Exists(ctx, redisKey(claims.ID)).Result()
+		exists, err := s.rdb.Exists(ctx, redisKey(tokenID)).Result()
 		if err != nil {
 			// Check fallback strategy
 			if s.fallbackSvc != nil {
 				s.fallbackSvc.RecordFailure(fallback.DepRedis)
 				if allowed, _ := s.fallbackSvc.ShouldAllow(fallback.DepRedis); allowed {
-					log.Printf("tokens: redis unavailable, checking in-memory fallback for token %s", claims.ID)
-					exists, err := s.memCache.Exists(ctx, claims.ID)
+					log.Printf("tokens: redis unavailable, checking in-memory fallback for token %s", tokenID)
+					exists, err := s.memCache.Exists(ctx, tokenID)
 					if err != nil {
-						return nil, fmt.Errorf("tokens: fallback cache check: %w", err)
+						return fmt.Errorf("tokens: fallback cache check: %w", err)
 					}
 					if !exists {
-						return nil, errors.New("tokens: token has been revoked or not found in fallback cache")
+						return errors.New("tokens: token has been revoked or not found in fallback cache")
 					}
 				} else {
-					return nil, fmt.Errorf("tokens: redis check: %w", err)
+					return fmt.Errorf("tokens: redis check: %w", err)
 				}
 			} else {
-				return nil, fmt.Errorf("tokens: redis check: %w", err)
+				return fmt.Errorf("tokens: redis check: %w", err)
 			}
 		} else {
 			if s.fallbackSvc != nil {
 				s.fallbackSvc.RecordSuccess(fallback.DepRedis)
 			}
 			if exists == 0 {
-				return nil, errors.New("tokens: token has been revoked")
+				return errors.New("tokens: token has been revoked")
 			}
 		}
 	} else {
 		// No Redis configured, check in-memory cache
-		exists, err := s.memCache.Exists(ctx, claims.ID)
+		exists, err := s.memCache.Exists(ctx, tokenID)
 		if err != nil {
-			return nil, fmt.Errorf("tokens: cache check: %w", err)
+			return fmt.Errorf("tokens: cache check: %w", err)
 		}
 		if !exists {
-			return nil, errors.New("tokens: token has been revoked or not found")
+			return errors.New("tokens: token has been revoked or not found")
 		}
 	}
-
-	return &claims, nil
+	return nil
 }
 
 // ─── Revoke ───────────────────────────────────────────────────────────────────

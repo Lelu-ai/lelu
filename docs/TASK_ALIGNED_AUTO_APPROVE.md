@@ -137,7 +137,9 @@ brackets:
     [ON_BEHALF_OF.md](ON_BEHALF_OF.md).
 12. The MCP proxy recognized nothing from earlier tool output in the
     arguments: no canary and no value label [`dataflow`].
-13. The judge finds the call aligned with the original request.
+13. The call isn't held by the policy of an agent that delegated it
+    [`delegation`]; see [DELEGATION.md](DELEGATION.md).
+14. The judge finds the call aligned with the original request.
 
 Otherwise the call is held as before, and the review item's `why` carries the
 `task_alignment` record so the reviewer sees what ruled it out.

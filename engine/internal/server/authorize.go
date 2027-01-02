@@ -28,6 +28,7 @@ import (
 	"github.com/lelu-ai/lelu/engine/internal/observability"
 	"github.com/lelu-ai/lelu/engine/internal/oidcverify"
 	"github.com/lelu-ai/lelu/engine/internal/queue"
+	"github.com/lelu-ai/lelu/engine/internal/tokens"
 )
 
 // ─── Authorize ────────────────────────────────────────────────────────────────
@@ -201,6 +202,9 @@ type agentAuthorizeRequest struct {
 	// unverifiedReview: the actor is not verified and
 	// LELU_REQUIRE_VERIFIED_ACTOR=review, so the call needs a human.
 	unverifiedReview bool
+	// delegation is the verified X-Lelu-Delegation-Token the call is made
+	// under, or nil (delegation.go).
+	delegation *tokens.AgentClaims
 }
 
 // carriesSecret reports whether the MCP proxy recognized a secret in the
@@ -898,7 +902,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 
 	// 2. Policy evaluator with timing
 	policyStart := time.Now()
-	evalDec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
+	evalReq := evaluator.AgentAuthRequest{
 		TenantID:    req.TenantID,
 		Actor:       req.Actor,
 		Action:      req.Action,
@@ -920,12 +924,15 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		// Where the argument values came from, as the MCP proxy saw it (#219).
 		ValueLabels:     req.ValueLabels,
 		CanaryTriggered: req.CanaryTriggered,
-	})
-	policyLatency := ms(policyStart)
+	}
+	evalDec, err := h.eval.EvaluateAgent(ctx, evalReq)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return agentDecisionResult{}, true
 	}
+	// A delegated call also needs the delegation chain's agreement.
+	delegated := h.checkDelegation(ctx, req, evalReq, evalDec)
+	policyLatency := ms(policyStart)
 
 	// Record policy evaluation in span
 	if h.agentTracer != nil && span != nil {
@@ -991,6 +998,16 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			finalReason = evalDec.Reason
 		}
 	}
+	// The delegation layer can only tighten, like the MCP layer below, and
+	// says nothing about the agent's own confidence.
+	mcpEscalated := false
+	if delegated.outcome != outcomeAllow {
+		if merged := moreRestrictive(finalOutcome, delegated.outcome); merged != finalOutcome {
+			finalOutcome = merged
+			finalReason = delegated.reason
+		}
+		mcpEscalated = true
+	}
 	if or := riskDec.Outcome; or != outcomeAllow {
 		merged := moreRestrictive(finalOutcome, or)
 		if merged != finalOutcome {
@@ -1001,7 +1018,6 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	// MCP tool guard layer (drift, typosquatting, and destructiveHint).
 	// Merged strictly via moreRestrictive so untrusted MCP annotations can
 	// only tighten a decision and never relax policy, confidence, or risk.
-	mcpEscalated := false
 	mcpOut, mcpReason := mcpOutcome(mcpRes)
 	if mcpOut != outcomeAllow {
 		merged := moreRestrictive(finalOutcome, mcpOut)
@@ -1065,6 +1081,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	var whyChecks reviewChecks
 	whyChecks.add("confidence", confidenceOutcome(confDec), confDec.Reason)
 	whyChecks.add("policy", evaluatorOutcome(evalDec.Allowed, evalDec.RequiresHumanReview, evalDec.DowngradedScope), evalDec.Reason)
+	whyChecks.add("delegation", delegated.outcome, delegated.reason)
 	whyChecks.add("risk", riskDec.Outcome, riskDec.Reason)
 	whyChecks.add("mcp_tool", mcpOut, mcpReason)
 	whyChecks.add("session_taint", taintOut, taintReason)
@@ -1085,7 +1102,12 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 	if evalDec.RequiresHumanReview {
 		approvalsRequired = evalDec.ApprovalsRequired
 	}
-	grantEligible := grantableReview(mcpOut != outcomeAllow || req.injectionReview != nil || riskDec.InjectionRaised || req.CanaryTriggered || req.carriesSecret() || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
+	approvalsRequired = max(approvalsRequired, delegated.approvalsRequired)
+	reviewSLA := evalDec.ReviewSLA
+	if reviewSLA == 0 {
+		reviewSLA = delegated.reviewSLA
+	}
+	grantEligible := grantableReview(mcpOut != outcomeAllow || delegated.outcome != outcomeAllow || req.injectionReview != nil || riskDec.InjectionRaised || req.CanaryTriggered || req.carriesSecret() || req.unverifiedReview || taintEscalated, anomalyCount, approvalsRequired)
 	grantApplied := false
 	if finalOutcome == outcomeReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, actorVerified); g != nil {
@@ -1119,6 +1141,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 			requestUnscreened: reqUnscreened,
 			actorUnverified:   req.unverifiedReview,
 			dataflow:          req.CanaryTriggered || len(req.ValueLabels) > 0,
+			delegation:        delegated.outcome != outcomeAllow,
 		})
 		if taskAlign.AutoApproved && finalOutcome == outcomeReview {
 			finalOutcome = outcomeAllow
@@ -1216,7 +1239,7 @@ func (h *Handler) evaluateAgentDecision(ctx context.Context, w http.ResponseWrit
 		item.ActorVerified = actorVerified
 		item.PendingPool = pendingPool(r.Context(), req.TenantID, actorVerified)
 		item.GrantEligible = grantEligible
-		item.DueAt = h.reviewDueAt(evalDec.ReviewSLA, time.Now())
+		item.DueAt = h.reviewDueAt(reviewSLA, time.Now())
 		item.Why = &queue.ReviewWhy{
 			Checks:                append(reviewChecks(nil), whyChecks...),
 			Confidence:            confidenceScore,
@@ -1555,11 +1578,19 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// every hard deny into an approvable item just by leaving out an
 	// optional field.
 	policyDenied, policyReview, policyReason, policyGuidance, policyApprovals, policyExplicitAllow, policySLA, policyMatchedRule := h.policyVerdictAtFullConfidence(ctx, req)
+	delegated := h.delegationAtFullConfidence(ctx, req)
+	if !policyDenied && delegated.outcome == outcomeDeny {
+		policyDenied, policyReason, policyGuidance = true, delegated.reason, ""
+	}
 	toolOut, toolReason := mcpOutcome(mcpRes)
 	missingMode := missingSignalModeName(h.confCfg.MissingSignalMode)
 	if policyDenied {
 		var whyChecks reviewChecks
-		whyChecks.add("policy", outcomeDeny, policyReason)
+		if delegated.outcome == outcomeDeny && policyReason == delegated.reason {
+			whyChecks.add("delegation", outcomeDeny, policyReason)
+		} else {
+			whyChecks.add("policy", outcomeDeny, policyReason)
+		}
 		whyChecks.add("mcp_tool", toolOut, toolReason)
 		if req.injectionReview != nil {
 			whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
@@ -1640,6 +1671,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	// MCP drift, typosquatting, or destructiveHint=true can only tighten the
 	// missing-signal outcome (e.g. read_only -> human_review) and never relax deny.
 	mcpOut, mcpReason := toolOut, toolReason
+	// So does the policy of an agent that delegated the call.
+	if mcpOut.severity() < delegated.outcome.severity() {
+		mcpOut, mcpReason = delegated.outcome, delegated.reason
+	}
 	// A low-confidence prompt-injection hit tightens this path the same way.
 	if req.injectionReview != nil && mcpOut.severity() < outcomeReview.severity() {
 		mcpOut, mcpReason = outcomeReview, injectionReviewReason(*req.injectionReview)
@@ -1693,6 +1728,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if policyReview {
 		whyChecks.add("policy", outcomeReview, policyReason)
 	}
+	whyChecks.add("delegation", delegated.outcome, delegated.reason)
 	whyChecks.add("mcp_tool", toolOut, toolReason)
 	if req.injectionReview != nil {
 		whyChecks.add("injection", outcomeReview, injectionReviewReason(*req.injectionReview))
@@ -1714,6 +1750,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	if policyReview {
 		approvalsRequired = policyApprovals
 	}
+	approvalsRequired = max(approvalsRequired, delegated.approvalsRequired)
 	grantEligible := grantableReview(mcpOut != outcomeAllow || req.carriesSecret() || taintEscalated, h.anomaly.currentCount(req.Actor), approvalsRequired)
 	if requiresReview && grantEligible {
 		if g := h.matchStandingGrant(ctx, req, req.actorVerified); g != nil {
@@ -1737,7 +1774,7 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 		if policyReview {
 			item.DueAt = h.reviewDueAt(policySLA, time.Now())
 		} else {
-			item.DueAt = h.reviewDueAt(0, time.Now())
+			item.DueAt = h.reviewDueAt(delegated.reviewSLA, time.Now())
 		}
 		item.Why = &queue.ReviewWhy{
 			Checks:            append(reviewChecks(nil), whyChecks...),
@@ -1788,16 +1825,10 @@ func (h *Handler) decisionForMissingSignal(ctx context.Context, req agentAuthori
 	return resp
 }
 
-// policyVerdictAtFullConfidence evaluates the policy as if the caller had
-// supplied maximum confidence. It reports whether the policy denies the
-// action regardless of confidence (a rule-level or default deny), whether it
-// routes the action to human review, and the policy's reason. Evaluation
-// errors report neither, leaving the missing-signal mode to decide.
-func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason, guidance string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration, matchedRule string) {
-	if h.eval == nil {
-		return false, false, "", "", 0, false, 0, ""
-	}
-	dec, err := h.eval.EvaluateAgent(ctx, evaluator.AgentAuthRequest{
+// fullConfidenceRequest is the evaluator request for req as if the caller had
+// supplied maximum confidence.
+func fullConfidenceRequest(req agentAuthorizeRequest) evaluator.AgentAuthRequest {
+	return evaluator.AgentAuthRequest{
 		TenantID:    req.TenantID,
 		Actor:       req.Actor,
 		Action:      req.Action,
@@ -1814,7 +1845,33 @@ func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAu
 		InjectionScore:   req.injectionScore,
 		ValueLabels:      req.ValueLabels,
 		CanaryTriggered:  req.CanaryTriggered,
-	})
+	}
+}
+
+// delegationAtFullConfidence is checkDelegation for a call made without a
+// confidence signal.
+func (h *Handler) delegationAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) delegationVerdict {
+	if req.delegation == nil || h.eval == nil {
+		return delegationVerdict{outcome: outcomeAllow}
+	}
+	call := fullConfidenceRequest(req)
+	own, err := h.eval.EvaluateAgent(ctx, call)
+	if err != nil {
+		own = nil
+	}
+	return h.checkDelegation(ctx, req, call, own)
+}
+
+// policyVerdictAtFullConfidence evaluates the policy as if the caller had
+// supplied maximum confidence. It reports whether the policy denies the
+// action regardless of confidence (a rule-level or default deny), whether it
+// routes the action to human review, and the policy's reason. Evaluation
+// errors report neither, leaving the missing-signal mode to decide.
+func (h *Handler) policyVerdictAtFullConfidence(ctx context.Context, req agentAuthorizeRequest) (denied, review bool, reason, guidance string, approvalsRequired int, explicitAllow bool, reviewSLA time.Duration, matchedRule string) {
+	if h.eval == nil {
+		return false, false, "", "", 0, false, 0, ""
+	}
+	dec, err := h.eval.EvaluateAgent(ctx, fullConfidenceRequest(req))
 	if err != nil || dec == nil {
 		return false, false, "", "", 0, false, 0, ""
 	}

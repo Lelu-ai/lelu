@@ -106,7 +106,11 @@ func (h *Handler) resolveAgentActor(ctx context.Context, r *http.Request, req *a
 		return status, msg
 	}
 	// The user the agent acts for, from X-Lelu-User-Token (#231).
-	return h.resolveUser(ctx, r, req)
+	if status, msg := h.resolveUser(ctx, r, req); status != 0 {
+		return status, msg
+	}
+	// The delegation the agent acts under, from X-Lelu-Delegation-Token.
+	return h.resolveDelegation(ctx, r, req)
 }
 
 // resolveAgentIdentity is resolveAgentActor's agent half: it looks for proof

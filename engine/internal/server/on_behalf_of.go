@@ -65,9 +65,10 @@ func (h *Handler) resolveUser(ctx context.Context, r *http.Request, req *agentAu
 }
 
 // delegationChain builds the audit chain for req: the user, the agents the
-// user token's act claim names (first delegate first), then the calling
-// agent. The first agent is "agent", every later one "sub_agent". An act
-// entry naming the calling agent itself is merged into the caller's link.
+// user token's act claim names (first delegate first), the agents whose
+// delegation the call is made under, then the calling agent. The first agent
+// is "agent", every later one "sub_agent". An act entry naming the calling
+// agent itself is merged into the caller's link.
 // Nil when the call names no user and no delegates.
 func delegationChain(req agentAuthorizeRequest) []audit.DelegationLink {
 	var chain []audit.DelegationLink
@@ -83,6 +84,16 @@ func delegationChain(req agentAuthorizeRequest) []audit.DelegationLink {
 	}
 	for _, a := range acts {
 		chain = append(chain, audit.DelegationLink{ID: a.Subject, Issuer: a.Issuer, Verified: true, Source: "act"})
+	}
+	if req.delegation != nil {
+		links := req.delegation.Delegation.Links
+		for i, l := range links {
+			id := l.TokenID
+			if i == len(links)-1 {
+				id = req.delegation.ID
+			}
+			chain = append(chain, audit.DelegationLink{ID: l.Delegator, Issuer: l.Issuer, Verified: l.Verified, Source: "delegation", TokenID: id})
+		}
 	}
 	if len(chain) == 0 {
 		return nil

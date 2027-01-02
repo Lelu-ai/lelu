@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.27](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.26...lelu-mcp-v0.1.27) (2027-01-02)
+
+
+### Bug Fixes
+
+* **mcp:** check redirect targets, survive bad session ids, and never forward an inventory report ([5370d68](https://github.com/Lelu-ai/lelu/commit/5370d6827eee3691922351783ee3802843337c29))
+* **mcp:** run engine 0.4.21 ([#586](https://github.com/Lelu-ai/lelu/issues/586)) ([7a26580](https://github.com/Lelu-ai/lelu/commit/7a26580e38c7855af5a7cf7db7c56fd2f13ea158))
+
 ## [0.1.26](https://github.com/Lelu-ai/lelu/compare/lelu-mcp-v0.1.25...lelu-mcp-v0.1.26) (2027-01-01)
 
 

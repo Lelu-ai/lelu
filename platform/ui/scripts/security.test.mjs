@@ -240,6 +240,28 @@ test("normalizeForMatch maps to plain lowercase ASCII", () => {
   assert.equal(inj.normalizeForMatch("\u0405\u0423\u0405TEM\u200B PR\u041EMPT"), "system prompt");
 });
 
+// ── middleware (sign-in redirect) ──
+test("middleware redirects pages only, never an API route", () => {
+  // /api/policies was listed, so a call with a valid API key and no session
+  // cookie got a redirect to the login page instead of the policies.
+  const src = fs.readFileSync(new URL("../middleware.ts", import.meta.url), "utf8");
+  const list = (re) => [...src.match(re)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const prefixes = list(/const PROTECTED = \[(.*?)\]/s);
+  const matchers = list(/matcher: \[(.*?)\]/s);
+  assert.ok(prefixes.includes("/dashboard"));
+  assert.deepEqual([...prefixes, ...matchers].filter((p) => p === "/api" || p.startsWith("/api/")), []);
+  assert.deepEqual(matchers, prefixes.map((p) => `${p}/:path*`));
+});
+test("every /api/policies handler checks the caller itself", () => {
+  for (const file of ["../app/api/policies/route.ts", "../app/api/policies/[id]/route.ts"]) {
+    const handlers = fs.readFileSync(new URL(file, import.meta.url), "utf8").split(/^export async function /m).slice(1);
+    assert.ok(handlers.length > 0, file);
+    for (const h of handlers) {
+      assert.match(h, /await resolveUserId\(_?req\);\s+if \(!userId\) return NextResponse\.json\([^\n]*status: 401/, `${file} ${h.slice(0, 6)}`);
+    }
+  }
+});
+
 // ── HTML escaping in emails ──
 test("escapeHtml neutralises markup in a user's name", () => {
   assert.equal(
